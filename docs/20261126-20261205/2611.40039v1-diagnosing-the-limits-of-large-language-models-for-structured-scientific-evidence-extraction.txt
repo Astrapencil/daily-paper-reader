@@ -1,0 +1,3574 @@
+Diagnosing the Limits of Large Language Models for
+Structured Scientific Evidence Extraction
+Zhiyin Tan1*, Jennifer D’Souza2 and S¨oren Auer3
+1,3L3S Research Center, Leibniz University Hannover, Hannover, Germany.
+2,3TIB, Leibniz Information Centre for Science and Technology, Hannover, Germany.
+*Corresponding author(s). E-mail(s): zhiyin.tan@l3s.de;
+Contributing authors: jennifer.dsouza@tib.eu; auer@tib.eu;
+Abstract
+Scientific evidence is predominantly communicated through unstructured articles, while many down-
+stream workflows require structured representations of study populations, variables, methods, and
+quantitative findings. Large language models (LLMs) offer a promising route toward automating
+this transformation, yet their reliability in constructing schema-constrained evidence records from
+parsed scientific full texts remains insufficiently understood. Evidence synthesis is a representative
+use case in which systematic reviews and meta-analyses require accurate, structured study infor-
+mation before quantitative integration can begin. We present a schema-grounded, tiered evaluation
+framework for structured scientific evidence extraction that increases task difficulty from single-entity
+identification to relational tuples and corpus-level statistical tasks. We evaluate frontier commercial
+and open-weight models across five scientific domains under a stricter multi-level assessment protocol,
+complemented by human validation of model-based judging and process-level inspection of intermedi-
+ate reasoning for statistical tasks. Results reveal a clear pattern: models perform substantially better
+on low-complexity extraction tasks than on tasks requiring correct bindings among entities, numerical
+values, and methodological attributes. Intermediate-step analysis further indicates error amplifica-
+tion under exact downstream aggregation, where small upstream errors often prevent correct final
+outputs. Scaling model size yields uneven gains and does not remove these weaknesses. These find-
+ings show that recent advances have not resolved the fundamental challenges of structured scientific
+evidence extraction. We provide a reusable query suite and diagnostic evaluation framework to sup-
+port future fine-grained benchmarks and more rigorous assessment of models for evidence-intensive
+scientific workflows.
+Keywords: Scientific Information Extraction, Large Language Models, Meta-analysis, Evidence Extraction
+1 Introduction
+Scientific knowledge is predominantly communi-
+cated through unstructured articles, yet many
+downstream workflows depend on structured rep-
+resentations of study populations, variables, meth-
+ods, and quantitative findings. Researchers con-
+ducting evidence synthesis must transform nar-
+rative study reports into tabular records before
+quantitative integration can begin [1, 2]. Schol-
+arly knowledge platforms increasingly rely on
+1
+arXiv:2611.40039v1  [cs.IR]  29 Nov 2026
+
+
+explicit entities and relations to support compar-
+ison, retrieval, and reuse [3–5]. Domain databases
+and monitoring systems likewise depend on nor-
+malized study descriptors and results that can be
+queried computationally. Across these settings, a
+recurring bottleneck is converting free-form sci-
+entific prose into reliable, structured evidence
+records. This transformation remains highly labor-
+intensive. In systematic reviews and related work-
+flows, extracting study-level information such as
+populations, variables, sample sizes, measurement
+units, statistical methods, and reported effects
+often requires careful manual reading and verifica-
+tion across many articles [6]. Beyond evidence syn-
+thesis, building structured scientific resources typ-
+ically depends on expensive annotation pipelines,
+handcrafted rules, or narrowly scoped extrac-
+tion systems. As scientific publishing continues
+to grow, scalable methods for structured extrac-
+tion of scientific evidence are increasingly needed.
+Large language models (LLMs) offer a promis-
+ing route toward this goal. Recent systems have
+shown strong general-purpose language capabil-
+ities and encouraging results in scientific text
+mining, information extraction, and structured
+generation [7–10]. However, current capabilities
+remain insufficiently understood for the forms of
+extraction that matter most in practice.
+To study this systematically, we evaluate
+models under a tiered framework that increases
+structural difficulty from single-field extraction
+to bound tuples to corpus-level statistical tasks
+over extracted evidence. Many existing evalua-
+tions focus on isolated entities, short-context ques-
+tion answering, or domain-specific benchmarks
+with relatively local targets. Yet the extraction
+of real scientific evidence often requires assem-
+bling multiple interdependent fields into coherent,
+structured records. Limitations in compositional-
+ity, entity binding, long-context evidence use, and
+numerical grounding are therefore especially rele-
+vant, but are rarely examined within one unified
+setting [11–18]. Evidence synthesis is one represen-
+tative real-world example. Systematic reviews and
+meta-analyses depend on extracting structured
+study information before results can be compared
+or quantitatively integrated. However, the same
+requirements also arise in scientific databases,
+scholarly knowledge graphs, automated literature
+analysis, and cross-paper comparison systems. We
+therefore treat evidence synthesis as one visible
+use case of structured scientific evidence extrac-
+tion rather than the sole target application.
+In this work, we present a schema-grounded,
+tiered evaluation framework for structured sci-
+entific evidence extraction. We study both task
+complexity and input organization by compar-
+ing a Global long-context regime with a Per-
+paper decomposed regime. Queries progress from
+single-entity identification to higher-arity rela-
+tional tuples and corpus-level statistical tasks over
+extracted evidence structures. This paper substan-
+tially extends our earlier conference paper [19],
+presented at the Conference on Information and
+Research
+Science
+Connecting
+to
+Digital
+and
+Library Science (IRCDL 2026). As the proceed-
+ings have not yet been published, we cite the
+publicly available preprint version. While retain-
+ing the same five-domain corpus and overall prob-
+lem setting, we re-evaluate the framework using
+updated frontier commercial and open-weight
+models across multiple model scales, replace the
+original evaluation setup with a stricter multi-
+level assessment protocol, add human validation
+of model-based judging, introduce process-level
+inspection of intermediate reasoning steps for sta-
+tistical tasks, and refine portions of the query
+suite. These extensions enable a more robust
+and current assessment of whether recent model
+advances have resolved previously observed lim-
+itations. Our empirical results show that per-
+formance declines sharply as structural demands
+increase, that is, as tasks move from recovering a
+single isolated field, to jointly extracting several
+interdependent fields (e.g., variable pairs, the sta-
+tistical method, and the effect size) that must be
+correctly bound within one coherent record, and
+finally to computing exact corpus-level statistics
+over such records. Models are stronger on simpler
+extraction tasks, but weaker on multi-field bind-
+ing and exact downstream outputs. Process-level
+analysis suggests evidence of error amplification
+under exact downstream aggregation, where par-
+tial evidence recovery often fails when strict exact-
+ness is required. This paper makes three main
+contributions:
+1. we introduce a schema-grounded framework
+for evaluating structured scientific evidence
+extraction through progressively harder query
+types;
+2
+
+
+2. we provide a reusable cross-domain query suite
+that supports future fine-grained benchmarks
+and comparative studies;
+3. we deliver an updated empirical diagnosis of
+frontier model behavior on full-text scientific
+extraction tasks, identifying persistent chal-
+lenges that future systems must address.
+Together, these results clarify the current lim-
+its of automated scientific evidence structuring
+and motivate more rigorous next-generation eval-
+uations. The released resources are described in
+the Data availability and Code availability state-
+ments.
+2 Related Work
+Structured Scientific Information
+Extraction
+A substantial body of research in semantic pub-
+lishing and scholarly knowledge representation has
+shown that scientific outputs can be modeled
+through explicit schemas, ontologies, and knowl-
+edge graphs. Prior work formalizes article struc-
+ture in machine-interpretable form [20], represents
+scholarly entities and citation relations through
+interoperable ontology modules [21, 22], and,
+particularly in biomedicine, captures hypothe-
+ses, claims, and evidence as structured discourse
+objects rather than only prose [23]. Large-scale
+scientific knowledge graphs further demonstrate
+that complex research entities and relations can
+be integrated into reusable infrastructures, includ-
+ing biomedical resources such as SemMedDB [24],
+integrative graph systems such as Hetionet [25],
+and domain-specific scientific graphs such as
+MatKG [26]. Within this landscape, the Open
+Research Knowledge Graph (ORKG) provides
+infrastructure for authoring structured paper-level
+contribution descriptions and comparing findings
+across publications [3, 27]. These efforts col-
+lectively support the view that scientific stud-
+ies can be represented as structured objects
+whose key components, such as populations, vari-
+ables, methods, and outcomes, are amenable to
+schema-guided information extraction. However,
+much of this literature focuses on representa-
+tion design, curation workflows, or downstream
+infrastructure rather than systematically evaluat-
+ing whether current frontier language models can
+reliably populate such structures from full scien-
+tific texts. Parallel work in scientific information
+extraction has developed methods for recovering
+entities and relations directly from research arti-
+cles. Document-level benchmarks such as SciREX
+emphasize that important scientific entities and
+relations are often distributed across sections
+and must be assembled into coherent, structured
+records [28].
+More recent datasets and evaluations like-
+wise
+show
+that
+extracting
+fine-grained
+full-
+text
+relations
+remains
+challenging
+and
+often
+requires more than local span prediction [29, 30].
+Multi-document and multimodal scientific reason-
+ing benchmarks further report substantial gaps
+between current systems and expert performance
+when evidence must be integrated across papers
+or modalities [31–33].
+Our work builds on this line of research but
+shifts the focus from task-specific extraction accu-
+racy to a broader diagnostic question: how per-
+formance changes as the demands of structured
+extraction become progressively more complex.
+Concretely, we operationalize scientific evidence
+as study-level tuples over recurring schema fields
+such as populations, variables, methods, and
+quantitative findings, which form the basis of the
+evaluation framework introduced next.
+LLMs in Evidence-Intensive Scientific
+Workflows
+A growing literature examines the use of language
+models in workflows that depend on scientific
+evidence extraction and synthesis. In systematic
+reviews and meta-analyses, information extrac-
+tion, e.g., data or evidence abstraction, is a central
+step in which reviewers convert study reports into
+structured records [1, 34]. Prior work has also
+documented the difficulty and error-proneness of
+manual extraction procedures, including higher
+error rates under single-extractor workflows [35].
+Automation research spans earlier rule-based and
+statistical approaches for extracting PICO-style
+elements from biomedical texts [36, 37], sys-
+tems targeting structured trial characteristics [38],
+and newer neural approaches for more precise
+extraction of study attributes and relations [39].
+More recent studies explore language models as
+assistants across multiple stages of the review
+pipeline, including screening, bias assessment, and
+3
+
+
+Fig. 1 Partial view of an earlier ORKG template for Early Drought Stress Indicators in Plants (Physiological & Multi-
+Sensor) https://orkg.org/templates/R1471884. The original template contains richly nested domain-specific fields for plant
+descriptors, sensor indicators, environmental conditions, and quantitative outcomes. In this study, we abstract recurrent
+study-level components from such domain templates into a simplified cross-domain schema for structured scientific evidence
+extraction.
+study-level extraction [40–43]. Beyond evidence
+synthesis, recent work applies language models
+to scientific information extraction tasks such as
+schema-guided entity recovery, structured gener-
+ation, and extraction of n-ary scientific records
+from full papers [8, 10, 44]. Related research in
+multi-document question answering studies how
+models gather and combine evidence across doc-
+uments, often through structured intermediates
+such as knowledge graphs [45, 46]. Collectively,
+these studies demonstrate growing interest in
+evidence-intensive scientific workflows. However,
+many evaluations focus on end-task outputs or
+narrowly scoped extraction targets, leaving the
+reliability of schema-constrained, multi-field sci-
+entific evidence records less well understood. To
+study this directly, we next define a compact
+study-level schema covering recurring entities,
+relations, and reported quantitative results across
+domains.
+Model Limitations Relevant to Structured
+Evidence Extraction
+A separate line of work documents broader limita-
+tions of modern language models that are highly
+relevant to structured scientific extraction. Studies
+on compositional generalization show that mod-
+els often struggle to combine familiar components
+into systematically correct novel structures [11,
+47, 48]. Other work reports failures in reasoning
+fidelity and intermediate consistency, where flu-
+ent outputs may mask unstable internal reasoning
+processes [49, 50]. Entity and attribute binding
+pose an additional challenge. Prior studies show
+that models may retrieve or recognize relevant ele-
+ments while attaching them to incorrect counter-
+parts [13, 14]. Long-context evaluations similarly
+report degradation when relevant evidence is dis-
+tributed across extended inputs, including reduced
+attention to information located in the middle of
+long contexts [15]. Numerical reasoning introduces
+further difficulties, especially when values must
+be compared, computed, or correctly grounded
+to specific entities and variables [16–18, 51, 52].
+These limitations have usually been studied in
+isolation or in generic reasoning settings. Our
+work examines them within a shared schema of
+study-level evidence records constructed from full
+research articles across domains, which we define
+in the next section.
+4
+
+
+Table 1 Study-level schema properties used for structured scientific evidence extraction.
+Property
+Definition
+Notation
+Document ID
+Index of the source document in the corpus
+i ∈{1, . . . , |D|}
+Population
+Study population or unit of analysis
+P ∈P
+Geolocation
+Country or region of study conduct
+G ∈G
+Sample Size
+Main reported sample size
+N ∈N
+Independent Variable
+Predictor or explanatory variable
+IV ∈IV
+Independent Variable Unit
+Unit of measurement for IV
+UIV ∈UIV
+Dependent Variable
+Outcome or response variable
+DV ∈DV
+Dependent Variable Unit
+Unit of measurement for DV
+UDV ∈UDV
+Variable
+Role-agnostic variable (de-duplicated the union of IV & DV )
+V ∈V
+Variable Unit
+Unit of measurement for Variable
+U ∈U
+Association Method
+Statistical model for association
+A ∈A
+Conditions
+Optional contextual qualifier for an association estimate
+C ∈C
+Effect Size
+Reported association estimate
+E ∈E
+3 Methodology
+3.1 Semantic Study Schema and
+Scope
+The schema used in this study builds on earlier
+semantic modeling work in the Open Research
+Knowledge Graph (ORKG), tailored to plant
+drought-stress research, as shown in Figure 1.
+Rather
+than
+retaining
+domain-specific
+nested
+fields, we abstract recurring study components
+into a compact cross-domain schema for evalu-
+ation. In the present work, we generalize and
+simplify these earlier templates by retaining study
+elements that recur across empirical quantitative
+research. The resulting schema captures popu-
+lations, geolocations, sample sizes, variables and
+units, association methods, and reported quantita-
+tive findings. These fields are relevant across mul-
+tiple downstream settings, including evidence syn-
+thesis, cross-paper comparison, structured index-
+ing, and scientific knowledge management. We
+therefore use them as a common schema for evalu-
+ating structured evidence extraction across scien-
+tific domains. Given this generalized schema, we
+focus on empirical studies that report statistical
+associations between variables, including corre-
+lation coefficients, standardized regression coef-
+ficients, coefficients of determination, and odds
+ratios [1, 53]. Such studies are common across the
+behavioral, social, medical, environmental, and
+agricultural sciences, and they provide a suitable
+testbed for structured evidence extraction. While
+reporting conventions differ by discipline, recover-
+ing complete study findings still requires accurate
+entity binding, numerical grounding, and disam-
+biguation of many-to-many relationships among
+variables across studies.
+Table 1 summarizes the study-level schema S
+used in our evaluation.
+3.2 Problem Formulation
+Let D = {d1, . . . , dn} be a corpus of empirical
+studies. For each study di, we conceptualize its
+extractable content as a set of tuples drawn from
+subsets of the schema properties:
+I(di) = {ti1, ti2, . . .}.
+Each
+tuple
+tij
+is
+an
+ordered
+k-tuple
+(X1, . . . , Xk), where each element corresponds to
+a schema field in S. The tuple arity k reflects
+how many fields must be jointly identified and
+correctly bound.
+We distinguish two tasks:
+1. Tiered structural extraction tasks, which
+request all instances of a given tuple pattern
+across the corpus.
+2. Corpus-level statistical tasks, which oper-
+ate over extracted evidence structures to pro-
+duce lightweight summary outputs.
+In both cases, the input to the model is the
+document set together with a natural-language
+query. Outputs are constrained to predefined
+JSON formats. Our methodological objective is to
+5
+
+
+Table 2 Object-centric (O) list-style extraction queries. All outputs preserve the source document identifier i.
+ID
+Tuple Pattern
+Natural-Language Query
+O1.1
+(i, G)
+Extract the study geolocation (no inference).
+O1.2
+(i, N)
+Extract the final analytic sample size (‘not reported’ if unavailable).
+O1.3
+(i, P)
+Extract the study population/unit of analysis.
+O2.1
+(i, P, N)
+Extract each study population paired with its sample size.
+O2.2
+(i, P, G)
+Extract each study population paired with its geolocation.
+O2.3
+(i, P, G, N)
+Extract each study population with both geolocation and sample size.
+Table 3 Method-centric (M) list-style extraction queries. All outputs preserve the source document identifier i.
+ID
+Tuple Pattern
+Natural-Language Query
+M1.1
+(i, A)
+Extract the statistical method used to quantify associations.
+M1.2
+(i, V )
+Extract all variables (union of IVs and DVs) appearing in association tests.
+M1.3
+(i, IV )
+Extract all independent variables (predictor construct).
+M1.4
+(i, DV )
+Extract all dependent variables (outcome construct).
+M2.1
+(i, V, U)
+Extract each variable together with its measurement unit.
+M2.2
+(i, IV, UIV )
+Extract each independent variable with its measurement unit.
+M2.3
+(i, DV, UDV )
+Extract each dependent variable with its measurement unit.
+M2.4
+(i, IV, DV )
+Extract independent–dependent variable pairs.
+M2.5
+(i, IV, DV, A)
+Extract variable pairs together with the statistical method.
+M2.6
+(i, IV, DV, A, C, E)
+Extract variable pairs, statistical method, conditions and effect size.
+examine how model behavior changes as extrac-
+tion demands shift from local-entity recovery to
+higher-arity structured records and simple down-
+stream summarization. We also test whether these
+demands are better handled by a single global
+context or by a per-paper, decomposed pipeline.
+Task 1: Tiered Structural Extraction Tasks
+The structural component of the framework is
+divided into two complementary views. Object-
+centric queries focus on study descriptors such as
+population, sample size, and geolocation. Method-
+centric queries focus on variables, measurement
+units, analytical methods, and reported associ-
+ations. Together, these two views cover both
+contextual metadata and substantive quantitative
+findings.
+Object-centric queries.
+The O-series tasks
+progress from single-field extraction to increas-
+ingly bound study descriptors. As shown in
+Table 2, O1-level tasks request one attribute at
+a time, such as geolocation, final analytic sample
+size, or study population. O2-level tasks require
+joint recovery of multiple linked fields, for example
+pairing populations with sample size, geolocation,
+or both simultaneously. These tasks test whether
+models can preserve document-level study context
+while maintaining correct attribute associations.
+Method-centric queries.
+The M-series tasks
+examine the extraction of analytical content. As
+shown in Table 3, M1-level tasks request indi-
+vidual fields such as the statistical method used,
+all variables appearing in association tests, or
+the independent and dependent variables sepa-
+rately. M2-level tasks require increasingly struc-
+tured outputs, including variable-unit bindings,
+independent-dependent variable pairs, variable
+pairs linked to methods, and finally full associa-
+tion tuples containing variables, method, condi-
+tions, and effect size. These tasks place stronger
+demands on relational consistency and numerical
+grounding.
+Progressive
+structural
+difficulty.
+Across
+tasks, difficulty increases with tuple arity and
+dependency structure. Recovering isolated fields
+mainly
+requires
+recognition
+and
+normaliza-
+tion. Recovering higher-order tuples additionally
+requires that all fields originate from the correct
+study context and remain correctly bound within
+a coherent record.
+6
+
+
+Table 4 Derived statistical queries over document-attributed extraction results. Each query operates on specific schema
+atoms and applies a well-defined computation.
+ID
+Target Atoms
+Computation
+OC O1.1
+(G →count)
+Count unique countries explicitly stated across all documents.
+OC O1.2.1
+(N →count)
+Count documents with N > 100.
+OC O1.2.2
+(N →mean)
+Compute the arithmetic mean of N across all documents.
+OC O1.2.3
+(N →median)
+Compute the median of N across all documents.
+MC M1.1
+(A →count)
+Count unique statistical methods across all documents.
+MC M1.2
+(V →count)
+Count unique variables (union of IV and DV) across all documents.
+MC M1.3
+(IV →count)
+Count unique independent variables across all documents.
+MC M1.4
+(DV →count)
+Count unique dependent variables across all documents.
+MC M2.4
+((IV, DV ) →count)
+Count unique (IV, DV ) pairs across all documents.
+MC M2.6
+(IV, DV, E)
+List (IV, DV ) pairs with |E| > 0.7.
+Task 2: Corpus-Level Statistical Tasks
+Beyond direct extraction, we define derived sta-
+tistical
+queries
+that
+operate
+over
+document-
+attributed outputs. These tasks evaluate whether
+extracted structures remain sufficiently reliable for
+lightweight downstream use. The object-centric
+computation tasks aggregate study descriptors, for
+example by counting explicitly stated countries,
+counting documents above a sample-size thresh-
+old, or computing mean and median sample size
+across documents. The method-centric compu-
+tation tasks summarize analytical content, such
+as counting unique methods, variables, indepen-
+dent variables, dependent variables, or variable
+pairs, and identifying strong reported associations
+(Table 4). These queries are intentionally simple in
+computational form. Their purpose is not to test
+advanced mathematical reasoning, but to examine
+whether errors introduced during extraction prop-
+agate into downstream summaries that depend on
+accurate structured inputs.
+Structured
+Output
+Stages.
+For
+computation-style queries, models must return
+a three-stage structured output. (i) Evidences,
+consists of document-attributed atoms extracted
+from individual papers and used as inputs to the
+computation. (ii) Final list, consolidates these
+paper-linked evidences through filtering, aggre-
+gation, or deduplication into an intermediate
+structured result; although merged at the corpus
+level, retained items remain attributable to con-
+tributing source papers. (iii) Final answer is the
+requested scalar statistic or final set-valued out-
+put and no longer carries paper-level identifiers.
+This decomposition makes intermediate reasoning
+steps explicit and allows downstream analysis of
+whether failures arise from evidence collection,
+consolidation, or final answer generation.
+3.3 Evaluation Principles
+We evaluate all outputs against manually curated
+gold annotations using tuple-level precision, recall,
+and F1. Because every prediction and gold annota-
+tion is explicitly linked to a source paper identifier,
+correctness requires not only semantic agreement
+on the extracted content, but also correct attribu-
+tion to the originating paper.
+Matching
+Procedure.
+For
+each
+predicted
+tuple, candidate matches are restricted to gold
+tuples from the same source paper. This paper-
+level constraint ensures that extracted evidence
+is credited only when assigned to the correct
+document. Within the eligible set, predicted and
+gold tuples are compared field by field under the
+three-level matching protocol defined in this sub-
+section. For composite tuples, all required fields
+must satisfy the chosen matching criterion inde-
+pendently. A tuple is considered correct only when
+all required components match, and it is correctly
+attributed to its source paper.
+Assignment of Predictions to Gold Tuples.
+Multiple predictions may partially overlap with
+the same gold tuple, and multiple gold tuples
+may be similar within a paper. To avoid double-
+counting, matches are resolved under a one-to-one
+assignment constraint: each prediction can match
+at most one gold tuple, and each gold tuple can be
+matched by at most one prediction. Unmatched
+predictions reduce precision, while unmatched
+gold tuples reduce recall.
+7
+
+
+Multi-level
+matching.
+We
+report
+results
+under three evaluation tiers that differ only in
+how strictly a predicted item must match the gold
+annotation:
+- Strict (S): only exact matches are counted as
+correct.
+- Medium (M): exact matches and over-detailed
+outputs are counted as correct.
+- Lenient (L): exact matches, over-detailed out-
+puts, and less-detailed outputs are counted as
+correct.
+An over-detailed output preserves the correct core
+entity or relation while adding information beyond
+the gold annotation. A less detailed output pre-
+serves the correct core entity or relation while
+omitting some details present in the gold annota-
+tion.
+Metrics.
+For each paper and each query, we
+compute tuple-level precision, recall, and F1 over
+the set of predicted and gold tuples associated
+with that paper, following the standard definitions
+of these metrics. For tuple-level counting units. A
+predicted tuple contributes to the set of correct
+matches only if it satisfies the selected match-
+ing criterion (Strict, Medium, or Lenient) and
+is correctly attributed to the originating paper.
+Reported scores are macro-averages. We first
+compute precision, recall, and F1 independently
+for each paper, then average these paper-level
+scores across all papers within the corresponding
+evaluation setting. Precision, recall, and F1 are
+averaged separately rather than recomputed from
+aggregated counts. This aggregation strategy gives
+equal weight to each paper regardless of how many
+tuples it contains, preventing overall scores from
+being dominated by a small number of tuple-rich
+documents.
+Evaluation of Derived Statistical Queries.
+The three output stages of computation-style
+queries are evaluated separately. (i) Evidences
+are scored using the same tuple-matching pro-
+cedure as list-style extraction queries: precision,
+recall, and F1 are first computed within each
+paper, then macro-averaged across all papers in
+the evaluation set. (ii) Final list outputs are eval-
+uated as intermediate structured results derived
+from contributing papers. Scores are computed
+at the relevant paper level and macro-averaged
+over papers that contribute gold-standard content
+to the queried result, so that non-contributing
+papers do not dilute the denominator. (iii) Final
+Answer is evaluated independently from paper
+identifiers and requires exact agreement with the
+value derived from gold annotations for scalar out-
+puts (e.g., counts, mean, median), or exact set
+agreement for list-valued outputs. Scoring these
+stages separately helps distinguish whether fail-
+ures arise during evidence extraction, intermediate
+consolidation, or final answer generation.
+LLM
+Judge
+for
+Tuple
+Matching.
+All
+prediction–gold-matching decisions are adjudi-
+cated by an LLM judge under the three-level
+protocol (Strict, Medium, Lenient). The judge
+determines whether two tuples express the same
+underlying entity or relation while accounting for
+lexical variation, abbreviations, and differences in
+descriptive granularity that exact string match-
+ing cannot reliably capture. To verify that this
+adjudication procedure is trustworthy, we con-
+ducted an independent human validation study on
+a stratified sample of judged pairs. The validation
+results are reported below in this section. Open-
+ended scientific extraction cannot be evaluated
+through exact string matching alone. Semanti-
+cally equivalent study descriptors often appear
+in substantially different surface forms, including
+abbreviations, expanded names, regional variants,
+and differences in descriptive specificity. Exam-
+ples in our corpora include “USA” vs. “United
+States”, “BMI” vs. “body mass index”, and “chil-
+dren” vs. “children aged 5–18 years”. Conversely,
+high lexical overlap does not guarantee seman-
+tic identity, as superficially similar strings may
+denote different constructs. We therefore use an
+LLM judge to determine whether predicted and
+gold tuples express the same underlying entity
+or relation under the three-level protocol (Strict,
+Medium, Lenient).
+Human Validation of the LLM Judge.
+We
+stratified-sampled 100 prediction–gold pairs from
+the full pool of judge decisions, balanced across
+the four possible verdicts (exact, over detail,
+less detail, no match). Two external annotators
+with graduate training in computational linguis-
+tics, blind to the judge’s decision and to each
+other, independently labeled all sampled pairs
+using the same scheme. Human inter-annotator
+agreement was high (93.0%; Cohen’s κ = 0.906),
+indicating that the two independent annotators
+applied the four-way labeling scheme consistently,
+8
+
+
+i.e., the matching criteria are well-defined enough
+to be reproduced across annotators. On the sub-
+set with human consensus, the LLM judge agreed
+with the consensus label on 85% of cases (Cohen’s
+κ
+=
+0.80), suggesting strong alignment with
+human semantic judgment. We therefore treat the
+judge as a sufficiently reliable proxy for tuple-level
+evaluation in this setting. We note that this val-
+idation study assesses the reliability of the LLM
+judge as an evaluation instrument only. The two
+external annotators labeled prediction–gold match
+verdicts, not source articles, and their work there-
+fore does not constitute an independent second
+annotation of the gold-standard data itself (see
+Section 6).
+4 Experiments
+This section describes the experimental setup,
+including the corpora, annotation protocol, pre-
+processing pipeline, model configurations, and
+input regimes. Evaluation follows the tuple-level
+metrics and procedures defined in Section 3.
+4.1 Corpora and Annotation
+We construct five domain-specific corpora of pri-
+mary empirical association studies spanning engi-
+neering, health, agricultural, environmental, and
+social sciences, comprising 52 full-text articles in
+total (9–11 per domain). The corpora are inten-
+tionally diverse in study scale, methodological
+complexity, and reporting practices, providing a
+challenging testbed for structured evidence extrac-
+tion and derived statistical analysis. All included
+studies are primary empirical articles reporting
+quantitative associations using explicit statistical
+methods and effect size estimates; reviews and sec-
+ondary analyses are excluded. The corpus size is
+not arbitrary but follows from the design of the
+Global input regime, which requires all papers
+of a domain to be placed into a single prompt.
+Mainstream open-weight models currently provide
+context windows of roughly 196k–262k tokens, and
+full-text papers in our corpora average approx-
+imately 12k–16k tokens (Table 5). Around ten
+papers per domain therefore occupy a substan-
+tial fraction of the available window while leaving
+room for instructions and structured outputs. Five
+domains at this size yield the 52 papers used
+in this study. Table 5 summarizes the five cor-
+pora. For each domain, it reports the corpus
+size along with summary statistics for document-
+attributed schema atoms, including sample sizes,
+statistical methods, variables, and reported effect-
+size instances. These statistics indicate substantial
+cross-domain variation in both study scale and
+the structural complexity of reported evidence.
+Gold-standard annotations are created manually
+by a single expert annotator. All schema prop-
+erties and association structures are extracted
+directly from the source text, preserving explicit
+document identifiers for every instance. Anno-
+tations include all reported variables, methods,
+and association estimates, regardless of statis-
+tical significance. Because the task emphasizes
+factual extraction, single-annotator curation was
+feasible; however, some normalization decisions
+remain judgment-sensitive. We therefore treat
+single-annotator annotation as a limitation of the
+study and discuss the associated risks in Section 6.
+Annotation protocol and codebook.
+The
+annotator is the first author, a doctoral researcher
+in computer science specializing in scientific infor-
+mation extraction. What to annotate is fixed
+by the study-level schema in Table 1, which
+was derived by abstracting recurring components
+from earlier ORKG domain templates (Section 3).
+The schema definitions were operationalized as
+a written codebook containing, for each field, a
+definition, inclusion and exclusion criteria, nor-
+malization rules (e.g., how to record sample sizes
+reported per subgroup, or units embedded in
+variable names), and worked examples. The code-
+book was developed in a pilot round in which a
+small number of papers from each domain were
+annotated first. Ambiguous cases that surfaced
+during the pilot, such as domain-specific report-
+ing conventions for effect sizes, were resolved by
+discussion among the authors, and the result-
+ing decision rules were added to the codebook
+before the main annotation pass. To limit annota-
+tion fatigue, annotation proceeded in per-domain
+batches over several weeks rather than in a sin-
+gle continuous session, and every paper received a
+second verification pass in which the annotator re-
+checked all recorded tuples against the source text.
+Cross-disciplinary differences in reporting style
+are handled by the codebook’s field-level decision
+9
+
+
+Table 5 Descriptive statistics of five domain-specific corpora, reporting summary statistics over counts of
+document-attributed schema atoms across domains. Token counts are computed on the vlm-parsed markdown of each
+paper using the cl100k base tokenizer.
+Papers
+Papersa
+Tokens per Paper
+Unique
+Effect
+Counts
+Source
+Min
+Median
+Mean
+Max
+Variables
+Sizes
+Civil Engineering: Building characteristics vs. Hotel energy use
+11
+[54]
+7,037
+12,488
+11,855
+16,321
+126
+262
+Medical and Health Science: Anthropometric indicators vs. Ophthalmic outcomes
+9
+[55]
+8,319
+10,967
+11,873
+17,375
+49
+328
+Agricultural Science: Environmental stress vs. Plant responses
+11
+Journalb
+10,936
+15,888
+15,125
+18,355
+40
+236
+Earth & Environmental Sciences: Carbon storage vs. Biodiversity metrics
+10
+[56]
+8,285
+14,253
+15,894
+26,042
+78
+199
+Social Science: Compassion vs. Well-being and burnout
+11
+[57]
+9,108
+15,794
+15,986
+28,642
+62
+153
+a All papers are from meta-analysis review articles except specifically noted.
+b Retrieved Agricultural Water Management (2005–2025) with query “(drought stress OR water stress) AND plant”.
+rules rather than by per-domain schema changes,
+so that the same schema semantics apply uni-
+formly across all five domains. We release all gold-
+standard JSON annotations, the full query suite,
+experiment scripts, and the DOIs of all included
+articles. Due to copyright restrictions, article
+PDFs and their derived text representations are
+not redistributed, but can be reconstructed from
+the released DOIs using the preprocessing pipeline
+described in Section 4.2. This preserves method-
+ological reproducibility while respecting publisher
+licenses.
+4.2 Modeling Conditions
+PDF-to-text
+preprocessing.
+All
+source
+PDFs are converted to structured markdown
+using MinerU 2.5
+1 [58] with default settings.
+MinerU is an open-source tool that converts schol-
+arly PDFs into machine-readable text, filling the
+same role as the OCR and text-extraction stage
+of a digital library ingestion pipeline. Rather than
+extracting a raw stream of characters, it reads the
+visual layout of each page and reconstructs the
+logical organization of the article. The parser pre-
+serves document structure, reading order, tables,
+and mathematical expressions, producing mark-
+down with HTML tables and LATEXformulas. No
+manual editing, segmentation, or truncation is
+1https://github.com/opendatalab/MinerU
+applied after conversion. Individual papers aver-
+age approximately 12–16k tokens (Table 5). For
+the Global regime, all papers within a domain are
+concatenated into a single input of approximately
+107k–176k tokens, depending on the domain.
+Models.
+We
+evaluate
+five
+LLMs
+spanning
+closed-source and open-weight families.
+(i) A closed-source frontier model:
+- OpenAI GPT-5.4 (version 2026-03-05) 2,
+(ii) Four open-source models:
+- google/gemma-4-31B-it 3,
+- Qwen/Qwen3.5-122B-A10B-FP8 4,
+- Qwen/Qwen3.5-9B 5,
+- MiniMaxAI/MiniMax-M2.5 6.
+All models are used in text-only mode: inputs con-
+sist solely of MinerU markdown outputs, with no
+image content provided. Decoding uses temper-
+ature = 0.0 and default settings otherwise. No
+retrieval tools or code execution are allowed, so
+results reflect intrinsic extraction and reasoning
+ability. All domain inputs fit within each model’s
+context window (Gemma 4 31B-it: 262k tokens;
+Qwen3.5-122B-A10B-FP8: 262k tokens; Qwen3.5-
+9B: 262k tokens; MiniMax-M2.5: 196k tokens;
+GPT-5.4: 1,050k tokens). The four open-source
+2https://platform.openai.com/docs/models/gpt-5.4
+3https://huggingface.co/google/gemma-4-31B-it
+4https://huggingface.co/Qwen/Qwen3.5-122B-A10B-FP8
+5https://huggingface.co/Qwen/Qwen3.5-9B
+6https://huggingface.co/MiniMaxAI/MiniMax-M2.5
+10
+
+
+models are served via vLLM [59] on 4×H100
+GPUs. vLLM is a widely used open-source soft-
+ware package that loads the publicly released
+weights of such models and runs them on local
+computing hardware, much as an institution hosts
+its own repository or search services. All exper-
+iments with open-weight models therefore run
+entirely on local infrastructure and do not depend
+on an external provider. GPT-5.4 is accessed via
+the OpenAI API. To measure run-to-run stabil-
+ity, open-weight models are evaluated with three
+independent runs; GPT-5.4 is run once due to API
+cost constraints.
+Rationale for evaluating models without
+agentic scaffolding.
+We deliberately evaluate
+models in a bare configuration, without retrieval,
+tool use, or multi-agent orchestration, even though
+such frameworks are increasingly common in prac-
+tice. Three considerations motivate this choice.
+First, agentic and retrieval-augmented systems are
+composed of the same underlying model calls,
+so the intrinsic reliability of schema-constrained
+extraction bounds and diagnoses the behavior of
+any framework built on top of it. Our results iden-
+tify precisely the failure modes, such as multi-field
+binding and exact aggregation, that scaffolding
+must compensate for. Second, a scaffolding-free
+setup yields a reproducible, framework-agnostic
+baseline whose comparisons remain interpretable
+as orchestration strategies evolve. Third, our Per-
+paper regime already implements the most com-
+mon orchestration primitive, namely task decom-
+position followed by aggregation, and the observed
+failures on exact corpus-level answers largely per-
+sist under it (Section 5.4), indicating that these
+limitations are not removed by simple pipelin-
+ing alone. The query suite itself is agnostic to
+the system under evaluation and can be applied
+unchanged to agentic pipelines in future work.
+Input Regimes and Query Execution.
+The
+same tiered query suite is applied across all
+domains and models under two complementary
+input regimes: Global and Per-paper. In the
+Global regime, all papers within a domain are
+concatenated into a single markdown input, and
+each corpus-level query is executed once in its
+native form. This setting directly evaluates long-
+context evidence extraction over multi-document
+inputs. In the Per-paper regime, each article is
+processed independently before any cross-paper
+aggregation step. This provides a decomposition
+baseline that reduces context length and makes
+the provenance of extracted evidence explicit by
+construction. Two considerations motivate this
+comparison. First, prior work reports position-
+dependent degradation in long-context models,
+where information distant from the query is used
+less effectively [15]. Second, per-paper processing
+simplifies attribution because each extraction call
+sees only one source document. Following prior
+work on decomposed and least-to-most prompt-
+ing [60–62], the Per-paper regime uses three
+stages: (i) rewrite the corpus-level query into a
+single-document version; (ii) execute it indepen-
+dently for each paper, without reusing intermedi-
+ate outputs across papers; and (iii) aggregate the
+per-paper outputs in a final call using the same
+model. List-style queries are rewritten by deter-
+ministic textual rules, while computation queries
+(OC O1.∗and MC M∗in Table 4) are rewrit-
+ten by prompting the model to retain only the
+per-paper extraction sub-task and remove cross-
+paper aggregation steps. Across all settings, the
+benchmark requires approximately 21,000 LLM
+calls (20,956 in total, consisting of 1,690 Global
+calls, 17,576 Per-paper document-level calls, and
+1,690 Per-paper aggregation calls, accumulated
+over all models, domains, queries, and runs). Addi-
+tional diagnostics on raw instruction-following
+and pre-rescue format compliance are reported in
+Appendix B and Table B1. A detailed breakdown
+of computational cost and efficiency is provided in
+Appendix A.
+5 Results
+We report findings along the structural progres-
+sion defined in Section 3. The analysis proceeds
+from overall performance patterns (Section 5.1),
+to precision–recall diagnostics (Section 5.2), to
+sensitivity under alternative matching criteria
+(Section 5.3), to pipeline effects (Section 5.4), and
+finally to run-to-run stability (Section 5.5). Unless
+otherwise noted, extraction tasks are reported
+as model-averaged paper-level macro F1, whereas
+Final Answer tasks use exact domain-level correct-
+ness. Unless stated otherwise, extraction scores
+use the medium-matching tier, which counts exact
+and overly detailed predictions as correct.
+11
+
+
+0
+50
+100
+Family mean
+F1 (%)
+66
+O1.x
+43
+O2.x
+39
+OC Final Answer
+65
+M1.x
+43
+M2.x
+2
+MC Final Answer
+O1.1
+O1.2
+O1.3
+O2.1
+O2.2
+O2.3
+O1.1
+O1.2.1
+O1.2.2
+O1.2.3
+M1.1
+M1.2
+M1.3
+M1.4
+M2.1
+M2.2
+M2.3
+M2.4
+M2.5
+M2.6
+M1.1
+M1.2
+M1.3
+M1.4
+M2.4
+M2.6
+0
+20
+40
+60
+80
+100
+Per-question Medium F1 (%)
+83 75
+41
+36
+51
+42
+42
+51
+22
+42
+64
+71
+57
+66
+50
+43
+55
+42 39
+30
+6
+3
+1
+2
+0
+3
+Global mean
+Per-paper mean
+Fig. 2 Per-question performance profile across query suites (Medium F1, %). Bars show the five-model mean across
+Global and Per-paper settings for each question. Circles and diamonds denote the corresponding Global and Per-paper
+means, respectively. Top panels report family-level averages. Performance generally declines from simpler extraction tasks
+(O1.x, M1.x) to more compositional settings (O2.x, M2.x), while Final Answer stages, especially MC, remain substantially
+harder than upstream evidence or list-construction steps.
+5.1 Performance Across Query
+Suites
+We first compare performance across query fami-
+lies and structural complexity levels (Table 6). For
+the extraction series, values are model-averaged
+paper-level macro F1; for the Final Answer
+rows, values reflect exact domain-level correct-
+ness. Because all models share the same query
+suites and scoring protocol, the comparison iso-
+lates the effect of structural demands on outputs.
+Figure 2 shows the same pattern at per-question
+resolution: average performance is highest on sim-
+pler single-field tasks, declines on compositional
+extraction tasks, and drops most sharply on exact
+Final Answer stages. A full per-question tabu-
+lar breakdown is provided in Appendix C and
+Table C2.
+A clear hierarchy emerges. Single-field extrac-
+tion scores highest: O1.x reaches 65.5 F1 and
+M1.x reaches 64.0, showing that isolated object-
+and method-centric fields can be recovered with
+moderate reliability. Binding multiple fields into
+tuples causes a large drop: O2.x falls to 42.7 and
+the more relational M2.x to 42.5. Moving from
+identifying fields to assembling structured records
+is therefore a major source of error. The drop
+is sharper for downstream statistical queries. In
+the object-centric series, OC Evidences reaches
+75.9, and OC Final List 80.3, but OC Final
+Answer falls to 39.0. The method-centric series
+shows the same pattern amplified: MC Evidences
+50.7, MC Final List 51.0, yet MC Final Answer
+only 2.3. Models identify meaningful evidence and
+build partially correct candidate sets, but cannot
+deliver unique final values that require complete
+coverage, stable de-duplication, and exact aggre-
+gation. Object-centric tasks are consistently easier
+than their method-centric counterparts, and the
+gap widens with complexity. On direct extrac-
+tion, O1.x slightly exceeds M1.x (65.5 vs. 64.0)
+and O2.x matches M2.x. On final answers, the
+contrast is much larger: 39.0 vs. 2.3. Counting
+countries or aggregating sample sizes is substan-
+tially easier than reasoning over variables, role
+assignments, relation pairs, and effect-size thresh-
+olds. The results suggest that the key boundary
+is not simply between extraction and reasoning,
+but between locally plausible outputs and globally
+exact structured conclusions.
+5.2 Precision and Recall
+Overall performance differences do not arise from
+a single source. To localize these failures, we
+first decompose medium-tier F1 into precision and
+12
+
+
+Table 6 Effect of matching strictness on
+extraction performance (F1, %, averaged across five
+models, five domains, and both Global / Per-paper
+pipelines). S = strict (exact match only); M = medium
+(exact + over-detail); L = lenient (exact + over-detail +
+less-detail). ∆= L −S. Shaded ∆cells indicate stronger
+sensitivity to matching strictness. Relaxing match criteria
+substantially benefits open-ended extraction tasks
+(especially O1/O2), while final-answer tasks show little
+change.
+Question series
+S
+M
+L
+∆
+O1.x
+53.4
+65.5
+78.2
+24.8
+O2.x
+20.7
+42.7
+71.3
+50.7
+OC – Evidences
+71.6
+75.9
+77.0
+5.4
+OC – Final List
+78.3
+80.3
+80.3
+2.0
+OC – Final Answer
+39.0
+39.0
+39.0
+0.0
+M1.x
+56.1
+64.0
+66.9
+10.8
+M2.x
+35.8
+42.5
+47.2
+11.4
+MC – Evidences
+47.3
+50.7
+53.5
+6.2
+MC – Final List
+47.0
+51.0
+52.8
+5.8
+MC – Final Answer
+2.3
+2.3
+2.3
+0.0
+recall for both pipelines (Table 7). This analy-
+sis identifies whether tasks are limited mainly by
+over-generation, missing coverage, or both.
+Balanced errors in object-centric.
+For the
+simplest single-field tasks, precision and recall are
+usually close. In O1.x under the Global regime,
+several models remain near parity (GPT-5.4: 70.9
+/ 71.3; Gemma 4: 68.2 / 68.2; Qwen 3.5-122B: 76.0
+/ 76.4), and Per-paper shows a similar pattern for
+most systems. When only one schema field must
+be identified, models appear reasonably balanced
+between finding correct items and finding enough
+items. Errors at this stage appear more balanced
+than systematically one-sided.
+Precision bottlenecks in method-centric.
+M1.x shows a different but stable profile. Many
+models exhibit lower precision than recall, indi-
+cating over-generation. Under Global processing,
+this pattern appears consistently (GPT-5.4: 69.9 /
+78.6; Qwen 3.5-122B: 66.4 / 71.9; MiniMax-M2.5:
+61.8 / 69.2), and often persists under Per-paper.
+For method-related fields, models usually recover
+many plausible candidates, but add extra labels,
+boundary errors, or weakly grounded method
+mentions. The pattern suggests that candidate
+purity is often a larger issue than missing coverage.
+Recall bottlenecks in set construction.
+As
+tasks move from isolated fields to set construction,
+the dominant bottleneck often shifts to recall.
+The clearest example is OC Final List. Under
+Global processing, several models show high pre-
+cision but noticeably lower recall (GPT-5.4: 94.8 /
+86.9; Gemma 4: 95.4 / 81.1; MiniMax-M2.5: 68.0
+/ 61.7). The same tendency remains under Per-
+paper (Gemma 4: 94.1 / 87.3; MiniMax-M2.5: 78.1
+/ 72.6). These systems are usually accurate when
+they output an item, yet still fail to recover the full
+gold set. For object inventories, complete coverage
+appears harder than avoiding false positives.
+Pipeline-induced
+error-mode
+reversal.
+Method-centric relational tasks further reveal
+how the choice of pipeline affects system behav-
+ior. In M2.x, multiple models are recall-limited
+under Global settings (GPT-5.4: 50.1 / 48.6;
+Gemma 4: 62.2 / 50.5; Qwen 3.5-9B: 24.9 / 20.2).
+Per-paper often narrows this gap by improving
+recall (GPT-5.4: 54.9 / 54.7; Gemma 4: 60.6 /
+59.3), suggesting that decomposition helps recover
+tuples that are harder to track in long shared
+contexts. The clearest reversal appears in MC
+Final List. Under Global processing, most open-
+source models are recall-limited (Gemma 4: 69.7
+/ 49.6; Qwen 3.5-122B: 45.1 / 39.9; Qwen 3.5-9B:
+50.9 / 39.1). Under Per-paper, several models flip
+to lower precision than recall (GPT-5.4: 60.5 /
+72.5; Gemma 4: 65.6 / 71.2; MiniMax-M2.5: 60.5
+/ 62.9). Per-paper therefore recovers more target
+items, but also introduces more spurious candi-
+dates. It does not merely raise performance; it
+can change the dominant error mode from miss-
+ing too much to reporting too much. This also
+helps explain why gains on Final List do not con-
+sistently transfer to Final Answer. Missing items
+tend to underestimate counts or omit required
+relations, whereas redundant items inflate counts
+or contaminate candidate sets. Both regimes may
+improve intermediate F1, but their downstream
+numerical consequences differ.
+Differences across model families.
+Differ-
+ences across model families are visible in balance,
+not only in score magnitude. GPT-5.4 usually
+maintains smaller precision–recall gaps, even on
+13
+
+
+Table 7
+Precision–recall balance at medium matching tier. Global and Per-paper pipelines are shown
+separately. Within each question block, shading compares Precision vs. Recall for the same model and same pipeline:
+purple indicates Precision > Recall, and green indicates Recall > Precision. Darker shading indicates a larger gap.
+Question Series
+GPT-5.4
+Gemma 4
+Qwen 3.5-122B MiniMax-M2.5 Qwen 3.5-9B
+Step
+Metric
+G
+P
+G
+P
+G
+P
+G
+P
+G
+P
+O1.x –
+Precision
+70.9
+67.7
+68.2
+68.4
+76.0
+68.8
+66.2
+42.8
+64.9
+66.5
+Recall
+71.3
+67.7
+68.2
+68.4
+76.4
+68.7
+68.1
+45.1
+68.1
+66.9
+O2.x –
+Precision
+45.5
+43.8
+33.6
+38.9
+46.9
+53.0
+39.6
+40.6
+46.0
+37.8
+Recall
+46.1
+43.5
+33.6
+38.9
+46.9
+53.0
+42.4
+44.6
+46.0
+37.8
+OC
+Evidences
+Precision
+81.7
+81.4
+81.0
+86.0
+70.7
+81.2
+63.6
+72.2
+67.6
+78.0
+Recall
+81.7
+81.2
+81.0
+86.0
+70.4
+81.1
+65.3
+72.3
+67.2
+79.0
+OC
+Final List
+Precision
+94.8
+91.8
+95.4
+94.1
+81.1
+85.6
+68.0
+78.1
+73.7
+85.1
+Recall
+86.9
+80.3
+81.1
+87.3
+78.7
+85.0
+61.7
+72.6
+73.9
+84.1
+OC
+Final Answer
+Precision
+60.0
+20.0
+45.0
+30.0
+53.3
+51.7
+26.7
+30.0
+40.0
+35.0
+Recall
+60.0
+20.0
+45.0
+30.0
+53.3
+51.7
+26.7
+30.0
+40.0
+35.0
+M1.x –
+Precision
+69.9
+70.7
+71.6
+70.3
+66.4
+68.9
+61.8
+65.1
+57.7
+68.8
+Recall
+78.6
+73.7
+73.2
+77.3
+71.9
+69.6
+69.2
+71.8
+64.7
+64.6
+M2.x –
+Precision
+50.1
+54.9
+62.2
+60.6
+44.0
+55.9
+38.2
+44.2
+24.9
+57.1
+Recall
+48.6
+54.7
+50.5
+59.3
+44.9
+47.8
+36.0
+47.8
+20.2
+39.6
+MC
+Evidences
+Precision
+55.1
+64.7
+62.6
+69.8
+44.5
+52.7
+47.2
+59.9
+46.9
+57.7
+Recall
+57.3
+72.5
+52.8
+71.7
+43.1
+53.7
+48.7
+64.0
+40.6
+50.0
+MC
+Final List
+Precision
+52.3
+60.5
+69.7
+65.6
+45.1
+61.7
+50.4
+60.5
+50.9
+61.0
+Recall
+59.8
+72.5
+49.6
+71.2
+39.9
+57.5
+42.1
+62.9
+39.1
+51.2
+MC
+Final Answer
+Precision
+0.0
+6.7
+2.2
+5.6
+4.4
+1.1
+1.1
+0.0
+3.3
+0.0
+Recall
+0.0
+6.7
+2.2
+5.6
+4.4
+1.1
+1.1
+0.0
+3.3
+0.0
+harder tasks, whereas several open-source mod-
+els show stronger one-sided weaknesses in selected
+settings. For example, Qwen 3.5-9B on M2.x under
+Per-paper reaches 57.1 precision but only 39.6
+recall, indicating that many required tuples are
+still missed despite reasonable candidate accuracy.
+Summary.
+Overall, the dominant error mode
+depends strongly on task structure. Simple field
+extraction is relatively balanced; method-field
+extraction more often overgenerates; object and
+relation sets more often underextract; and Per-
+paper frequently trades higher recall for lower
+precision on the hardest tasks. Progress in end-
+to-end scientific literature analytics will therefore
+require controlling coverage and purity jointly,
+rather than optimizing a single aggregate score.
+5.3 Matching Strictness
+We next examine how performance changes under
+different matching criteria: strict, medium, and
+lenient (Table 6). After identifying precision
+and recall bottlenecks, this comparison clarifies
+whether the remaining errors primarily reflect
+boundary or wording mismatches or substantive
+extraction failures. Reported values remain aver-
+ages across models, domains, and pipelines, with
+the underlying metric determined by task type.
+This comparison helps distinguish two sources of
+error. If scores rise sharply under looser criteria,
+many predictions preserve the correct semantic
+core but differ from the gold annotation. If scores
+remain unchanged, errors are more substantive.
+The strongest gains appear in open-ended
+extraction tasks. For O2.x, average F1 rises from
+20.7 under strict scoring to 42.7 under medium
+scoring, and further to 71.3 under lenient scoring.
+O1.x follows the same pattern, increasing from
+53.4 to 65.5 and then to 78.2. These improvements
+indicate that many object-centric predictions are
+close to correct even when they fail exact match-
+ing. Models often appear to capture the target
+information but package it differently from the
+gold standard, using added detail, compressed
+phrasing, or alternative field boundaries.
+Method-centric tasks improve more modestly.
+M1.x increases from 56.1 to 64.0 to 66.9, while
+M2.x rises from 35.8 to 42.5 to 47.2. Although
+looser matching recovers some credit, these scores
+14
+
+
+Table 8
+Per-paper (P) vs. Global (G) pipelines across the full query suite (Medium F1, %). Each model
+column reports the series-level macro-average over base units, domains, runs, and question identifiers within the series,
+following Section 3.3; Overall additionally macro-averages across the five models. Green indicates G < P; purple
+indicates G > P; darker shading denotes larger margins. Decomposed per-paper processing is most beneficial for
+structurally demanding extraction tasks, while global long-context prompting remains competitive for simpler extraction
+and some exact downstream answers.
+Question Series
+GPT-5.4
+Gemma 4
+Qwen 3.5-122B MiniMax-M2.5 Qwen 3.5-9B
+Overall
+Step
+G
+P
+G
+P
+G
+P
+G
+P
+G
+P
+G
+P
+O1.x
+–
+71.0
+67.7
+68.2
+68.4
+76.1
+68.7
+66.8
+43.4
+65.7
+66.6
+69.6
+63.0
+O2.x
+–
+45.7
+43.6
+33.6
+38.9
+46.9
+53.0
+40.4
+41.8
+46.0
+37.8
+42.5
+43.0
+OC
+Evidences
+81.7
+81.2
+81.0
+86.0
+70.5
+81.1
+64.1
+72.2
+67.3
+78.3
+72.9
+79.8
+Final List
+90.1
+83.3
+86.7
+89.5
+79.5
+84.9
+63.4
+73.9
+73.6
+84.0
+78.7
+83.1
+Final Answer
+60.0
+20.0
+45.0
+30.0
+53.3
+51.7
+26.7
+30.0
+40.0
+35.0
+45.0
+33.3
+M1.x –
+70.0
+68.0
+67.7
+69.7
+64.5
+64.7
+60.1
+64.6
+55.4
+61.9
+63.5
+65.8
+M2.x –
+44.7
+51.9
+51.1
+56.6
+40.6
+47.7
+33.8
+42.7
+20.3
+42.6
+38.1
+48.3
+MC
+Evidences
+50.9
+64.5
+52.1
+67.0
+39.9
+48.6
+43.0
+57.6
+39.7
+49.4
+45.1
+57.4
+Final List
+52.6
+62.7
+54.6
+64.8
+39.1
+53.2
+42.0
+57.6
+39.9
+48.6
+45.6
+57.4
+Final Answer
+0.0
+6.7
+2.2
+5.6
+4.4
+1.1
+1.1
+0.0
+3.3
+0.0
+2.2
+2.7
+remain below the object-centric series at com-
+parable levels. Once tasks require variable roles,
+relation tuples, or coordinated multi-field outputs,
+performance limitations are not mainly due to
+wording mismatch.
+Intermediate stages of the computational tasks
+show only limited sensitivity to the strictness of
+matching. OC Evidences increases from 71.6 to
+75.9 to 77.0, and OC Final List changes only
+slightly from 78.3 to 80.3. MC Evidences rises from
+47.3 to 50.7 to 53.5, while MC Final List increases
+from 47.0 to 51.0 to 52.8. This suggests that evi-
+dence sets and candidate lists are already closer to
+canonicalized outputs, leaving less room for score
+recovery through relaxed semantic matching. By
+contrast, final statistical answers are completely
+unchanged. OC Final Answer remains 39.0 under
+all three criteria, and MC Final Answer remains
+2.3 throughout. Because these outputs are exact
+counts, aggregates, or filtered sets rather than
+free-form spans, they do not benefit from tolerance
+in wording or detail level.
+Overall, looser evaluation reveals that many
+upstream extraction errors are near misses rather
+than total failures. However, this flexibility largely
+disappears once the task requires a single cor-
+rect analytical answer. Current models, therefore,
+appear closer to competent evidence retrieval than
+to reliable end-to-end structured reasoning.
+5.4 Pipeline Comparison
+We next compare the two input regimes, Global
+and
+Per-paper,
+under
+the
+medium
+criterion
+(Table 8). Having identified the main error pat-
+terns above, we now test whether structured evi-
+dence extraction benefits more from shared long-
+context access or from document-level decomposi-
+tion.
+The overall pattern favors Per-paper on struc-
+turally complex tasks. In the multi-field method-
+centric series M2.x, average F1 rises from 38.1
+under Global to 48.3 under Per-paper. Similar
+and even larger gains appear for MC Evidences
+(45.1 to 57.4) and MC Final List (45.6 to 57.4).
+Object-centric multi-step tasks show the same ten-
+dency: OC Evidences improves from 72.9 to 79.8,
+and OC Final List from 78.7 to 83.1. These tasks
+require aligning multiple fields within a study
+before any corpus-level synthesis occurs, so pro-
+cessing one paper at a time may better preserve
+local structural constraints.
+Simpler extraction tasks show a different pat-
+tern. For O1.x, Global outperforms Per-paper
+overall (69.6 vs. 63.0). O2.x is nearly tied (42.5 vs.
+43.0). When the target is a relatively direct field
+extraction rather than coordinated tuple recovery,
+the larger shared context of the Global regime may
+still provide useful cues without introducing seri-
+ous interference. However, stronger intermediate
+outputs do not automatically yield stronger final
+15
+
+
+Table 9
+Run-to-run stability of medium F1 (standard deviation, percentage points %) across three independent
+runs for open-source models. Lower values indicate greater reproducibility. Green cells denote stable settings; warmer cells
+indicate moderate variance; purple cells indicate the highest volatility. Most settings remain stable, while a few
+model–task combinations show substantial run-to-run variance.
+Question Series
+Gemma 4
+(31B)
+Qwen 3.5
+(122B)
+MiniMax-M2.5
+(229B)
+Qwen 3.5
+(9B)
+Step
+G
+P
+G
+P
+G
+P
+G
+P
+O1.x
+–
+0.0
+1.0
+0.9
+3.8
+18.4
+6.1
+1.4
+1.4
+O2.x
+–
+0.4
+0.0
+1.5
+4.2
+31.8
+18.3
+0.0
+3.1
+OC
+Evidences
+0.8
+0.0
+1.6
+3.4
+0.7
+6.4
+0.0
+2.7
+Final List
+0.8
+0.0
+2.2
+2.8
+2.3
+5.3
+0.4
+0.4
+Final Answer
+0.0
+0.0
+7.6
+2.9
+2.9
+5.0
+0.0
+0.0
+M1.x
+–
+1.6
+3.2
+0.9
+3.3
+2.1
+4.2
+0.0
+2.9
+M2.x
+–
+0.6
+0.9
+5.4
+1.4
+1.7
+8.1
+0.2
+0.3
+MC
+Evidences
+0.2
+0.1
+2.5
+1.8
+0.6
+0.6
+0.5
+0.1
+Final List
+0.3
+0.0
+1.4
+2.2
+2.0
+1.3
+0.5
+0.2
+Final Answer
+1.9
+1.9
+3.9
+1.9
+1.9
+0.0
+0.0
+0.0
+Model Avg
+0.7
+0.7
+2.8
+2.8
+6.4
+5.5
+0.3
+1.1
+answers. Although Per-paper often improves Final
+List quality, the gains are much smaller or even
+reversed at the Final Answer stage. For object-
+centric computation, Global actually edges ahead
+of Per-paper on OC Final Answer (45.0 vs. 33.3),
+indicating that intermediate list gains do not nec-
+essarily propagate to the final aggregated statistic.
+For method-centric computation, both pipelines
+remain very low, with Global at 2.2 and Per-paper
+at 2.7. A candidate set can overlap well with the
+gold set while still containing enough omissions
+or redundancies to change the exact downstream
+statistic.
+Pipeline effects also differ by model family.
+GPT-5.4 changes relatively little between regimes
+across most tasks, suggesting that this commercial
+frontier model is less sensitive to input organiza-
+tion in the present query suite. By contrast, sev-
+eral open-source models benefit substantially from
+decomposition. Qwen 3.5-9B improves on M2.x
+from 20.3 to 42.6, and Qwen 3.5-122B improves on
+OC Final List from 79.5 to 84.9. These results sug-
+gest that several open-source models benefit more
+from local document structure and may be more
+vulnerable to interference in large joint contexts.
+Overall, the Per-paper pipeline is best under-
+stood not as a universal improvement, but as a
+targeted aid for complex structured extraction. It
+often raises the quality of intermediate evidence
+sets, especially for open-source models, yet it does
+not by itself solve the harder problem of producing
+exact corpus-level analytical answers.
+5.5 Run-to-Run Stability
+We finally examine run-to-run variance across
+three independent runs for the open-source models
+(Table 9). Here the focus shifts from mean perfor-
+mance to reproducibility, reported as the standard
+deviation of medium-tier F1.
+Overall, most model-task combinations show
+relatively low variance, indicating that the query
+suite produces stable performance signals. In
+many settings, standard deviation remains below
+three points, suggesting that the main compar-
+isons reported above are not driven by one unusu-
+ally strong or weak run.
+Differences across model families are more
+pronounced than differences across task types.
+Gemma 4 and Qwen 3.5-9B are the most sta-
+ble overall, with consistently low variance across
+both pipelines. Qwen 3.5-122B shows somewhat
+larger fluctuations, but remains broadly reliable.
+By contrast, MiniMax-M2.5 is substantially less
+stable than the other open-source models, with
+the highest average variance under both Global
+and Per-paper settings. This indicates that strong
+single-run performance does not necessarily imply
+reproducibility. Instability is also not uniformly
+distributed across tasks. For MiniMax-M2.5, the
+largest fluctuations occur in O1.x and O2.x, where
+the standard deviations are 18.4 and 31.8 under
+16
+
+
+Global processing. This is notable because these
+are comparatively simple extraction tasks. Vari-
+ance, therefore, does not map directly onto task
+difficulty; it can also reflect model-specific gen-
+eration behavior under certain output formats.
+Pipeline choice affects consistency as well. For
+Qwen 3.5-9B, the average variance is somewhat
+lower under Global than under Per-paper process-
+ing, whereas Gemma 4 and Qwen 3.5-122B show
+nearly identical variance under both regimes. A
+plausible explanation is that the Per-paper regime
+introduces additional stages, including repeated
+document-level extraction and a separate aggrega-
+tion step, each of which can add variability. The
+effect is visible for some but not all open-source
+models.
+These findings indicate that stability is a dis-
+tinct evaluation dimension alongside mean perfor-
+mance, particularly for scientific literature analyt-
+ics where reproducibility matters. A model that
+scores slightly lower but behaves consistently may
+be preferable to a stronger but volatile alternative,
+especially in scientific literature analytics where
+reproducibility is essential.
+6 Limitations
+Single-annotator gold standard.
+The gold
+annotations were produced by one expert anno-
+tator following the written codebook described in
+Section 4.2. Although the task is predominantly
+factual extraction, and every paper received a sec-
+ond verification pass, a single-annotator design
+carries two risks that we cannot fully rule out,
+namely annotation fatigue over a large number
+of tuples and idiosyncratic normalization choices
+where reporting conventions differ across disci-
+plines. The human validation study in Section 3.3
+demonstrates that the matching criteria can be
+applied consistently by independent annotators,
+but it validates the LLM judge, not the gold
+data, and it is not a substitute for independent
+dual annotation of the corpus. Absolute scores
+should therefore be read with this caveat in mind,
+whereas the relative comparisons across mod-
+els, task tiers, and input regimes, which share
+the same gold standard, are less affected by any
+systematic annotator bias.
+Corpus size.
+The five corpora comprise 52
+papers. As explained in Section 4.1, this size fol-
+lows from the requirement that each domain fit
+into the context window of current open-weight
+models under the Global regime, but it remains
+modest. The study is accordingly positioned as a
+diagnostic evaluation of failure modes rather than
+an exhaustive benchmark. Extending the frame-
+work to larger corpora under the Per-paper regime
+is straightforward and is left to future work.
+Scope of the evaluated systems.
+We evalu-
+ate bare models without retrieval, tools, or agentic
+orchestration, for the reasons given in Section 4.2.
+Results should therefore be interpreted as a lower
+bound on what composite systems may achieve,
+and as a diagnosis of the component-level weak-
+nesses such systems must address. In addition,
+GPT-5.4 was run once due to API cost, so its
+run-to-run variance is not characterized.
+7 Conclusion
+We presented a structural and diagnostic eval-
+uation of LLM-based scientific evidence extrac-
+tion, treating the task as a progression from
+single-field recovery to multi-field relational bind-
+ing and corpus-level analytical derivation under
+a shared study schema. Across five scientific
+domains, five contemporary language models, and
+two input regimes, the results reveal a persistent
+gap between locally plausible extraction outputs
+and globally reliable structured evidence use.
+Current models are substantially stronger at
+recovering isolated attributes than at preserv-
+ing cross-field dependencies required for coher-
+ent tuples and exact downstream answers. Small
+upstream omissions, duplications, or misbindings
+often become decisive once tasks require exact
+counts, filtered sets, or aggregate statistics. This
+suggests that evidence extraction errors are not
+merely additive; they are amplified under strict
+downstream composition.
+Our
+comparison
+of
+global
+long-context
+prompting and per-paper decomposition further
+clarifies these limitations. Processing one article
+at a time often improves intermediate extrac-
+tion quality, especially on structurally complex
+tasks, but these gains transfer only weakly to
+final analytical correctness. Therefore, improved
+17
+
+
+retrieval of local evidence is insufficient with-
+out mechanisms that enforce consistency during
+aggregation.
+Overall, structured scientific evidence extrac-
+tion appears less like conventional span extraction
+and more like a constrained reasoning problem
+over linked study records. The query suite and
+staged evaluation protocol introduced here pro-
+vide a reusable framework for diagnosing such fail-
+ures and benchmarking future systems. Promising
+directions include schema-constrained decoding,
+explicit symbolic intermediate representations,
+verifier modules, and hybrid pipelines that sep-
+arate extraction from deterministic aggregation.
+Advancing these capabilities is essential for auto-
+mated literature-analysis systems intended for
+evidence synthesis, systematic review, and meta-
+analysis.
+Declarations
+Funding.
+This work was supported by the
+project “HybrInt – Hybrid Intelligence through
+Interpretable AI in Machine Perception and Inter-
+action” (Zukunft.Niedersachsen; Lower Saxony
+Ministry for Science and Culture; Grant ID:
+ZN4219). Computational resources were provided
+by the TIB – Leibniz Information Centre for
+Science and Technology.
+Conflict of interest.
+The authors declare that
+they have no competing interests, financial or
+non-financial, that could have influenced the work
+reported in this article.
+Ethics approval and consent to participate.
+Not applicable. This study does not involve human
+participants, human data, or animal subjects. The
+analyzed materials consist entirely of previously
+published scientific articles retrieved from publish-
+ers and open repositories, used in accordance with
+their respective licenses.
+Consent for publication.
+Not applicable. No
+identifiable personal data or images are reported.
+Data availability.
+The gold-standard JSON
+annotations, the full tiered query suite, the
+prompts used for extraction and for the LLM
+judge, and the DOIs of all articles included in the
+five domain corpora are available in the project
+repository at https://github.com/zhiyintan/l
+lm-scientific-evidence-extraction. Due to copy-
+right restrictions, the source article PDFs and
+their MinerU-derived markdown representations
+are not redistributed. They can be reconstructed
+from the released DOIs using the preprocessing
+pipeline described in Section 4.2.
+Materials availability.
+Not applicable. This
+study does not involve physical materials.
+Code availability.
+All code required to repro-
+duce the experiments and analyses reported in this
+paper, including the extraction pipeline for both
+global and per-paper input regimes, the evaluation
+pipeline with tuple-level matching and LLM-judge
+adjudication, and the scripts that generate all
+tables and figures, is publicly available in the
+project repository at https://github.com/zhiyint
+an/llm-scientific-evidence-extraction under an
+open-source license.
+Author contribution.
+Author1 designed the
+semantic study schema and the tiered query
+suite, implemented the extraction and evalua-
+tion pipelines, conducted the experiments, per-
+formed the analyses, and drafted the manuscript.
+Authors2,3 critically discussed and revised the
+manuscript. All authors read and approved the
+final version of the manuscript.
+Appendix A
+Cost and
+Efficiency
+Because the benchmark evaluates five models
+across two input regimes, five domains, and
+repeated runs for open-weight systems, compu-
+tational cost is relevant for reproducibility and
+future scaling. This section, moved from the main
+text, details the request volume and runtime.
+Extraction.
+A full extraction pass issues 20,956
+LLM calls in total. With 26 queries per domain
+and five domains, the Global regime issues 26×5 =
+130 calls per model run, i.e., 130 × 13 = 1,690
+calls across all runs (three runs for each of the four
+open-weight models plus one run for GPT-5.4).
+The Per-paper regime issues one document-level
+call per query and paper (26 × 52 = 1,352 per run
+and 17,576 across all runs) followed by one aggre-
+gation call per query and domain (1,690 across all
+runs). The Per-paper regime requires more calls
+than the Global regime because each corpus-level
+18
+
+
+query is decomposed into document-level execu-
+tions followed by a final aggregation step. How-
+ever, each call uses substantially shorter inputs,
+so wall-clock cost remains comparable between
+regimes.
+Evaluation.
+A complete scoring pass over all
+outputs, including tuple matching, LLM-judge
+adjudication for ambiguous pairs, and the three-
+stage computation-task pipeline, requires approx-
+imately four hours. Most evaluation cost arises
+from LLM-based judging; programmatic scoring
+contributes negligibly.
+Scalability.
+Under
+the
+hardware
+configura-
+tion described above, full reproduction requires
+roughly 48 hours end-to-end. Scaling to larger cor-
+pora would primarily increase Per-paper extrac-
+tion cost approximately linearly with document
+count, whereas the Global regime is constrained
+mainly by model context limits.
+Appendix B
+Instruction-
+following and
+format
+compliance
+The main-text result tables report scores com-
+puted on predictions after our deterministic re-
+parsing and LLM-based rescue stage. To charac-
+terize the intrinsic instruction-following behavior
+of each model, Table B1 reports the raw format-
+compliance rate measured on the pre-rescue pre-
+dictions.
+The
+dominant
+failure
+mode
+under
+the
+per paper regime is wrong key: the model returns
+a top-level dictionary whose key is not the one
+requested by the prompt (e.g., "result" or
+"data" instead of "answers"). Under global, the
+dominant mode is empty list: the correct key is
+emitted, but the associated list is empty, typically
+on the harder MC/OC final-list steps. Format
+compliance scales sharply with model size within
+a family: the 9B Qwen variant exhibits 65% bro-
+ken per-paper outputs, whereas the 122B variant
+exhibits 42%; Gemma 4 (31B) is fully compliant.
+This pattern is orthogonal to overall F1 quality,
+and motivates the rescue stage used before scoring.
+Appendix C
+Per-question F1
+breakdown
+Tables 8 and 6 in the main text aggregate results
+by question series (O1.x, O2.x, M1.x, M2.x).
+Table C2 below expands these series into their
+individual list-style questions, using the same
+Global vs. Per-paper comparison style.
+19
+
+
+Table B1 Instruction-following / format compliance per model and pipeline, measured on the pre-rescue predictions
+(i.e., before any deterministic re-parsing or LLM-based rescue is applied). err rate = fraction of (paper, question) entries
+whose raw output is not a well-formed, non-empty list under the expected schema key (answers for list-style queries,
+evidences for computation queries). Reasons: wrong key dict present but uses an incorrect key; empty list correct key
+but empty; non json type mismatch. n denotes the total number of (paper, question) entries scanned per cell (aggregated
+across all three runs for open-source models, one run for GPT-5.4).
+Model
+Mode
+error rate
+wrong key
+empty list
+non json
+n
+GPT-5.4
+Global
+2.3%
+3
+0
+0
+130
+GPT-5.4
+Per-paper
+5.4%
+2
+5
+0
+130
+Gemma 4 (31B)
+Global
+0.0%
+0
+0
+0
+390
+Gemma 4 (31B)
+Per-paper
+0.0%
+0
+0
+0
+390
+Qwen 3.5 (122B)
+Global
+10.3%
+1
+39
+0
+390
+Qwen 3.5 (122B)
+Per-paper
+41.5%
+162
+0
+0
+390
+MiniMax-M2.5 (229B)
+Global
+2.1%
+1
+7
+0
+390
+MiniMax-M2.5 (229B)
+Per-paper
+3.1%
+10
+0
+2
+390
+Qwen 3.5 (9B)
+Global
+16.9%
+0
+66
+0
+390
+Qwen 3.5 (9B)
+Per-paper
+65.4%
+240
+15
+0
+390
+20
+
+
+Table C2
+Per-question Per-paper (P) vs. Global (G) breakdown (Medium F1, %), expanded from the
+aggregated series rows of Table 8. Green-shaded cells indicate settings where P outperforms G; darker shading denotes
+larger gains (≥5 points). Each cell is the mean across runs (three independent runs for the four open-source models, one
+run for GPT-5.4) and the five domains.
+GPT-5.4
+Gemma 4
+(31B)
+Qwen 3.5
+(122B)
+MiniMax-
+M2.5(229B)
+Qwen 3.5
+(9B)
+Question
+G
+P
+G
+P
+G
+P
+G
+P
+G
+P
+O1.1
+86.0
+92.7
+87.1
+90.3
+91.3
+75.1
+75.8
+64.2
+80.2
+88.5
+O1.2
+86.7
+77.6
+83.1
+86.5
+85.6
+75.4
+78.9
+18.4
+72.5
+80.7
+O1.3
+40.4
+32.7
+34.5
+28.5
+51.3
+55.8
+45.6
+47.4
+44.4
+30.7
+O2.1
+34.7
+36.4
+25.5
+36.4
+39.5
+49.1
+42.7
+29.1
+31.6
+30.5
+O2.2
+60.0
+58.5
+40.0
+45.0
+49.9
+63.0
+45.7
+53.3
+55.2
+42.0
+O2.3
+42.4
+35.9
+35.5
+35.3
+51.3
+46.9
+32.9
+43.0
+51.1
+40.9
+OC O1.1/Evidences
+73.6
+92.1
+88.1
+88.9
+68.0
+77.3
+85.7
+72.5
+65.6
+76.6
+OC O1.1/Final List
+92.5
+75.5
+92.8
+83.4
+93.2
+78.5
+98.5
+73.5
+90.4
+87.0
+OC O1.1/Final Answer
+60.0
+0.0
+60.0
+0.0
+60.0
+13.3
+80.0
+26.7
+80.0
+40.0
+OC O1.2.1/Evidences
+81.3
+77.6
+78.4
+85.1
+74.9
+82.4
+60.7
+72.0
+86.3
+78.9
+OC O1.2.1/Final List
+89.8
+88.2
+84.4
+93.5
+81.8
+89.7
+40.6
+71.9
+88.7
+86.8
+OC O1.2.1/Final Answer
+60.0
+40.0
+40.0
+40.0
+66.7
+80.0
+6.7
+53.3
+60.0
+60.0
+OC O1.2.2/Evidences
+84.9
+77.6
+77.1
+85.1
+61.4
+82.4
+61.4
+72.0
+57.8
+78.9
+OC O1.2.2/Final List
+89.1
+84.8
+83.4
+90.7
+62.4
+85.6
+64.4
+75.1
+57.8
+81.1
+OC O1.2.2/Final Answer
+60.0
+20.0
+20.0
+40.0
+20.0
+33.3
+13.3
+13.3
+0.0
+0.0
+OC O1.2.3/Evidences
+86.9
+77.6
+80.4
+85.1
+77.7
+82.4
+48.7
+72.0
+59.6
+78.9
+OC O1.2.3/Final List
+89.1
+84.8
+86.1
+90.7
+80.5
+85.6
+50.4
+75.1
+57.8
+81.1
+OC O1.2.3/Final Answer
+60.0
+20.0
+60.0
+40.0
+66.7
+80.0
+6.7
+26.7
+20.0
+40.0
+M1.1
+72.7
+61.9
+74.4
+62.3
+73.7
+61.3
+59.5
+62.3
+60.1
+53.8
+M1.2
+77.5
+77.6
+71.8
+79.2
+70.1
+71.7
+67.3
+67.6
+65.3
+66.0
+M1.3
+63.0
+60.7
+55.4
+60.9
+48.2
+61.4
+54.6
+56.5
+49.9
+59.8
+M1.4
+66.9
+71.9
+69.1
+76.3
+66.0
+64.3
+59.1
+72.0
+46.5
+67.9
+M2.1
+55.7
+66.1
+57.1
+60.9
+40.3
+59.1
+54.6
+57.4
+0.0
+51.6
+M2.2
+46.4
+44.9
+47.1
+54.5
+35.0
+53.0
+40.7
+30.1
+27.8
+50.4
+M2.3
+58.4
+68.0
+63.1
+63.1
+42.9
+59.7
+58.4
+53.4
+26.0
+56.6
+M2.4
+40.9
+40.0
+58.3
+58.9
+48.5
+48.4
+20.8
+31.0
+30.2
+44.0
+M2.5
+44.0
+47.9
+40.1
+56.4
+32.8
+42.0
+22.9
+42.3
+30.4
+34.7
+M2.6
+22.8
+44.7
+40.7
+46.1
+44.1
+24.0
+5.3
+42.3
+7.7
+18.1
+MC M1.1/Evidences
+62.6
+73.0
+69.1
+69.6
+58.7
+61.5
+60.7
+68.8
+48.5
+65.1
+MC M1.1/Final List
+51.3
+60.4
+44.8
+60.4
+48.4
+57.2
+43.3
+59.5
+48.1
+57.0
+MC M1.1/Final Answer
+0.0
+20.0
+0.0
+0.0
+13.3
+0.0
+6.7
+0.0
+20.0
+0.0
+MC M1.2/Evidences
+74.5
+79.6
+71.0
+79.0
+43.9
+65.1
+60.8
+70.0
+59.5
+65.2
+MC M1.2/Final List
+73.0
+77.4
+70.7
+76.5
+42.8
+64.1
+61.1
+67.7
+54.7
+63.1
+MC M1.2/Final Answer
+0.0
+0.0
+13.3
+0.0
+13.3
+0.0
+0.0
+0.0
+0.0
+0.0
+MC M1.3/Evidences
+59.5
+66.6
+50.1
+66.8
+40.0
+56.4
+46.3
+52.1
+41.9
+55.3
+MC M1.3/Final List
+60.5
+67.8
+55.3
+62.6
+48.2
+60.0
+45.8
+56.8
+47.5
+53.4
+MC M1.3/Final Answer
+0.0
+0.0
+0.0
+13.3
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+MC M1.4/Evidences
+61.9
+71.0
+65.1
+75.3
+53.9
+62.2
+53.1
+59.2
+57.2
+66.6
+MC M1.4/Final List
+64.5
+70.8
+67.7
+75.2
+56.3
+63.1
+55.8
+63.1
+62.6
+62.5
+MC M1.4/Final Answer
+0.0
+20.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+MC M2.4/Evidences
+40.4
+49.7
+48.0
+61.1
+40.4
+40.0
+31.8
+50.9
+30.8
+42.1
+MC M2.4/Final List
+34.3
+51.3
+46.4
+63.7
+34.8
+45.3
+32.3
+54.3
+26.4
+39.9
+MC M2.4/Final Answer
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+MC M2.6/Evidences
+6.8
+47.3
+9.0
+50.6
+2.2
+6.3
+5.2
+44.5
+0.0
+2.1
+MC M2.6/Final List
+32.0
+48.5
+42.7
+50.4
+4.4
+29.7
+13.8
+44.1
+0.0
+15.6
+MC M2.6/Final Answer
+0.0
+0.0
+0.0
+20.0
+0.0
+6.7
+0.0
+0.0
+0.0
+0.0
+21
+
+
+References
+[1] Cochrane Handbook for Systematic Reviews
+of Interventions. Wiley (2019). https://doi.or
+g/10.1002/9781119536604
+[2] Cooper, H.: Research synthesis and meta-
+analysis: A step-by-step approach (2017)
+https://doi.org/10.4135/9781071878644
+[3] Auer, S., D’Souza, J., Farfar, K.E., Jaradeh,
+M.Y., Jiomekong, A., Karras, O., Oelen,
+A.,
+Snyder,
+L.,
+Stocker,
+M.,
+Vogt,
+L.:
+Open research knowledge graph: a large-scale
+neuro-symbolic knowledge organization sys-
+tem. In: Handbook on Neurosymbolic AI and
+Knowledge Graphs, pp. 385–420. IOS Press,
+Amsterdam (2025)
+[4] Ammar, W., Groeneveld, D., Bhagavatula,
+C., Beltagy, I., Crawford, M., Downey, D.,
+Dunkelberger, J., Elgohary, A., Feldman,
+S., Ha, V., Kinney, R., Kohlmeier, S., Lo,
+K., Murray, T., Ooi, H.-H., Peters, M.,
+Power, J., Skjonsberg, S., Wang, L.L., Wil-
+helm, C., Yuan, Z., Zuylen, M., Etzioni,
+O.: Construction of the literature graph in
+semantic scholar. In: Bangalore, S., Chu-
+Carroll, J., Li, Y. (eds.) Proceedings of
+the 2018 Conference of the North American
+Chapter of the Association for Computa-
+tional Linguistics: Human Language Tech-
+nologies, Volume 3 (Industry Papers), pp. 84–
+91. Association for Computational Linguis-
+tics, New Orleans, Louisiana (2018). https:
+//doi.org/10.18653/v1/N18-3011
+[5] Dess´ı, D., Osborne, F., Buscaldi, D., et al.:
+Cs-kg 2.0: A large-scale knowledge graph of
+computer science. Scientific Data 12, 964
+(2025) https://doi.org/10.1038/s41597-025-0
+5200-8
+[6] Tsafnat, G., Glasziou, P., Choong, M.K.,
+Dunn, A., Galgani, F., Coiera, E.: Systematic
+review automation technologies. Systematic
+reviews 3(1), 74 (2014)
+[7] Shamsabadi, M., D’Souza, J., Auer, S.: Large
+language models for scientific information
+extraction: An empirical study for virology.
+In: Findings of the Association for Computa-
+tional Linguistics: EACL 2024, pp. 374–392
+(2024)
+[8] Dagdelen, J., Dunn, A., Lee, S., Walker, N.,
+Rosen, A.S., Ceder, G., Persson, K.A., Jain,
+A.: Structured information extraction from
+scientific text with large language models.
+Nature communications 15(1), 1418 (2024)
+[9] Lu, W., Luu, R.K., Buehler, M.J.: Fine-
+tuning large language models for domain
+adaptation: exploration of training strategies,
+scaling, model merging and synergistic capa-
+bilities. npj Computational Materials 11, 84
+(2025) https://doi.org/10.1038/s41524-025-0
+1564-y
+[10] D’Souza, J., Laubach, Z., Al Mustafa, T.,
+Zarrieß, S., Fr¨uhst¨uckl, R., Illari, P.: Min-
+ing
+for
+species,
+locations,
+habitats,
+and
+ecosystems from scientific papers in inva-
+sion biology: A large-scale exploratory study
+with large language models. In: Proceed-
+ings of the 1st Workshop on Ecology, Envi-
+ronment, and Natural Language Processing
+(NLP4Ecology2025), pp. 16–23 (2025)
+[11] Dziri, N., Lu, X., Sclar, M., Li, X.L., Jiang,
+L., Lin, B.Y., Welleck, S., West, P., Bhaga-
+vatula, C., Le Bras, R., Hwang, J., Sanyal, S.,
+22
+
+
+Ren, X., Ettinger, A., Harchaoui, Z., Choi,
+Y.: Faith and fate: Limits of transformers
+on compositionality. In: Oh, A., Naumann,
+T., Globerson, A., Saenko, K., Hardt, M.,
+Levine, S. (eds.) Advances in Neural Informa-
+tion Processing Systems, vol. 36, pp. 70293–
+70332. Curran Associates, Inc., Red Hook,
+NY (2023)
+[12] Ismayilzada, M., Circi, D., S¨alev¨a, J., Sirin,
+H., K¨oksal, A., Dhingra, B., Bosselut, A.,
+Ataman, D., Plas, L.V.D.: Evaluating mor-
+phological compositional generalization in
+large language models. In: Chiruzzo, L., Rit-
+ter, A., Wang, L. (eds.) Proceedings of the
+2025 Conference of the Nations of the Amer-
+icas Chapter of the Association for Compu-
+tational Linguistics: Human Language Tech-
+nologies (Volume 1: Long Papers), pp. 1270–
+1305. Association for Computational Linguis-
+tics, Albuquerque, New Mexico (2025). https:
+//doi.org/10.18653/v1/2025.naacl-long.59
+[13] Feng, J., Steinhardt, J.: How do language
+models bind entities in context? In: The
+Twelfth International Conference on Learn-
+ing Representations (2024)
+[14] Gur-Arieh, Y., Geva, M., Geiger, A.: Mixing
+Mechanisms: How Language Models Retrieve
+Bound Entities In-Context (2025)
+[15] Liu, N.F., Lin, K., Hewitt, J., Paranjape, A.,
+Bevilacqua, M., Petroni, F., Liang, P.: Lost
+in the middle: How language models use long
+contexts. Transactions of the Association
+for Computational Linguistics 12, 157–173
+(2024) https://doi.org/10.1162/tacl a 00638
+[16] Akhtar, M., Shankarampeta, A., Gupta, V.,
+Patil, A., Cocarascu, O., Simperl, E.: Explor-
+ing the numerical reasoning capabilities of
+language models: A comprehensive analysis
+on tabular data. In: Bouamor, H., Pino, J.,
+Bali, K. (eds.) Findings of the Association
+for Computational Linguistics: EMNLP 2023,
+pp. 15391–15405. Association for Computa-
+tional Linguistics, Singapore (2023). https:
+//doi.org/10.18653/v1/2023.findings-emnlp
+.1028
+[17] Ahmed, K., Osama, M., Sharif, O., Hossain,
+E., Hoque, M.M.: BenNumEval: A bench-
+mark to assess LLMs’ numerical reasoning
+capabilities in Bengali. In: Che, W., Nabende,
+J., Shutova, E., Pilehvar, M.T. (eds.) Find-
+ings of the Association for Computational
+Linguistics: ACL 2025, pp. 17782–17799.
+Association for Computational Linguistics,
+Vienna, Austria (2025). https://doi.org/10.1
+8653/v1/2025.findings-acl.915
+[18] Oyesanmi, F., Olukanmi, P.O.: How good
+are large language models at arithmetic rea-
+soning in low-resource language settings?—a
+study on yor`ub´a numerical probes with min-
+imal contamination. Applied Sciences 15(8),
+4459 (2025)
+[19] Tan, Z., D’Souza, J.: Diagnosing structural
+failures in LLM-based evidence extraction for
+meta-analysis. In: IRCDL 2026 Information
+and Research Science Connecting to Digi-
+tal and Library Science. CEUR workshop
+proceedings (2026). https://ceur-ws.org/Vol-
+4240/paper52.pdf
+[20] Constantin, A., Peroni, S., Pettifer, S., Shot-
+ton, D., Vitali, F.: The document components
+ontology (doco). Semantic Web 7(2), 167–181
+(2016) https://doi.org/10.3233/SW-150177
+[21] Peroni, S., Shotton, D.: Fabio and cito:
+Ontologies
+for
+describing
+bibliographic
+resources and citations. Journal of Web
+Semantics
+17,
+33–43
+(2012)
+h t t p s :
+//doi.org/10.1016/j.websem.2012.08.001
+[22] Peroni, S., Shotton, D.: The spar ontologies.
+In: Vrandeˇci´c, D., Bontcheva, K., Su´arez-
+Figueroa, M.C., Presutti, V., Celino, I.,
+Sabou, M., Kaffee, L.-A., Simperl, E. (eds.)
+The Semantic Web – ISWC 2018, pp. 119–
+136. Springer, Cham (2018)
+[23] Ciccarese, P., Wu, E., Wong, G., Ocana, M.,
+Kinoshita, J., Ruttenberg, A., Clark, T.: The
+swan biomedical discourse ontology. Jour-
+nal of Biomedical Informatics 41(5), 739–751
+(2008) https://doi.org/10.1016/j.jbi.2008.04.
+010 . Semantic Mashup of Biomedical Data
+[24] Kilicoglu,
+H.,
+Shin,
+D.,
+Fiszman,
+M.,
+Rosemblat, G., Rindflesch, T.C.: Semmeddb:
+23
+
+
+a
+pubmed-scale
+repository
+of
+biomedi-
+cal
+semantic
+predications.
+Bioinformatics
+28(23), 3158–3160 (2012) https://doi.org/10
+.1093/bioinformatics/bts591
+[25] Himmelstein, D.S., Lizee, A., Hessler, C.,
+Brueggeman, L., Chen, S.L., Hadley, D.,
+Green, A., Khankhanian, P., Baranzini, S.E.:
+Systematic integration of biomedical knowl-
+edge prioritizes drugs for repurposing. eLife
+6, 26726 (2017) https://doi.org/10.7554/eL
+ife.26726
+[26] Venugopal,
+V.,
+Olivetti,
+E.:
+Matkg:
+An
+autonomously generated knowledge graph in
+material science. Scientific Data 11(1), 217
+(2024)
+[27] Oelen,
+A.,
+Jaradeh,
+M.Y.,
+Farfar,
+K.E.,
+Stocker, M., Auer, S.: Comparing research
+contributions in a scholarly knowledge graph.
+In: SciKnow 2019, Third International Work-
+shop on Capturing Scientific Knowledge: Pro-
+ceedings of the Third International Work-
+shop on Capturing Scientific Knowledge, Co-
+located with the 10th International Confer-
+ence on Knowledge Capture (K-CAP 2019),
+vol. 2526, pp. 21–26 (2019). Aachen: RWTH
+Aachen
+[28] Jain, S., Zuylen, M., Hajishirzi, H., Belt-
+agy, I.: SciREX: A challenge dataset for
+document-level information extraction. In:
+Jurafsky, D., Chai, J., Schluter, N., Tetreault,
+J. (eds.) Proceedings of the 58th Annual
+Meeting of the Association for Computa-
+tional Linguistics, pp. 7506–7516. Association
+for Computational Linguistics, Online (2020).
+https://doi.org/10.18653/v1/2020.acl-main.
+670
+[29] Zhang, Q., Chen, Z., Pan, H., Caragea, C.,
+Latecki, L.J., Dragut, E.: SciER: An entity
+and relation extraction dataset for datasets,
+methods, and tasks in scientific documents.
+In: Al-Onaizan, Y., Bansal, M., Chen, Y.-
+N. (eds.) Proceedings of the 2024 Conference
+on Empirical Methods in Natural Language
+Processing, pp. 13083–13100. Association for
+Computational Linguistics, Miami, Florida,
+USA (2024). https://doi.org/10.18653/v1/20
+24.emnlp-main.726
+[30] Pham, D., Ho, X., Ha, Q.T., Aizawa, A.:
+Solving label variation in scientific informa-
+tion extraction via multi-task learning. In:
+Huang, C.-R., Harada, Y., Kim, J.-B., Chen,
+S., Hsu, Y.-Y., Chersoni, E., A, P., Zeng,
+W.H., Peng, B., Li, Y., Li, J. (eds.) Pro-
+ceedings of the 37th Pacific Asia Conference
+on Language, Information and Computation,
+pp. 243–256. Association for Computational
+Linguistics, Hong Kong, China (2023)
+[31] Li, C., Shangguan, Z., Zhao, Y., Li, D.,
+Liu, Y., Cohan, A.: M3SciQA: A multi-
+modal multi-document scientific QA bench-
+mark for evaluating foundation models. In:
+Al-Onaizan, Y., Bansal, M., Chen, Y.-N.
+(eds.) Findings of the Association for Com-
+putational Linguistics: EMNLP 2024, pp.
+15419–15446. Association for Computational
+Linguistics, Miami, Florida, USA (2024).
+https://doi.org/10.18653/v1/2024.findings-e
+mnlp.904
+[32] Park, J., Pyeon, S., Kim, J., Cabal, R.C.,
+Ding, Y., Han, S.C.: DocHop-QA: Towards
+Multi-Hop Reasoning over Multimodal Doc-
+ument Collections (2025)
+[33] Tan, Z., Duan, C.: Multi-Disciplinary Dataset
+Discovery from Citation-Verified Literature
+Contexts.
+In:
+Proceedings
+of
+the
+2025
+ACM/IEEE
+Joint
+Conference
+on
+Digital
+Libraries (JCDL), pp. 109–118. IEEE Com-
+puter
+Society,
+Los
+Alamitos,
+CA,
+USA
+(2025). https://doi.org/10.1109/JCDL67857.
+2025.00022
+[34] Schmidt, L., Finnerty Mutlu, A.N., Elmore,
+R., et al.: Data extraction methods for sys-
+tematic review (semi)automation: Update of
+a living systematic review. F1000Research
+10, 401 (2025) https://doi.org/10.12688/f10
+00research.51117.3 . Version 3; peer review:
+3 approved
+[35] Buscemi, N., Hartling, L., Vandermeer, B.,
+Tjosvold,
+L.,
+Klassen,
+T.P.:
+Single
+data
+extraction generated more errors than double
+data extraction in systematic reviews. Jour-
+nal of Clinical Epidemiology 59(7), 697–703
+24
+
+
+(2006) https://doi.org/10.1016/j.jclinepi.200
+5.11.010
+[36] Demner-Fushman, D., Lin, J.: Answering
+clinical questions with knowledge-based and
+statistical techniques. Computational Lin-
+guistics 33(1), 63–103 (2007) https://doi.or
+g/10.1162/coli.2007.33.1.63
+[37] Wallace, B.C., Kuiper, J., Sharma, A., Zhu,
+M.B., Marshall, I.J.: Extracting pico sen-
+tences from clinical trial reports using super-
+vised distant supervision. Journal of Machine
+Learning Research 17(132), 1–25 (2016)
+[38] Kiritchenko, S., Bruijn, B., Carini, S., et
+al.: Exact: automatic extraction of clini-
+cal trial characteristics from journal pub-
+lications.
+BMC
+Medical
+Informatics
+and
+Decision
+Making
+10,
+56
+(2010)
+ht t p s :
+//doi.org/10.1186/1472-6947-10-56
+[39] Hu, Y., Keloth, V.K., Raja, K., Chen, Y.,
+Xu, H.: Towards precise pico extraction
+from abstracts of randomized controlled tri-
+als using a section-specific learning approach.
+Bioinformatics 39(9), 542 (2023) https:
+//doi.org/10.1093/bioinformatics/btad542
+[40] Lieberum, J.-L., Toews, M., Metzendorf, M.-
+I., Heilmeyer, F., Siemens, W., Haverkamp,
+C., B¨ohringer, D., Meerpohl, J.J., Eisele-
+Metzger, A.: Large language models for con-
+ducting systematic reviews: on the rise, but
+not yet ready for use—a scoping review. Jour-
+nal of Clinical Epidemiology 181, 111746
+(2025) https://doi.org/10.1016/j.jclinepi.202
+5.111746
+[41] Khan, M.A., Ayub, U., Naqvi, S.A.A., Khak-
+wani, K.Z.R., Sipra, Z.b.R., Raina, A., Zhou,
+S., He, H., Saeidi, A., Hasan, B., et al.:
+Collaborative large language models for auto-
+mated data extraction in living systematic
+reviews. Journal of the American Medi-
+cal Informatics Association 32(4), 638–647
+(2025) https://doi.org/10.1093/jamia/ocae
+325
+[42] Brassey, J., Price, C., Edwards, J., Zlabinger,
+M., Bampoulidis, A., Hanbury, A.: Devel-
+oping a fully automated evidence synthesis
+tool for identifying, assessing and collating
+the evidence. BMJ Evidence-Based Medicine
+26(1), 24–27 (2021) https://doi.org/10.113
+6/bmjebm-2018-111126
+[43] Jardim, P.S.J., Rose, C.J., Ames, H.M., et
+al.: Automating risk of bias assessment in
+systematic reviews: a real-time mixed meth-
+ods comparison of human researchers to
+a machine learning system. BMC Medical
+Research Methodology 22, 167 (2022) https:
+//doi.org/10.1186/s12874-022-01649-y .
+Version of record: 08 June 2022
+[44] Kabongo, S., D’Souza, J., Auer, S.: Effective
+context selection in llm-based leaderboard
+generation: an empirical study. In: Interna-
+tional Conference on Applications of Natural
+Language to Information Systems, pp. 150–
+160 (2024). Springer
+[45] Wang,
+Y.,
+Lipka,
+N.,
+Rossi,
+R.A.,
+Siu,
+A., Zhang, R., Derr, T.: Knowledge graph
+prompting
+for
+multi-document
+ques-
+tion
+answering.
+In:
+Proceedings
+of
+the
+AAAI
+Conference
+on
+Artificial
+Intelli-
+gence,
+vol.
+38,
+pp.
+19206–19214
+(2024).
+https://doi.org/10.1609/aaai.v38i17.29889
+[46] Yang, Z., Zhu, Z., Zhu, J.: CuriousLLM: Ele-
+vating multi-document question answering
+with LLM-enhanced knowledge graph reason-
+ing. In: Chen, W., Yang, Y., Kachuee, M., Fu,
+X.-Y. (eds.) Proceedings of the 2025 Confer-
+ence of the Nations of the Americas Chap-
+ter of the Association for Computational
+Linguistics: Human Language Technologies
+(Volume 3: Industry Track), pp. 274–286.
+Association for Computational Linguistics,
+Albuquerque, New Mexico (2025). https://do
+i.org/10.18653/v1/2025.naacl-industry.23
+[47] Zhao, J., Tong, J., Mou, Y., Zhang, M.,
+Zhang, Q., Huang, X.: Exploring the com-
+positional deficiency of large language mod-
+els in mathematical reasoning through trap
+problems. In: Al-Onaizan, Y., Bansal, M.,
+Chen, Y.-N. (eds.) Proceedings of the 2024
+Conference on Empirical Methods in Natu-
+ral Language Processing, pp. 16361–16376.
+Association for Computational Linguistics,
+25
+
+
+Miami, Florida, USA (2024). https://doi.or
+g/10.18653/v1/2024.emnlp-main.915
+[48] Shojaee, P., Mirzadeh, I., Alizadeh, K., Hor-
+ton, M., Bengio, S., Farajtabar, M.: The illu-
+sion of thinking: Understanding the strengths
+and limitations of reasoning models via the
+lens of problem complexity. In: The Thirty-
+ninth Annual Conference on Neural Infor-
+mation Processing Systems (2025). https:
+//doi.org/10.48550/arXiv.2506.06941 .
+NeurIPS 2025
+[49] Song, P., Han, P., Goodman, N.: A survey
+on large language model reasoning failures.
+In: 2nd AI for Math Workshop @ ICML 2025
+(2025)
+[50] Mahowald, K., Ivanova, A.A., Blank, I.A.,
+Kanwisher, N., Tenenbaum, J.B., Fedorenko,
+E.: Dissociating language and thought in
+large language models. Trends in Cogni-
+tive Sciences 28(6), 517–540 (2024) https:
+//doi.org/10.1016/j.tics.2024.01.011
+[51] Boye, J., Moell, B.: Large Language Models
+and Mathematical Reasoning Failures (2025)
+[52] Yan, Y., Lu, Y., Xu, R., Lan, Z.: Do Large
+Language Models Truly Grasp Addition? A
+Rule-Focused Diagnostic Using Two-Integer
+Arithmetic (2025)
+[53] Borenstein, M., Hedges, L.V., Higgins, J.P.,
+Rothstein,
+H.R.:
+Introduction
+to
+Meta-
+analysis. John Wiley & Sons, Hoboken, NJ
+(2021)
+[54] Arenhart, R.S., Martins, T., Ueda, R.M.,
+Souza, A.M., Zanini, R.R.: Energy use and its
+contributors in hotel buildings: A systematic
+review and meta-analysis. PloS one 19(10),
+0309745 (2024)
+[55] Guan, Z., Luo, Y., Liu, H., et al.: Association
+of anthropometric parameter with myopia in
+children and adolescents: A systematic review
+and meta-analysis. International Journal of
+Obesity 49, 2395–2405 (2025) https://doi.or
+g/10.1038/s41366-025-01900-8
+[56] Liu, B., Scherer, L., Bodegom, P.M., Sun, Z.,
+Behrens, P.: Exploring the spatial relation-
+ship between carbon storage and biodiversity:
+A systematic review and meta-analysis. Land
+Degradation & Development 36(8), 2786–
+2797 (2025)
+[57] Zhuniq, M., Winter, F., Aguilar-Raab, C.:
+Compassion for others and well-being: a
+meta-analysis. Scientific Reports 15, 36478
+(2025) https://doi.org/10.1038/s41598-025-2
+3460-7
+[58] Niu, J., Liu, Z., Gu, Z., Wang, B., Ouyang,
+L., Zhao, Z., Chu, T., He, T., Wu, F., Zhang,
+Q., Jin, Z., Liang, G., Zhang, R., Zhang,
+W., Qu, Y., Ren, Z., Sun, Y., Zheng, Y.,
+Ma, D., Tang, Z., Niu, B., Miao, Z., Dong,
+H., Qian, S., Zhang, J., Chen, J., Wang, F.,
+Zhao, X., Wei, L., Li, W., Wang, S., Xu,
+R., Cao, Y., Chen, L., Wu, Q., Gu, H., Lu,
+L., Wang, K., Lin, D., Shen, G., Zhou, X.,
+Zhang, L., Zang, Y., Dong, X., Wang, J.,
+Zhang, B., Bai, L., Chu, P., Li, W., Wu,
+J., Wu, L., Li, Z., Wang, G., Tu, Z., Xu,
+C., Chen, K., Qiao, Y., Zhou, B., Lin, D.,
+Zhang, W., He, C.: MinerU2.5: A Decoupled
+Vision-Language Model for Efficient High-
+Resolution Document Parsing (2025)
+[59] Kwon, W., Li, Z., Zhuang, S., Sheng, Y.,
+Zheng, L., Yu, C.H., Gonzalez, J., Zhang, H.,
+Stoica, I.: Efficient memory management for
+large language model serving with pagedat-
+tention. In: Proceedings of the 29th Sympo-
+sium on Operating Systems Principles. SOSP
+’23, pp. 611–626. Association for Comput-
+ing Machinery, New York, NY, USA (2023).
+https://doi.org/10.1145/3600006.3613165
+[60] Zhou, D., Sch¨arli, N., Hou, L., Wei, J., Scales,
+N., Wang, X., Schuurmans, D., Cui, C., Bous-
+quet, O., Le, Q.V., Chi, E.H.: Least-to-most
+prompting enables complex reasoning in large
+language models. In: The Eleventh Interna-
+tional Conference on Learning Representa-
+tions (2023)
+[61] Press, O., Zhang, M., Min, S., Schmidt, L.,
+Smith, N., Lewis, M.: Measuring and nar-
+rowing the compositionality gap in language
+models. In: Bouamor, H., Pino, J., Bali, K.
+26
+
+
+(eds.) Findings of the Association for Compu-
+tational Linguistics: EMNLP 2023, pp. 5687–
+5711. Association for Computational Linguis-
+tics, Singapore (2023). https://doi.org/10.1
+8653/v1/2023.findings-emnlp.378
+[62] Khot, T., Trivedi, H., Finlayson, M., Fu, Y.,
+Richardson, K., Clark, P., Sabharwal, A.:
+Decomposed prompting: A modular approach
+for solving complex tasks. In: The Eleventh
+International Conference on Learning Repre-
+sentations (2023)
+27

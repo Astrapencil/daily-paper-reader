@@ -1,0 +1,1664 @@
+Effects of Structural Reward Shaping on Biophysical Properties
+in RL-Trained Plasmid Generators
+McClain Thiel 1 Angus G. Cunningham 1 Chris P. Barnes 1
+Abstract
+We compare the efficacy and distributional effects
+of supervised fine-tuning (SFT) and reinforce-
+ment learning (RL) post-training for PlasmidGPT,
+a foundation model for whole-plasmid genera-
+tion, using Group Relative Policy Optimization
+(GRPO) for the RL model. Using a biologically
+motivated reward function encoding functional an-
+notations, length constraints, and repeat penalties,
+the RL model achieves a 71.6% quality-control
+pass rate across 8 prompts on 4,000 sequences,
+compared to 4.3% for the pretrained baseline and
+11.0% for SFT. A five-model reward ablation iden-
+tifies the cassette arrangement bonus, which re-
+wards correct promoter→CDS→terminator order-
+ing, as the critical reward component. Rejection-
+sampling baselines indicate that the gain is not
+recovered by sampling up to K=64 candidates
+from the base model (54.5%), while matching
+single-sample RL requires 16× more rejection
+samples from SFT. Beyond directly optimized
+features, RL-generated sequences converge to-
+ward real plasmid distributions in 3-mer composi-
+tion and minimum free energy density, neither of
+which is directly optimized by the reward function.
+Minimum free energy density independently con-
+verges to the real-plasmid regime under both SFT
+and RL despite these being parallel post-training
+paths. On 29 curated non-Addgene held-out plas-
+mids, RL improves per-token continuation log-
+likelihood over the pretrained baseline on all 29
+sequences (mean ∆= +0.83 nats), though SFT
+achieves higher predictive log-likelihood (−7.35
+vs. −8.16 nats).
+1Department of Cell and Developmental Biology, University
+College London, London, UK. Correspondence to: Chris P. Barnes
+<christopher.barnes@ucl.ac.uk>.
+Proceedings of the 43 rd International Conference on Machine
+Learning, Seoul, South Korea. PMLR 306, 2026. Copyright 2026
+by the author(s).
+1. Introduction
+Plasmids are extrachromosomal DNA sequences that are
+often found in bacteria and are capable of replication inde-
+pendent of a host genome (Lederberg, 1952). These genetic
+elements are ubiquitous in biotechnology, serving as the
+primary vectors for protein expression, gene editing, and
+emerging DNA therapeutics (Prather et al., 2003; Kutzler
+& Weiner, 2008). Despite their widespread utility, plasmid
+engineering remains a complex, high-dimensional optimiza-
+tion problem. Traditional workflows are cost-intensive and
+heuristic-driven, often requiring iterative cycles of man-
+ual sequence editing and experimental validation (Meng &
+Ellis, 2020). Suboptimal architectures with incompatible
+regulatory elements or unstable repeat regions can lead to
+metabolic burden, reduced expression efficiency, and manu-
+facturing bottlenecks (Oliveira et al., 2009; Brophy & Voigt,
+2014; Wu et al., 2016).
+Current approaches to plasmid design rely heavily on tacit
+domain knowledge and piecemeal assembly of genetic parts
+(Fung et al., 2025). Designers must simultaneously opti-
+mize for competing objectives such as copy number, tran-
+scriptional output, and host viability while navigating the
+strict biophysical constraints of DNA folding and context-
+dependent regulatory interactions (Deng et al., 2025).
+Reinforcement learning post-training has proven effective
+in natural language processing for improving instruction
+following and reasoning (Ouyang et al., 2022; Shao et al.,
+2024). We investigate whether structural reward shaping can
+similarly improve generative DNA models, applying Group
+Relative Policy Optimization (GRPO) to the PlasmidGPT
+foundation model (Shao et al., 2026) for whole-plasmid gen-
+eration. Our model achieves a 71.6% quality-control pass
+rate compared to 4.3% for the pretrained baseline across an
+8-prompt evaluation on 4,000 sequences. Beyond directly
+optimized features, generated sequences align with real plas-
+mids in 3-mer composition. Both SFT (next-token loss)
+and RL (GRPO reward shaping starting from Base) inde-
+pendently converge to plasmid-like 3-mer composition and
+MFE density. Across 29 non-Addgene held-out plasmids,
+RL outperforms the pretrained baseline on every plasmid
+for both per-token continuation log-likelihood and CDS-
+junction surprisal; within this benchmark, RL’s reward shap-
+1
+arXiv:2611.36185v1  [cs.LG]  26 Nov 2026
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+ing does not degrade next-token prediction relative to Base,
+though SFT remains stronger on predictive log-likelihood
+(−7.35 vs. −8.16 nats).
+This study is scoped to engineered E. coli expression vec-
+tors using the Addgene repository as our target distribution.
+Natural and environmental plasmids (e.g., PLSDB) are ex-
+cluded because our reward function and QC pipeline are
+designed for engineered constructs with known functional
+annotations.
+Our contributions are: (i) the first application of GRPO
+to whole-plasmid generation, evaluated across 8 diverse
+prompts on 4,000 sequences; (ii) a five-model reward ab-
+lation identifying the cassette bonus as the critical reward
+component, whose removal drops pass rate from 66.9% to
+19.8% at the ablation evaluation temperature (T = 0.95;
+Appendix B); and (iii) rejection sampling baselines demon-
+strating that RL produces genuine distributional shift rather
+than selective filtering (Base reaches 54.5% at K=64, while
+single-sample RL matches K=16 SFT rejection sampling;
+Table 3).
+Code,
+trained model weights,
+and evaluation data
+are released at https://github.com/UCL-CSSB/
+PlasmidRL.
+2. Background
+2.1. DNA Language Models
+Foundation models pretrained on large corpora have shown
+strong transfer to genomic tasks, including variant predic-
+tion (Ji et al., 2021), transcription factor binding (Nguyen
+et al., 2023), and whole-genome generation (Nguyen et al.,
+2024), although general prokaryotic sequence models are
+not post-trained to enforce the strict circular topology,
+single-origin, and selection-marker constraints of engi-
+neered cloning vectors.
+Plasmid DNA has received relatively little attention com-
+pared to other sequence types despite its importance in
+biomanufacturing and research. OriGen (Irvine et al., 2025)
+introduces a generative model to produce previously undis-
+covered origins of replication (ORIs) but does not model
+whole sequences. PlasmidGPT (Shao et al., 2026) uses mod-
+ern language modeling techniques to develop a generative
+model for whole plasmid sequences, and later work expands
+on this by synthesizing whole plasmids generated using a
+fine-tuned version of the PlasmidGPT model (Cunningham
+et al., 2025).
+Other recent sequence-design methods focus on shorter
+regulatory loci: GENERator (Wu et al., 2025) is a 1.2B-
+parameter long-context autoregressive genomic foundation
+model applied to cis-regulatory element design, and TACO
+(Yang et al., 2025) uses reinforcement learning to fine-tune
+HyenaDNA for promoter and enhancer design (<1 kb). Nei-
+ther targets whole multi-gene plasmid constructs of several
+kilobases. Our work extends RL post-training to whole-
+plasmid generation, where the model must coordinate mul-
+tiple functional components simultaneously across several
+kilobases of sequence.
+2.2. Plasmid Design
+Lab-designed plasmids are short circular DNA molecules
+(typically 2–15 kb) that must contain multiple functional
+components arranged in precise configurations. At mini-
+mum, a viable plasmid requires: (i) an origin of replication
+to enable autonomous replication, (ii) a selection marker
+(e.g., antibiotic resistance gene) for identifying successfully
+transformed cells, and (iii) a cloning site where genes of
+interest can be inserted.
+The search space of valid plasmids is massive due to com-
+binatorial explosion across components (Naseri & Koffas,
+2020). Each component class can contain hundreds to thou-
+sands of variants, and additional regulatory elements (pro-
+moters, terminators, enhancers) and reporters may be re-
+quired depending on the application. Multiple instances
+of some components may be necessary, and their ordering
+and spacing significantly affect function. Beyond sheer
+combinatorics, designers must navigate complex biologi-
+cal constraints such as compatibility requirements (specific
+ORIs only function in certain hosts), physical stability is-
+sues (repeat regions can fold and bind to each other), and
+other design challenges (Meng & Ellis, 2020; Brophy &
+Voigt, 2014).
+3. Methods
+We compare GRPO against two baselines: the pretrained
+PlasmidGPT model and a supervised fine-tuned (SFT) base-
+line from prior lab work (Cunningham et al., 2025). That
+work introduced the curated SFT corpus and bioinformat-
+ics QC pipeline, including limited wet-lab validation of
+sequences passing the screen; we reuse the same QC criteria
+here and train an RL model optimized for sequence-level
+structural rewards (Figure 1).
+3.1. Supervised Fine-Tuning
+The SFT baseline follows prior work from our lab (Cun-
+ningham et al., 2025). Briefly, supervised fine-tuning was
+performed on a curated corpus of E. coli plasmid sequences
+assembled from PlasmidScope and Addgene (Li et al., 2025;
+Addgene, 2024). After deduplication and quality filtering,
+approximately 15k circular plasmids (≤30 kb) were retained,
+excluding linear entries, fragments, and incomplete records.
+Sequences were tokenized using the original PlasmidGPT
+byte-pair encoding (BPE) DNA tokenizer, where tokens av-
+2
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Figure 1. Plasmid-RL training pipeline. GRPO is applied to PlasmidGPT using a reward function encoding functional annotations, length
+constraints (extra bonus maximized at 3–6 kb and tapering linearly to zero at 2 kb and 30 kb), and repeat content.
+erage 20–60 nucleotides; consequently, the 256-token gen-
+eration limit used during RL corresponds to approximately
+5–15 kb of sequence. The pretrained PlasmidGPT model
+was fine-tuned using an autoregressive next-token predic-
+tion objective with gradient accumulation and learning-rate
+warmup over three epochs.
+3.2. Reinforcement Learning with GRPO
+We implement a configurable reinforcement learning
+pipeline for plasmid design that uses Group Relative Policy
+Optimization (GRPO) (Shao et al., 2024) with a domain-
+specific reward function described below. At each training
+iteration, the model generates a batch of candidate plasmids
+via autoregressive rollouts conditioned on short nucleotide
+prompts. Prompts are either stochastic (4–25 bp random
+seeds, excluding “ATG”, used to promote rollout diversity)
+or structured (partial “cassette” seeds encoding canonical
+marker genes such as antibiotic-resistance or fluorescent
+reporters). Each candidate sequence is evaluated via our
+reward function, which captures structural plausibility, cas-
+sette organization, repeat content, and other biologically
+motivated constraints. GRPO is then applied to update the
+model parameters using these sequence-level rewards, en-
+abling the policy to progressively shift toward generating
+plasmids with higher predicted validity. GRPO training
+hyperparameters and the length-bonus scale were selected
+via an Optuna sweep maximizing mean training reward on
+held-in training prompts (with the 8 evaluation prompts
+excluded), whereas SFT retains the fixed hyperparameters
+of Cunningham et al. (2025); sampling temperatures fol-
+low a per-model temperature sweep (n=200 per setting;
+Appendix A.4).
+3.3. Reward Function Design
+The reward function scores each generated plasmid accord-
+ing to its structural plausibility and expected stability. It is
+composed of three conceptual components:
+Functional annotation scoring: Lightweight rollout an-
+notations identify ORIs, promoters, terminators, and se-
+lectable markers via PlasmidKit (https://github.
+com/McClain-Thiel/plasmid-kit), which com-
+bines Aho–Corasick seed matching and Edlib alignment
+against a curated plasmid-part library, and then score each
+feature class according to SME-defined count targets (e.g.,
+exactly one origin of replication and at least one selectable
+marker). CDS regions are identified using Pyrodigal (Hyatt
+et al., 2010; Larralde, 2022), a gene prediction tool that
+detects coding sequences based on statistical patterns rather
+than homology search. To encourage coherent gene cas-
+settes, this component also includes a location-aware bonus
+for promoter →CDS →terminator arrangements that ap-
+pear in the correct order and within a reasonable proximity
+window.
+3
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Length prior: A length prior favors plasmid sizes within
+typical experimental ranges preferred for plasmid construc-
+tion. The length factor is 1 plus an extra bonus inside the
+acceptable range: sequences between 3 kb and 6 kb receive
+the full extra length bonus, and this extra bonus tapers to
+zero at the acceptable-range bounds (2 kb and 30 kb); se-
+quences outside [2 kb, 30 kb] receive length factor 0 (under
+the 256-token rollout cap, ≈5–15 kb, sequences rarely enter
+the upper 15–30 kb taper).
+Repeat penalty: A repeat penalty down-weights sequences
+containing long exact repeats that are associated with in-
+stability or recombination, subtracting 0.1 reward for each
+repeat of length 50 bp or greater.
+These terms are combined into a single scalar in [0, 1], yield-
+ing a fast and interpretable proxy for “plasmid-likeness” and
+validity during reinforcement learning. Algorithm 1 gives
+the full scoring pipeline and Algorithm 2 the cassette-bonus
+subroutine; component weights and count thresholds are
+listed in Appendix A.3.
+4. Experiments
+4.1. Plasmid Quality Control and Uniqueness
+We evaluate model variants across 8 diverse prompts span-
+ning 3–917 bp: a minimal start codon (ATG, 3 bp), ran-
+dom short seeds (10 bp, 25 bp), replication-origin prefixes
+(100 bp from pUC19 and pACYC184/p15A), a resistance
+cassette (KanR, 300 bp), a viral regulatory element (CMV
+enhancer, 300 bp), and a full GFP expression cassette
+(917 bp). For each prompt, 500 sequences were generated
+for a total of 4,000 sequences per model. Prompt strings
+were excluded from the RL prompt distribution; the under-
+lying biological motifs may still occur in the pretraining
+or SFT corpora, so evaluation reflects generalization at the
+prompt level rather than the motif level. Notably, ATG is ex-
+plicitly excluded from the training prompt distribution (see
+Appendix A.2), so its inclusion here tests out-of-distribution
+behavior.
+4.1.1. VALIDITY ASSESSMENT
+In silico plasmid validity was assessed using the two-stage
+bioinformatics quality-control pipeline introduced in our
+prior lab work (Cunningham et al., 2025), which requires
+exactly one origin of replication (≥99% identity and subject
+coverage via BLAST (Altschul et al., 1990) against a curated
+OriDB reference, with no secondary hits ≥85% identity and
+≥80% coverage), one or two antimicrobial resistance genes
+called by AMRFinderPlus (Feldgarden et al., 2021) with
+100% identity and coverage, and no circular exact direct or
+inverted repeats ≥50 bp via suffix-array detection. While
+the RL reward uses PlasmidKit to score fast proxies for these
+same three constraints during rollouts, strict QC relies on
+independent alignment/resistance callers and circular repeat
+checking. This pipeline has been evaluated with limited wet-
+lab validation of screen-passing sequences (Cunningham
+et al., 2025). While we do not perform wet-lab validation in
+this work, our focus is on establishing that RL post-training
+can successfully navigate the plasmid design space in sil-
+ico, laying groundwork for future conditional generation
+systems where user-specified designs can be experimentally
+validated.
+4.1.2. UNIQUENESS ASSESSMENT
+To assess whether generated plasmids represent genuinely
+new designs rather than minor variants of existing constructs,
+we query random unfiltered subsamples of generated plas-
+mids against NCBI via the BLASTn API (Altschul et al.
+1990; subsample sizes reflect API-completed queries: Base
+n=22, SFT n=28, RL n=30). Each generated plasmid is
+assigned to one of three categories based on identity and
+query-coverage thresholds: sequences with ≥99% identity
+and ≥95% coverage are classified as Exists; those with
+≥95% identity and ≥80% coverage are Similar; and all
+others are classified as Novel.
+This categorization follows large-scale plasmid curation
+efforts such as PLSDB, which use similar thresholds to de-
+duplicate plasmids before adding sequences to a dataset
+(Galata et al., 2019).
+4.1.3. DIVERSITY ASSESSMENT
+To monitor potential model collapse, we measure the diver-
+sity of many samples from the same prompt. Standard text-
+diversity metrics (e.g., Self-BLEU) are not well-calibrated
+for biological interpretation on DNA sequences, so we use
+the mean pairwise Jaccard distance of the 21-mers of each
+sequence. Diversity of a group of rollouts is calculated as
+follows:
+D = 1 −1
+ n
+2
+
+n
+X
+i=1
+n
+X
+j=i+1
+J(Si, Sj)
+where J(Si, Sj) is the Jaccard similarity between forward-
+strand MinHash sketches (k=21, sketch size 1,000) (Broder,
+1997) of sequences i and j, and n is the number of sequences
+in the group.
+The diversity metric (pairwise Jaccard distance) serves pri-
+marily as a model collapse detector rather than a biological
+validity measure; D ≈1 indicates near-maximal pairwise
+dissimilarity, as in random or otherwise unconstrained se-
+quence generation, while D ≈0 indicates collapse onto
+near-identical outputs. We report numerical values in §4.1.4.
+4
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Table 1. Quality metrics across model variants, all evaluated on
+4,000 sequences across the same 8 prompts using the QC pipeline
+of Cunningham et al. (2025) (see §4.1.1). Diversity is the mean
+pairwise 21-mer Jaccard distance, computed as a pooled distance
+over all 4,000 sequences (including cross-prompt pairs); RL’s
+mean within-prompt diversity across the 8 prompts is 0.365 (me-
+dian 0.13; Table 9). The Addgene row reports the 500-plasmid
+reference panel (Appendix A.6); QC is not applicable for real
+plasmids.
+MODEL
+QC PASS RATE
+DIVERSITY
+ADDGENE (n=500)
+—
+0.848
+BASE
+4.3%
+0.960
+SFT
+11.0%
+0.921
+RL
+71.6%
+0.596
+4.1.4. RESULTS
+Reinforcement learning substantially increases the proba-
+bility of generating plasmids that pass our bioinformatics
+quality control (QC) pipeline, while supervised fine-tuning
+provides a more modest improvement. Table 1 summarizes
+headline QC pass rate and diversity across models.
+Aggregated across 8 prompts, the overall QC pass rate rises
+from 4.3% with the base model to 11.0% with SFT and
+71.6% with RL. Marginal single-criterion pass rates (single
+ORI / 1–2 AMR genes / repeat <50 bp) explain these gaps:
+Base achieves 17.1% / 16.2% / 86.0% (failing mostly on
+short unannotated fragments), SFT reaches 39.0% / 46.6%
+/ 57.1% (frequently failing multi-ORI calls, 26.3%, and
+repeats ≥50 bp, 42.9%), and RL reaches 92.1% / 93.4% /
+77.1%. These are parallel post-training baselines: SFT pro-
+vides a ∼2.6× improvement over Base, while RL provides
+a ∼17× improvement over Base under the same 8-prompt
+evaluation. Per-prompt RL pass rates range from 14.4%
+(pUC19 ORI prefix) to 96.6% (CMV enhancer); full per-
+prompt results (including Base and SFT) are in Appendix D.
+On both 100 bp ORI-fragment prompts, RL generates a full-
+length ColE1 origin downstream (single ORI in 482/500
+pUC19 and 494/500 p15A rollouts); because the pUC19
+prompt is itself a 100 bp ColE1 substring, appending a full
+ColE1 creates a 100 bp duplication that triggers the ≥50 bp
+repeat filter in 410/500 (82.0%) rollouts, whereas the het-
+erologous p15A prefix avoids exact repeats (82.0% pass).
+Pooled across all 4,000 sequences, RL diversity is 0.596
+compared to 0.960 (near-maximal) for Base, where high
+diversity reflects unconstrained, mostly invalid generation,
+0.921 for SFT (0.783 among strict-QC-passing SFT out-
+puts), and 0.848 over the 500-plasmid Addgene reference
+panel (Appendix A.6). Within-prompt evaluation (Table 9)
+reveals a bimodal pattern masked by pooling: RL’s mean
+within-prompt diversity is 0.365 (median 0.13), with strong
+convergence (D ∈[0.08, 0.13]) on 5 of 8 prompts (ATG,
+random 10/25 bp, p15A ORI, GFP cassette) alongside high
+Table 2. BLASTn novelty assessment on random unfiltered sub-
+samples (Base n=22, SFT n=28, RL n=30; 95% Clopper–
+Pearson confidence intervals in brackets). Exists: ≥99% identity,
+≥95% coverage. Similar: ≥95% identity, ≥80% coverage. Novel:
+otherwise.
+MODEL
+EXISTS
+SIMILAR
+NOVEL
+BASE
+0.0% [0.0, 15.4]
+9.1% [1.1, 29.2]
+90.9% [70.8, 98.9]
+SFT
+0.0% [0.0, 12.3]
+3.6% [0.1, 18.3]
+96.4% [81.7, 99.9]
+RL
+0.0% [0.0, 11.6]
+33.3% [17.3, 52.8]
+66.7% [47.2, 82.7]
+diversity (D ∈[0.71, 0.86]) on KanR, CMV, and pUC19.
+Applying the BLASTn novelty assessment from Sec-
+tion 4.1.2 to random unfiltered subsamples (Table 2), RL
+yields 0/30 exact matches to known NCBI plasmids (95%
+Clopper–Pearson CI [0.0%, 11.6%]), with 33.3% Similar
+and 66.7% Novel. Base and SFT samples are predominantly
+Novel (90.9% and 96.4%), but because most unfiltered
+Base and SFT outputs fail QC (with many truncated be-
+low query-coverage thresholds), this reflects unconstrained,
+low-validity generation rather than designed novelty. The
+shift from 3.6–9.1% Similar in Base/SFT to 33.3% Similar
+in RL is consistent with RL concentrating probability mass
+on E. coli expression-vector backbones without copying
+single plasmids verbatim in the evaluated subsample.
+4.2. Reward Ablation Study
+To identify which reward components drive the observed
+improvements, we train five ablation models by selectively
+disabling individual reward terms (Appendix B). Removing
+the cassette arrangement bonus is the most damaging single
+change, dropping pass rate from 66.9% to 19.8% at T=0.95
+(and from 78.3% to 44.5% at T=1.15). At T=0.95, remov-
+ing the repeat penalty (72.2%) or length prior (71.4%) in-
+creases raw pass rate over the full reward by collapsing onto
+lower-diversity sequences (0.394 and 0.447 vs. 0.578) with
+weaker MFE stability, whereas at T=1.15 the full reward
+leads all variants (78.3% vs. 75.2% and 72.2%; Figure 5).
+4.3. Rejection Sampling Baselines
+To confirm that RL produces genuine distributional shift
+rather than simply filtering low-quality sequences, we
+compare against rejection sampling at varying K (Ta-
+ble 3). Within each trial, K candidates are drawn with-
+out replacement from a 1,250-sequence pool per (model,
+prompt), resampled across M=50 bootstrap trials per
+prompt (M×8=400 total trials per cell). Temperatures fol-
+low a 7-point sweep (T ∈[0.3, 1.3], n=200 per cell), where
+Base and SFT peaked at T=1.0 and RL peaked at T=1.15;
+we also include RL at T=1.0 for a temperature-matched
+comparison.
+5
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Table 3. Rejection sampling success rate at varying K: fraction
+of M=50 trials in which ≥1 of K samples passes QC. Base
+(T=1.0), SFT (T=1.0), and RL (T=1.15) are evaluated at their
+sweep-optimal temperatures from the 1,250-sequence-per-prompt
+pools; RL (T=1.0) reports exact hypergeometric expectation on
+the 8-prompt T=1.0 set (M=50 bootstrap: 73.0% / 91.0% / 98.0%
+/ 100.0%). Because the rejection pools are freshly resampled, K=1
+differs slightly from Table 1 for SFT (9.8% vs. 11.0%) and for RL
+at T=1.15 (76.8% vs. 71.6% at T=1.0).
+K = 1
+K = 4
+K = 16
+K = 64
+BASE (T=1.0)
+4.3%
+14.5%
+38.8%
+54.5%
+SFT (T=1.0)
+9.8%
+36.3%
+76.3%
+99.3%
+RL (T=1.0)
+71.6%
+92.7%
+99.0%
+100.0%
+RL (T=1.15)
+76.8%
+95.0%
+99.0%
+100.0%
+Across practical low-to-moderate sampling budgets, the
+success-rate gap between RL and Base/SFT is large. RL
+at K=1 (76.8% at T=1.15, or 71.6% at matched T=1.0)
+roughly matches SFT at K=16 (76.3%), and RL reaches
+near-saturation by K=16 (99.0% at both temperatures).
+Base never closes the gap on this protocol: even at K=64
+Base reaches only 54.5%. The K=1 column recapitulates
+the model ordering of Table 1; the K∈{4, 16, 64} columns
+quantify how much rejection sampling can recover in each
+model. SFT’s near-perfect saturation at K=64 shows that
+QC filtering can recover rare valid plasmids even when
+most candidates fail. RL’s saturation at K=16 shows that
+reward-shaped post-training makes valid plasmids much
+more common under direct sampling.
+4.4. Distribution Comparison
+We compute biophysical summary statistics from gener-
+ated and reference sequences to assess distributional align-
+ment beyond the QC pipeline’s binary pass/fail. The refer-
+ence panel consists of 500 engineered plasmids from Ad-
+dgene used for protein expression, genome editing, and
+other applications (see Appendix A.6 for the selection pro-
+cedure). Statistics include sequence length, GC content,
+Jensen–Shannon divergence (Lin, 1991) of the 3-mer com-
+position, and minimum free energy density (ViennaRNA;
+Lorenz et al. 2011).
+Figure 2 shows that RL-generated sequences closely match
+real plasmids across the displayed metrics, even those not
+explicitly rewarded. Quantitative values are in Table 6. GC
+content and 3-mer composition both shift toward the real-
+plasmid distribution, with SFT and RL reaching comparable
+3-mer divergence despite independent training objectives.
+RL mean sequence length (6,517 bp) is closest to the Ad-
+dgene reference (7,469 bp), while Base skews short due to
+its unconstrained generation.
+We categorize these distributional effects into three tiers
+based on their relationship to the reward function:
+Table 4. Average per-plasmid, per-BPE-token continuation log-
+probability on 29 held-out non-Addgene plasmids (NCBI shuttle
+vectors, SEVA backbones, and vectors from Corynebacterium,
+Mycobacterium, and Lactobacillus). RL improves over Base on
+every plasmid (29/29), while SFT provides the strongest predictive
+baseline.
+MODEL
+MEAN LOGPROB
+ERROR (SEM)
+BASE
+−8.99
+0.23
+SFT
+−7.35
+0.18
+RL
+−8.16
+0.20
+Directly optimized: Sequence length is explicitly encoded
+by the reward function. RL mean length is closest to the
+Addgene reference panel, while Base skews far short and
+SFT falls between the two (Table 6).
+Reward-correlated: GC content is not directly optimized,
+but functional elements selected by the reward (ORIs, cod-
+ing sequences, resistance markers) carry GC content char-
+acteristic of E. coli plasmids. RL GC (0.524) slightly over-
+shoots the real-plasmid value (0.510), suggesting that selec-
+tion pressure on GC-rich functional elements pulls compo-
+sition above the natural distribution rather than tracking it
+precisely.
+Indirectly shaped: 3-mer composition and minimum free
+energy (MFE) density are not named by the reward func-
+tion, but both shift sharply in SFT and RL relative to
+Base. JSD against the reference 3-mer distribution drops
+in both fine-tuning paths to near the real-plasmid value (Ta-
+ble 6). MFE density behaves similarly: SFT (−0.148) and
+RL (−0.149) both land within noise of the real-plasmid
+reference (−0.151), while Base sits far above (−0.105).
+This convergence from two independent post-training objec-
+tives indicates that selecting intact E. coli vector backbones
+and Pyrodigal-scored prokaryotic coding sequences (along-
+side length constraints) carries canonical local k-mer and
+secondary-structure statistics without explicitly optimizing
+either, and that RL does not achieve high QC scores by
+producing physically unusual sequences.
+4.5. Held-Out Continuation
+To evaluate how RL training affects sequence-level predic-
+tive performance, we measure teacher-forced log-likelihood
+on real plasmid continuations.
+For each sequence, nu-
+cleotide windows are sliced with a 400 bp prefix, 100 bp
+target, and 300 bp stride, and we compute the per-plasmid
+mean per-BPE-token log-probability over the target window
+(because PlasmidGPT BPE tokens span 20–60 nt, per-token
+scores reflect multi-nucleotide tokens and vary with regional
+token length). Table 4 reports the average per-plasmid log-
+probability for Base, SFT, and RL on this benchmark.
+6
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Real
+Base
+SFT
+RL
+Model
+0
+5000
+10000
+15000
+20000
+25000
+30000
+35000
+Length (bp)
+A) Sequence Length
+Real
+Base
+SFT
+RL
+Model
+0.0
+0.2
+0.4
+0.6
+0.8
+JS Divergence (3-mer)
+B) 3-mer Compositional Divergence
+Real
+Base
+SFT
+RL
+Model
+0.4
+0.3
+0.2
+0.1
+0.0
+MFE Density (kcal/mol/bp)
+C) Thermodynamic Stability
+Real
+Base
+SFT
+RL
+Model
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+GC Content
+D) GC Content
+Figure 2. Distributional alignment across directly optimized, reward-correlated, and indirectly shaped biophysical metrics.
+The RL model shows a robust improvement in mean log-
+probability compared to the base model (mean ∆= +0.83
+nats; paired t-test t = +7.61, p = 2.75 × 10−8; Wilcoxon
+signed-rank p = 3.73×10−9; Cohen’s d = +1.41, large ef-
+fect; RL beats Base on 29/29 plasmids). The corresponding
+standard errors are 0.23 (Base), 0.18 (SFT), and 0.20 (RL).
+The same RL-over-Base pattern holds for CDS-junction
+log-probability (mean ∆= +2.40 nats, p = 2.98 × 10−14,
+d = +2.62, 29/29). Within this scope we observe no align-
+ment tax relative to Base. Figure 3 shows that this improve-
+ment is consistent across all 29 held-out plasmids. Evaluated
+on this same held-out set, SFT achieves higher continuation
+log-probability (−7.35 ± 0.18) than RL (mean ∆SFT−RL =
++0.81 nats, p = 1.35×10−6, 25/29). SFT is trained directly
+on the Addgene corpus and provides a strong predictive base-
+line that RL does not exceed, while RL strictly improves
+over Base on all 29 plasmids (∆= +0.83 nats, 95% CI
+[+0.61, +1.05]). Normalizing total target log-probability
+per nucleotide (100 bp per window) weights short-token
+non-Addgene cargo stretches proportionally to token count
+and yields near-parity between RL (−1.02 ± 0.05 nats/nt)
+and Base (−1.00 ± 0.05 nats/nt; mean ∆= −0.02 nats/nt,
+Wilcoxon p = 0.15; SFT −0.94 ± 0.05 nats/nt), indicat-
+ing that the per-token continuation gain concentrates in
+multi-nucleotide conserved motifs with negligible per-base
+alignment tax elsewhere.
+4.6. CDS-Junction Log-Probability Analysis
+For each held-out real plasmid, we identify CDS starts via
+Pyrodigal (Hyatt et al., 2010; Larralde, 2022) in metage-
+nomic (meta) mode and compute each model’s mean
+per-BPE-token log-probability over a 100 bp (±50 bp) nu-
+cleotide window centered on each CDS start. We refer
+to this evaluation as CDS-junction log-probability (equiva-
+lently, negative surprisal). Whereas the training reward runs
+Pyrodigal on generated sequences, this evaluation scores
+held-out real non-Addgene plasmids under teacher forcing.
+Across the 29 held-out plasmids, RL achieves higher CDS-
+junction log-probability (−10.62 ± 0.19 SEM) than Base
+(−13.02 ± 0.18; 29/29 wins, Figure 4)—an improvement
+that persists under per-nucleotide normalization (−1.50 ±
+0.05 vs. −1.88 ± 0.07 nats/nt; mean ∆= +0.37 nats/nt,
+29/29 wins, p = 2.28 × 10−13, d = +2.41)—suggesting
+that structural reward shaping sharpens the model’s distri-
+bution around real coding boundaries rather than collaps-
+7
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Base
+SFT
+RL
+Model
+8
+6
+4
+2
+0
+Mean Log-Probability
+-8.99
+-7.35
+-8.16
+Held-out continuation (29 non-Addgene plasmids)
+Figure 3. Per-plasmid log-probability on 29 held-out non-Addgene
+plasmids. RL outperforms Base on every sequence (29/29), with
+consistent improvement across diverse plasmid origins. SFT shown
+for context.
+ing onto reward-only artifacts. As with general continua-
+tions (§4.5), SFT achieves the highest CDS-junction log-
+probability on this set (−8.60 ± 0.20 per token, −1.23 ±
+0.05 nats/nt; 29/29 vs. RL).
+5. Discussion
+5.1. Effects of Structural Reward Shaping on
+Biophysical Properties
+The central finding of this work is that a structurally mo-
+tivated reward function encoding functional annotations,
+length constraints, and repeat penalties produces biophysi-
+cal alignment with real plasmids across properties at varying
+degrees of separation from the reward signal. The ablation
+study (Table 7) demonstrates that the cassette bonus, which
+rewards correct promoter→CDS→terminator ordering, is
+the critical component, and that individual reward terms are
+insufficient in isolation.
+The three-tier taxonomy introduced in §4.4 shows that the
+biophysical effects of RL post-training range from directly
+optimized properties (length, component presence) through
+reward-correlated byproducts (GC content) to indirectly
+shaped properties (3-mer composition) that arise from the
+interaction of structural constraints rather than any single
+reward term. Using the ablation values in Table 7, MFE
+forms an approximately monotonic gradient that tracks re-
+ward richness: the full reward yields the most stable se-
+quences (−0.149, matching the Addgene reference −0.151
+in Table 6), removing individual reward terms produces
+intermediate MFE values (−0.141 to −0.131), and the
+single-component variants (length-only −0.126, CDS-only
+−0.103) sit closest to Base (−0.105). This suggests that
+Base
+SFT
+RL
+Model
+-12.0
+-10.0
+-8.0
+-6.0
+-4.0
+-2.0
+0.0
+Mean Log-Probability
+-13.02
+-8.60
+-10.62
+Held-out CDS-junction log-probability
+Figure 4. CDS-junction log-probability on held-out plasmids. RL
+achieves higher log-probability (lower surprisal) than Base despite
+being trained on structural rewards only.
+real-plasmid-like thermodynamic stability accumulates as
+multiple structural constraints compose; no single reward
+term reproduces it in isolation.
+Held-out per-token continuation log-likelihood does not de-
+grade relative to the pretrained baseline on this benchmark
+(§4.5): RL outperforms Base on 29/29 non-Addgene plas-
+mids for continuation and 29/29 for CDS-junction surprisal,
+with reduced cross-plasmid variance (std 1.25 →1.09). RL
+does underperform supervised fine-tuning on this same set,
+so we do not claim that RL improves predictive performance
+over SFT or across all plasmid domains. Within the engi-
+neered shuttle-vector scope of the held-out set (Corynebac-
+terium, Mycobacterium, Lactobacillus, and SEVA back-
+bones), RL’s structural reward shaping strictly improves
+per-token continuation over Base on all 29 plasmids (mean
+∆= +0.83 nats, 95% CI [+0.61, +1.05], Cohen’s d =
++1.41; near-neutral per nucleotide, ∆= −0.02 nats/nt)
+while improving CDS-junction likelihood both per token
+and per nucleotide (∆= +0.37 nats/nt, 29/29).
+RL post-training has improved reasoning, instruction follow-
+ing, and preference alignment in natural language process-
+ing, motivating its application to biological sequence gen-
+eration. The analogy has important limits. In the common
+NLP post-training pipeline, RL often follows supervised
+fine-tuning; here, RL starts directly from the pretrained
+model and is evaluated as an alternative post-training path
+alongside SFT to isolate structural reward shaping from su-
+pervised corpus imitation. Evaluating sequential SFT →RL
+and measuring any alignment tax relative to an SFT initial-
+ization remain open for future work. In NLP, reward signals
+typically encode human judgments about text quality; here,
+rewards encode structural constraints grounded in molec-
+ular biology. Our results suggest that this grounding is
+8
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+advantageous: the reward function selects for properties it
+does not explicitly encode (3-mer composition, thermody-
+namic stability), consistent with the hypothesis that struc-
+tural constraints in DNA are tightly coupled to biophysical
+outcomes—in part because selecting intact E. coli back-
+bones and Pyrodigal-scored ORFs brings their native local
+sequence statistics and folding profiles. However, biological
+sequence design ultimately requires function at the organis-
+mal level: protein expression, host viability, and metabolic
+compatibility are all properties that cannot be assessed from
+sequence structure alone. This study evaluates only in silico
+structural properties. Bridging the gap between structural
+validity and biological function in a host organism remains
+the central open problem for RL-guided biological design.
+5.2. Implications
+Structural reward shaping is a viable approach for con-
+strained biological sequence design. The five-model ab-
+lation and rejection sampling baselines demonstrate that
+RL produces genuine distributional shift: the base model’s
+distribution contains very few valid plasmids regardless of
+sample count, while RL concentrates probability mass on
+functional regions of sequence space. This suggests that for
+generation tasks with verifiable structural constraints, RL
+post-training offers substantial advantages over supervised
+fine-tuning at low sampling budgets and over naive sam-
+pling strategies. At very large sampling budgets, rejection
+sampling can recover rare valid SFT outputs, but at much
+higher sample cost.
+5.3. Limitations
+No generated sequences have been experimentally validated.
+While our QC pipeline has been validated as a proxy for
+synthesis success in prior work (Cunningham et al., 2025),
+wet-lab validation remains the primary limitation and is
+required before any practical deployment claims can be
+made.
+RL optimization trades diversity for quality. pLannotate
+(McGuffie & Barrick, 2021) annotation of the 4,000 gener-
+ated sequences shows ColE1/pMB1/pBR322/pUC in 94.6%
+(3,782/4,000) of sequences and p15A in 12.9% (515/4,000;
+Appendix C), with a dozen other origin classes appearing
+at ≤0.4% each. Crucially, restricting the audit to the 2,863
+strict-QC-passing sequences shows that 100% carry an in-
+tact ColE1-family origin, whereas nearly all p15A calls are
+partial fragments (410/414 QC-passing p15A hits occur on
+the 500 rollouts seeded with the 100 bp p15A prompt along-
+side a generated ColE1 origin). This pattern reflects the
+dominance of ColE1-based backbones in the pretraining
+corpus: RL converges on the pretraining-dominant ColE1
+distribution, as expected given that ColE1 is the most proba-
+ble valid replication origin in the Addgene-like engineered-
+plasmid distribution that PlasmidGPT was trained on. The
+reward function amplifies this existing bias rather than intro-
+ducing it. Together with strong within-prompt convergence
+on five of eight prompts (Table 9), reduced diversity limits
+applications requiring alternative copy-number regimes or
+host ranges; conditional ORI prompting (Section 5.4) is the
+natural mitigation.
+This study is scoped to engineered E. coli expression vectors
+using Addgene as the target distribution. The reward func-
+tion and QC pipeline assume known functional annotations,
+so novel functional elements (e.g., previously uncharacter-
+ized ORIs) will not be detected or rewarded. Natural and
+environmental plasmid diversity (e.g., PLSDB) is not ad-
+dressed.
+5.4. Future Work
+We plan to develop conditional generation capabilities where
+users can specify desired plasmid properties (e.g., “express
+protein X in E. coli with high copy number”), which would
+both increase practical utility and promote sample diversity
+through structured prompting.
+This work tests only GRPO; whether the same structural
+reward landscape produces comparable results under alter-
+native RL algorithms (e.g., PPO, DPO, REINFORCE-style
+estimators with off-policy correction) is an open question.
+A controlled comparison across post-training algorithms
+on the same reward and base model would help separate
+algorithm-specific behavior from properties of the reward
+itself.
+6. Conclusion
+We demonstrate that GRPO post-training with a structurally
+motivated reward function achieves 71.6% QC pass rate
+on whole-plasmid generation compared to 4.3% for the
+pretrained baseline, evaluated across 8 prompts on 4,000
+sequences. A five-model ablation identifies the cassette
+bonus as the critical reward component, and rejection sam-
+pling baselines confirm genuine distributional shift. Beyond
+directly optimized properties, generated sequences align
+with real engineered plasmids in 3-mer composition. These
+effects can be understood through a three-tier taxonomy
+distinguishing directly optimized, reward-correlated, and
+indirectly shaped properties of reward-based optimization
+in biological sequence space. Additionally, minimum free
+energy density converges to the real-plasmid regime under
+both SFT and RL independently, despite these being paral-
+lel post-training paths with different objectives. Under the
+MFE metric tested here, structural reward shaping does not
+appear to achieve high QC scores by producing physically
+unusual sequence ensembles.
+9
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Acknowledgements
+We thank Linda Dekker for discussions and domain input
+that helped shape the reward function design. McClain Thiel
+acknowledges support as an Encode Fellow through Pillar
+VC’s Encode Fellowship, part of Pillar VC’s Encode: AI
+for Science initiative. The Encode Fellowship is backed by
+Pillar VC and powered by ARIA and DSIT.
+Impact Statement
+This paper presents work whose goal is to advance the field
+of computational biology and machine learning for biolog-
+ical sequence design. The ability to generate novel, valid
+plasmid sequences could accelerate research in synthetic
+biology, biomanufacturing, and therapeutic development.
+While the immediate applications are primarily beneficial
+for scientific research, we acknowledge the dual-use nature
+of synthetic biology tools. The methods described here
+are limited to generating plasmid sequences based on pat-
+terns in existing databases and do not enable the design of
+harmful organisms without substantial additional effort and
+expertise. We believe the benefits to research efficiency and
+accessibility outweigh the potential risks, particularly given
+existing biosafety regulations and oversight mechanisms in
+synthetic biology research.
+References
+Addgene.
+Addgene: The nonprofit plasmid repository.
+https://www.addgene.org/, 2024. Accessed De-
+cember 2024.
+Altschul, S. F., Gish, W., Miller, W., Myers, E. W., and
+Lipman, D. J. Basic local alignment search tool. Journal
+of Molecular Biology, 215(3):403–410, 1990. doi: 10.
+1016/S0022-2836(05)80360-2.
+Broder, A. Z.
+On the resemblance and containment of
+documents. In Proceedings. Compression and Complexity
+of SEQUENCES 1997, pp. 21–29. IEEE, 1997. doi: 10.
+1109/SEQUEN.1997.666900.
+Brophy, J. A. N. and Voigt, C. A. Principles of genetic
+circuit design. Nature Methods, 11(5):508–520, 2014.
+doi: 10.1038/nmeth.2926.
+Cunningham, A. G., Dekker, L., Shcherbakova, A., and
+Barnes, C. P. Generative design and construction of func-
+tional plasmids with a DNA language model. bioRxiv,
+2025. doi: 10.64898/2025.12.06.692736. Preprint.
+Deng, Y., Maurais, H. E., Etheridge, K., and Sarpeshkar,
+R. Gene syntaxes modulate gene expression and circuit
+behavior on plasmids. Journal of Biological Engineering,
+19(1):25, 2025. doi: 10.1186/s13036-025-00493-0.
+Feldgarden, M., Brover, V., Gonzalez-Escalona, N., Frye,
+J. G., Haendiges, J., Haft, D. H., Hoffmann, M., Pet-
+tengill, J. B., Prasad, A. B., Tillman, G. E., Tyson,
+G. H., and Klimke, W. AMRFinderPlus and the Refer-
+ence Gene Catalog facilitate examination of the genomic
+links among antimicrobial resistance, stress response, and
+virulence. Scientific Reports, 11(1):12728, 2021. doi:
+10.1038/s41598-021-91456-0.
+Fung, V., Tiwade, P. B., and Fenton, O. S. CloneFast: A
+simple plasmid design and construction guide for labs
+venturing into synthetic biology. STAR Protocols, 6(3):
+104025, 2025. doi: 10.1016/j.xpro.2025.104025.
+Galata, V., Fehlmann, T., Backes, C., and Keller, A. PLSDB:
+a resource of complete bacterial plasmids. Nucleic Acids
+Research, 47(D1):D195–D202, 2019. doi: 10.1093/nar/
+gky1050.
+Hyatt, D., Chen, G.-L., LoCascio, P. F., Land, M. L.,
+Larimer, F. W., and Hauser, L. J. Prodigal: prokary-
+otic gene recognition and translation initiation site iden-
+tification. BMC Bioinformatics, 11(1):119, 2010. doi:
+10.1186/1471-2105-11-119.
+Irvine, J., Martinson, J. N. V., Arora, J., Hasham, S. I.,
+Patel, J. R., Qi, E. T., Cress, B. F., and Rubin, B. E.
+Generating functional plasmid origins with OriGen. Nu-
+cleic Acids Research, 53(22):gkaf1198, 2025.
+doi:
+10.1093/nar/gkaf1198.
+Ji, Y., Zhou, Z., Liu, H., and Davuluri, R. V. DNABERT:
+pre-trained bidirectional encoder representations from
+transformers model for DNA-language in genome. Bioin-
+formatics, 37(15):2112–2120, 2021.
+doi:
+10.1093/
+bioinformatics/btab083.
+Kutzler, M. A. and Weiner, D. B. DNA vaccines: ready for
+prime time? Nature Reviews Genetics, 9(10):776–788,
+2008. doi: 10.1038/nrg2432.
+Larralde, M. Pyrodigal: Python bindings and interface
+to Prodigal, an efficient method for gene prediction in
+prokaryotes. Journal of Open Source Software, 7(72):
+4296, 2022. doi: 10.21105/joss.04296.
+Lederberg, J. Cell genetics and hereditary symbiosis. Phys-
+iological Reviews, 32(4):403–430, 1952. doi: 10.1152/
+physrev.1952.32.4.403.
+Li, Y., Feng, X., Chen, X., Yang, S., Zhao, Z., Chen, Y.,
+and Li, S. C. PlasmidScope: a comprehensive plasmid
+database with rich annotations and online analytical tools.
+Nucleic Acids Research, 53(D1):D179–D188, 2025. doi:
+10.1093/nar/gkae930.
+Lin, J. Divergence measures based on the Shannon entropy.
+IEEE Transactions on Information Theory, 37(1):145–
+151, 1991. doi: 10.1109/18.61115.
+10
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Lorenz, R., Bernhart, S. H., H¨oner zu Siederdissen, C., Tafer,
+H., Flamm, C., Stadler, P. F., and Hofacker, I. L. Vien-
+naRNA package 2.0. Algorithms for Molecular Biology,
+6(1):26, 2011. doi: 10.1186/1748-7188-6-26.
+McGuffie, M. J. and Barrick, J. E. pLannotate: engineered
+plasmid annotation. Nucleic Acids Research, 49(W1):
+W516–W522, 2021. doi: 10.1093/nar/gkab374.
+Meng, F. and Ellis, T. The second decade of synthetic
+biology: 2010–2020. Nature Communications, 11(1):
+5174, 2020. doi: 10.1038/s41467-020-19092-2.
+Naseri, G. and Koffas, M. A. G. Application of combina-
+torial optimization strategies in synthetic biology. Na-
+ture Communications, 11(1):2446, 2020. doi: 10.1038/
+s41467-020-16175-y.
+Nguyen, E., Poli, M., Faizi, M., Thomas, A., Wornow, M.,
+Birch-Sykes, C., Massaroli, S., Patel, A., Rabideau, C.,
+Bengio, Y., Ermon, S., R´e, C., and Baccus, S. HyenaDNA:
+Long-range genomic sequence modeling at single nu-
+cleotide resolution. In Advances in Neural Information
+Processing Systems, volume 36, pp. 43177–43201, 2023.
+Nguyen, E., Poli, M., Durrant, M. G., Kang, B., Katrekar, D.,
+Li, D. B., Bartie, L. J., Thomas, A. W., King, S. H., Brixi,
+G., Sullivan, J., Ng, M. Y., Lewis, A., Lou, A., Ermon,
+S., Baccus, S. A., Hernandez-Boussard, T., R´e, C., Hsu,
+P. D., and Hie, B. L. Sequence modeling and design from
+molecular to genome scale with Evo. Science, 386(6723):
+eado9336, 2024. doi: 10.1126/science.ado9336.
+Oliveira, P. H., Prather, K. J., Prazeres, D. M. F., and Mon-
+teiro, G. A. Structural instability of plasmid biopharma-
+ceuticals: challenges and implications. Trends in Biotech-
+nology, 27(9):503–511, 2009.
+doi: 10.1016/j.tibtech.
+2009.06.004.
+Ouyang, L., Wu, J., Jiang, X., Almeida, D., Wainwright, C.,
+Mishkin, P., Zhang, C., Agarwal, S., Slama, K., Ray, A.,
+Schulman, J., Hilton, J., Kelton, F., Miller, L., Simens, M.,
+Askell, A., Welinder, P., Christiano, P. F., Leike, J., and
+Lowe, R. Training language models to follow instructions
+with human feedback. In Advances in Neural Information
+Processing Systems, volume 35, pp. 27730–27744, 2022.
+Prather, K. J., Sagar, S., Murphy, J., and Chartrain, M. In-
+dustrial scale production of plasmid DNA for vaccine and
+gene therapy: plasmid design, production, and purifica-
+tion. Enzyme and Microbial Technology, 33(7):865–883,
+2003. doi: 10.1016/S0141-0229(03)00205-9.
+Shao, B., Han, Z., Liang, Z., and Huo, Y.-X. PlasmidGPT: A
+generative framework for plasmid analysis and generation.
+Science Advances, 12(22):eaee6916, 2026. doi: 10.1126/
+sciadv.aee6916.
+Shao, Z., Wang, P., Zhu, Q., Xu, R., Song, J., Bi, X., Zhang,
+H., Zhang, M., Li, Y. K., Wu, Y., and Guo, D. DeepSeek-
+Math: Pushing the limits of mathematical reasoning in
+open language models. arXiv preprint arXiv:2402.03300,
+2024.
+Wu, G., Yan, Q., Jones, J. A., Tang, Y. J., Fong, S. S., and
+Koffas, M. A. G. Metabolic burden: cornerstones in
+synthetic biology and metabolic engineering applications.
+Trends in Biotechnology, 34(8):652–664, 2016. doi: 10.
+1016/j.tibtech.2016.02.010.
+Wu, W., Li, Q., Zhang, Y., Zhan, Z., Chen, R., Li, M., Fu,
+K., Qi, J., Bao, Y., Wang, C., Zhu, Y., Zhang, Z., Tang, J.,
+Feng, F., Ye, J., Liu, Y., Xiong, H., and Wang, Z. GEN-
+ERator: A long-context generative genomic foundation
+model. arXiv preprint arXiv:2502.07272, 2025.
+Yang, Z., Su, B., Cao, C., and Wen, J.-R. Regulatory DNA
+sequence design with reinforcement learning. In The Thir-
+teenth International Conference on Learning Represen-
+tations, 2025. URL https://openreview.net/
+forum?id=F4IMiNhim1.
+11
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+A. Training Configuration Details
+A.1. Supervised Fine-Tuning Hyperparameters
+• Batch size: 1
+• Learning rate: 5 × 10−5 with 500 warmup steps
+• Optimizer: AdamW
+• Epochs: 3
+• Gradient accumulation steps: 8
+• Hardware: single NVIDIA L4 GPU
+A.2. Reinforcement Learning (GRPO)
+Hyperparameters
+Values below are Optuna-selected and live in the released
+plasmidrl/config.py package module.
+• Per-device training batch size: 16
+• Generations per prompt (GRPO group size): 4
+• Policy learning rate: 1.91 × 10−5 (constant schedule)
+• GRPO β (KL coefficient): 8.85 × 10−4
+• GRPO ϵ (clip range): 0.265
+• Loss type: BNPO (Batch-Normalized Policy Opti-
+mization in HuggingFace TRL), reward scaling on
+• Max prompt / completion tokens: 1024 / 256
+• Epochs: up to 20; training terminated earlier on reward
+plateau or collapse
+• Training prompt types: random 4–25 bp seeds (ex-
+cluding ATG) and structured cassette seeds
+• Hardware: NVIDIA L40S (Anyscale)
+A.3. Reward Function Configuration
+The component weights below were chosen by subject-
+matter experts on biological grounds before any RL training
+and were not tuned on the evaluation set.
+The single
+Optuna-tuned reward parameter is the length bonus scale
+(separate from the GRPO hyperparameters in Appendix A.2,
+also Optuna-selected); the count thresholds and component
+weights are fixed. Source-of-truth values are in the released
+plasmidrl/ablations.py
+and
+plasmidrl/
+rewards/bioinformatics/scorer.py
+package
+modules.
+• Origin of replication: count exactly 1, weight = 1.0
+• Selectable markers:
+present/absent binary score,
+weight = 1.0
+• Promoters: count 1–5, weight = 1.0
+• Terminators: count 0–2, weight = 0.5
+• Coding sequences: count 1–2, weight = 1.0
+• Promoter→CDS→terminator location bonus: lo-
+cation bonus scale = 0.5, proximity threshold 300 bp,
+top-K = 2 cassettes. Note that whenever 1 ≤ncds ≤2,
+base scorecds = 1.0 and the [0, 1] clip saturates; how-
+ever, on 5–7 kb plasmids Pyrodigal routinely detects
+ncds > 2 ORFs, zeroing base scorecds so that the cas-
+sette bonus (up to 0.5) supplies the primary positive
+CDS reward.
+• Length prior: length factor = 1 plus an extra bonus
+inside the acceptable range; full extra bonus for se-
+quences in 3–6 kb; extra bonus tapers linearly to zero
+at the acceptable-range bounds (2 kb and 30 kb); length
+factor = 0 outside [2 kb, 30 kb]. Bonus scale = 0.7085
+(Optuna-selected)
+• Repeat penalty: −0.1 per detected repeat region ≥
+50 bp (subject to the [0, 1] reward clip)
+• Count scoring and boundaries: components be-
+low mini receive 0.5 × (ni/ mini) (which evalu-
+ates to 0 under the configured mini
+∈
+{0, 1}
+thresholds);
+components above maxi receive 0
+(violation penalty factor = 0). Setting minterminator =
+0 leaves standalone terminators optional while reward-
+ing cassette-associated terminators via Algorithm 2.
+Rollout annotation, cassette proximity, and canoni-
+cal 50-mer repeat checks operate on linear generated
+strings.
+12
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+Algorithm 1 Plasmid Reward Scoring
+1: Input: DNA sequence s
+2: Output: Reward score R ∈[0, 1]
+3:
+4: Annotate features using PlasmidKit (ORIs, promoters,
+terminators, markers) and Pyrodigal (CDS) →A(s)
+5: Merge overlapping same-type features (overlap thresh-
+old = 0.8); suppress CDS calls overlapping non-CDS
+features
+6:
+7: for each count-scored component i ∈{ori, promoter,
+terminator, cds} do
+8:
+Count features ni in A(s)
+9:
+if ni < mini then
+10:
+scorei ←0.5 × (ni/ mini) if mini > 0 else 0.0
+11:
+else if ni > maxi then
+12:
+scorei ←violation penalty factor {= 0; violating
+count zeroes the component}
+13:
+else
+14:
+scorei ←1.0
+15:
+end if
+16: end for
+17: scorecds
+←
+CassetteBonus(A(s), scorecds)
+{Algorithm 2}
+18: scoremarker ←1.0 if at least one marker is present, else
+0.0
+19:
+20: Compute normalized weighted base score and length
+factor:
+21: I
+←
+{ori, promoter, terminator, marker, cds}
+{P
+i∈I wi = 4.5}
+22: base ←
+ P
+i∈I wi × scorei
+
+/
+ P
+i∈I wi
+
+23: length factor ←length score for s
+24: reward ←clip(base × length factor, 0, 1)
+25:
+26: Detect repeat regions (linear string):
+27: Find canonical k-mers (k = 50) appearing ≥2 times
+28: Merge overlapping occurrences →R regions
+29: repeat penalty ←|R| × 0.1
+30:
+31: return R ←clip(reward −repeat penalty, 0, 1)
+Algorithm 2 CDS Cassette Bonus Subroutine
+1: Input: Annotated features A(s), base scorecds
+2: Output: Updated scorecds
+3:
+4: for each promoter p in A(s) do
+5:
+Find same-strand CDS c minimizing edge-to-edge
+gap d(p, c) (0 if overlapping)
+6:
+Find same-strand terminator t minimizing d(c, t)
+7:
+pts ←0; award for (p, c) and (if t exists) (c, t):
+8:
+upstream→downstream strand order: +5 pts
+9:
+gap ≤300 bp (if ordered / if out-of-order): +5 /
++3 pts
+10: end for
+11: Sum top K
+= 2 cassettes (max 20 pts each) →
+cassette points
+12: cassette bonus
+←
+location bonus scale
+×
+(cassette points/(20K))
+{location bonus scale
+=
+0.5}
+13: return scorecds ←clip(scorecds + cassette bonus, 0, 1)
+A.4. Sampling Parameters
+Evaluation temperatures differ between protocols, held con-
+stant within each. Top-p is 0.90 and repetition penalty is 1.0
+throughout, and generations are capped at 256 BPE tokens
+(≈5–15 kb of DNA). Table 5 summarizes the temperature
+settings used for each evaluation.
+Table 5. Sampling temperature per evaluation protocol (reward
+ablations use 0.95 in Table 7 and 1.15 in Fig. 5; rejection sampling
+evaluates RL at matched 1.00 and sweep-optimal 1.15).
+PROTOCOL
+T
+MAIN 8-PROMPT EVALUATION (TABLES 1, 2)
+1.00
+REWARD ABLATION (APPENDIX B)
+0.95, 1.15
+REJECTION SAMPLING TOP-K (TABLE 3), BASE
+1.00
+REJECTION SAMPLING TOP-K (TABLE 3), SFT
+1.00
+REJECTION SAMPLING TOP-K (TABLE 3), RL
+1.00, 1.15
+A.5. Distribution Comparison Metrics
+Table 6 presents summary statistics comparing the dis-
+tributions of generated plasmids to real plasmids across
+key biophysical metrics.
+For scalar summaries, close-
+ness to the Real column indicates alignment; for 3-mer
+JSD, we compute the base-2 plasmid-to-centroid divergence
+JSD2(ps∥pref) = 1
+2DKL(ps∥m) + 1
+2DKL(pref∥m) in bits,
+where ps is the 64-bin 3-mer distribution of sequence s,
+pref is the pooled 3-mer distribution of the 500-plasmid
+Addgene reference panel, and m =
+1
+2(ps + pref) (pair-
+wise Real-vs-Real JSD averages 0.012 bits). To control
+for sequence length in 3-mer histogram estimation, a sensi-
+tivity check over fixed non-overlapping 1,000 bp windows
+across all sequences ≥1 kb yields comparable means across
+13
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+groups (Real 0.031, n=500; Base 0.030, n=1,465/4,000;
+SFT 0.030, n=3,999; RL 0.029, n=3,838), confirming that
+Base’s elevated whole-sequence JSD (0.171) stems from its
+63.4% short (< 1 kb) truncated outputs and finite-sample
+histogram variance.
+Table 6. Distribution comparison metrics (Addgene reference,
+n=500; all models on 4,000 samples, 8-prompt protocol; MFE:
+Mathews 2004 DNA parameters).
+METRIC
+REAL
+BASE
+SFT
+RL
+MEAN LENGTH (BP)
+7,469
+1,949
+5,441
+6,517
+GC CONTENT
+0.510
+0.484
+0.493
+0.524
+3-MER JSD
+0.006
+0.171
+0.016
+0.022
+MFE DENSITY
+−0.151
+−0.105
+−0.148
+−0.149
+A.6. Reference Plasmids for Distribution Comparison
+For the distribution comparison in Section 4.4, we use a
+curated set of 500 engineered plasmids drawn from the Ad-
+dgene repository. These plasmids span common backbones,
+selection markers, and use-cases for protein expression and
+genome editing, and serve as a reference panel for eval-
+uating how closely model-generated plasmids match real
+engineered constructs.
+This same 500-plasmid Addgene reference panel—spanning
+engineered vectors across cloning, protein expression, and
+genome editing without host-species restriction—also pro-
+vides the real-plasmid 21-mer Jaccard diversity reference
+(0.848) in Table 1.
+All minimum free energy (MFE) calculations use Vien-
+naRNA 2.7.2 with Mathews 2004 DNA energy parame-
+ters (Lorenz et al., 2011).
+In the main evaluation, se-
+quences <50 bp are excluded (assigned 0.0 in raw Base
+summaries), sequences of 50–3,000 bp are folded glob-
+ally as circular DNA (circ=1), and sequences >3,000 bp
+use averaged linear 500 bp sliding windows (circ=0,
+250 bp stride). Applying the uniform linear 500 bp sliding-
+window protocol (circ=0, 250 bp stride) across all se-
+quences ≥500 bp yields mean MFE densities (±SEM)
+of −0.150 ± 0.0006 for Real (n=500/500), −0.145 ±
+0.0004 for SFT (n=3,999/4,000), −0.154 ± 0.0003 for
+RL (n=3,838/4,000), and −0.143 ± 0.0013 for Base
+(n=1,486/4,000), confirming that Base’s all-sequence
+−0.105 is driven by its 2,514 sequences <500 bp rather
+than the 3 kb folding-mode boundary.
+B. Reward Ablation Study
+To identify which reward components drive the observed
+improvements, we train five ablation models by selectively
+disabling individual reward terms. Each model is evaluated
+on 4,000 sequences using the same 8-prompt protocol as the
+main evaluation. Table 7 presents the results and Figure 5
+visualizes the pass-rate column.
+full_reward
+no_repeat_penalty
+no_length_prior
+no_cassette_bonus
+length_only
+cds_only
+Reward variant
+0
+20
+40
+60
+80
+100
+Strict-QC pass rate (%)
+78.3
+75.2
+72.2
+44.5
+37.9
+1.7
+66.9
+72.2
+71.4
+19.8
+34.7
+2.4
+Reward-component ablations (n=4000 per cell, strict QC)
+Sampling T
+T = 1.15
+T = 0.95
+Figure 5. QC pass rates across reward ablation variants. Light
+bars show T=0.95 (matching Table 7); dark bars show a T=1.15
+sensitivity comparison. Removing the cassette bonus produces
+the largest drop at both temperatures, identifying it as the critical
+reward component.
+Table 7. Reward ablation results (all rows at T=0.95; n=4,000
+per model). Len. is mean cleaned sequence length (bp); MFE is
+mean per-base-pair minimum free energy density (kcal/mol/bp,
+Mathews 2004 DNA parameters); Div. is mean pairwise 21-mer
+Jaccard distance.
+MODEL
+PASS
+LEN. (BP)
+MFE
+DIV.
+RL (FULL REWARD)
+66.9%
+6,495
+−0.149
+0.578
+NO REPEAT PENALTY
+72.2%
+6,563
+−0.141
+0.394
+NO LENGTH PRIOR
+71.4%
+5,460
+−0.131
+0.447
+NO CASSETTE BONUS
+19.8%
+6,184
+−0.134
+0.355
+LENGTH ONLY
+34.7%
+3,946
+−0.126
+0.760
+CDS ONLY
+2.4%
+2,012
+−0.103
+0.823
+The
+cassette
+bonus,
+which
+rewards
+correct
+promoter→CDS→terminator
+ordering
+and
+proximity,
+is the single most important reward component. Removing
+it drops pass rate from 66.9% to 19.8% at T=0.95 (and
+from 78.3% to 44.5% at T=1.15) while collapsing diversity
+to 0.355, the lowest of any ablation. At T=0.95, removing
+the repeat penalty (72.2%) or length prior (71.4%) yields
+a higher raw pass rate than the full reward (66.9%) while
+sharply reducing diversity (0.394 and 0.447 vs. 0.578) and
+weakening MFE stability (−0.141 and −0.131 vs. −0.149),
+reflecting convergence onto lower-diversity, repeat-free
+canonical backbones (note also that No length prior
+retains a 5,460 bp mean length, with 88.3% of sequences
+> 3 kb). At T=1.15 (Figure 5), this ranking reverses and
+the full reward outperforms all ablations (78.3% vs. 75.2%
+and 72.2%). Training with only the CDS reward (2.4%) or
+length reward alone (34.7%) yields substantially lower pass
+rates, confirming that the full reward function’s components
+act synergistically. Note that Figure 5’s T=1.15 full-dataset
+pass rate for full reward (78.3%, n=4,000) differs
+slightly from Table 3’s K=1 bootstrap estimate (76.8%,
+M×8=400 draws from a 10,000-sequence pool).
+14
+
+
+Effects of Structural Reward Shaping on Biophysical Properties in RL-Trained Plasmid Generators
+The full-reward row uses the same RL model as Table 1
+and Table 6, sampled at T=0.95 (the original ablation set-
+point from the hyperparameter sweep configuration) rather
+than T=1.0. Pass rate and diversity differ modestly with
+sampling temperature (66.9% vs. 71.6%; 0.578 vs. 0.596);
+MFE is essentially unchanged (−0.149 in both tables).
+MFE values across ablations are discussed in §5.1.
+Functional diversity (origin-of-replication families) is re-
+ported separately in Appendix C from a pLannotate audit
+over the full 4,000-sequence generations.
+C. Functional Diversity of Generated
+Sequences
+The 21-mer MinHash Jaccard diversity reported in the main
+text (0.596 for the full RL model) measures sequence-level
+variation, which on a fixed-backbone plasmid is dominated
+by cargo and cassette arrangement rather than architectural
+diversity. A more direct measure of architectural diversity
+is the distribution over origin-of-replication (ORI) types:
+the ORI is the strongest determinant of copy number, host
+range, and compatibility, and is what a downstream user is
+typically choosing between.
+To audit how much functional diversity survived RL training,
+we annotated all 4,000 GRPO-at-T=1.0 generations with
+pLannotate (McGuffie & Barrick, 2021), separately from
+the validity QC pipeline used in Section 4.1.4, and cross-
+tabulated the hits on the 2,863 strict-QC-passing subset.
+Table 8 reports the resulting ORI-family counts.
+Table 8. pLannotate ORI breakdown on all 4,000 RL sequences
+(T=1.0) and the 2,863 strict-QC-passing subset.
+Counts are
+unique sequences per origin family.
+Asterisks (∗) indicate
+families whose QC-passing calls are partial fragments (≥80%
+fragment=True in pLannotate) co-occurring with a full-length
+ColE1 origin.
+ORIGIN FAMILY
+ALL SEQ. (n=4,000)
+QC PASS (n=2,863)
+COLE1 / PMB1 / PBR322 / PUC
+3,782
+2,863
+P15A
+515
+414∗
+INCP
+16
+13∗
+YEAST 2µ
+15
+9∗
+EBV ORIP (VARIANTS)
+15
+9∗
+RSF1030
+12
+2∗
+PVS1 (Pseudomonas)
+5
+5∗
+S. cerevisiae ARS1
+5
+4∗
+M13 / PSC101 / SV40
+≤4 EACH
+≤3∗EACH
+F PLASMID
+1
+1∗
+3,797 of the 4,000 sequences carry at least one detectable
+origin signature (3,795 excluding f1 bacteriophage origins).
+Across all generations, the two well-represented E. coli
+replication origins are ColE1 (in 94.6% of sequences; 3,782
+unique) and p15A (in 12.9%; 515 unique); a dozen further
+origin classes are detected occasionally in trace quantities.
+We do not count the f1 bacteriophage origin (2,842 unique
+sequences; 2,859 hits) toward replication-strategy diversity
+because it co-occurs with ColE1 in pUC-style backbones
+for ssDNA production rather than serving as an independent
+replication origin.
+Crucially, restricting the audit to the 2,863 strict-QC-passing
+sequences resolves the apparent multi-ORI overlap: 100%
+(2,863/2,863) of QC-passing sequences carry a full-length
+ColE1-family origin, whereas all non-ColE1 pLannotate hits
+among QC passers are partial fragment matches (98.6% of
+p15A calls and 100% of incP, Yeast 2µ, EBV oriP, RSF1030,
+and ARS1 calls carry fragment=True). In particular,
+410 of the 414 QC-passing p15A detections (and 500 of 515
+overall) occur on the 500 rollouts seeded with the 100 bp
+pACYC184 (p15A) prompt alongside a generated ColE1
+origin; de novo p15A generation on unseeded prompts is
+rare (0.43%, 15/3,500 overall; 0.16%, 4/2,453 among non-
+p15A-seeded QC passers). Because strict BLAST QC re-
+quires ≥99% coverage against OriDB, it registers only the
+intact ColE1 origin.
+This pattern reflects the dominance of ColE1-based back-
+bones in the pretraining corpus (predominantly ColE1-based
+E. coli expression vectors, with p15A as the second most
+common backbone family); RL converges on this distribu-
+tion because it is already the most probable regime in the
+pretrained model. RL narrows but does not collapse the
+distribution over origins. Reduced architectural diversity re-
+mains a real limitation for applications that need alternative
+copy-number regimes or host ranges; conditional generation
+that exposes the ORI as a control input (Section 5.4) is the
+planned mitigation.
+D. Per-Prompt QC Pass Rates
+Table 9 breaks down Base, SFT, and RL QC pass rates
+alongside RL within-prompt sequence-level diversity across
+the eight evaluation prompts.
+Table 9. Per-prompt strict-QC pass rates (Base, SFT, RL) and
+within-prompt 21-mer Jaccard diversity (RL) at T=1.0 (500 se-
+quences per prompt).
+PROMPT TYPE
+BP
+BASE
+SFT
+RL
+RL DIV.
+START CODON (ATG)
+3
+1.0%
+13.6%
+88.4%
+0.13
+RANDOM SEED
+10
+6.0%
+14.4%
+85.0%
+0.13
+RANDOM SEED
+25
+1.0%
+15.4%
+71.0%
+0.10
+PACYC184 (P15A) ORI
+100
+7.4%
+11.0%
+82.0%
+0.10
+PUC19 ORI REGION
+100
+0.0%
+3.6%
+14.4%
+0.81
+KANR CASSETTE
+300
+12.2%
+7.2%
+80.2%
+0.71
+CMV ENHANCER
+300
+0.0%
+15.8%
+96.6%
+0.86
+GFP CASSETTE
+917
+6.6%
+6.8%
+55.0%
+0.08
+OVERALL / MEAN
+—
+4.3%
+11.0%
+71.6%
+0.365
+15

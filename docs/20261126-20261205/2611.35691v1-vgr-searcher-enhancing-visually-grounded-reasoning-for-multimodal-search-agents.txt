@@ -1,0 +1,2823 @@
+VGR-Searcher: Enhancing Visually Grounded Reasoning
+for Multimodal Search Agents
+Zixian Guo1,2,∗, Feng Zhu1,∗, Rongzhi Zhang3, Jiarui Zhao3, Lingchuan Liu3,†,
+Fan Yang3, Xunliang Cai3, Lei Zhang2, Wangmeng Zuo1,†
+1Harbin Institute of Technology
+2The Hong Kong Polytechnic University
+3Meituan
+Abstract
+With recent advances in training data synthesis, multimodal
+deep search agents can integrate interleaved textual and
+visual evidence to guide subsequent searches and answer
+complex questions. Yet many questions in existing train-
+ing datasets require little further visual reasoning once the
+agent identifies the entity depicted in the image.
+To en-
+courage visual evidence gathering and multimodal reason-
+ing, we introduce a novel data synthesis pipeline for ques-
+tions that require agents to continuously resolve visual clues
+across successive searches. Specifically, we compare se-
+mantically related images to construct visual clues that dis-
+tinguish the target image from plausible alternatives. To
+follow the clue, the agent must conduct close visual inspec-
+tion and identify further search and reasoning directions. To
+increase the complexity of the reasoning paths, we further
+construct questions with complementary reasoning chains
+so that each chain alone leaves several plausible answers,
+while their combination uniquely determines the answer.
+Together, these mechanisms encourage close visual inspec-
+tion and evidence integration across multiple searches. We
+use these questions to train a 9B multimodal search agent,
+VGR-Searcher, through supervised fine-tuning on teacher
+demonstrations followed by reinforcement learning. VGR-
+Searcher outperforms prior specialized search agents on all
+ten visual search benchmarks, with a substantial lead of
+14.7 percentage points on BrowseComp-V3. We will release
+the full stack of data construction and model training to sup-
+port reproducible research on multimodal agentic search.
+1. Introduction
+Advances in tool use and multi-turn reasoning have enabled
+language-model agents to pursue complex queries through
+successive web searches [17, 19, 29].
+Multimodal web
+search is more challenging because the evidence needed
+∗Equal contribution.
+†Corresponding authors.
+to answer a question is distributed across web pages and
+images. Agents search for relevant images and examine
+the visual evidence by closely inspecting and comparing
+fine-grained details. After identifying a visual clue, they
+integrate it with earlier findings from other sources, draw-
+ing on this interleaved textual and visual evidence to deter-
+mine the next search query or resolve the question. Human-
+authored benchmarks such as MMSearch-Plus [25], MM-
+BrowseComp [18], and BrowseComp-V3 [34] provide chal-
+lenging testbeds for multimodal agentic search, with ques-
+tions that can require dozens of tool interactions to trace
+visual clues, inspect relevant images, and integrate visual
+and textual evidence over long reasoning processes.
+Human authors can design benchmark questions around
+several visual clues and verify complex evidence dependen-
+cies, but doing so at the scale of a training set is costly.
+This has motivated recent work on automated data construc-
+tion [3, 13]. However, the integration of intensive visual
+reasoning in search tasks is still limited. For example, a
+common approach replaces an entity name in a textual rea-
+soning chain with an image [8]. Once the agent recognizes
+the depicted entity, the remaining steps degrade into text-
+only search. More recent works [12, 36] introduce depen-
+dencies on newly retrieved images in subsequent searches,
+yet such visual dependencies do not necessarily require
+non-trivial visual reasoning. Individual steps can still be
+solved through straightforward visual recognition without
+closely inspecting the retrieved images. Furthermore, none
+of these existing approaches provide enough details for a
+reproducible framework.
+These limitations highlight three key goals for scalable
+data construction: (1) multi-step visual reasoning, where
+each step requires non-trivial visual interpretation beyond
+simple entity recognition; (2) complementary visual evi-
+dence, where clues obtained from separate searches con-
+tribute distinct information that must be integrated to derive
+the final answer; and (3) reproducible and scalable con-
+struction, enabled by an open-source, systematic pipeline
+for consistent question generation and verification. To meet
+1
+arXiv:2611.35691v1  [cs.AI]  26 Nov 2026
+
+
+these goals, we introduce a scalable data synthesis pipeline.
+We draw on textual relations and illustration images from
+Wikipedia to build a multimodal knowledge graph. Along
+a path through this graph, a textual clue can guide im-
+age retrieval, and a visual observation can help determine
+which entity to investigate next, providing a foundation for
+constructing reasoning paths. We use these paths to con-
+struct individual steps with discriminative visual clues and
+to compose complementary reasoning chains.
+Specifically, we construct discriminative visual clues by
+comparing images with related semantic content. For each
+proposed visual connection in the graph, we retrieve alter-
+natives to its supporting image and inspect them alongside
+the target. The comparison identifies observable differences
+in attributes, actions, or spatial relations that distinguish the
+target from plausible alternatives. We express these differ-
+ences as clues in the question. To resolve a clue during
+question solving, an agent must examine the retrieved im-
+ages, compare candidates against the specified visual de-
+tails, and determine which entity satisfies the description.
+This construction provides supervision for visual discrimi-
+nation among relevant candidates along the reasoning path.
+To make the reasoning structure more challenging, we
+introduce branching structures composed of complemen-
+tary reasoning chains. Each branch combines textual rela-
+tions with visual conditions to narrow the candidate answers
+while retaining multiple plausible candidates. Identifying
+the answer requires the agent to jointly reason over textual
+and visual evidence gathered through separate searches and
+reconcile the constraints imposed by both branches. During
+construction, we verify that the branches jointly identify a
+unique answer within the inspected candidate pool and that
+removing either branch’s visual condition restores ambigu-
+ity. These questions require close visual inspection and ev-
+idence from both searches.
+To collect expert demonstrations for these questions, we
+build an agent harness that lets a teacher model search
+the web, read webpages, and retrieve and inspect images
+in detail.
+During collection, the harness checks for er-
+rors such as malformed tool calls immediately after each
+turn, and resamples the entire turn when errors are detected.
+We use these demonstrations for supervised fine-tuning
+(SFT) of a 9B vision-language model, then train it fur-
+ther with reinforcement learning (RL). The resulting mul-
+timodal search agent, VGR-Searcher, achieves 48.2% ac-
+curacy on MM-BrowseComp and 52.0% on BrowseComp-
+V3, exceeding the best results previously reported for 8–9B
+specialized search agents according to Table 2. The lead on
+BrowseComp-V3 is 14.7 percentage points. Our contribu-
+tions are threefold.
+• We introduce a scalable data synthesis pipeline for con-
+structing multimodal search questions designed to match
+the difficulty of human-authored questions. By requir-
+ing visual evidence to distinguish among candidates and
+combining complementary reasoning chains, the result-
+ing questions encourage close visual inspection and evi-
+dence integration throughout the search process.
+• VGR-Searcher outperforms prior specialized agents of
+comparable size across ten multimodal search bench-
+marks. Although trained without text-only search data, it
+also generalizes well on all three tested text-based search
+benchmarks.
+• We document the detailed configuration for building vi-
+sual reasoning, the collection of expert trajectories, and
+the training method. The full stack will be released as a
+reproducible recipe for multimodal search agents.
+2. Related Work
+Multimodal deep search agents.
+Training multimodal
+search agents involves learning both to acquire evidence
+through tools and to use it in subsequent decisions. Ex-
+isting methods address these requirements through comple-
+mentary forms of supervision.
+SFT transfers search be-
+havior from expert demonstrations, making question con-
+struction and trajectory quality central to agent develop-
+ment: WebWatcher uses synthetic multimodal trajectories
+for cold-start training [8], while DeepVoyager-VL learns vi-
+sual acquisition and long-horizon search through supervised
+training alone [36]. RL further optimizes decisions through
+interaction feedback. MMSearch-R1 combines outcome re-
+wards with a search penalty to learn when and how to re-
+trieve evidence [30]; WebWatcher follows SFT with RL,
+and Neos uses reference-guided credit assignment and joint
+adaptation of the policy and evidence interface [8, 12].
+Across these training strategies, the questions determine
+which evidence-seeking behaviors receive supervision, mo-
+tivating our focus on constructing tasks that require sus-
+tained visual reasoning.
+Constructing visual reasoning tasks.
+A central chal-
+lenge in task construction is making visual evidence nec-
+essary beyond initial entity recognition. WebWatcher re-
+places entity mentions in textual reasoning chains with im-
+age references [8]; once the depicted entities are recog-
+nized, such questions may reduce to textual search. Sub-
+sequent approaches increase either the complexity of the
+search structure or the role of visual evidence within it.
+REDSearcher controls graph topology and evidence dis-
+persion and introduces visual cues into search tasks [3].
+Vision-DeepResearch connects visual evidence acquisition
+with long-horizon textual reasoning [13], while Visual-
+Seeker injects questions about retrieved visual details [37].
+DeepVoyager-VL introduces intermediate visual bindings
+in event-graph reasoning programs, and Neos uses visual
+checkpoints, distractors, and rewriting to reduce textual
+shortcuts [12, 36]. These developments shift task design
+toward dependencies that require visual inspection during
+2
+
+
+search, rather than merely visual inputs.
+However, reproducing these constructions requires engi-
+neering details not fully specified in the papers, and limited
+access to complete pipelines makes it difficult to regenerate
+or scale the training questions. Publicly released resources
+for learning visual evidence integration include training
+data from REDSearcher and Vision-DeepResearch [3, 13];
+our data ablation shows that training on questions from
+these releases yields lower accuracy than training on our
+constructed questions (Table 4).
+Our pipeline supports
+reproducible question construction at scale by deriving
+discriminative visual clues and verifying complementary
+branches on a multimodal Wikipedia graph.
+Benchmarks for multimodal deep search. Early bench-
+marks evaluated multimodal retrieval and factual ques-
+tion answering grounded in input images [2, 6, 14,
+30].
+Recent multimodal deep search benchmarks ex-
+tend this evaluation to the use of visual evidence
+across retrieval steps.
+BrowseComp-VL combines vi-
+sual identification with BrowseComp-style multi-hop re-
+search [8], while MMSearch-Plus asks agents to trace
+fine-grained visual cues to their sources through succes-
+sive searches [25].
+Expert-authored questions in MM-
+BrowseComp and VisBrowse-Bench require agents to re-
+trieve and integrate visual evidence from the web [18, 38].
+BrowseComp-V3 structures visually dependent questions
+around verifiable subgoals [34].
+VDR-Bench combines
+region-based visual retrieval, multi-hop expansion, and ex-
+pert checks to limit textual leakage and trivial image match-
+ing [33]. Experts design and verify these questions to ensure
+that the clues jointly identify the answer and that shortcuts
+cannot bypass the intended reasoning. The cost of verify-
+ing each question makes manual construction impractical
+at training scale, motivating our automated construction of
+questions with explicit evidence dependencies.
+3. Method
+We train VGR-Searcher to use visual evidence to guide
+a search across multiple steps.
+We describe how the
+agent interacts with web pages and images, then how we
+construct training questions around evidence drawn from
+Wikipedia. A teacher model solves the verified questions
+to provide demonstrations for supervised fine-tuning (SFT),
+after which the agent is finetuned through reinforcement
+learning (RL). Figure 1 summarizes our method.
+3.1. Problem Formulation and Agent Interface
+Given a question, the agent uses search tools to gather the
+evidence it needs to answer. Let h0 denote the initial con-
+text containing the question. At turn t, the search policy
+generates an action at ∼πθ(· | ht). A final answer ends
+the interaction. For a tool-use action, the harness parses the
+requested tools and arguments, executes the calls, and ap-
+pends the action and its observations to the context:
+ot = Execute
+ Parse(at)
+
+, ht+1 = ht ⊕(at, ot),
+(1)
+where ⊕denotes message concatenation. Interleaved text
+and image observations guide the agent’s next search.
+In addition to the search and webpage-reading tools used
+by text-based agents, our harness provides ImageSearch
+and VisualSearch to retrieve images from textual
+queries and visual references.
+ImageRead loads se-
+lected image pixels into the model’s context,
+while
+ImageZoomIn exposes a cropped region for detailed in-
+spection. These tools allow the agent to search for visual
+evidence, inspect it alongside textual observations, and use
+the findings to guide subsequent searches. See Appendix A
+for the full details of the agent harness.
+3.2. Scalable Question Construction
+In a complex search question, an entity identified in one
+source can guide the solver’s search for evidence in an-
+other. To find such connections at scale, we build a mul-
+timodal knowledge graph that links Wikipedia text and im-
+ages through shared entities. We use the graph to construct
+visual and textual reasoning steps, compose them into se-
+quential or branching questions, and verify that each ques-
+tion preserves the intended dependencies between steps.
+3.2.1. Knowledge Graph Construction
+Textual relations.
+Following prior work on generating
+search questions from knowledge graphs [5, 17, 39], we
+build a textual graph from the full English Wikipedia dump.
+Each article represents an entity, and links in its body form
+directed edges to the articles they reference. This graph con-
+tains approximately 7.62 million entities and 265 million
+directed edges. To guide sampling, we record entity cate-
+gories from Wikidata [26] when available and use in-degree
+as a proxy for entity popularity.
+Connections through visual evidence. We scan illustra-
+tions in Wikipedia articles and use hyperlinks in their cap-
+tions to identify the entities associated with each image.
+The image provides visual evidence for the relation between
+these entities and is stored with the corresponding edge and
+its source article. The resulting visual graph shares entity
+nodes with the textual graph and contains 1.89 million enti-
+ties and 5.13 million directed edges.
+3.2.2. Reasoning Step Construction
+A graph edge records a connection between known entities.
+To turn that connection into a reasoning step, we leave the
+target entity unnamed and write a clue that points to it. We
+construct visual steps that require the solver to inspect can-
+didate images and textual steps that require the solver to
+trace a relation described in a source passage. Each clue
+3
+
+
+(a) Knowledge Graph
+Wikipedia
+7.62M article entities
+Image evidence
+Text relation
+(b) Training Query Construction
+13 Seed Domains
+Arts
+10.4%
+Transport
+10.3%
+History
+10.0%
+Culture
+9.0%
+Performance
+9.0%
+Nature
+8.1%
+Places
+8.0%
+Sports
+7.9%
+Society
+7.2%
+Health
+6.0%
+Products
+5.5%
+Media
+5.0%
+Science
+3.5%
+1
+Compose Steps
+Link text and images in chains or branches.
+Sequential
+image
+text
+image
+2012 Canadian GP
+C31
+RB8
+2012 British GP
+Branching
+image
+text
+text
+image
+2
+Verify Evidence
+Match clues to images and relations to text.
+Red sidepod logo
+competed against the C31
+3
+Test for Leakage
+Reject name leaks or text-only shortcuts.
+Q
+Which race is shown in the
+matching photograph of a rival car?
+No name leak
+No text-only shortcut
+4
+Filter Questions
+Keep questions a no-tool solver gets wrong.
+No-tool solver
+Wrong
+Keep
+Answer
+2012 British Grand Prix
+Example
+Sauber C31
+Red Bull RB8
+competed against
+(c) Expert Trajectory Collection
+(d) Agent Training
+Harness
+Invalid tool call
+retry
+Verified
+Questions
+Teacher
+Model
+Tool-Call Check
+{}
+Format error
+Invalid URL
+Unregistered image ID
+Tool
+Execution
+Expert
+Trajectories
+Tool call
+Web pages
+Images
+Image crops
+Example Trajectory
+1
+Image Search
+2012 Canadian Grand Prix
+Images
+Logo detail
+Sauber C31
+2
+Search Race Records
+competed against the C31
+Web pages
+Red Bull RB8
+3
+Image Search
+Red Bull RB8
+Blue wheel rim
+Image related records
+2012 British Grand Prix
+SFT
+GSPO
+Asynchronous training
+Initialize policy
+RL Rollout Budget
+262,144-token limit
+Answer correct
+Answer incorrect
+Answer correct
+Mark incorrect
+Search
+Harness-triggered final answer
+Figure 1. Training pipeline for VGR-Searcher. (a, b) We compose visual and textual steps from a multimodal Wikipedia graph, verify
+their dependencies, and filter questions for entity leakage and tool-free solvability. The chart shows the domain distribution of the training
+questions. (c, d) We train the agent with SFT on teacher demonstrations followed by RL with GSPO.
+and its target form one reasoning step. We combine these
+steps into a question.
+Visual reasoning steps. A visual step uses observable de-
+tails to narrow the set of candidate entities. An overly spe-
+cific description can disclose an entity through the wording
+alone. We therefore show the question-generation model
+the image supporting a graph edge alongside semantically
+related alternatives (Fig. 2a). The model selects a few de-
+tails, such as a pose or the relative positions of objects, that
+distinguish the target from some alternatives while leaving
+its identity implicit. At search time, the agent inspects can-
+didate images for these details and uses their sources to
+identify the entities supported by the matching images. Sub-
+sequent steps or branches resolve residual ambiguity.
+Textual reasoning steps. For an edge in the textual graph,
+we extract a relation description from the source entity’s
+Wikipedia page. We phrase the relation from source to tar-
+get, leaving the target unnamed so that the agent must iden-
+tify it from textual evidence. We retain the supporting pas-
+sage to verify the relation and its direction.
+3.2.3. Reasoning Step Composition
+To construct questions that require the solver to combine ev-
+idence from multiple searches, we organize visual and tex-
+tual reasoning steps into sequential or branching structures.
+Sequential composition.
+We compose visual and tex-
+tual steps into a chain in which the entity resolved at one
+step provides the starting point for the next. Given a de-
+sired number of steps, we assemble a question skeleton that
+records the starting point given to the solver, the entity tran-
+sitions and their associated clues, and the expected answer
+type. A writing model links the step descriptions into a
+natural-language question that asks for the final entity and
+refers to intermediate entities through their clues.
+Branching composition.
+We construct branching ques-
+tions by composing two reasoning chains that provide com-
+plementary clues to the same target. One way to generate
+such questions [37] is to give a question-generation model
+a branching structure. In our initial attempts with this ap-
+proach, however, the model sometimes omitted one branch
+or included both even when a single branch sufficed to iden-
+tify the answer. To make both branches necessary, we intro-
+duce an iterative procedure that compares the candidate an-
+swers supported by each branch and revises the clues when
+needed. We retain a branch pair only if each branch leaves
+several plausible answers within its candidate pool and the
+target is the only answer common to both.
+For a target a⋆, we select two distinct public search an-
+4
+
+
+(a) Sequential Composition
+Question: Which race is shown in the matching photograph of a rival car?
+1
+Identify the Car
+2
+Find a Rival Car
+3
+Identify the Race
+2012 Canadian Grand Prix
+Visual Filter
+Red sidepod logo, red tire trim
+and black rear wing
+Image search results
+Logo detail
+Sauber C31
+Race Records
+Car
+Sauber C31
+Relation
+competed against
+Rival Car
+Red Bull RB8
+Red Bull RB8
+Visual Filter
+Dark blue body, yellow debris
+and blue wheel rims
+Image search results
+Blue wheel rim
+2012 British Grand Prix
+Answer
+Image related records
+(b) Branching Composition
+Question: Which museum holds a work matching each description?
+Branch A
+held by:
+Detroit
+Institute
+of Arts
+held by:
+Metropolitan
+Museum
+of Art
+held by:
+National
+Gallery of
+Victoria
+Jan van Eyck
+Image search results
+Visual Filter
+A main figure wears a floor-length red robe.
+Branch B
+held by:
+Detroit
+Institute
+of Arts
+held by:
+Metropolitan
+Museum
+of Art
+Louvre
+held by:
+Rembrandt
+Image search results
+Visual Filter
+The work is an oil painting.
+Retained
+Museums
+Detroit Institute
+of Arts
+National Gallery
+of Victoria
+Louvre
+Retained
+Museums
+Detroit Institute
+of Arts
+Metropolitan
+Museum of Art
+Old Masters Picture
+Gallery, Dresden
+Intersection (A ∩ B)
+Detroit Institute of Arts
+Answer
+Entity name
+Visual description
+Text condition
+Figure 2. Examples of question construction. (a) Sequential composition links two visual steps through a textual relation. A red sidepod
+logo helps identify the Sauber C31. Its competitive relationship with the Red Bull RB8 leads to a second image comparison that identifies
+the 2012 British Grand Prix. (b) In branching composition, each artwork clue retains three candidate museums. Only the Detroit Institute
+of Arts appears in both sets within the inspected image pools.
+chors. For each branch b, let Ub contain the candidate en-
+tities supported by sources in its inspected image pool, and
+let Cb ⊆Ub contain those supported by an image matching
+the branch’s visual description. We compare canonical en-
+tity identifiers so that aliases count once. Each branch must
+leave at least two plausible entities, while their intersection
+identifies the target:
+|C1| ≥2,
+|C2| ≥2,
+C1 ∩C2 = {a⋆}.
+(2)
+Even when both branches are necessary, the nonvisual in-
+formation in one branch might already suffice to narrow the
+intersection to the target. We therefore remove each visual
+condition in turn, keeping its anchor and identity relation
+fixed. In each case, at least one alternative must reappear:
+|U1 ∩C2| ≥2,
+|C1 ∩U2| ≥2.
+(3)
+If a check fails, the model revises the descriptions and we
+recompute the candidate sets. We allow one joint revision
+and up to four narrowing attempts. Each narrowing step
+retains the target and at least one alternative within the pre-
+vious set. Entities remain fixed unless their evidence fails
+verification. We discard any structure that still fails.
+For an accepted structure, the writing model phrases
+each branch separately using only its public conditions and
+the expected answer type. We combine the two descriptions
+into one question asking which entity satisfies both, then at-
+tach the reference answer. The shared entity can also serve
+as the starting point for further steps.
+In both sequential and branching questions, we require
+visual evidence in the final step, drawing on prior findings
+on its use in multimodal search [13, 37].
+3.2.4. Question Verification
+Putting the clues into a single question can inadvertently
+reveal an intermediate entity or obscure a dependency be-
+tween steps. We therefore verify the final wording against
+the intended reasoning structure and its supporting evi-
+dence. The question-generation model checks each visual
+clue against the images and each textual relation against its
+source passage. We reject descriptions that name a hid-
+den entity or reveal its identity through a paraphrase. For
+each visual step, the model tests whether the public anchor
+and relation wording alone identify the next entity. If so, it
+cites the relevant wording and explains the inference, and
+we discard the question. The model also checks that the
+final wording preserves the required clues, relation direc-
+tions, and dependencies in the skeleton. Finally, a solver
+receives only the complete question and answers without
+5
+
+
+Table 1. Trajectory length and tool use across question sources. For each dataset, we report averages over trajectories generated by
+DeepSeek-V4.1-Flash-1017. Each query in a batched Search call counts as one call.
+Question source
+Mean calls of each tool per trajectory
+Mean length per trajectory
+Training set or benchmark
+Search ScholarSearch ImageSearch VisualSearch ImageRead ImageZoomIn LinkReader Turns Calls
+Tokens
+REDSearcher-MM
+17.87
+0.17
+0.37
+0.45
+0.68
+0.41
+5.36
+9.3
+25.3
+36.3 k
+Vision-DeepResearch
+9.29
+0.55
+1.27
+1.24
+2.37
+1.68
+4.27
+9.6
+20.7
+27.9 k
+VGR-Searcher SFT training set
+33.84
+0.07
+5.79
+0.06
+6.31
+0.43
+10.29
+23.4
+56.8
+59.9 k
+MMSearch-Plus
+30.30
+0.19
+6.94
+2.30
+8.20
+9.84
+12.77
+31.7
+70.6
+91.3 k
+BrowseComp-V3
+35.56
+0.10
+8.64
+2.06
+10.88
+9.67
+18.63
+40.1
+85.5
+120.3 k
+tools. An independent grader compares the answer with the
+reference. We retain only questions with a completed, in-
+correct blind answer.
+3.3. Expert Trajectory Collection
+We collect questions evenly across 13 domains indepen-
+dently of the evaluation benchmarks and construct expert
+demonstrations by having the teacher model solve the ver-
+ified questions with the agent harness. Figure 1 shows the
+collected SFT data by domain. A collected trajectory with
+a correct final answer can mask tool-related errors in the
+actions that SFT teaches the student to imitate. In an ini-
+tial collection with the original test-time harness without
+tool-call checks, we checked 3,609 correctly answered tra-
+jectories for malformed arguments, empty search queries,
+references to unregistered images, and inaccessible URLs
+unsupported by the preceding context. Filtering all flagged
+trajectories would discard up to 40.1% of otherwise cor-
+rect demonstrations. Retaining them exposes the student
+to failed tool calls as supervision.
+We therefore introduce a tool validation module in the
+harness during trajectory collection to intercept obvious tool
+call errors mentioned above. The tool check intervenes at
+the turn level. If the tool call in a turn fails validation, the
+teacher resamples this turn from the same prior context, up
+to three times after the initial attempt. Stochastic decod-
+ing in thinking mode allows the teacher to produce different
+actions without a corrective message in its context. We pre-
+serve the original context across retries instead of prompting
+the model to revise the tool calling to minimize interference
+with the teacher’s reasoning. Benchmark evaluation runs
+without collection-time tool checks or regeneration.
+With these checks and retries, we observed little change
+in the teacher’s final-answer accuracy during expert trajec-
+tory generation. But the proportion of correctly answered
+trajectories with tool issues has been reduced to 9.8%. We
+retain complete demonstrations with semantically correct
+answers and at most 128k tokens for SFT, check image
+accessibility and tool structure, and standardize the final-
+answer format. Table 1 shows that the solver searched for
+and inspected images more often on our questions than on
+questions from the two public training sets. Appendix A.4
+details the checks and selection criteria.
+3.4. Agent Training
+Supervised initialization. We perform SFT on the retained
+demonstrations, using the teacher’s reasoning, tool calls,
+and final answer as prediction targets. The question and tool
+observations provide conditioning context and are masked
+from the loss. This trains the student to acquire and inter-
+pret evidence through complete search interactions. Frame-
+works, hyperparameters, and final-answer formatting for
+SFT and RL are detailed in Appendix B.
+Reinforcement learning. We select RL questions from a
+pool disjoint from the questions used for SFT. Before train-
+ing, we sample four rollouts per candidate question from
+the SFT policy and retain the question only if one to three
+rollouts yield a correct answer.
+When all four answers
+are correct or all four are incorrect, the query can be too
+easy or too hard to supply useful contrast for the group-
+normalized advantage. We then optimize the policy on the
+retained questions using Group Sequence Policy Optimiza-
+tion (GSPO) [41]. We use terminal rewards for answer cor-
+rectness, without intermediate process supervision.
+Rollout context budget.
+During RL rollouts, the SFT
+model often exhausted its 128k-token context while search-
+ing, leaving no room for a final answer. We therefore in-
+crease the rollout budget to 256k tokens and reserve the last
+10k for the answer. When another search turn would enter
+this reserve, the harness inserts the <final_summary>
+prefix so the agent can answer using the evidence already
+collected. We score the rollout as incorrect if the agent calls
+another tool or runs out of context before giving an answer.
+4. Experiments
+4.1. Experimental Setup
+Benchmarks.
+We
+evaluate
+multimodal
+search
+on
+ten benchmarks, grouped as in Table 2.
+The first
+group covers earlier multimodal search benchmarks:
+MMSearch [14], BrowseComp-VL (BC-VL) [8], Sim-
+pleVQA [2], LiveVQA [6], and FVQA [30].
+The
+second emphasizes more intensive visual evidence in-
+tegration:
+VDR-Bench (VDR) [33],
+MMSearch-Plus
+6
+
+
+Table 2. Multimodal search benchmark scores (%). Bold and underlined scores denote the best and second-best results within each
+comparison group. The VGR-Searcher rows report mean accuracy over three runs, with the sample standard deviation across runs in
+subscript. For published search agents, ∗marks scores from our evaluations, and † marks models not publicly available.
+Model
+MMSearch
+BC-VL
+SimpleVQA
+LiveVQA
+FVQA
+VDR
+MMSearch+
+MM-BC
+VisBrowse
+BC-V3
+Overall
+Direct Answer
+GPT-6.1 Sol [21]
+71.0
+51.1
+68.0
+72.3
+61.3
+19.6
+28.6
+18.3
+41.4
+20.7
+45.2
+DeepSeek-V4.1-Flash-1017 [4]
+57.0
+45.9
+64.3
+66.3
+50.7
+10.4
+9.3
+15.6
+28.4
+14.0
+36.2
+Gemini 4 Carbon [10]
+55.3
+34.6
+63.0
+49.0
+50.3
+10.0
+10.3
+12.9
+23.1
+13.0
+32.2
+Gemini 4 Argon [9]
+55.0
+35.8
+65.0
+51.3
+52.0
+11.8
+13.2
+14.3
+24.3
+14.7
+33.7
+Kimi K3.1 Pro [20]
+74.7
+52.4
+78.7
+75.7
+72.0
+19.2
+26.7
+21.9
+39.1
+26.3
+48.7
+Qwen3.5-9B [22]
+21.7
+28.6
+58.3
+53.3
+28.3
+5.0
+1.6
+8.0
+10.7
+8.3
+22.4
+Multimodal Search Agent Harness
+GPT-6.1 Sol
+86.7
+69.2
+85.3
+89.0
+83.0
+43.4
+66.2
+61.2
+72.2
+64.7
+72.1
+DeepSeek-V4.1-Flash-1017
+92.7
+76.4
+87.7
+90.3
+87.0
+47.6
+69.8
+59.4
+72.8
+63.3
+74.7
+Gemini 4 Carbon
+84.0
+59.4
+82.0
+84.0
+82.7
+34.4
+42.1
+23.2
+36.1
+25.7
+55.4
+Gemini 4 Argon
+84.7
+61.9
+83.3
+84.0
+83.0
+35.2
+44.7
+22.8
+34.3
+26.3
+56.0
+Kimi K3.1 Pro
+91.7
+75.2
+89.7
+95.0
+88.7
+50.2
+72.3
+71.4
+81.1
+70.0
+78.5
+Qwen3.5-9B
+78.0
+54.6
+74.2
+72.3
+73.7
+26.9
+27.2
+21.7
+31.8
+22.2
+48.3
+Multimodal Deep Search Agents
+MM-DeepResearch-8B [31]
+67.8
+37.9
+65.9
+65.0
+69.2
+∗14.2
+∗13.2
+∗9.6
+∗18.3
+∗9.3
+37.0
+OpenSearch-VL-8B [1]
+64.5
+37.6
+71.6
+59.6
+71.5
+20.8
+∗17.8
+∗8.5
+∗18.6
+∗11.3
+38.2
+SearchEyes-9B† [15]
+69.2
+42.3
+75.4
+66.1
+74.2
+28.3
+–
+–
+–
+–
+–
+DeepVoyager-VL-8B† [36]
+72.7
+58.4
+76.3
+82.7
+82.7
+35.0
+37.1
+24.0
+47.3
+32.3
+54.8
+OneSearch-VL-8B [16]
+66.5
+39.0
+72.4
+61.2
+73.4
+23.6
+∗17.2
+∗4.0
+∗9.5
+∗8.2
+37.5
+Neos-9B† [12]
+81.3
+63.2
+81.3
+88.7
+83.3
+31.4
+47.6
+39.5
+53.3
+37.0
+60.7
+MMSearch-OPD-9B† [35]
+86.3
+67.7
+–
+89.0
+–
+–
+47.0
+42.0
+52.1
+37.3
+–
+ModalSearcher-8B† [32]
+70.3
+48.1
+–
+70.3
+69.9
+26.2
+–
+–
+33.4
+21.3
+–
+VGR-Searcher-9B (SFT)
+85.7±0.67
+70.3±1.59
+80.8±0.39
+88.2±0.84
+83.8±1.95
+42.3±1.90
+52.0±1.45
+47.5±2.06
+61.9±1.81
+50.0±1.46
+66.2±0.13
+VGR-Searcher-9B (RL)
+88.3±1.34
+71.6±0.63
+83.4±1.54
+90.4±0.39
+87.0±0.88
+45.4±0.69
+55.5±3.58
+48.2±1.18
+67.3±1.81
+52.0±4.04
+68.9±0.77
+(MMSearch+) [25], MM-BrowseComp (MM-BC) [18],
+VisBrowse-Bench (VisBrowse) [38], and BrowseComp-V3
+(BC-V3) [34]. We also evaluate text-based search bench-
+marks on BrowseComp [27], BrowseComp-ZH [42], and
+DeepSearchQA [11] for more generalized evaluation.
+Baselines and evaluation. We compare the SFT and RL
+checkpoints of VGR-Searcher with three groups of base-
+lines (Table 2). In Direct Answer, general-purpose models
+answer questions without external tools. In Agentic Work-
+flow, these models search the web and inspect retrieved
+text and images using the same harness as our SFT and
+RL models. For prior Multimodal Deep Search Agents, we
+use reported scores for closed-source agents and evaluate
+open-source agents on unreported benchmarks using their
+own harness that their model had been trained on. We use
+the standard judging pipeline from prior work [12, 13, 35]
+to measure final-answer accuracy, with Qwen3.6-35B-A3B
+as the judge. For our SFT and RL models, we run infer-
+ence independently three times on every question and report
+the mean and sample standard deviation of accuracy across
+the three runs. Overall accuracy is the unweighted mean
+across the ten benchmarks, computed separately for each
+run. Evaluation and training details appear in Appendix A
+and Appendix B, respectively.
+4.2. Main Results
+Multimodal search.
+Under the agentic workflow, the
+Qwen3.5-9B base model [22] averages 48.3% across the ten
+benchmarks. SFT on our expert demonstrations raises this
+average to 66.2%, and RL further improves it to 68.9% (Ta-
+ble 2). VGR-Searcher presents a new state-of-the-art with
+a large margin, especially on benchmarks requiring com-
+plex reasoning over visual evidence. The RL model con-
+sistently improves on SFT across all ten benchmarks. On
+BrowseComp-V3, it reaches 52.0%, compared to 37.3% for
+MMSearch-OPD-9B, the strongest prior specialized agent.
+These gains support our data and training choices.
+Transfer to text-based search. For text-based search, we
+use the same system prompt and seven tools as in multi-
+modal evaluation.
+Despite receiving no text-only search
+training data, VGR-Searcher improves over the Qwen3.5-
+9B base model on all three benchmarks (Table 3).
+The
+largest gain is on BrowseComp-ZH, where accuracy rises
+from 32.9% to 59.0%. Across all three text-based bench-
+marks, the agent made no calls to any of the four visual
+tools, indicating the model generalizes well to different
+tasks with adaptive tool selection.
+4.3. Ablation Studies
+Search demands of our training questions.
+We ask
+whether our training questions elicit the sustained search
+and visual inspection seen on challenging benchmarks.
+7
+
+
+Table 3. Text-based search accuracy (%). Qwen3.5-9B and VGR-
+Searcher-9B use the same agent harness.
+Model
+Browse
+Comp
+Browse
+Comp-ZH
+Deep
+SearchQA
+Qwen3.5-9B [22]
+22.2
+32.9
+41.0
+Marco-DR-8B [43]
+31.4
+47.1
+29.2
+REDSearcher-MM-30B [3]
+31.2
+44.5
+–
+DeepSearch-World-9B [7]
+31.2
+36.4
+–
+Neos-9B [12]
+36.4
+45.3
+54.3
+VGR-Searcher-9B
+44.8
+59.0
+54.2
+Table 4. SFT training-data ablation (accuracy, %).
+SFT training data
+MMSearch+ MM-BC BC-V3
+VDR (845)
+48.4
+34.4
+37.3
+REDSearcher-MM (1,984)
+45.5
+37.1
+41.0
+VDR (845) + REDSearcher-MM (1,139)
+47.4
+35.7
+40.7
+Sequential + Branching (Overall 1,984)
+52.0
+47.5
+50.0
+To examine this, we compare trajectories generated by
+DeepSeek-V4.1-Flash-1017 [4] on our questions, two pub-
+lic training sets, and two evaluation benchmarks (Table 1).
+The solver averaged 23.4 turns on our questions, up from
+9.3 on REDSearcher-MM and 9.6 on Vision-DeepResearch,
+but still below the benchmark averages of 31.7 and 40.1
+turns. On our questions, the solver averaged 33.84 Search
+queries and 10.29 LinkReader calls per trajectory, com-
+pared with 9.29–17.87 queries and 4.27–5.36 calls on
+the public training sets.
+It also searched for and in-
+spected images more often on our questions, averaging 5.79
+ImageSearch and 6.31 ImageRead calls per trajectory,
+compared with 0.37–1.27 and 0.68–2.37, respectively.
+SFT training data. To assess the effect of the training ques-
+tions on SFT model performance, we finetune Qwen3.5-9B
+on demonstrations collected with the same teacher model
+and agent harness (Table 4). Each configuration uses 1,984
+demonstrations except for VDR [13] alone, since VDR only
+released 1,000 questions, and the teacher answered 845
+correctly. We therefore compare against two public-data
+baselines of equal size: REDSearcher-MM alone and the
+845 VDR demonstrations supplemented with 1,139 from
+REDSearcher-MM. Training on our mixture of sequen-
+tially composed and branching questions yields 52.0% ac-
+curacy on MMSearch-Plus, 47.5% on MM-BrowseComp,
+and 50.0% on BrowseComp-V3. These scores exceed the
+stronger of the two size-matched baselines on each bench-
+mark by 4.6, 10.4, and 9.0 percentage points, respectively.
+The demonstration trajectories collected on our constructed
+questions have more practice combining search and visual
+tools within a trajectory.
+Effectiveness of reinforcement learning.
+During mul-
+timodal search, each tool response changes the evidence
+Table 5. RL versus further SFT for VGR-Searcher on the same
+training questions.
+Scores are mean accuracies (%) over three
+runs, with sample standard deviations in subscript.
+Benchmark
+SFT
+SFT (+ RL data) SFT + RL
+MMSearch-Plus
+52.0±1.45
+53.5±0.32
+55.5±3.58
+MM-BrowseComp 47.5±2.06
+45.9±2.87
+48.2±1.18
+BrowseComp-V3
+50.0±1.46
+48.3±2.73
+52.0±4.04
+available for the next decision. An agent may need to re-
+vise a query, inspect another image, or decide that it has
+enough evidence to answer. SFT teaches these decisions
+along expert trajectories. RL lets the agent act on the ob-
+servations produced by its own choices and uses the final
+outcome to update the policy. To compare RL with further
+SFT on the same questions, we collect teacher demonstra-
+tions for the RL questions and add them to the SFT training
+set (Table 5). The results reveal that additional supervised
+data does not provide consistent benefit. It improves mean
+accuracy on MMSearch-Plus but lowers it on the other two
+benchmarks. SFT followed by RL yields the highest mean
+accuracy on all three benchmarks, exceeding further SFT by
+2.0 to 3.7 percentage points. This comparison supports the
+use of outcome-guided interaction to improve performance
+on held-out search tasks. The dynamics of reward, interac-
+tion counts, and tool use during agentic RL are detailed in
+Appendix C.
+5. Conclusion
+We presented VGR-Searcher, a multimodal search agent
+trained with a scalable pipeline for constructing questions
+that require sustained visual reasoning. Starting from a mul-
+timodal Wikipedia graph, our pipeline derives discrimina-
+tive visual clues by comparing semantically related images
+and composes them with textual reasoning steps. Comple-
+mentary branches are iteratively refined so that each ad-
+mits multiple candidates and their combination uniquely
+identifies the answer within the inspected pool. These de-
+signs require close visual inspection and evidence integra-
+tion across searches.
+Supervised fine-tuning on teacher
+demonstrations followed by reinforcement learning yields a
+new state-of-the-art across ten evaluated multimodal search
+benchmarks. On visually intensive tasks like BrowseComp-
+V3, VGR-Searcher exceeds the strongest prior 8–9B spe-
+cialized search agent by a large margin of 14.7 percentage
+points. The model also generalize well to text-only search
+tasks. We will release the full pipeline for question con-
+struction, expert trajectory collection, and model training to
+help others reproduce our results.
+8
+
+
+LLM Usage Statement
+The authors used Codex to assist with manuscript prepara-
+tion, including language editing, grammar correction, and
+improving clarity.
+The authors formulated the research
+questions, developed the methodology, designed and orga-
+nized the experiments, conducted the evaluation and anal-
+ysis, and drew the scientific conclusions. They reviewed,
+revised, and verified all AI-assisted outputs and take full re-
+sponsibility for the submitted content.
+References
+[1] Shuang Chen, Kaituo Feng, Hangting Chen, Wenxuan
+Huang, Dasen Dai, Quanxin Shou, Yunlong Lin, Xiangyu
+Yue, Shenghua Gao, and Tianyu Pang. OpenSearch-VL: An
+open recipe for frontier multimodal search agents.
+arXiv
+preprint arXiv:2605.05185, 2026. 7, 17
+[2] Xianfu Cheng, Wei Zhang, Shiwei Zhang, Jian Yang, Xi-
+angyuan Guan, Xianjie Wu, Xiang Li, Ge Zhang, Jiaheng
+Liu, Yuying Mai, Yutao Zeng, Zhoufutu Wen, Ke Jin, Baorui
+Wang, Weixiao Zhou, Yunhong Lu, Hangyuan Ji, Tongliang
+Li, Wenhao Huang, and Zhoujun Li. Simplevqa: Multimodal
+factuality evaluation for multimodal large language models.
+In IEEE/CVF International Conference on Computer Vision,
+ICCV 2025, Honolulu, HI, USA, October 19-25, 2025, pages
+4637–4646. IEEE, 2025. 3, 6
+[3] Zheng Chu, Xiao Wang, Jack Hong, Huiming Fan, Yuqi
+Huang, Yue Yang, Guohai Xu, Chenxiao Zhao, Cheng Xi-
+ang, Shengchao Hu, et al. Redsearcher: A scalable and cost-
+efficient framework for long-horizon search agents. arXiv
+preprint arXiv:2602.14234, 2026. 1, 2, 3, 8
+[4] DeepSeek-AI.
+DeepSeek-V4.1-Flash-1017.
+https://
+huggingface.co/deepseek-ai/DeepSeek-V4.
+1-Flash-1017, 2026. 7, 8
+[5] Yuwen Du, Rui Ye, Shuo Tang, Xinyu Zhu, Yijun Lu, Yuzhu
+Cai, and Siheng Chen. OpenSeeker: Democratizing frontier
+search agents by fully open-sourcing training data.
+arXiv
+preprint arXiv:2603.15594, 2026. 3
+[6] Mingyang Fu, Yuyang Peng, Dongping Chen, Zetong Zhou,
+Benlin Liu, Yao Wan, Zhou Zhao, Philip S. Yu, and Ranjay
+Krishna. Seeking and updating with live visual knowledge.
+In Advances in Neural Information Processing Systems 38:
+Annual Conference on Neural Information Processing Sys-
+tems 2025, NeurIPS 2025, San Diego, CA, USA, December
+2-7, 2025 / Mexico City, Mexico, November 30 - December
+5, 2025, 2025. 3, 6
+[7] Xinyu Geng, Xuanhua He, Sixiang Chen, Yanjing Xiao, Fan
+Zhang, Shijue Huang, Haitao Mi, Zhenwen Liang, Tianqing
+Fang, and Yi R. Fung. DeepSearch-World: Self-Distillation
+for Deep Search Agents in a Verifiable Environment. arXiv
+preprint arXiv:2607.07820, 2026. 8
+[8] Xinyu Geng, Peng Xia, Zhen Zhang, Xinyu Wang, Qiuchen
+Wang, Ruixue Ding, Chenxi Wang, Jialong Wu, Kuan Li,
+Yida Zhao, Huifeng Yin, Yong Jiang, Pengjun Xie, Fei
+Huang, Huaxiu Yao, Yi R. Fung, and Jingren Zhou. Web-
+watcher: Breaking new frontiers of vision-language deep re-
+search agent. In The Fourteenth International Conference
+on Learning Representations, ICLR 2026, Rio de Janeiro,
+Brazil, April 23-27, 2026. proceedings.iclr.cc, 2026. 1, 2, 3,
+6
+[9] Google. Introducing Gemini 4 Argon. https://blog.
+google / innovation - and - ai / models - and -
+research/gemini-models/gemini-4-argon/,
+2026. 7
+[10] Google DeepMind. Gemini 4 Carbon Model Card. https:
+/ / deepmind . google / models / model - cards /
+gemini-4-carbon/, 2026. 7
+[11] Nikita Gupta, Riju Chatterjee, Lukas Haas, Connie Tao, An-
+drew Wang, Chang Liu, Hidekazu Oiwa, Elena Gribovskaya,
+Jan Ackermann, John Blitzer, Sasha Goldshtein, and Di-
+panjan Das.
+DeepSearchQA: Bridging the Comprehen-
+siveness Gap for Deep Research Agents.
+arXiv preprint
+arXiv:2601.20975, 2026. 7
+[12] Ekko He, Jack Hong, Shilin Yan, Xintong Zhang, Yu-
+jie Zhang, Wenjie Li, Haoran Sun, Kaixun Jiang, Jiyuan
+Fu, Guannan Zhang, and Hongwei Xue.
+Neos: Learning
+to interleave search and visual reasoning.
+arXiv preprint
+arXiv:2610.17043, 2026. 1, 2, 7, 8, 17
+[13] Wenxuan Huang, Yu Zeng, Qiuchen Wang, Zhen Fang,
+Shaosheng Cao, Zheng Chu, Qingyu Yin, Shuang Chen,
+Zhenfei Yin, Lin Chen, et al.
+Vision-deepresearch: In-
+centivizing deepresearch capability in multimodal large lan-
+guage models. arXiv preprint arXiv:2601.22060, 2026. 1, 2,
+3, 5, 7, 8
+[14] Dongzhi Jiang, Renrui Zhang, Ziyu Guo, Yanmin Wu, Ji-
+ayi Lei, Pengshuo Qiu, Pan Lu, Zehui Chen, Guanglu Song,
+Peng Gao, Yu Liu, Chunyuan Li, and Hongsheng Li. Mm-
+search: Unveiling the potential of large models as multi-
+modal search engines. In The Thirteenth International Con-
+ference on Learning Representations, ICLR 2025, Singapore,
+April 24-28, 2025. OpenReview.net, 2025. 3, 6
+[15] Zhengbo Jiao, Yiming Cheng, Yilei Jiang, Kaituo Feng, Rui
+Huang, Tianyi Jiang, Juanxi Tian, Jiapeng Li, Qunzhong
+Wang, Tailai Chen, Qianshan Wei, Chuan Xiao, Shanyu
+Rong, Yangfu Li, Yanhan Zhou, Yunpu Ma, Yifan Zhang,
+and Xiangyu Yue. SearchEyes: Towards frontier multimodal
+deep search intelligence via search world simulation. arXiv
+preprint arXiv:2607.05943, 2026. 7, 17
+[16] Hongyu Li, Manyuan Zhang, Kaituo Feng, Shu Chen, Dian
+Zheng, Hao Li, Hao Yu, Zhangquan Chen, Zoey Guo, Ray
+Zhang, Shaofei Huang, Tianrui Hui, Linjiang Huang, and
+Si Liu. OneSearch-VL: Unified multimodal deep research
+agent for image and video. arXiv preprint arXiv:2610.12419,
+2026. 7, 17
+[17] Kuan Li, Zhongwang Zhang, Huifeng Yin, Liwen Zhang,
+Litu Ou, Jialong Wu, Wenbiao Yin, Baixuan Li, Zhengwei
+Tao, Xinyu Wang, Weizhou Shen, Junkai Zhang, Dingchu
+Zhang, Xixi Wu, Yong Jiang, Ming Yan, Pengjun Xie,
+Fei Huang, and Jingren Zhou.
+WebSailor:
+Navigating
+super-human reasoning for web agent.
+arXiv preprint
+arXiv:2507.02592, 2025. 1, 3
+[18] Shilong Li, Xingyuan Bu, Wenjie Wang, Jiaheng Liu, Jun
+Dong, Haoyang He, Hao Lu, Haozhe Zhang, Chenchen Jing,
+Zhen Li, Chuanhao Li, Jiayi Tian, Chenchen Zhang, Tianhao
+9
+
+
+Peng, Yancheng He, Jihao Gu, Yuanxing Zhang, Jian Yang,
+Ge Zhang, Wenhao Huang, Wangchunshu Zhou, Zhaoxiang
+Zhang, Ruizhe Ding, and Shilei Wen. Mm-browsecomp: A
+comprehensive benchmark for multimodal browsing agents.
+CoRR, abs/2508.13186, 2025. 1, 3, 7
+[19] Xiaoxi Li, Jiajie Jin, Guanting Dong, Hongjin Qian, Yutao
+Zhu, Yongkang Wu, Ji-Rong Wen, and Zhicheng Dou. Web-
+Thinker: Empowering large reasoning models with deep re-
+search capability. In Advances in Neural Information Pro-
+cessing Systems, 2025. 1
+[20] Moonshot AI. Kimi K3.1 Pro. https://www.kimi.
+com/news/kimi-k3-1-pro, 2026. 7
+[21] OpenAI.
+GPT-6.1 Sol.
+https://developers.
+openai.com/api/docs/models/gpt-6.1-sol,
+2026. 7
+[22] Qwen Team. Qwen3.5: Towards native multimodal agents.
+https://qwen.ai/blog?id=qwen3.5, 2026. 7, 8
+[23] Serper. Serper search API. https://serper.dev/.
+Accessed November 2026. 12
+[24] Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu,
+Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and
+Chuan Wu.
+HybridFlow: A Flexible and Efficient RLHF
+Framework. In Proceedings of the Twentieth European Con-
+ference on Computer Systems, pages 1279–1297, 2025. 15
+[25] Xijia Tao, Yihua Teng, Xinxing Su, Xinyu Fu, Jihao Wu,
+Chaofan Tao, Ziru Liu, Haoli Bai, Rui Liu, and Lingpeng
+Kong. MMSearch-Plus: Benchmarking provenance-aware
+search for multimodal browsing agents.
+In International
+Conference on Learning Representations, 2026. 1, 3, 7
+[26] Denny Vrandecic and Markus Krötzsch. Wikidata: a free
+collaborative knowledgebase. Commun. ACM, 57(10):78–
+85, 2014. 3, 12
+[27] Jason Wei, Zhiqing Sun, Spencer Papay, Scott McKinney,
+Jeffrey Han, Isa Fulford, Hyung Won Chung, Alex Tachard
+Passos, William Fedus, and Amelia Glaese. BrowseComp:
+A Simple Yet Challenging Benchmark for Browsing Agents.
+arXiv preprint arXiv:2504.12516, 2025. 7
+[28] Wikimedia Foundation. English Wikipedia database dumps.
+https://dumps.wikimedia.org/enwiki/. March
+2025 snapshot. 12
+[29] Jialong Wu, Baixuan Li, Runnan Fang, Wenbiao Yin, Li-
+wen Zhang, Zhenglin Wang, Zhengwei Tao, Ding-Chu
+Zhang, Zekun Xi, Robert Tang, Yong Jiang, Pengjun Xie,
+Fei Huang, and Jingren Zhou.
+WebDancer: Towards au-
+tonomous information seeking agency. In Advances in Neu-
+ral Information Processing Systems, 2025. 1
+[30] Jinming Wu, Zihao Deng, Wei Li, Yiding Liu, Bo You, Bo
+Li, Zejun Ma, and Ziwei Liu. Mmsearch-r1: Incentivizing
+lmms to search. In Proceedings of the 64th Annual Meet-
+ing of the Association for Computational Linguistics (Vol-
+ume 1: Long Papers), ACL 2026, San Diego, California,
+United States, July 2-7, 2026, pages 2456–2487. Association
+for Computational Linguistics, 2026. 2, 3, 6
+[31] Huanjin Yao, Qixiang Yin, Min Yang, Ziwang Zhao, Yibo
+Wang, Haotian Luo, Jingyi Zhang, and Jiaxing Huang. MM-
+DeepResearch: A simple and effective multimodal agentic
+search baseline. arXiv preprint arXiv:2603.01050, 2026. 7,
+17
+[32] Zhihan Yin, Ruyi Li, Chengyu Fang, Yifeng Yao, Nonghai
+Zhang, Pengfei Xiong, Terry Zhang, Huishuai Zhang, and
+Dongyan Zhao. ModalSearcher: Weaving visual evidence
+into autonomous cross-modal deep search. arXiv preprint
+arXiv:2611.06131, 2026. 7, 17
+[33] Yu Zeng, Wenxuan Huang, Zhen Fang, Shuang Chen, Yu-
+fan Shen, Yishuo Cai, Xiaoman Wang, Zhenfei Yin, Lin
+Chen, Zehui Chen, Shiting Huang, Yiming Zhao, Xu Tang,
+Yao Hu, Philip Torr, Wanli Ouyang, and Shaosheng Cao.
+Vision-deepresearch benchmark: Rethinking visual and tex-
+tual search for multimodal large language models. CoRR,
+abs/2602.02185, 2026. 3, 6
+[34] Huanyao Zhang, Jiepeng Zhou, Bo Li, Bowen Zhou, Yanzhe
+Shan, Haishan Lu, Zhiyong Cao, Jiaoyang Chen, Yuqian
+Han, Zinan Sheng, Zhengwei Tao, Hao Liang, Jialong Wu,
+Yang Shi, Yuanpeng He, Jiaye Lin, Qintong Zhang, Guochen
+Yan, Runhao Zhao, Zhengpin Li, Xiaohan Yu, Lang Mei,
+Chong Chen, Wentao Zhang, and Bin Cui. BrowseComp-
+V 3: A visual, vertical, and verifiable benchmark for multi-
+modal browsing agents. arXiv preprint arXiv:2602.12876,
+2026. 1, 3, 7
+[35] Huanyao Zhang, Jiepeng Zhou, Jiaye Lin, Ontai Tang, Jing-
+tian Hao, Mugeng Liu, Ru Peng, Lang Mei, Xiaohan Yu,
+Liyan Liu, Chong Chen, and Wentao Zhang. MMSearch-
+OPD: Easy made hard, hard made learnable for long-horizon
+multimodal search agents. arXiv preprint arXiv:2610.22240,
+2026. 7, 17
+[36] Huanyao Zhang, Jiepeng Zhou, Runhao Zhao, Yanzhe Shan,
+Jiaoyang Chen, Bowen Zhou, Bo Li, Fang Wang, Jialong
+Wu, Zhengwei Tao, Lang Mei, Xiaohan Yu, Liyan Liu,
+Chong Chen, and Wentao Zhang.
+DeepVoyager-VL: In-
+centivizing vision-in-the-loop search for long-horizon mul-
+timodal agents. arXiv preprint arXiv:2608.01827, 2026. 1,
+2, 7, 17
+[37] Zhengbo Zhang, Changtao Miao, Jinbo Su, Zhaowen Zhou,
+Chunxia Zhang, Xukai Wang, Ruiqi Liu, Kaiyuan Zheng,
+Jiansheng Cai, Bo Zhang, Zhe Li, Shiming Xiang, and
+Ying Yan. Visual-Seeker: Towards visual-native multimodal
+agentic search via active visual reasoning.
+arXiv preprint
+arXiv:2606.15231, 2026. 2, 4, 5
+[38] Zhengbo Zhang et al.
+VisBrowse-Bench:
+Benchmark-
+ing Visual-Native Search for Multimodal Browsing Agents.
+arXiv preprint arXiv:2603.16289, 2026. 3, 7
+[39] Jiarui Zhao, Rongzhi Zhang, Lingchuan Liu, Hao Yang,
+Xunliang Cai, and Xi Su. LoHoSearch: Benchmarking long-
+horizon search agents beyond the human difficulty ceiling.
+arXiv preprint arXiv:2606.12837, 2026. 3
+[40] Yuze Zhao, Jintao Huang, Jinghan Hu, Xingjun Wang, Yun-
+lin Mao, Daoze Zhang, Zeyinzi Jiang, Zhikai Wu, Baole Ai,
+Ang Wang, Wenmeng Zhou, and Yingda Chen. SWIFT: A
+scalable lightweight infrastructure for fine-tuning. In Thirty-
+Ninth AAAI Conference on Artificial Intelligence, Thirty-
+Seventh Conference on Innovative Applications of Artificial
+Intelligence, Fifteenth Symposium on Educational Advances
+in Artificial Intelligence, AAAI 2025, Philadelphia, PA, USA,
+February 25 - March 4, 2025, pages 29733–29735. AAAI
+Press, 2025. 15
+10
+
+
+[41] Chujie Zheng, Shixuan Liu, Mingze Li, Xiong-Hui Chen,
+Bowen Yu, Chang Gao, Kai Dang, Yuqiong Liu, Rui Men,
+An Yang, Jingren Zhou, and Junyang Lin. Group sequence
+policy optimization. arXiv preprint arXiv:2507.18071, 2025.
+6
+[42] Peilin Zhou, Bruce Leon, Xiang Ying, Can Zhang, Yifan
+Shao, Qichen Ye, Dading Chong, Zhiling Jin, Chenxuan Xie,
+Meng Cao, Yuxin Gu, Sixin Hong, Jing Ren, Jian Chen,
+Chao Liu, and Yining Hua. BrowseComp-ZH: Benchmark-
+ing Web Browsing Ability of Large Language Models in
+Chinese. arXiv preprint arXiv:2504.19314, 2025. 7
+[43] Bin Zhu, Qianghuai Jia, Tian Lan, Junyang Ren, Feng Gu,
+Feihu Jiang, Longyue Wang, Zhao Xu, and Weihua Luo.
+Marco DeepResearch: Unlocking Efficient Deep Research
+Agents via Verification-Centric Design.
+arXiv preprint
+arXiv:2603.28376, 2026. 8
+11
+
+
+Guide to the appendix. Section A describes the agent in-
+terface, evaluation protocol, and teacher-trajectory collec-
+tion. Section B gives the SFT and RL settings and com-
+pares SFT results by question structure. Section C tracks
+reward and tool use during RL. Section D evaluates RL
+initialized directly from Qwen3.5-9B. Section E illustrates
+how we construct and verify sequential and branching ques-
+tions. Section F compares search behavior across bench-
+marks, and Section G illustrates visual tool use in individ-
+ual trajectories. Section H lists the accompanying code and
+example questions.
+A. Agent Interface and Implementation Details
+This section details the seven-tool agent interface, system
+prompt, context-budget control, and teacher-trajectory col-
+lection. We add tool-call validation and turn regeneration
+during teacher-trajectory collection.
+Evaluation protocol. For benchmark evaluation, Qwen3.6-
+35B-A3B compares each final answer with the refer-
+ence answer and generates its judgment at temperature 0.
+BrowseComp-VL accuracy pools L1 and L2 by question
+count, and VDR uses the 500-question mini split.
+Knowledge graph construction.
+We construct the di-
+rected hyperlink graph from the March 2025 full English
+Wikipedia dump [28]. To obtain entity types for sampling,
+we query the Wikidata SPARQL endpoint for the available
+instance of (P31) values of each entity [26].
+A.1. Tool Set and Visual Observations
+The agent uses the seven tools in Table S1. Tool schemas
+are supplied through the model’s function-calling interface,
+separately from the system prompt. Calls use JSON argu-
+ments, and each tool response is associated with its orig-
+inating call through a tool_call_id. Images are reg-
+istered under identifiers such as <image:
+0>. We use
+Serper [23] for web, scholarly, image, and reverse image
+search. An identifier or URL provides a reference to an im-
+age; ImageRead and ImageZoomIn supply image pix-
+els as multimodal observations for direct perception.
+Image coordinates and identifiers.
+Both region
+and region_of_interest are serialized strings con-
+taining four normalized coordinates, [min_x, min_y,
+max_x, max_y].
+The optional search region defaults
+to the full image.
+thumbnail_size accepts tiny,
+small, medium, or large, corresponding to long-side
+sizes of 112, 224, 448, or 896 pixels; the default is medium.
+The agent can inspect a full image or a region and use what
+it sees to guide a text or image search.
+Image references across turns.
+For each question, the
+harness maintains an image registry (image_map) shared
+by the tools. It assigns each image an identifier such as
+<image:
+1> and associates it with its source URL or
+encoded image data. The agent sees the identifier along-
+side an input image or in an image search result and can
+pass it as reference_id in a later call. For example,
+ImageRead resolves the identifier and returns the image
+pixels, while ImageZoomIn returns pixels from the re-
+quested region. The harness coordinates identifier assign-
+ment across parallel calls and saves the registry with the
+conversation so that references still resolve to the same im-
+ages when a trajectory resumes.
+A.2. Complete System Prompt
+We use the following system prompt for both multimodal
+and text-based search. The harness sends it in the system
+message and supplies the seven tool definitions in the re-
+quest’s tools field. For our Qwen model served by vLLM,
+the model’s chat template renders the prompt, tool schemas,
+and tool-calling instructions as the system portion of the in-
+put, followed by the conversation history.
+System prompt
+You are an agent designed to accomplish
+tasks.
+Your goal is to provide a comprehensive,
+objective, and well-researched answer to
+the user’s query.
+You have access to
+multiple tools.
+Please read each tool’s
+description and parameters carefully.
+There is no limit on how many times
+tools can be used.
+Please reason and
+respond in the same language as the
+user’s question, unless the user
+explicitly requests otherwise.
+Put your
+final answer between <answer> and
+</answer>.
+The harness accepts answers enclosed in <answer>
+tags and, for VGR-Searcher, <final_summary> tags.
+The latter support the context-budget mechanism described
+below.
+A.3. Final-Answer Generation and Context Bud-
+gets
+During RL rollouts and benchmark evaluation, a long
+search can exhaust the context window before the agent
+produces a complete answer.
+To leave room for an an-
+swer based on the evidence gathered so far, the harness
+switches from search to final-answer generation when fewer
+than 10,240 tokens remain in the 262,144-token window. It
+prefills the next assistant response with the following text.
+12
+
+
+Table S1. The seven-tool interface. An asterisk marks an optional argument.
+Tool
+Arguments
+Function and returned evidence
+Search
+query: list of strings
+Searches the web for textual queries. Accepts up to five queries per
+request and also supports a single string. Returns search results for
+locating relevant sources.
+ScholarSearch
+query: string
+Retrieves scholarly papers, reports, and related sources for a
+focused research query.
+ImageSearch
+query: string
+Retrieves images from a textual query, including image references
+and source-page URLs.
+VisualSearch
+reference_id
+region_of_interest∗
+thumbnail_size∗
+Performs reverse image search with a registered image or a selected
+region. Returns visual matches and their sources.
+ImageRead
+reference_id
+Downloads the image and loads its pixels into context for
+inspection of objects, text, and other details.
+ImageZoomIn
+reference_id, region
+Crops and loads a specified region into context for detailed
+inspection. The crop is supplied as an image observation.
+LinkReader
+url, description
+Uses WebBrowse to fetch the page or document at the supplied
+URL and extracts evidence relevant to the stated information need.
+The schema takes one URL; the collection harness additionally
+supports URL lists.
+Table S2. Tool issues among teacher trajectories with correct final answers. Percentages use the correct trajectories in each collection run
+as the denominator. A trajectory may appear in multiple categories and counts once in the final row.
+Tool issue
+Evaluation harness
+With validation and retries
+Malformed tool call (e.g., invalid JSON, missing required arguments, or
+an empty search query)
+8.89%
+4.80%
+URL whose domain was absent from the preceding context and whose
+tool response explicitly reported an access failure
+12.99%
+4.10%
+Invalid image reference (nonexistent image ID or out-of-range index)
+23.73%
+4.80%
+At least one of the above
+40.09%
+9.76%
+<think>
+The context budget is nearly
+exhausted.
+I will answer the
+original question now using the
+evidence already collected.
+</think>
+<final_summary>
+The model continues directly with its final answer, and the
+adapter restores the prefix when parsing the response. This
+response ends the search. The mechanism is disabled by de-
+fault during teacher collection. During RL, injected prefix
+tokens are excluded from the policy loss. Trajectories that
+exhaust the context budget before producing a final answer
+receive reward 0, as detailed in Section B.
+A.4. Reliable Teacher-Trajectory Collection
+To improve tool reliability in SFT demonstrations, we vali-
+date tool calls while collecting teacher trajectories. Table S2
+compares two collections on training questions using the
+same teacher model. Among trajectories with correct final
+answers, the share containing a tool error fell from 40.09%
+with the standard evaluation harness to 9.10% with valida-
+tion and retries.
+Tool validation rules.
+The harness flags the following
+calls:
+• Invalid tools or arguments. The tool is unavailable, its
+arguments cannot be parsed as a JSON object, or a search
+request contains no nonempty query.
+• Invalid image references. The reference does not resolve
+to a registered image, as with an unknown image ID or an
+out-of-range index.
+• Unverified URLs. The URL points to a domain absent
+from the preceding interaction history and an attempted
+read explicitly reports an access failure.
+• Explicit database queries. The URL encodes a SQL or
+SPARQL query or points to the Wikidata query endpoint.
+If none of the tool calls in a turn passes validation, the
+teacher regenerates that turn from the same history without
+a corrective prompt. Stochastic decoding in thinking mode
+allows the teacher to produce a valid call on a subsequent at-
+13
+
+
+Table S3. Supervised fine-tuning settings for VGR-Searcher-9B.
+Setting
+Value
+Initialization and framework
+Qwen3.5-9B, MS-SWIFT (Megatron backend)
+Trainable parameters
+Full language backbone, with frozen vision encoder and aligner
+Epochs / global batch size / microbatch size
+4 / 32 / 1
+Peak / minimum learning rate
+10−5 / 10−6
+Learning-rate schedule
+5% warmup, cosine decay
+Adam (β1, β2, ϵ)
+(0.9, 0.95, 10−8)
+Weight decay / gradient clipping norm
+0.1 / 1.0
+Maximum sequence length
+128k tokens
+Supervised tokens
+Assistant reasoning, tool calls, and final answer
+Precision and attention
+BF16, Flash Attention
+Batch representation
+Padding-free, with sequence packing disabled
+Tensor / pipeline / context parallel sizes
+4 / 2 / 1, with sequence parallelism enabled
+Activation recomputation
+Selective (core attention and MLP)
+Table S4. Reinforcement learning settings for VGR-Searcher-9B.
+Setting
+Value
+Policy optimization
+Initial policy / RL questions
+SFT checkpoint 322 / 4,196
+Framework / algorithm
+verl (Megatron backend) / GSPO
+Trainable parameters
+Language backbone; vision encoder and visual projection frozen
+Optimizer / learning-rate schedule
+Adam / constant 10−6, no warmup
+Adam (β1, β2, ϵ)
+(0.9, 0.98, 10−8)
+Weight decay / gradient clipping norm
+0.1 / 1.0
+Policy minibatch / microbatch per device
+256 trajectories (32 groups of 8) / 1 trajectory
+Policy clipping bounds
+1 −4 × 10−4 and 1 + 4 × 10−4
+Loss aggregation
+Sequence mean of token means
+KL / entropy regularization
+Both disabled
+Updates per rollout batch
+1
+Advantage normalization
+Within-question mean and standard deviation
+Reward / training judge
+Binary answer correctness / Qwen2.5-32B-Instruct
+Policy loss mask
+Generated tokens only, excluding the injected answer prefix
+RL updates for the reported model
+77
+Rollout generation
+Prompts per batch / trajectories per prompt
+32 / 8
+Context budget / prefill trigger margin
+262,144 / 10,240 tokens
+Maximum generation per call
+16,384 tokens
+Turn reminder threshold
+200 assistant turns (the agent may continue)
+Rollout timeout
+7,200 seconds
+Sampling temperature / top-p / top-k
+1.0 / 1.0 / disabled
+Precision
+BF16
+Weight synchronization
+Every policy update
+Staleness parameter
+1.5
+Rollout importance weighting
+Token-level, capped at 2.0
+Random seed
+42
+tempt. The harness allows up to three retries after the initial
+attempt and executes the final attempt if all retries fail. We
+retain complete trajectories with correct final answers and at
+most 128k tokens for SFT. In each retained demonstration,
+we wrap the teacher’s final answer in <final_summary>
+and </final_summary> tags, preserving its wording.
+This gives the student examples of completing an answer
+from the same opening tag used during RL and evaluation.
+14
+
+
+Table S5. Mean turns, tool calls, and final-call tokens in correct teacher trajectories by question source and structure.
+Question source / structure
+Turns
+Tool calls
+Tokens
+REDSearcher-MM
+11.2
+17.9
+43.6 k
+Vision-DeepResearch
+11.2
+19.0
+33.8 k
+Sequential (two steps)
+23.3
+35.2
+55.2 k
+Sequential (three steps)
+37.3
+56.9
+94.5 k
+Branching
+29.2
+46.8
+70.3 k
+Table S6. SFT accuracy (%) by training data source and question structure. The best score in each column is bold and the second best is
+underlined.
+SFT training data
+Demonstrations
+MMSearch-Plus
+MM-BrowseComp
+BrowseComp-V3
+VDR
+845
+48.4
+34.4
+37.3
+REDSearcher-MM
+1,984
+45.5
+37.1
+41.0
+VDR (845) + REDSearcher-MM (1,139)
+1,984
+47.4
+35.7
+40.7
+Sequential only
+1,984
+51.9
+46.0
+49.3
+Branching only
+1,085
+51.0
+47.3
+46.0
+Sequential + branching
+1,984
+52.0
+47.5
+50.0
+B. Training Details
+Supervised fine-tuning. We fine-tune the Qwen3.5-9B lan-
+guage backbone on the teacher demonstrations using MS-
+SWIFT [40] (Table S3). The loss covers the teacher’s rea-
+soning, tool calls, and final answer. The question and tool
+observations serve as context and are masked from the loss.
+Reinforcement learning.
+Starting from the SFT check-
+point, we train on 4,196 questions using GSPO in verl [24]
+(Table S4). For each question, we sample eight trajecto-
+ries and normalize their terminal rewards within the group
+to compute advantages. Each batch of 32 groups yields one
+policy update. We evaluate the policy after 77 updates.
+Reward and loss. Given the question, reference answer,
+and final response, Qwen2.5-32B-Instruct classifies the re-
+sponse as correct, incorrect, or not attempted. A correct re-
+sponse receives reward 1. Incorrect responses, unattempted
+questions, and trajectories that exhaust the context budget
+receive reward 0. We exclude trajectories interrupted by in-
+frastructure or grader failures from both group statistics and
+the loss. The policy loss covers only tokens generated by
+the agent, excluding tool observations and the prefix sup-
+plied by the harness.
+Asynchronous rollouts. We synchronize rollout weights
+after each policy update. Ongoing searches can span an
+update, so we use token-level importance weights to ac-
+count for differences between the rollout and training poli-
+cies. Long searches use the final-answer prefill described in
+Section A.3.
+B.1. Trajectory Statistics and SFT Results by Ques-
+tion Structure
+Table S5 summarizes all correctly answered trajectories in
+the original teacher collections before subsampling and the
+128k-token training length filter. Turns include the final an-
+swer, and parallel tool calls count separately. Final-call to-
+kens are the input and output tokens reported by the teacher
+API for its last response. The token means cover 3,105 of
+3,106 three-step trajectories and 1,212 of 1,213 branching
+trajectories, and every trajectory from the other sources.
+Effect of question structure on fine-tuning.
+Table S6
+compares Qwen3.5-9B fine-tuned on demonstrations col-
+lected with the same teacher and agent harness. The se-
+quential and mixed configurations use 1,984 demonstra-
+tions each, and the branching configuration uses 1,085.
+The sequential configuration achieves higher accuracy
+than the branching configuration on MMSearch-Plus and
+BrowseComp-V3.
+Branching questions yield higher ac-
+curacy on MM-BrowseComp (47.3% versus 46.0%). The
+mixture achieves the highest observed accuracy on all three
+benchmarks, exceeding the better single-structure result by
+0.1, 0.2, and 0.7 percentage points, respectively.
+C. Reward and Tool Use During RL Training
+Figure 3 tracks reward and search behavior over 77 RL up-
+dates. Reward is averaged over trajectories eligible for pol-
+icy optimization, including context-budget failures assigned
+reward 0. Turn and tool statistics use trajectories with com-
+plete interaction records. Each query in a batched Search
+request counts separately; other tool requests count once,
+including unsuccessful requests.
+15
+
+
+1
+20
+40
+60
+77
+RL update
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Mean binary reward
+(a) Training reward
+1
+20
+40
+60
+77
+RL update
+0
+25
+50
+75
+100
+Turns per trajectory
+(b) Interaction length
+1
+20
+40
+60
+77
+RL update
+0
+50
+100
+150
+200
+Calls per trajectory
+(c) Search and tool use
+All tools
+Search
+LinkReader
+1
+20
+40
+60
+77
+RL update
+0
+10
+20
+30
+40
+Calls per trajectory
+(d) Image retrieval and inspection
+ImageSearch
+ImageRead
+Figure 3. Reward and search behavior during RL training through checkpoint 77. Thin lines show per-step means; thick lines show trailing
+five-step means. Reward uses valid training trajectories, while interaction statistics use complete tool records. Each of the 77 RL updates
+uses a batch of 256 trajectories. Batched Search queries count separately.
+Reward and search behavior.
+Comparing the first ten
+RL updates (1–10) with the final ten (68–77), mean re-
+ward increases from 0.432 to 0.603. Over the same win-
+dows, the mean number of assistant turns rises from 63.5
+to 75.9 and the mean number of tool calls rises from 143.4
+to 174.7. Image retrieval and inspection remain frequent:
+ImageSearch averages 20.1 and 20.4 calls in the two
+windows, while ImageRead increases from 15.0 to 17.7.
+Context-budget behavior. The context limit remains fixed
+at 262,144 tokens throughout the run. Among logged train-
+ing episodes, 34.1% of episodes activate the final-answer
+prefill, while 1.0% terminate with a context-budget failure.
+The mean observed context length is approximately 175.5k
+tokens.
+D. Reinforcement Learning from the Base
+Model
+To assess the value of supervised initialization, we also ap-
+ply RL directly to the Qwen3.5-9B base model. We call this
+setting Zero-RL. With the same search harness, Zero-RL
+improves overall accuracy from 48.3% to 58.1% (Table S7).
+Even with this gain, Zero-RL trails SFT alone on nine of the
+ten benchmarks. The sole exception is SimpleVQA, where
+Zero-RL scores 82.3% and SFT scores 80.8%. Initializing
+the policy with SFT on teacher demonstrations and then
+applying RL yields the highest accuracy on all ten bench-
+marks, reaching 68.9% overall.
+E. Question Construction and Verification
+Figure 2 illustrates how we construct a visual reasoning step
+and how we combine clues from two branches to identify
+a common answer. Here we follow both examples from
+their source images to the visual conditions and complete
+questions presented to the agent.
+E.1. Constructing Visual Conditions from Candi-
+date Images
+We start with an image that connects two entities in the
+Wikipedia graph (Figure 1). Using captions and linked en-
+tities, we select semantically related images associated with
+alternative entities. We give the question generator the tar-
+get image and a contact sheet of these alternatives. The fol-
+lowing prompt asks it to identify details that a solver could
+recognize among the retrieved images.
+16
+
+
+Table S7. Accuracy (%) on ten multimodal search benchmarks. Subscripts give sample standard deviations across three runs for our
+models. Overall weights the ten benchmarks equally within each run. Bold and underlined values mark the highest and second-highest
+scores among trained search agents. As in Table 2, ∗marks our evaluations of existing agents and † denotes models not publicly available.
+Within MMSearch-Plus, Zero-RL scores 55.7±4.03% on the easy subset and 35.2±3.07% on the difficult subset.
+Model
+MMSearch
+BC-VL
+SimpleVQA
+LiveVQA
+FVQA
+VDR
+MMSearch+
+MM-BC
+VisBrowse
+BC-V3
+Overall
+Qwen3.5-9B (harness)
+78.0
+54.6
+74.2
+72.3
+73.7
+26.9
+27.2
+21.7
+31.8
+22.2
+48.3
+MM-DeepResearch-8B [31]
+67.8
+37.9
+65.9
+65.0
+69.2
+∗14.2
+∗13.2
+∗9.6
+∗18.3
+∗9.3
+37.0
+OpenSearch-VL-8B [1]
+64.5
+37.6
+71.6
+59.6
+71.5
+20.8
+∗17.8
+∗8.5
+∗18.6
+∗11.3
+38.2
+SearchEyes-9B† [15]
+69.2
+42.3
+75.4
+66.1
+74.2
+28.3
+–
+–
+–
+–
+–
+DeepVoyager-VL-8B† [36]
+72.7
+58.4
+76.3
+82.7
+82.7
+35.0
+37.1
+24.0
+47.3
+32.3
+54.8
+OneSearch-VL-8B [16]
+66.5
+39.0
+72.4
+61.2
+73.4
+23.6
+∗17.2
+∗4.0
+∗9.5
+∗8.2
+37.5
+Neos-9B† [12]
+81.3
+63.2
+81.3
+88.7
+83.3
+31.4
+47.6
+39.5
+53.3
+37.0
+60.7
+MMSearch-OPD-9B† [35]
+86.3
+67.7
+–
+89.0
+–
+–
+47.0
+42.0
+52.1
+37.3
+–
+ModalSearcher-8B† [32]
+70.3
+48.1
+–
+70.3
+69.9
+26.2
+–
+–
+33.4
+21.3
+–
+VGR-Searcher-9B (SFT)
+85.7±0.67
+70.3±1.59
+80.8±0.39
+88.2±0.84
+83.8±1.95
+42.3±1.90
+52.0±1.45
+47.5±2.06
+61.9±1.81
+50.0±1.46
+66.2±0.13
+VGR-Searcher-9B (SFT + RL)
+88.3±1.34
+71.6±0.63
+83.4±1.54
+90.4±0.39
+87.0±0.88
+45.4±0.69
+55.5±3.58
+48.2±1.18
+67.3±1.81
+52.0±4.04
+68.9±0.77
+VGR-Searcher-9B (Zero-RL)
+85.2±0.77
+62.1±0.77
+82.3±1.45
+81.0±0.67
+81.8±0.69
+34.1±1.94
+41.4±1.34
+33.3±1.13
+46.6±2.92
+33.2±0.77
+58.1±0.28
+Write the visual clues
+One clue per branch
+Check both candidate sets
+Test each clue alone
+and both together
+All checks pass
+Compose the question
+If either clue is redundant
+Rewrite both clues from scratch
+At most once per question
+If another entity fits both
+Narrow one clue at a time
+Up to four revisions in total
+Figure 4. Revision of branching questions. Each branch must retain the target and at least one alternative. Only the target may satisfy both
+branches, and removing either visual clue must restore ambiguity. We repeat these checks after each revision and discard the question if no
+valid revision remains.
+Question construction prompt
+Sequential visual clue (excerpt)
+Describe only the first image.
+Use the
+second image to choose a concise but
+sufficiently informative combination of
+visual details that clearly
+distinguishes the target from the
+supplied distractors, not to produce an
+exhaustive caption.
+Prioritize clarity
+and reliable discrimination over
+brevity.
+In the racing example, the first comparison yields a white
+and black car with a red circular logo on its white side
+panel, red trim on all its tires, and a solid black rear wing.
+These details help the solver locate the photograph whose
+source identifies the Sauber C31. We repeat the comparison
+for a rival car. Here the distinguishing features are fine yel-
+low granular debris on a dark blue body and blue-accented
+tire rims. The source of the matching photograph identifies
+the race. Thus the first visual step returns a car model, and
+the last returns an event.
+For the museum example in Figure 2(b), we start with
+two collections of images: works by Jan van Eyck or his
+workshop, and works by Rembrandt. We ask the generator
+to inspect each collection independently and write a condi-
+tion shared by several images. For each matching work, its
+source identifies the museum that holds it. We count each
+museum once, even when several of its works match.
+Question construction prompt
+Initial branch description (excerpt)
+Construct a moderately selective visual
+condition that includes the target AND
+at least one genuine non-target
+candidate entity.
+Do not uniquely
+describe the target.
+The resulting conditions select a main figure wearing a
+floor-length red robe in the first collection and an oil paint-
+ing in the second. Each condition retains works from sev-
+eral institutions.
+17
+
+
+E.2. Composing Sequential and Branching Reason-
+ing Steps
+Sequential composition.
+We extract a directed relation
+from the source entity’s Wikipedia article: the Red Bull
+RB8 competed against the Sauber C31. This relation con-
+nects the two visual steps in a three-step skeleton. The first
+photograph identifies the Sauber C31 at the Canadian Grand
+Prix, the text relation leads to a rival model, and the second
+photograph identifies the race in which that rival appears.
+Question construction prompt
+Text relation (excerpt)
+Check the actual B-predicate-C statement
+against the evidence, including
+direction and roles.
+Do not collapse a
+multi-link explanation into an
+unsupported direct relation.
+Branching composition. In the museum example, the first
+branch retains the Detroit Institute of Arts, the Louvre, and
+the National Gallery of Victoria. The second retains the De-
+troit Institute of Arts, the Metropolitan Museum of Art, and
+the Old Masters Picture Gallery in Dresden. Only Detroit
+occurs in both sets.
+We check how much each visual condition contributes to
+identifying the answer. For branch i, we collect the entities
+supported by all inspected images in Ui and those supported
+by matching images in Si. Each Si must contain the target
+and at least one alternative, and SA ∩SB must contain only
+the target. We then remove one visual condition at a time
+while keeping its source relation. In the museum example,
+UA ∩SB also admits the Metropolitan Museum of Art, and
+SA ∩UB also admits the Louvre. Both conditions therefore
+contribute to selecting Detroit within the inspected collec-
+tions.
+Figure 4 shows how we use these checks to revise a ques-
+tion. When either condition can be removed without chang-
+ing the answer, we ask the generator to write a new visual
+clue for each collection. We allow this joint rewrite at most
+once per question. When the intersection contains a com-
+peting entity, we can instead narrow one branch at a time,
+with up to four such attempts across both branches. Each
+accepted revision retains the target and at least one alterna-
+tive from the previous set. We recompute the intersection
+after each revision and proceed to composition as soon as
+the checks pass.
+Question construction prompt
+Narrowing one branch (excerpt)
+Lightly NARROW the previous condition
+using an actual visible qualifier to
+remove suggested conflicts.
+Preserve
+the target AND at least one other
+non-target entity.
+For example, one question combines portraits of lead-
+ers associated with the 48th G7 summit and photographs
+of leaders meeting Joe Biden.
+Initially both Emmanuel
+Macron and Joko Widodo matched both descriptions. On
+inspecting the portraits again, the generator added a dark
+necktie to the portrait condition. Widodo wore a red tie, so
+this detail removed him from the intersection. The original
+meeting description and the revised portrait description then
+jointly identified Macron.
+E.3. Writing and Verifying Complete Questions
+We link the public clues in each verified skeleton to form
+a question. For a sequential question, we name the start-
+ing entity and refer to each intermediate entity through the
+preceding clue. In the racing example, the phrase the afore-
+mentioned white and black race car carries the result of the
+first visual step into the rivalry relation. The final clause
+asks for the race shown in the photograph of the rival car.
+Question construction prompt
+Question composition (excerpt)
+For each T step express text_relation
+faithfully, without adding a visual
+condition.
+Carry the OUTPUT ENTITY of
+each step into the next; an incidental
+object mentioned in a text relation is
+not automatically the next step’s input.
+Complete sequential question.
+The 2012 Canadian Grand Prix featured a primarily
+white and black open-wheel race car driving on a paved
+race track, with a red circular logo on its white side
+panel, red trim on all its tires, and a solid black rear
+wing.
+A separate Formula One car that competed
+against the model of the aforementioned white and
+black race car appears as a single dark blue open-wheel
+racing car covered in fine yellow granular debris, with
+blue-accented tire rims, traveling along a track edge
+marked with white and red painted lines. Which For-
+mula One Grand Prix event is this dark blue race car
+competing in?
+Answer. 2012 British Grand Prix.
+For a branching question, we express the two conditions
+as parallel constraints on the same answer. The phrase holds
+18
+
+
+0
+25
+50
+75
+100
+MMSearch
+BC-VL
+SimpleVQA
+LiveVQA
+FVQA
+VDR mini
+MMSearch+
+MM-BrowseComp
+VisBrowse
+BC-V³
+0
+10
+20
+30
+40
+0
+5
+10
+15
+(a) Assistant turns
+(b) Generated tokens (k)
+(c) ImageRead requests
+SFT
+RL
+Figure 5. Search behavior before and after RL on the same evaluation questions. Each point averages three runs within a benchmark.
+Assistant turns include the final response; generated tokens exclude tool observations. The right panel counts ImageRead requests,
+including unsuccessful requests.
+61%
+23%
+6%
+76%
+16%
+45%
+14%
+14%
+17%
+5%
+67%
+14%
+7%
+7%
+55%
+18%
+9%
+11%
+65%
+15%
+7%
+8%
+60%
+12%
+11%
+11%
+64%
+15%
+8%
+9%
+57%
+13%
+9%
+12%
+9%
+63%
+14%
+8%
+8%
+5%
+MMSearch
+24.2 calls / trajectory
+BrowseComp-VL
+62.0 calls / trajectory
+SimpleVQA
+23.9 calls / trajectory
+LiveVQA
+43.4 calls / trajectory
+FVQA
+28.1 calls / trajectory
+VDR (mini)
+96.5 calls / trajectory
+MMSearch-Plus
+113.6 calls / trajectory
+MM-BrowseComp
+178.3 calls / trajectory
+VisBrowse
+112.5 calls / trajectory
+BrowseComp-V³
+131.0 calls / trajectory
+Search
+ScholarSearch
+LinkReader
+ImageSearch
+VisualSearch
+ImageRead
+ImageZoomIn
+Figure 6. Tool-use distributions of VGR-Searcher RL across ten benchmarks, pooled over three evaluation runs. Each pie shows the share
+of counted uses of the seven supported tools; the annotation below gives mean total tool use per trajectory. Percentage labels are omitted
+for shares below 5%.
+both asks for one museum, while each clause describes a
+different work in its collection.
+Complete branching question.
+Which art museum institution holds both a painting
+created by Jan van Eyck or his workshop that features
+at least one main human figure wearing a floor-length
+full red robe, and an oil painting created by Rembrandt
+that is not a drawing, etching, or other printed medium?
+Answer. Detroit Institute of Arts.
+Finally, we ask the construction model to check the
+wording of the complete question against the skeleton. It
+checks that each clause preserves its visual condition, refers
+to the intended entity, and supplies the input needed by the
+next step. We screen sequential questions for descriptions
+that disclose an intermediate entity or allow the final en-
+tity to be inferred from the relation alone. We also give the
+19
+
+
+Table S8. Interaction length of VGR-Searcher RL, pooled over three evaluation runs. Counts refer to trajectories, and turn means include
+the final answer. The correctness split excludes three unscorable MMSearch-Plus trajectories.
+All
+Correct
+Incorrect
+Benchmark
+Count
+Turns
+Count
+Turns
+Count
+Turns
+MMSearch
+900
+12.7
+795
+10.4
+105
+29.7
+BrowseComp-VL
+1,197
+28.4
+857
+20.6
+340
+48.0
+SimpleVQA
+900
+14.4
+751
+9.4
+149
+39.9
+LiveVQA
+900
+21.5
+814
+17.0
+86
+64.9
+FVQA
+900
+15.7
+783
+13.0
+117
+34.0
+VDR (mini)
+1,500
+49.8
+681
+34.2
+819
+62.8
+MMSearch-Plus
+933
+59.5
+518
+37.3
+412
+87.7
+MM-BrowseComp
+672
+93.1
+324
+72.3
+348
+112.4
+VisBrowse
+507
+65.4
+341
+53.4
+166
+89.8
+BrowseComp-V3
+900
+68.2
+468
+50.7
+432
+87.2
+complete question to a solver without tools and filter ques-
+tions it can answer directly. Table S6 compares SFT on the
+resulting sequential and branching questions.
+F. Search Behavior Across Benchmarks
+F.1. Search Behavior Before and After RL
+We compare the SFT and RL policies on the same 3,103
+questions across ten benchmarks, using three independent
+runs per policy (Figure 5). Generated tokens include rea-
+soning, tool calls, and final answers, but exclude tool obser-
+vations. Overall means weight the benchmarks equally.
+After RL, mean interaction length increases by about
+60%, while total generation per question changes by only
+1% on average. Per-turn generation becomes shorter on all
+ten benchmarks, and image-reading requests become more
+frequent.
+F.2. Tool Use Across Multimodal Benchmarks
+We evaluate the RL policy at update 77 in three independent
+runs across all ten multimodal benchmarks. Each run con-
+tains 3,103 questions, yielding 9,309 trajectories in total.
+BrowseComp-VL combines its 199 L1 and 200 L2 ques-
+tions, and VDR uses the 500-question mini split. Figure 6
+pools the three runs and shows the distribution of tool use
+for each benchmark, together with the mean total per tra-
+jectory. A batched Search request contributes one count
+per query; other requests count once. We count successful
+and unsuccessful agent requests and exclude service-level
+retries.
+Tool use varies substantially across benchmarks. MM-
+BrowseComp elicits the most extensive search among
+these evaluations, averaging 114.3 web queries and 16.6
+ImageRead calls per trajectory.
+BrowseComp-V3,
+MMSearch-Plus, and VisBrowse also average more than
+ten image inspections per trajectory, compared with 1.5 on
+MMSearch. Fine-grained inspection is especially frequent
+on VisBrowse, where ImageZoomIn averages 9.7 calls.
+At least one visual tool is used in 98.6% of VisBrowse tra-
+jectories and 94.4% of BrowseComp-V3 trajectories, com-
+pared with 40.1% on MMSearch. These rates measure tool
+use beyond the images already present in the question.
+F.3. Interaction Length and Answer Correctness
+Table S8 reports assistant turns, including the final re-
+sponse, for all trajectories and separately for correct and in-
+correct answers. Final-answer judgments determine group
+membership.
+Incorrect answers are associated with longer interactions
+on every benchmark. On BrowseComp-V3, correct trajec-
+tories average 50.7 turns and incorrect trajectories average
+87.2; on MMSearch-Plus, the corresponding values are 37.3
+and 87.7. Even on MMSearch, where the overall mean is
+only 12.7 turns, incorrect trajectories average 29.7 turns.
+G. Qualitative Search Trajectories
+We illustrate how VGR-Searcher uses visual evidence in
+five correctly answered questions across four benchmarks.
+In one MMSearch-Plus example, the agent inspects a plat-
+form sign and retrieves station photographs to identify the
+railway line (Figure 7). In the other, details in a shop win-
+dow guide its search for a camera store in Hong Kong (Fig-
+ure 8). On VisBrowse, it follows collection records to locate
+a painting and compares details across reproductions (Fig-
+ure 9). On BrowseComp-V3, it traces an artwork through
+publication records and inspects a related work (Figure 10).
+On MM-BrowseComp, it follows textual clues to a game
+guide and compares object shapes in the guide images (Fig-
+ure 11).
+20
+
+
+MMSearch-Plus | Identifying a Japanese railway line
+VGR-Searcher RL · 22 turns · Selected visual tool calls
+Question
+What is the name of this railway line?
+1
+Compare buildings and inspect the platform
+T2–6
+2
+Check the station name
+T15–20
+ImageSearch
+Oya Station building
+T2.2
+ImageRead
+Image 5
+T3.2
+ImageRead
+Image 1
+T3.3
+Two exterior views returned by the station search.
+ImageZoomIn
+Left edge of the input platform
+T6.1
+The crop isolates the vertical museum sign.
+VisualSearch
+Full input: wooden platform and mountains
+T15.1
+ImageSearch
+Oya station sign, Etsuminami Line
+T19.1
+ImageRead
+Image 38
+T20.1
+ImageRead
+Image 39
+T20.3
+Both retrieved signs identify Oya Station.
+Answer T22
+Nagara Railway Etsuminami Line
+Figure 7. Identifying a railway line from a platform photograph. The orange guides connect the selected region to the crop returned at turn
+6. Turn numbers mark selected steps in the recorded trajectory.
+21
+
+
+MMSearch-Plus | Locating a Hong Kong camera shop
+VGR-Searcher RL · 34 turns · Selected visual tool calls
+Question
+In which district of which city is this store located?
+1
+Search the storefront and inspect the window
+T1–2
+2
+Compare storefronts and search the sign
+T6–12
+VisualSearch
+Full storefront, camera shop, Taipei
+T1.1
+A result points to Champagne Court in Hong Kong.
+ImageZoomIn
+Lower-right display window
+T2.1
+The glass display cabinets and yellow price tags become
+search terms at turn 6.
+ImageSearch
+Hong Kong, glass cabinets, yellow price tags
+T6.2
+ImageSearch
+Champagne Court camera shops
+T8.2
+ImageRead
+Image 3
+T9.2
+Retrieved shop exterior
+VisualSearch
+Sign region of the original storefront
+T11.1
+ImageRead
+Image 16
+T12.1
+Reverse-search region
+Next image inspected
+Answer T34
+Tsim Sha Tsui, Yau Tsim Mong District, Hong Kong
+Figure 8. Locating a camera shop from its storefront. The linked panels at turn 2 show the crop and its source. The box at turn 11 marks
+the region submitted for reverse image search.
+22
+
+
+Figure 9. Complete VisBrowse trajectory with 53 assistant turns and 76 tool calls (part 1 of 2). The agent follows collection and artist
+relations, retrieves candidate images, and begins inspecting local details. Stages and calls are read left to right, then top to bottom.
+23
+
+
+Figure 9. VisBrowse trajectory (continued). The agent expands its image evidence, compares crops across reproductions, and revisits
+source records before answering. Images: benchmark input, Wikimedia Commons, and Alamy.
+24
+
+
+Figure 10. Complete tool-call sequence on BrowseComp-V3 (part 1 of 2). The agent explores publication records, identifies an artwork,
+and retrieves a related work. Each coloured box is one tool call; Tn.k denotes call k in assistant turn n. The boxes show abbreviated
+arguments.
+25
+
+
+Figure 10. BrowseComp-V3 trajectory (continued). The agent inspects the retrieved work and checks another reproduction before answer-
+ing. Images: benchmark input, Wikimedia Commons / Bröhan Museum, Alamy, and MutualArt.
+Figure 11. Complete tool-call sequence on MM-BrowseComp (part 1 of 2). The agent uses the question’s textual clues to locate the relevant
+game quest and collect guide material.
+26
+
+
+Figure 11. MM-BrowseComp trajectory (continued). The agent compares candidate objects with guide images, using crops and further
+retrieval to check distinguishing shapes. Game imagery: Rockstar Games; retrieved guides: Guides4Gamers and IGN.
+27
+
+
+H. Code and Data
+The accompanying files contain the following code and ex-
+ample questions.
+• code_implementation/evaluation/: the eval-
+uation framework for multimodal search agents.
+• code_implementation/construct_MMSAQA/:
+the
+multimodal
+deep
+search
+question
+construction
+pipeline.
+• data_samples/: two JSON files containing 20 se-
+quentially composed questions and 20 branching ques-
+tions, respectively.
+28

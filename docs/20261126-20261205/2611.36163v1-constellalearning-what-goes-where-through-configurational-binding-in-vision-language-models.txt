@@ -1,0 +1,2361 @@
+Constella: Learning What Goes Where through Configurational Binding in
+Vision-Language Models
+Ziyu Fan1,*
+Junming Liu2,*
+Dingshuo Chen1
+Liuji Chen1
+Junfei Wu1
+Ximing Bai3
+Yufu Chen4
+Yiming Cheng5
+Weiping Ding6
+Shu Wu1,†
+1Institute of Automation, Chinese Academy of Sciences
+2Tongji University
+3University of Chinese Academy of Sciences
+4University of California, Berkeley
+5Tsinghua University
+6Nantong University
+*These authors contributed equally and share first authorship.
+Email: fionaf111@163.com
+†Corresponding author
+Overview
+JOINT
+Crops
+A
+B
+C
+A
+B
+C
+A
+B
+C
+Small targets
+Detail + layout
+Layout lost
+Local detail
++ Layout
+Figure 1. Preserving object details and shared spatial layout. The overview retains the scene layout but can obscure small object details.
+Individual crops reveal these details without a shared spatial frame. JOINT enlarges the referred objects while preserving their relative
+layout. These privileged views are used during training. At inference, the student receives only the original image and question.
+Abstract
+Vision-Language Models (VLMs) excel at visual under-
+standing, but still struggle to reason reliably about spa-
+tial relationships. Models may capture relevant visual cues
+while failing to organize them into a coherent spatial rep-
+resentation, limiting their ability to reason reliably about
+spatial structure. To address this, we propose Constella,
+a post-training framework that strengthens spatial reason-
+ing through configurational binding. Constella first con-
+structs a privileged teacher context with a joint spatial view
+and correspondence-aware attention, which organizes lo-
+cal object evidence within a shared spatial frame. It then
+transfers this capability to the student through on-policy
+self-distillation, enabling the model to internalize the en-
+hanced spatial reasoning while requiring only the original
+image at inference. To preserve general capabilities during
+spatial adaptation, we further introduce gradient decompo-
+sition to reduce interference between spatial learning and
+general capability retention. Finally, we present FineBind,
+a benchmark tailored for evaluating object-location associ-
+ation and global spatial configurations. Extensive experi-
+ments show that Constella consistently outperforms strong
+baselines across multiple spatial benchmarks with robust
+out-of-distribution generalization across diverse scenes.
+1. Introduction
+Vision-Language Models (VLMs) have gained strong vi-
+sual perception capabilities [5, 17, 61], enabling them to
+ground language in complex scenes. Yet, their spatial rea-
+soning remains unreliable [21]. While recent efforts incor-
+porate region-level or geometric cues to boost spatial aware-
+ness [8, 10], these methods often rely on specialized super-
+vision or extra visual inputs that provide localized details at
+1
+arXiv:2611.36163v1  [cs.CV]  26 Nov 2026
+
+
+the expense of scene-level integration [40]. Effective spa-
+tial reasoning, however, demands balancing fine-grained lo-
+cal evidence with a globally consistent structural represen-
+tation.
+This limitation stems not from a fundamental lack of spa-
+tial knowledge, but from its fragmentation during visual en-
+coding [54]. VLM encoders compress images into a limited
+set of tokens, often letting salient regions or background
+noise obscure subtle local details and sever their structural
+links to the broader scene [9, 14]. Because reorganizing
+these fragmented cues in latent space is difficult to observe
+or supervise directly, we propose intervening prior to visual
+encoding. In particular, effective spatial reasoning requires
+a representation that preserves both local details and global
+structural alignment in a single view, a property we call con-
+figurational sufficiency.
+To achieve configurational sufficiency without adding vi-
+sual inputs at inference, we propose Constella, a framework
+for post training that distills privileged spatial reasoning into
+a single image model.
+Constella constructs a privileged
+teacher context by combining a JOINT spatial view with a
+crop of each object, using Correspondence Prior Attention
+(CPA) to align spatial evidence across views. Through self
+distillation on student rollouts, the student internalizes this
+structural reasoning using only the original image. To pre-
+serve general visual capabilities during spatial adaptation,
+we introduce gradient decomposition to suppress reduce
+conflicts between spatial learning and general visual skills.
+We also present FineBind, a spatial reasoning benchmark
+designed to evaluate object location association. Training
+on FineBind consistently improves performance across di-
+verse external tasks, demonstrating broad generalization be-
+yond the training distribution.
+Our main contributions are summarized as follows:
+1. We identify visual encoding as the primary bottleneck in
+multi object spatial reasoning, establishing the necessity
+of preserving global spatial layout and the fine visual de-
+tails of the referred objects before latent compression.
+2. We propose Constella, a post training framework that
+leverages privileged teacher context and visual corre-
+spondence to distill enhanced spatial reasoning into a
+single image model, combined with gradient decomposi-
+tion to prevent performance degradation on general tasks
+throughout the process of spatial adaptation.
+3. We present FineBind, a benchmark dedicated to spatial
+position evaluation. Constella achieves superior perfor-
+mance across multiple spatial tasks with robust out of
+distribution generalization across diverse scenes.
+2. Related Work
+2.1. Vision-Language Models and Spatial Evidence
+Image–text training gave VLMs broad visual perception
+[20, 41]. Flamingo [2], BLIP-2 [28], and LLaVA [34] con-
+nected visual encoders to language models to generate an-
+swers from images. Qwen2-VL [46], Qwen2.5-VL [6], and
+Qwen3-VL [5] handle varied visual inputs. InternVL3 [61]
+and InternVL3.5 [47] also strengthen visual perception and
+reasoning.
+These gains do not fully resolve spatial rea-
+soning errors. An attention study [9] finds that errors can
+coincide with attention to irrelevant objects. Beyond Se-
+mantics [40] shows that semantic signals can obscure posi-
+tional cues, while Seeing Beyond Redundancy [14] links
+visual token compression to task complexity.
+Penguin-
+VL [55] preserves fine spatial cues, while Phi-4-reasoning-
+vision [3] and Fine-R1 [15] strengthen perception and vi-
+sual reasoning. Other methods add spatial supervision or
+geometric information.
+SpatialVLM [8] uses 3D spatial
+data, and RoboSpatial [44] provides spatial training data for
+robotics. SpatialRGPT [10] adds depth and region cues.
+SpatialGeo [13] combines geometric and visual features,
+and GR3D [11] adds 3D grounding. Self-Evolving Spatial
+Reasoning [36] encourages consistent answers across ge-
+ometric transformations. Language-conditioned grounding
+provides another way to connect object descriptions with
+image regions. MDETR [22] learns to localize regions from
+free-form text. Constella focuses on how evidence for sev-
+eral objects is linked to their positions within one shared
+scene to support coherent spatial reasoning.
+2.2. On-Policy Distillation for Visual Reasoning
+Knowledge distillation transfers teacher predictions to a stu-
+dent [16]. LLAVADI [50], LLaVA-KD [7], and LLaVA-
+MoD [43] extend this idea to multimodal models. VisPer-
+LM [19] distills visual embeddings, while CompoDis-
+till [24] aligns visual attention. Training on fixed teacher
+outputs can leave a gap between training and student in-
+ference. On-Policy Distillation (OPD) [1] addresses this
+gap by supervising trajectories generated by the student.
+On-Policy Self-Distillation (OPSD) [60] uses different con-
+texts to form a teacher and student within one model.
+Vision-OPD [54] gives the teacher a detailed crop. VA-
+OPD [37] selects tokens that depend on visual evidence,
+while DOPD [52] steers learning toward visual grounding.
+VCSD [30] and S2VOPD [29] use altered visual evidence
+to create training signals.
+VAD [56] isolates visual cor-
+rections, and OPD-V [4] uses modality balance to select
+tokens. These methods strengthen visual supervision, but
+a relation among several objects also requires each local
+cue to be matched to its position in the same scene. Con-
+stella distills this shared spatial configuration into a student
+that operates solely on the original image. Reasoning post-
+2
+
+
+training can also weaken general capabilities [39]; gradient
+decomposition aims to limit conflicting updates.
+2.3. Spatial Reasoning Benchmarks
+Spatial benchmarks differ in the evidence and viewpoint
+they require.
+What’sUp [23] holds object identity fixed
+while changing relations in controlled photographs. COCO-
+Spatial and GQA-Spatial from the same study use natural
+images, which contain more objects and familiar layout bi-
+ases. Visual Spatial Reasoning (VSR) [33] broadens the
+range of relations tested in natural images through true-
+or-false judgments on spatial statements, including rela-
+tions that depend on the reference frame. Spatial-MM [42]
+tests object relations and questions with several reasoning
+steps, including questions from camera and human perspec-
+tives. Recent benchmarks probe further cases. CLEVR-
+3D-DeRef [38] asks models to resolve references using
+depth and relational context.
+SpatiaLQA [48] tests spa-
+tial logic, while InfiniBench [45] varies scene complex-
+ity. OmniSpatial [21] covers a broad range of spatial tasks.
+SpinBench [57] tests perspective and rotation, and City-
+Cube [49] studies changes in viewpoint in urban scenes.
+OST-Bench [31] evaluates spatial understanding during on-
+line exploration. MMSI-Bench [51] asks models to com-
+bine evidence across several images. These settings vary
+the evidence across views and time. FineBind focuses on
+several objects within one complex image. It is designed to
+evaluate global configuration and object-to-position bind-
+ing for multiple targets in complex scenes. For example,
+a single question can require comparing several candidate
+objects to identify a spatial extreme.
+3. Methods
+3.1. Problem Setting and Framework
+We study spatial reasoning aimed at achieving configura-
+tional sufficiency. An instance from our target domain is
+represented as
+(Io, C, q, y),
+C = (Ic
+1, . . . , Ic
+K),
+(1)
+where Io is an overview image, C contains K object crops,
+q is a multi-object question, and y is its annotated an-
+swer. The student observes only xS = (Io, q), whereas
+the Dense privileged teacher receives a direct sequence-
+level concatenation of the overview and all object crops,
+xD
+T = [Io; Ic
+1; · · · ; Ic
+K; q]. Semicolons denote multimodal
+sequence order. Bounding boxes are used only to prepare
+the crops: neither box coordinates, y, nor the target relation
+are supplied to the model, and our objective contains no su-
+pervised cross-entropy on y. At inference, only (Io, q) is
+available to the student model for predicting relations.
+Our framework,
+Constella,
+equips the privileged
+teacher with JOINT and correspondence-prior attention
+(CPA). JOINT restores a shared coordinate frame for the
+relevant objects; CPA binds crop-level identity evidence
+to the corresponding locations in that frame. The result-
+ing teacher supervises an overview-only student on student-
+generated prefixes. A frozen overview-only reference ad-
+ditionally detects updates that conflict with the pretrained
+policy and corrects the distillation gradient. We maintain
+four model states: the trainable student θ, a rollout snapshot
+θ−, an exponential-moving-average (EMA) teacher ¯θ, and
+a frozen reference θref. Figure 2 summarizes the training
+and inference paths of the proposed framework for spatial
+reasoning.
+3.2. Teacher-Side JOINT and CPA
+JOINT.
+A frozen pixel relocalizer matches each crop
+back to the overview, ( bBi, Ti, ρi) = M(Ic
+i , Io), where Ti
+maps crop pixels to overview coordinates, bBi is the matched
+region, and ρi is its reliability. JOINT and CPA are used
+only if every crop is localized reliably:
+z =
+K
+Y
+i=1
+1
+h
+ρi ≥ηloc ∧Valid(Ti, bBi)
+i
+.
+(2)
+The gate depends only on pixel correspondence, not on the
+answer or predicted relation. For z = 1, JOINT extracts a
+common scene window directly from the overview:
+BJ = Clip
+"
+Expandm
+ 
+BBox
+ [
+i
+bBi
+!!#
+,
+IJ = RJ
+ Crop(Io, BJ)
+
+.
+(3)
+Here m is a fixed context margin and RJ is the actual
+resize-and-pad transform. If AJ maps overview coordinates
+through this transform, the crop-to-JOINT correspondence
+is F J
+i
+= AJ ◦Ti. JOINT never pastes crop pixels: all
+targets remain in one scene-derived image and undergo the
+same transformation, preserving their relative layout while
+increasing their effective resolution.
+When z = 0, JOINT is not constructed and the teacher
+falls back to the Dense input.
+Accordingly, the routed
+teacher input is
+xT (z) =
+(
+[IJ; Ic
+1; · · · ; Ic
+K; q],
+z = 1,
+xD
+T ,
+z = 0,
+(4)
+and CPA is disabled on this Dense fallback route.
+Correspondence-prior attention.
+Let Ui and PJ be the
+content-token indices of crop i and JOINT, respectively. A
+frozen feature extractor gives a pooled crop descriptor ¯ci
+and JOINT token features oJ(p). We combine their cosine
+similarity si(p) = cos(¯ci, oJ(p)) with the recovered geom-
+etry. Specifically, let rp be the normalized spatial center of
+3
+
+
+Training input
+Overview
+Question
+Which object is
+leftmost?
+Privileged teacher 
+JOINT + CROP
+CPA
+Crop queries
+JOINT keys
+EMA teacher
+Privileged view +
+<t
+Stop-gradient
+Overview-only student
+Overview + Question
+Student prefix
+Rollout snapshot
+y <t
+OPSD
+Token-level JSD
+ℒM
+p
+T
+p
+S
+Frozen reference
+p ref
+pT
+pS
+EMA (student → teacher)
+g
+final
+pref
+Update student with gfinal
+Inference
+Overview + Question
+Trained student
+Answer
+y
+Gradient
+decomposition
+gM
+g
+gK
+Opposing component
+Conflict
+Remove opposing part
+Aligned
+Keep student gradient
+Student
+update
+Retention gradient
+M
+B
+C
+A
+A
+B
+C
+CPA attention
+A
+B
+C
+Figure 2. Overview of the Constella architecture. JOINT constructs a shared spatial view, and CPA grounds crop evidence into corre-
+sponding coordinates. An EMA teacher supervises the student model on sampled trajectories, while a frozen reference guides gradient
+decomposition to preserve general capabilities. Inference relies solely on the trained student.
+JOINT token p, and let ΩJ
+i be the normalized image of bBi
+under AJ. CPA defines
+Gi(p) =
+exp
+h
+si(p)
+τ
+−d(rp,ΩJ
+i )2
+2σ2
+i
+i
+P
+p′∈PJ exp
+h
+si(p′)
+τ
+−
+d(rp′,ΩJ
+i )2
+2σ2
+i
+i,
+(5)
+where d is the distance to the continuous matched region, τ
+is an appearance temperature, and σi is a spatial bandwidth.
+At fixed layer–head pairs ACPA, CPA changes only
+crop-query-to-JOINT-key logits:
+eAab = softmaxb
+QaK⊤
+b
+√dh
++ Mab + Bab
+
+,
+Bab = 1[a∈Ui, b∈PJ]λA log(Gi(b) + ϵA).
+(6)
+The bias is zero outside ACPA and whenever z = 0; the
+original attention mask M is unchanged. Because JOINT
+precedes the crops in the serialized input, crop queries can
+retrieve scene evidence from their matched JOINT loca-
+tions. Thus, JOINT supplies a relation-bearing configura-
+tion, while CPA associates crop-specific identity with posi-
+tions inside it. Both modules are training-free and introduce
+no optimized parameters.
+3.3. On-Policy Self-Distillation
+The rollout snapshot samples an overview-only response
+ˆy ∼πθ−(· | xS).
+(7)
+At every sampled prefix ˆy<t, student and teacher distribu-
+tions are
+pS,t = πθ(· | xS, ˆy<t),
+pT,t = sg
+
+πB
+¯θ (· | xT (z), ˆy<t)
+
+,
+(8)
+where B denotes the CPA biases and sg stops gradients.
+Hence the teacher corrects states actually visited by the stu-
+dent rather than fixed expert prefixes.
+For efficiency, we retain the student’s stopped-gradient
+top-Kd support St and aggregate all remaining vocabulary
+mass into a shared tail symbol ⊥: ept(v) = pt(v) for v ∈St
+and ept(⊥) = 1 −P
+v∈St pt(v). With mt = βepT,t + (1 −
+β)epS,t, the token loss is
+Jt = JSDβ(epT,t, epS,t)
+= βDKL(epT,t∥mt) + (1 −β)DKL(epS,t∥mt).
+(9)
+For a logical batch B, a fixed mask wn,t selects valid re-
+sponse tokens, Zn = P
+t wn,t, and B+ = {n : Zn > 0}.
+We optimize the trajectory-balanced objective
+LM =
+1
+|B+|
+X
+n∈B+
+1
+Zn
+X
+t
+wn,tJn,t.
+(10)
+Sampling, support selection, and teacher predictions are
+held fixed within the update.
+3.4. KL-Guided Gradient Correction
+We use a frozen reference to identify updates that conflict
+with retention of the pretrained policy. The reference re-
+4
+
+
+ceives the same context as the student, pref,n,t = sg[πθref(· |
+xS,n, ˆyn,<t)]. The full-vocabulary retention objective is
+Lfull
+K = λKL
+ZK
+X
+n,t
+an,tDKL(pS,n,t∥pref,n,t),
+(11)
+where
+an,t
+selects
+retention
+positions
+and
+ZK
+is
+a fixed batch normalizer.
+For the sampled token
+vn,t
+=
+ˆyn,t, let qn,t be the rollout sampling distri-
+bution, Rn,t
+=
+pS,n,t(vn,t)/qn,t(vn,t), and fn,t
+=
+log[pS,n,t(vn,t)/pref,n,t(vn,t)]. The sampled-token surro-
+gate is
+LK = λKL
+ZK
+X
+n,t
+an,t sg[Rn,t(fn,t −bn,t)] log pS,n,t(vn,t),
+(12)
+where bn,t is a baseline that may depend on the prefix. At
+a fixed prefix, the gradient is unbiased for the KL gradient
+with full sampling support, exact importance weights, and
+position selection and baselines independent of the current
+token draw.
+We use the retention gradient to correct conflicting
+distillation updates.
+Let gM = ∇θLM, gK = ∇θLK,
+γ = ⟨gM, gK⟩, and κ = ∥gK∥2
+2. We apply the asymmetric
+correction
+gfinal = gM −1[γ < 0]
+γ
+κ + εp
+gK.
+(13)
+For γ
+<
+0, the correction reduces the conflict to
+⟨gfinal, gK⟩= γεp/(κ + εp). We compute the correction
+on globally accumulated, unscaled gradients before clip-
+ping and the AdamW step, reducing dot products across
+parameter shards.
+After the student update, the teacher is refreshed by
+¯θ ←µ¯θ + (1 −µ)θ. At inference, we discard JOINT, CPA,
+the EMA teacher, and the reference policy. The deployed
+model is therefore the original overview-only student and
+requires no crops, boxes, relocalization, or attention inter-
+vention when answering spatial questions.
+3.5. Data Construction
+To systematically evaluate configurational spatial reason-
+ing, we introduce FineBind, a dedicated benchmark con-
+structed from natural scenes in GQA/Visual Genome [18,
+25], COCO [32], and Open Images V7 [26]. Each instance
+targets scenes containing two to five co-occurring objects,
+with target counts uniformly distributed across the dataset
+to balance spatial complexity.
+We instantiate program-
+matic query templates covering three core spatial dimen-
+sions: pairwise directional orientation, spatial extrema or-
+dering, and object-location association. Ground-truth target
+relations are computed deterministically from gold bound-
+ing geometry, while target bounding boxes supply object
+crops for the privileged teacher context during post-training.
+To guarantee high label fidelity and eliminate spatial
+ambiguity, we implement a dual-stage quality verification
+pipeline combining automated heuristic filtering with hu-
+man expert auditing.
+Automatically, candidates undergo
+algorithmic checks for object visibility, geometric valid-
+ity, referring expression uniqueness, and crop correspon-
+dence. Subsequently, human annotators independently ver-
+ify the candidate samples to filter out visually ambiguous
+referring expressions, occluded targets, or boundary spa-
+tial cases. We partition the curated dataset by grouping in-
+stances strictly by source image family to prevent data con-
+tamination across splits, keeping horizontal-mirror variants
+within their parent image split. The resulting dataset com-
+prises 2,500 training, 400 validation, and 500 test samples.
+4. Experiments
+4.1. Experimental Setup
+Datasets. We train on 2,500 FineBind questions and eval-
+uate on its test set of 500 questions, fixed before the stu-
+dent pilots.
+FineBind is a fine-grained spatial reasoning
+dataset with two to five referred objects per question, uni-
+formly represented across these counts. Its tasks cover pair-
+wise direction, extrema ordering, and disambiguation of
+visually similar objects.
+We assess transfer on nine ex-
+ternal benchmarks: COCO-Spatial and GQA-Spatial [23],
+MultiHopSpatial [27], OST-Bench [31], SpatialMQA [35],
+Spatial-MM [42], SpatiaLQA [48], SPINBench [57], and
+COMFORT [58]. These benchmarks span object relations,
+compositional reasoning, reference frames, and scene un-
+derstanding across a range of visual contexts.
+Baselines. Tables 1 and 2 compare Constella with its start-
+ing models, Qwen3.5-4B-Base and Qwen3.5-9B-Base, as
+well as general VLMs and spatial reasoning methods. Com-
+parisons with the starting models quantify the gains from
+post-training on the same model backbones.
+Implementation. We train the 9B model on eight NVIDIA
+A100-SXM4-40GB GPUs with BF16 and a global batch
+size of 96. The learning rate is 2 × 10−6, with 10 warmup
+steps followed by a constant schedule.
+Weight decay is
+0.01. The teacher uses JOINT with CPA when the corre-
+spondence gate passes and Dense crop concatenation other-
+wise. CPA applies a bias of 0.05 at language layers 3 and
+7. Distillation uses the top 100 tokens and a shared tail,
+an EMA teacher, and gradient correction guided by KL to
+stabilize the student updates.
+Evaluation.
+All student evaluations use the original vi-
+sual input and question, without JOINT, object crops, or
+CPA. We retain each benchmark's scoring convention and
+report scores as percentages and improvements in percent-
+age points. Evaluation of general capabilities uses the de-
+coding settings in Table 5. Table 3 reports direct evaluation
+with privileged views for comparison with standard student
+5
+
+
+Image sources
+GQA / Visual Genome
+COCO
+Open Images V7
+Target selection
+Fine-grained visual evidence
+Mickey Mouse
+0.90% of image
+QA construction
+Bind identities to spatial relations
+A
+B
+A left of B
+Q Task templates
+A
+Geometry rules
+Dataset coverage
+Train
+2,500
+QA
+D
+1,650
+E
+750
+B
+100
+Dev
+400
+QA
+D
+256
+E
+120
+B
+24
+Test
+500
+QA
+D
+319
+E
+150
+B
+31
+All
+3,400
+QA
+D
+2,225
+E
+1,020
+B
+155
+2 targets
+A
+B
+A
+tie
+7.74%
+B
+chairs
+2.32%
+D  Pairwise direction
+Q Is the tie to the left or right of the
+chairs?
+A Right
+3 targets
+A
+B
+C
+A
+planter
+1.11%
+B
+cake stand
+0.75%
+C
+cookie jar
+1.23%
+E  Extrema ordering
+Q Which is leftmost: the planter, cake
+stand, or cookie jar?
+A Cake stand
+4 targets
+A
+B
+C
+D
+A
+red–blue
+0.25%
+B
+blue
+0.25%
+C
+purple–green
+0.26%
+D
+green–white
+0.19%
+B  Similar-object binding
+Q For blue and purple–green, which is
+horizontally closer: red–blue or green–white?
+A Red–blue/Red–blue
+5 targets
+A
+B
+C
+D
+E
+A
+meat
+7.15%
+B
+rice
+4.18%
+C
+veg. dish
+4.35%
+D
+bowl
+4.54%
+E
+sauce
+1.35%
+E  Extrema ordering
+Q Which is rightmost: the meat, rice,
+vegetable dish, bowl, or sauce?
+A Rice
+D  Pairwise direction
+E  Extrema ordering
+B  Similar-object binding
+Figure 3. FineBind construction, task distribution, and qualitative examples.. (Top) We select target objects in natural images, generate
+spatial questions from task templates, and compute ground-truth answers from bounding-box geometry. The charts show the distribution of
+3,400 question–answer pairs by task type and split. (Bottom) Scenes with two to five targets illustrate pairwise direction, extrema ordering,
+and similar-object binding. The percentages indicate each target box’s share of the image area. At evaluation, the model receives the
+original image and question.
+inference.
+4.2. Main Results
+Spatial performance and transfer.
+Tables 1 and 2
+show that Constella improves over its starting models on
+FineBind and all nine external benchmarks at both scales,
+using only 2,500 training questions. Constella-9B achieves
+the highest score among the evaluated models on every
+benchmark, exceeding the strongest non-Constella result by
+12.80 points on FineBind. Transfer is broad but nonuni-
+form: relative to the 9B starting model, the largest exter-
+nal gain is 19.02 points on SpatiaLQA, followed by 7.78
+on Spatial-MM. Improvements also extend to COMFORT,
+SPINBench, and OST-Bench, which involve different ref-
+erence frames or observation contexts. COCO-Spatial and
+GQA-Spatial show smaller absolute gains from starting ac-
+curacies above 93%.
+Benefits at both model scales.
+Constella-4B outper-
+forms Qwen3.5-9B-Base on nine of the ten evaluations and
+matches it on GQA-Spatial. Thus, the benefits of spatial
+post-training extend beyond those obtained by increasing
+the starting model from 4B to 9B. Constella-9B neverthe-
+less outperforms Constella-4B on every benchmark, show-
+ing that the larger model also benefits from the same train-
+ing approach.
+4.3. Privileged Evidence and Student Transfer
+Table 3 separates direct evaluation of the starting weights
+under different visual configurations from distillation into
+students evaluated with the overview only. The two stages
+test whether the privileged configuration improves predic-
+tions and whether its benefit transfers to the student.
+Direct benefit of privileged views. JOINT alone improves
+seven of the eight comparisons across scales and bench-
+marks, although the gains are generally small and Spatial
+Lab decreases by 1.14 points at 9B. JOINT+CPA improves
+all eight comparisons over JOINT, with the largest gains
+on FineBind. The full configuration therefore provides a
+stronger source of teacher predictions than JOINT alone,
+while its advantage varies substantially across benchmarks
+and model scales for subsequent student distillation.
+Transfer to students using the overview.
+Using
+JOINT+CPA instead of JOINT for distillation improves
+all eight student comparisons, including a gain of 5.20
+points on SpatialMQA at 4B. All students receive the same
+overview image and question at evaluation. The comparison
+varies the teacher configuration used during distillation.
+Teacher accuracy and student gains.
+FineBind re-
+6
+
+
+Table 1. Main results on FineBind and four external spatial reasoning benchmarks. Scores are percentages.
+Method
+FineBind OST-Bench COMFORT
+MultiHop
+Spatial
+Spatial-MM
+Qwen3.5 Backbones
+Qwen3.5-4B-Base
+45.80
+42.25
+66.37
+40.98
+63.26
+Qwen3.5-9B-Base
+53.20
+43.19
+72.29
+38.73
+63.15
+Other Open-source Backbones
+InternVL-2.5-8B
+37.20
+39.11
+74.33
+36.82
+65.18
+LLaVA-OV-7B
+50.80
+38.03
+68.37
+36.56
+60.76
+Spatial Reasoning Methods
+SpatialLadder-3B
+45.40
+36.88
+73.78
+29.89
+59.58
+GeoAnchor-2B
+53.40
+28.15
+46.11
+24.82
+42.97
+GeoThinker-7B
+51.00
+25.96
+69.91
+30.69
+53.30
+HATCH-3B
+49.00
+30.14
+73.08
+27.00
+36.48
+MindCube-RL-3B
+43.80
+35.82
+74.22
+33.89
+35.68
+ViewFusion-4B
+50.00
+42.12
+62.69
+38.42
+62.03
+VLM3R-7B
+49.60
+39.57
+65.05
+38.80
+55.86
+Ours
+Constella-4B
+62.40
+43.72
+74.50
+41.96
+69.06
+Constella-9B
+66.20
+44.36
+74.81
+43.87
+70.93
+Note. Model sizes denote the nominal evaluated versions and may exclude additional visual or geometric modules. GeoThinker uses the 7B Scaled+VGGT
+variant. VLM3R uses a 7B backbone with LoRA and CUT3R.
+Table 2. Main results on five additional spatial reasoning benchmarks. Scores are percentages.
+Method
+SpatialMQA SpatiaLQA COCO-Spatial GQA-Spatial SPINBench
+Qwen3.5 Backbones
+Qwen3.5-4B-Base
+42.75
+44.70
+91.51
+94.69
+62.21
+Qwen3.5-9B-Base
+41.82
+48.05
+93.34
+95.31
+59.91
+Other Open-source Backbones
+InternVL-2.5-8B
+31.78
+35.34
+93.15
+94.49
+57.61
+LLaVA-OV-7B
+32.62
+43.65
+92.33
+92.56
+56.12
+Spatial Reasoning Methods
+SpatialLadder-3B
+29.74
+45.67
+84.96
+85.04
+50.42
+GeoAnchor-2B
+30.67
+56.56
+74.69
+73.40
+48.08
+GeoThinker-7B
+37.36
+20.60
+93.67
+94.42
+54.18
+HATCH-3B
+28.35
+51.77
+92.22
+91.45
+48.52
+MindCube-RL-3B
+20.07
+46.91
+88.72
+89.94
+49.18
+ViewFusion-4B
+35.78
+62.25
+92.97
+94.69
+58.38
+VLM3R-7B
+34.48
+47.71
+91.89
+94.21
+55.09
+Ours
+Constella-4B
+47.39
+60.66
+94.19
+95.31
+62.40
+Constella-9B
+48.05
+67.07
+94.64
+96.07
+63.60
+veals a reversal across scales. Switching from JOINT to
+JOINT+CPA improves the initial teacher by 40.00 points
+at 4B and 9.80 at 9B, whereas the student gains are 2.40
+and 10.40 points, respectively. A larger direct teacher gain
+therefore does not necessarily yield a larger student im-
+provement. Direct evaluation measures predictions from the
+starting weights. Distillation uses token distributions along
+student rollouts and updates the teacher through EMA.
+7
+
+
+Table 3. Direct evaluation and student transfer at the 4B and 9B scales. Scores are accuracy (%). The upper block evaluates the starting
+weights under different visual configurations. In the lower block, parentheses identify the teacher configuration. All students use the
+overview only at evaluation.
+Method
+FineBind
+SpatialMQA
+Spatial Lab
+Spatial-MM
+Direct evaluation of the starting model
+Qwen3.5-4B-Base
+45.80
+42.75
+42.50
+63.26
++ JOINT
+50.00
+42.94
+45.00
+63.37
++ JOINT + CPA
+90.00
+44.70
+45.43
+65.76
+Qwen3.5-9B-Base
+53.20
+41.82
+45.43
+63.15
++ JOINT
+53.60
+43.59
+44.29
+63.26
++ JOINT + CPA
+63.40
+48.05
+44.64
+64.32
+Students using the overview after distillation
+Constella-4B (JOINT)
+60.00
+42.19
+45.43
+65.76
+Constella-4B (JOINT + CPA)
+62.40
+47.39
+47.93
+69.06
+Constella-9B (JOINT)
+55.80
+44.80
+49.64
+68.37
+Constella-9B (JOINT + CPA)
+66.20
+48.05
+49.93
+70.93
+Table 4. Projected time for 1,000 serial questions on one A100
+GPU. Measurements use the starting weights, include image read-
+ing, preprocessing, and generation, and exclude model loading.
+They do not measure the latency of trained students.
+Starting
+model
+Input
+Time for
+1,000 (s)
+vs.
+Overview
+Qwen3.5-4B-Base
+Overview
+195.16
+–
+JOINT
+231.88
++18.8%
+JOINT + CPA
+232.82
++19.3%
+Qwen3.5-9B-Base
+Overview
+205.76
+–
+JOINT
+256.86
++24.8%
+JOINT + CPA
+262.90
++27.8%
+4.4. Efficiency and General Capabilities
+Cost of privileged views. Table 4 estimates the time for
+1,000 serial questions on one A100. JOINT increases run-
+time over Overview by 18.8% at 4B and 24.8% at 9B, while
+adding CPA increases runtime over JOINT by only 0.4%
+and 2.4%, respectively. Most of the measured overhead is
+therefore associated with the JOINT configuration. These
+costs characterize direct inference with privileged views.
+Deployed students do not invoke these operations.
+Changes in general capabilities. Table 5 shows that spa-
+tial gains do not imply uniform retention of general capa-
+bilities. Constella-9B declines on all four evaluations. At
+4B, GSM8K, MATH-500, and AIME2024 improve by 6.90,
+17.20, and 31.97 percentage points, respectively.
+Bam-
+boogle drops by 14.56 points at 4B and 12.01 at 9B despite
+consistent improvements on the spatial benchmarks. The
+shared decline on Bamboogle marks a limitation of the cur-
+rent training recipe, while the mathematical results depend
+Table 5. General mathematical and reasoning capabilities after
+spatial post-training. All scores are percentages. Higher is better
+and best results are bold. GSM8K, MATH-500, and Bamboogle
+use greedy pass@1. AIME2024 uses avg@4 over four samples
+with temperature 0.6.
+Method
+GSM8K
+MATH-
+500
+AIME
+2024
+Bamboogle
+Qwen3.5-9B-Base
+96.51
+91.40
+41.67
+47.20
+ViewFusion-4B
+91.96
+86.20
+30.00
+15.20
+Qwen3.5-4B-Base
+86.50
+71.00
+11.33
+34.40
+HATCH-3B
+82.41
+63.20
+4.17
+4.80
+InternVL-2.5-8B
+82.26
+54.40
+2.50
+18.40
+SpatialLadder-3B
+77.63
+52.60
+0.83
+6.40
+LLaVA-OV-7B
+75.51
+45.80
+0.83
+11.20
+VLM3R-7B
+69.90
+44.80
+0.83
+10.40
+MindCube-RL-3B
+73.01
+44.60
+0.00
+6.40
+GeoThinker-7B
+39.42
+25.00
+0.00
+8.80
+GeoAnchor-2B
+3.49
+8.20
+0.00
+1.60
+Constella-4B
+93.40
+88.20
+43.30
+19.84
+Constella-9B
+93.86
+85.00
+33.33
+35.19
+on model scale under the same spatial training framework.
+5. Conclusion
+We introduced Constella to improve spatial reasoning by
+keeping object evidence and relative layout connected.
+JOINT builds a shared view of the targets, and CPA links
+individual crops to locations in that view. On-policy self-
+distillation transfers this privileged teacher signal to a stu-
+dent that receives only the original image and question at
+inference. We also introduced FineBind to test spatial bind-
+8
+
+
+ing in scenes with multiple objects.
+Constella-9B gains
+13.00 points on FineBind over its starting model, improves
+on nine external spatial benchmarks. Ablations show that
+CPA adds value to JOINT and that this advantage can reach
+overview-only students. General capability changes remain
+mixed, and our evaluation focuses on single-image ques-
+tions with object regions available during training. These
+limits motivate more direct tests of binding errors and capa-
+bility retention.
+References
+[1] Rishabh Agarwal, Nino Vieillard, Yongchao Zhou, Piotr
+Stanczyk, Sabela Ramos Garea, Matthieu Geist, and Olivier
+Bachem. On-policy distillation of language models: Learn-
+ing from self-generated mistakes. In International Confer-
+ence on Learning Representations, 2024.
+[2] Jean-Baptiste Alayrac, Jeff Donahue, Pauline Luc, Antoine
+Miech, Iain Barr, Yana Hasson, Karel Lenc, Arthur Mensch,
+Katherine Millican, Malcolm Reynolds, et al. Flamingo: A
+visual language model for few-shot learning. In Advances in
+Neural Information Processing Systems, 2022.
+[3] Jyoti
+Aneja,
+Michael
+Harrison,
+Neel
+Joshi,
+Tyler
+LaBonte, John Langford, and Eduardo Salinas.
+Phi-4-
+reasoning-vision-15B technical report.
+arXiv preprint
+arXiv:2603.03975, 2026.
+[4] Aniri, Jinhe Bi, Peng Liao, Zengjie Jin, Volker Tresp, Fei
+Shen, Yunpu Ma, and Tat-Seng Chua. OPD-V: Visual on-
+policy self-distillation with modality balance. arXiv preprint
+arXiv:2608.05131, 2026.
+[5] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui
+Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao,
+Chunjiang Ge, et al.
+Qwen3-VL technical report.
+arXiv
+preprint arXiv:2511.21631, 2025.
+[6] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun
+Tang, et al. Qwen2.5-VL technical report. arXiv preprint
+arXiv:2502.13923, 2025.
+[7] Yuxuan Cai, Jiangning Zhang, Haoyang He, Xinwei He,
+Ao Tong, Zhenye Gan, Chengjie Wang, Zhucun Xue, Yong
+Liu, and Xiang Bai. LLaVA-KD: A framework of distill-
+ing multimodal large language models. In Proceedings of
+the IEEE/CVF International Conference on Computer Vi-
+sion, pages 239–249, 2025.
+[8] Boyuan Chen, Zhuo Xu, Sean Kirmani, Brian Ichter, Dorsa
+Sadigh, Leonidas Guibas, and Fei Xia. SpatialVLM: Endow-
+ing vision-language models with spatial reasoning capabili-
+ties. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition, pages 14455–14465,
+2024.
+[9] Shiqi Chen, Tongyao Zhu, Ruochen Zhou, Jinghan Zhang,
+Siyang Gao, Juan Carlos Niebles, Mor Geva, Junxian He,
+Jiajun Wu, and Manling Li. Why is spatial reasoning hard
+for VLMs? an attention mechanism perspective on focus ar-
+eas. In Proceedings of the 42nd International Conference on
+Machine Learning, pages 9910–9932. PMLR, 2025.
+[10] An-Chieh Cheng, Hongxu Yin, Yang Fu, Qiushan Guo, Rui-
+han Yang, Jan Kautz, Xiaolong Wang, and Sifei Liu. Spatial-
+RGPT: Grounded spatial reasoning in vision language mod-
+els. In Advances in Neural Information Processing Systems,
+2024.
+[11] An-Chieh Cheng, Yang Fu, Yatai Ji, Ligeng Zhu, Guanqi
+Zhan, Zhuoyang Zhang, Zhaojing Yang, Song Han, Yao Lu,
+Pavlo Molchanov, Vidya Nariyambut Murali, Jan Kautz, Xi-
+aolong Wang, Hongxu Yin, and Sifei Liu.
+Grounded 3d-
+aware spatial vision-language modeling. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 16688–16700, 2026.
+[12] Yuxian Gu, Li Dong, Furu Wei, and Minlie Huang.
+MiniLLM: Knowledge distillation of large language mod-
+els. In International Conference on Learning Representa-
+tions, 2024.
+[13] Jiajie Guo, Qingpeng Zhu, Jin Zeng, Xiaolong Wu, Changy-
+ong He, and Weida Wang. SpatialGeo: Boosting spatial rea-
+soning in multimodal LLMs via geometry-semantics fusion.
+arXiv preprint arXiv:2511.17308, 2025.
+[14] Darryl Hannan, John Cooper, Dylan White, and Yijing
+Watkins. Seeing beyond redundancy: Task complexity’s role
+in vision token specialization in VLLMs.
+arXiv preprint
+arXiv:2602.06914, 2026.
+[15] Hulingxiao He, Zijun Geng, and Yuxin Peng. Fine-R1: Make
+multi-modal LLMs excel in fine-grained visual recognition
+by chain-of-thought reasoning. In International Conference
+on Learning Representations, 2026.
+[16] Geoffrey Hinton, Oriol Vinyals, and Jeff Dean.
+Distill-
+ing the knowledge in a neural network.
+arXiv preprint
+arXiv:1503.02531, 2015.
+[17] Ailin Huang, Chengyuan Yao, Chunrui Han, Fanqi Wan,
+Hangyu Guo, Haoran Lv, Hongyu Zhou, Jia Wang, Jian
+Zhou, Jianjian Sun, et al. STEP3-VL-10B technical report.
+arXiv preprint arXiv:2601.09668, 2026.
+[18] Drew A. Hudson and Christopher D. Manning. GQA: A new
+dataset for real-world visual reasoning and compositional
+question answering. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+6700–6709, 2019.
+[19] Jitesh Jain, Zhengyuan Yang, Humphrey Shi, Jianfeng Gao,
+and Jianwei Yang. Elevating visual perception in multimodal
+LLMs with visual embedding distillation. In Advances in
+Neural Information Processing Systems, 2025.
+[20] Chao Jia, Yinfei Yang, Ye Xia, Yi-Ting Chen, Zarana Parekh,
+Hieu Pham, Quoc V. Le, Yun-Hsuan Sung, Zhen Li, and Tom
+Duerig. Scaling up visual and vision-language representation
+learning with noisy text supervision. In Proceedings of the
+38th International Conference on Machine Learning, pages
+4904–4916. PMLR, 2021.
+[21] Mengdi Jia, Zekun Qi, Shaochen Zhang, Wenyao Zhang,
+Xinqiang Yu, Jiawei He, He Wang, and Li Yi. OmniSpa-
+tial: Towards comprehensive spatial reasoning benchmark
+for vision language models. In International Conference on
+Learning Representations, 2026.
+[22] Aishwarya Kamath, Mannat Singh, Yann LeCun, Gabriel
+Synnaeve, Ishan Misra, and Nicolas Carion. MDETR – mod-
+ulated detection for end-to-end multi-modal understanding.
+9
+
+
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision, pages 1780–1790, 2021.
+[23] Amita Kamath, Jack Hessel, and Kai-Wei Chang. What’s
+“up” with vision-language models? investigating their strug-
+gle with spatial reasoning. In Proceedings of the 2023 Con-
+ference on Empirical Methods in Natural Language Process-
+ing, pages 9161–9175. Association for Computational Lin-
+guistics, 2023.
+[24] Jiwan Kim, Kibum Kim, Sangwoo Seo, and Chanyoung
+Park. CompoDistill: Attention distillation for compositional
+reasoning in multimodal LLMs. In International Conference
+on Learning Representations, 2026.
+[25] Ranjay Krishna, Yuke Zhu, Oliver Groth, Justin Johnson,
+Kenji Hata, Joshua Kravitz, Stephanie Chen, Yannis Kalan-
+tidis, Li-Jia Li, David A. Shamma, Michael S. Bernstein, and
+Li Fei-Fei. Visual Genome: Connecting language and vision
+using crowdsourced dense image annotations. International
+Journal of Computer Vision, 123:32–73, 2017.
+[26] Alina Kuznetsova, Hassan Rom, Neil Alldrin, Jasper Ui-
+jlings, Ivan Krasin, Jordi Pont-Tuset, Shahab Kamali, Stefan
+Popov, Matteo Malloci, Alexander Kolesnikov, Tom Duerig,
+and Vittorio Ferrari. The Open Images Dataset V4: Unified
+image classification, object detection, and visual relationship
+detection at scale. International Journal of Computer Vision,
+2020.
+[27] Youngwan Lee, Soojin Jang, Yoorhim Cho, Seunghwan Lee,
+Yong-Ju Lee, and Sung Ju Hwang. MultihopSpatial: Multi-
+hop compositional spatial reasoning benchmark for vision-
+language model. In European Conference on Computer Vi-
+sion (ECCV), 2026.
+[28] Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi.
+BLIP-2:
+Bootstrapping language-image pre-training with
+frozen image encoders and large language models. In Pro-
+ceedings of the 40th International Conference on Machine
+Learning, pages 19730–19742. PMLR, 2023.
+[29] Yijiang Li, Yijun Liang, Yunjie Tian, Bingyang Wang, Ke
+Zhang, Zhenfei Yin, Di Fu, Philip Torr, and Nuno Vascon-
+celos. Self-supervised visual on-policy distillation. arXiv
+preprint arXiv:2608.14144, 2026.
+[30] Yijun Liang, Yunjie Tian, Yijiang Li, Yuqi Jia, Furong
+Huang, Tianyi Zhou, and Di Fu.
+Visual contrastive self-
+distillation. arXiv preprint arXiv:2607.21556, 2026.
+[31] Jingli Lin, Chenming Zhu, Runsen Xu, Xiaohan Mao, Xihui
+Liu, Tai Wang, and Jiangmiao Pang. OST-Bench: Evaluating
+the capabilities of MLLMs in online spatio-temporal scene
+understanding. In Advances in Neural Information Process-
+ing Systems, 2025.
+[32] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+Pietro Perona, Deva Ramanan, Piotr Doll´ar, and C. Lawrence
+Zitnick. Microsoft COCO: Common objects in context. In
+Computer Vision – ECCV 2014, pages 740–755, 2014.
+[33] Fangyu Liu, Guy Emerson, and Nigel Collier. Visual spa-
+tial reasoning. Transactions of the Association for Computa-
+tional Linguistics, 11:635–651, 2023.
+[34] Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee.
+Visual instruction tuning. In Advances in Neural Information
+Processing Systems, 2023.
+[35] Jingping Liu, Ziyan Liu, Zhedong Cen, Yan Zhou, Yinan
+Zou, Weiyan Zhang, Haiyun Jiang, and Tong Ruan.
+Can
+multimodal large language models understand spatial rela-
+tions?
+In Proceedings of the 63rd Annual Meeting of the
+Association for Computational Linguistics (Volume 1: Long
+Papers), pages 620–632. Association for Computational Lin-
+guistics, 2025.
+[36] Junming Liu, Yuqi Li, Yifei Sun, Maonan Wang, Piotr Ko-
+niusz, Yirong Chen, and Ding Wang.
+Self-evolving spa-
+tial reasoning in vision language models via geometric logic
+consistency. arXiv preprint arXiv:2605.18162, 2026.
+[37] Ruiqi Liu, Xiaolei Lv, Gengsheng Li, Ximo Zhu, Zhiheng
+Wang, Zhengbo Zhang, Junkai Chen, Zhiheng Li, Bo Li, Jun
+Gao, and Shu Wu. Visual-advantage on-policy distillation for
+vision-language models. arXiv preprint arXiv:2605.21924,
+2026.
+[38] Mary Lynn Martin, Martha Palmer, and Maria Leonor
+Pacheco.
+CLEVR-3D-DeRef.
+In Proceedings of the Fif-
+teenth Language Resources and Evaluation Conference,
+pages 9490–9503. ELRA Language Resource Association,
+2026.
+[39] Hoang Phan, Xianjun Yang, Yuanshun Yao, Jingyu Zhang,
+Shengjie Bi, Xiaocheng Tang, Madian Khabsa, Lijuan Liu,
+and Deren Lei. Beyond reasoning gains: Mitigating general-
+capability forgetting in large reasoning models.
+In Find-
+ings of the Association for Computational Linguistics: ACL
+2026, pages 34368–34398. Association for Computational
+Linguistics, 2026.
+[40] Jianing Qi, Jiawei Liu, Hao Tang, and Zhigang Zhu. Be-
+yond semantics: Rediscovering spatial awareness in vision-
+language models.
+In The Third Conference on Language
+Modeling, 2026.
+[41] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen
+Krueger, and Ilya Sutskever.
+Learning transferable visual
+models from natural language supervision. In Proceedings
+of the 38th International Conference on Machine Learning,
+pages 8748–8763. PMLR, 2021.
+[42] Fatemeh Shiri, Xiao-Yu Guo, Mona Golestan Far, Xin Yu,
+Reza Haf, and Yuan-Fang Li. An empirical analysis on spa-
+tial reasoning capabilities of large multimodal models. In
+Proceedings of the 2024 Conference on Empirical Methods
+in Natural Language Processing, pages 21440–21455. Asso-
+ciation for Computational Linguistics, 2024.
+[43] Fangxun Shu, Yue Liao, Lei Zhang, Le Zhuo, Chenning
+Xu, Guanghao Zhang, Haonan Shi, Long Chen, Tao Zhong,
+Wanggui He, Siming Fu, Haoyuan Li, Zhelun Yu, Si Liu,
+Hongsheng Li, and Hao Jiang.
+LLaVA-MoD: Making
+LLaVA tiny via MoE-knowledge distillation.
+In Interna-
+tional Conference on Learning Representations, 2025.
+[44] Chan Hee Song, Valts Blukis, Jonathan Tremblay, Stephen
+Tyree, Yu Su, and Stan Birchfield. RoboSpatial: Teaching
+spatial understanding to 2d and 3d vision-language models
+for robotics. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, pages 15768–
+15780, 2025.
+10
+
+
+[45] Haoming Wang, Qiyao Xue, and Wei Gao.
+InfiniBench:
+Infinite benchmarking for visual spatial reasoning with
+customizable scene complexity.
+In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 21594–21605, 2026.
+[46] Peng Wang, Shuai Bai, Sinan Tan, Shijie Wang, Zhihao Fan,
+Jinze Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Yang Fan, Kai Dang, Mengfei Du, Xuancheng Ren, Rui
+Men, Dayiheng Liu, Chang Zhou, Jingren Zhou, and Jun-
+yang Lin. Qwen2-VL: Enhancing vision-language model’s
+perception of the world at any resolution.
+arXiv preprint
+arXiv:2409.12191, 2024.
+[47] Weiyun Wang, Zhangwei Gao, Lixin Gu, Hengjun Pu, Long
+Cui, Xingguang Wei, Zhaoyang Liu, Linglin Jing, Shenglong
+Ye, Jie Shao, et al. InternVL3.5: Advancing open-source
+multimodal models in versatility, reasoning, and efficiency.
+arXiv preprint arXiv:2508.18265, 2025.
+[48] Yuechen Xie, Xiaoyan Zhang, Yicheng Shan, Zhu Hao,
+Rui Tang, Rong Wei, Mingli Song, Yuanyu Wan, and Jie
+Song. SpatiaLQA: A benchmark for evaluating spatial logi-
+cal reasoning in vision-language models. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 2645–2657, 2026.
+[49] Haotian Xu, Yue Hu, Zhengqiu Zhu, Chen Gao, Ziyou Wang,
+Junreng Rao, Wenhao Lu, Weishi Li, Quanjun Yin, and
+Yong Li. CityCube: Benchmarking cross-view spatial rea-
+soning on vision-language models in urban environments.
+In Proceedings of the 64th Annual Meeting of the Associa-
+tion for Computational Linguistics (Volume 1: Long Papers),
+pages 9190–9215. Association for Computational Linguis-
+tics, 2026.
+[50] Shilin Xu, Xiangtai Li, Haobo Yuan, Lu Qi, Yunhai Tong,
+and Ming-Hsuan Yang. LLAVADI: What matters for mul-
+timodal large language models distillation. arXiv preprint
+arXiv:2407.19409, 2024.
+[51] Sihan Yang, Runsen Xu, Yiman Xie, Sizhe Yang, Mo Li,
+Jingli Lin, Chenming Zhu, Xiaochen Chen, Haodong Duan,
+Xiangyu Yue, Dahua Lin, Tai Wang, and Jiangmiao Pang.
+MMSI-Bench: A benchmark for multi-image spatial intelli-
+gence. In International Conference on Learning Represen-
+tations, 2026.
+[52] Hee Suk Yoon, Eunseop Yoon, Jaehyun Jang, SooHwan
+Eom, Ji Woo Hong, Mark Hasegawa-Johnson, Qi Dai,
+Chong Luo, and Chang D. Yoo. Decomposed on-policy dis-
+tillation for vision-language reasoning: Steering gradients
+for visual grounding. In Proceedings of the 43rd Interna-
+tional Conference on Machine Learning, 2026.
+[53] Tianhe Yu, Saurabh Kumar, Abhishek Gupta, Sergey Levine,
+Karol Hausman, and Chelsea Finn.
+Gradient surgery for
+multi-task learning. In Advances in Neural Information Pro-
+cessing Systems, pages 5824–5836, 2020.
+[54] Qianhao Yuan, Jie Lou, Xing Yu, Hongyu Lin, Le Sun, Xi-
+anpei Han, and Yaojie Lu. Vision-OPD: Learning to see fine
+details for multimodal LLMs via on-policy self-distillation.
+arXiv preprint arXiv:2605.18740, 2026.
+[55] Boqiang Zhang, Lei Ke, Ruihan Yang, Qi Gao, Tianyuan Qu,
+Rossell Chen, Dong Yu, and Leoweiliang. Penguin-VL: Ex-
+ploring the efficiency limits of VLM with LLM-based vision
+encoders. arXiv preprint arXiv:2603.06569, 2026.
+[56] Kangning Zhang, Yixing Li, Shuai Shao, Qingyao Li,
+Zhengxi Lu, Zhiyuan Yao, Jianghao Lin, Wenxiang Jiao,
+Yuan Lu, Weiwen Liu, Weinan Zhang, and Yong Yu.
+VAD: Attributing visual evidence for target reconstruc-
+tion in multimodal on-policy distillation.
+arXiv preprint
+arXiv:2607.28590, 2026.
+[57] Yuyou Zhang, Radu Corcodel, Chiori Hori, Anoop Cherian,
+and Ding Zhao. SpinBench: Perspective and rotation as a
+lens on spatial reasoning in VLMs. In International Confer-
+ence on Learning Representations, 2026.
+[58] Zheyuan Zhang, Fengyuan Hu, Jayjun Lee, Freda Shi, Parisa
+Kordjamshidi, Joyce Chai, and Ziqiao Ma.
+Do vision-
+language models represent space and how? evaluating spatial
+frame of reference under ambiguities. In The Thirteenth In-
+ternational Conference on Learning Representations, 2025.
+[59] Borui Zhao, Quan Cui, Renjie Song, Yiyu Qiu, and Jiajun
+Liang. Decoupled knowledge distillation. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 11953–11962, 2022.
+[60] Siyan Zhao, Zhihui Xie, Mengchen Liu, Jing Huang, Guan
+Pang, Feiyu Chen, and Aditya Grover.
+Self-distilled rea-
+soner: On-policy self-distillation for large language models.
+In Proceedings of the 43rd International Conference on Ma-
+chine Learning, 2026.
+[61] Jinguo Zhu, Weiyun Wang, Zhe Chen, Zhaoyang Liu, Shen-
+glong Ye, Lixin Gu, Hao Tian, Yuchen Duan, Weijie Su, Jie
+Shao, Zhangwei Gao, Erfei Cui, et al. InternVL3: Explor-
+ing advanced training and test-time recipes for open-source
+multimodal models. arXiv preprint arXiv:2504.10479, 2025.
+11
+
+
+Appendix
+This supplement documents the evaluation data, analyzes
+geometric robustness and answer transitions, and gives the
+training settings and supporting derivations.
+Qualitative
+cases are in Sec. G.
+A. Dataset
+A.1. Training dataset
+Source images. FineBind uses natural photographs from
+GQA/Visual Genome [18], COCO, and Open Images V7.
+Horizontal mirrors stay in the family of their parent image.
+Section D describes label and crop construction.
+Training inputs. FineBind has 2,500 training, 400 de-
+velopment, and 500 test questions. The test set was fixed
+before the student pilots. Its design targets even coverage
+of questions referring to two through five objects. At evalu-
+ation the student receives the original image and question.
+Task types. Pairwise direction compares two targets
+along an image axis. Extrema asks for the target farthest in
+the stated direction. Same- or near-category binding iden-
+tifies visually similar instances from their attributes before
+comparing positions.
+Split audit. Archived audit records report zero overlap
+for overview hashes, source image IDs, image families, and
+counterfactual groups. These keys cover reused source im-
+ages and their known variants. Distinct photographs of the
+same physical scene require a separate scene-level audit.
+A.2. Scoring conventions
+The archived FineBind evaluator ranks candidate labels at a
+common prefix or scores the parsed greedy answer. The two
+readouts can differ when the generated response includes
+an explanation. Archived qualitative predictions use greedy
+decoding. External runs use each benchmark’s scoring con-
+vention.
+General capability tests. Main Table 5 reports greedy
+pass@1 for GSM8K, MATH-500, and Bamboogle.
+For
+AIME2024, the table reports avg@4 from four responses
+sampled at a temperature of 0.6.
+A.3. Spatial benchmarks
+Counts denote the archived evaluation sets. They can differ
+from the size of a benchmark’s full release.
+OST-Bench [31] tests online spatio-temporal reason-
+ing from observations available at the queried time.
+COMFORT [58] tests spatial reference frames. The
+archived setting uses English hard yes/no questions for pos-
+itive spatial relations (N = 12,240).
+MultiHopSpatial [27] tests spatial composition across
+relational steps (4,500 questions).
+Spatial-MM [42] covers spatial questions in multiple-
+choice and open-text formats. The archived run contains
+1,556 multiple-choice and 322 open-text items.
+SpatialMQA [35] measures image-grounded spatial
+relations (1,076 examples).
+SpatiaLQA [48] tests spatial logical reasoning, in-
+cluding questions requiring distinct spatial facts to be com-
+bined.
+COCO-Spatial and GQA-Spatial [23] test object re-
+lations in real images. The archived comparison contains
+2,687 COCO-Spatial and 1,451 GQA-Spatial examples.
+SPINBench [57] tests perspective and rotation (2,739
+questions). The 1,400-example archived Spatial Lab run
+informs the teacher-view analysis in main Table 3.
+B. Additional Diagnostics
+B.1. Sensitivity to localization error
+For all 30 curated three-object examples, we recomputed
+the winning target from the box centers.
+Let δ be the
+winner-to-runner-up gap divided by image width. Under
+independent center shifts of at most e image widths, the an-
+swer stays fixed for δ > 2e. Otherwise, the two closest
+targets can tie or switch order.
+Table 6. Ordering under bounded center shifts. Counts are out
+of 15 per query direction.
+Query
+e = 5%
+e = 10%
+e = 15%
+Leftmost
+15
+12
+8
+Rightmost
+15
+14
+5
+All labels match box-center order. The median radius
+δ/2 is 14.35% of image width. The smallest, 6.34%, occurs
+for a beak and a branch. These visualization examples were
+screened for target spacing. The diagnostic tests position
+errors with identities fixed.
+What the radius measures. A common center shift
+cancels in the difference. Independent shifts can close the
+gap by 2eW for overview width W. In the beak–branch ex-
+ample, opposite shifts of about 6.34% of W can create a tie
+even with both targets correctly identified.
+B.2. Bounds on paired corrections
+On the same 500 FineBind test questions, let a, b be the
+numbers of correct answers before and after training. Let R
+count wrong-to-right answers and H count right-to-wrong
+answers. Then R −H = b −a. The feasible range for R is
+[max(0, b −a), min(b, 500 −a)].
+12
+
+
+Table 7. Feasible transition counts from the FineBind scores in
+main Table 1.
+Scale
+Net R −H
+Corrections R
+Regressions H
+4B
+83
+83–271
+0–188
+9B
+65
+65–234
+0–169
+The gain fixes the minimum number of corrected
+items. Identifying which relations are repaired or newly
+missed requires matching per-item predictions.
+The overlap I of the two sets of correct predictions
+satisfies max(0, a + b −500) ≤I ≤min(a, b). For any
+feasible I, R = b −I and H = a −I.
+C. Training Details
+Table 8. 9B implementation settings.
+Setting
+Value
+Compute and precision
+8× A100-SXM4-40GB, BF16
+Global / per-device batch
+96 / 1 per microbatch
+Learning rate
+2 × 10−6, 10 warmup steps,
+constant
+Weight decay
+0.01
+Prompt / response limit
+4,096 / 64 tokens
+Rollout tensor parallelism
+4
+EMA script update rate
+0.05
+Distillation support
+Student top 100 and a shared tail
+CPA
+Layers 3 and 7, bias coefficient
+0.05
+Correction stabilizer / seed
+10−8 / 20260913
+After accumulation and unscaling, shards contribute
+to a global dot product and retention squared norm. The
+shared correction precedes clipping and AdamW. The EMA
+teacher scores prefixes supplied by the rollout snapshot.
+D. Details of Dataset Generation
+Annotations to questions.
+Resolve references, apply a
+template, and map the geometric answer to its option index.
+Check visibility, unique reference, alignment, and distance
+from an ambiguous boundary.
+Labels to views. The crop-to-JOINT mapping sup-
+plies the CPA prior. The teacher uses Dense crops if the
+gate fails. The student sees the overview.
+Counterfactual checks. Recompute the index after
+permuting options. A horizontal mirror maps x to W −x,
+reversing horizontal order. Recompute the label from the
+reflected boxes and retain the parent image family. The ver-
+tical order survives the mirror because y is unchanged.
+E. Supporting Derivations
+E.1. Coordinate order and attention odds
+Order under JOINT. Let AJ map an overview point
+u = (ux, uy) inside the shared crop to JOINT. On axis
+d ∈{x, y}, write [AJ(u)]d = ad(ud −od) + bd, where
+[·]d selects the axis, od is the crop origin in overview coor-
+dinates, ad > 0 is the resize factor, and bd is the padding
+offset in JOINT coordinates. For two overview box centers
+ci, cj, the shared offsets cancel, giving
+[AJ(ci) −AJ(cj)]d = ad(ci,d −cj,d).
+(S1)
+The positive factor preserves axis order and thus any
+strict extremum. If each recovered center has error at most
+ed on that axis in overview units, the gap can change by at
+most 2ed. A true gap larger than 2ed in magnitude retains
+its sign. At equality the pair can tie.
+Effect of CPA on one attention row.
+Fix an ac-
+tive head and a query token index a in crop i. For each
+visible key b, let Lab be its pre-bias logit and Aab, eAab
+its softmax probabilities before and after adding CPA to
+that fixed row.
+For a JOINT key p, Gi(p) is its corre-
+spondence prior mass (main Eq. (5)). The added logit is
+Bap = λA log(Gi(p) + ϵA), where λA > 0 is the bias scale
+and ϵA > 0 stabilizes the log. For visible JOINT keys p, p′,
+the softmax normalizers cancel, leaving the bias difference
+log
+eAap
+eAap′
+−log Aap
+Aap′ = λA log Gi(p) + ϵA
+Gi(p′) + ϵA
+.
+(S2)
+If p starts ∆= Lap′ −Lap > 0 logits behind p′, it
+overtakes p′ when the prior ratio exceeds exp(∆/λA), with
+a tie at equality. This comparison fixes the mask and pre-
+bias logits. Changes from earlier CPA layers can also affect
+the logits of later layers.
+E.2. Information lost by tail aggregation
+At a fixed prefix, let P, Q be the teacher and student dis-
+tributions over vocabulary V. Let S be the student’s fixed
+top-Kd set and T = V \ S. Coarsening maps any dis-
+tribution R to eR by keeping its entries on S and replac-
+ing T with one bucket of mass R(T) = P
+v∈T R(v). For
+R(T) > 0, let RT (v) = R(v)/R(T) for v ∈T. Use mix-
+ture M = βP + (1 −β)Q with teacher weight 0 < β < 1.
+KL partition.
+The terms on S coincide.
+On the
+tail, writing P(v)/M(v) = [P(T)/M(T)][PT (v)/MT (v)]
+splits the sum into the bucket term and a conditional KL
+term [59], giving
+DKL(P∥M) −DKL( eP∥f
+M)
+= P(T)DKL(PT ∥MT ).
+(S3)
+JSD gap. The full JSDβ(P, Q) averages the KLs from
+P and Q to M with weights β and 1 −β. Main Eq. (9) uses
+13
+
+
+the coarsened distributions.
+Coarsening commutes with
+mixing. If M(T) > 0, conditioning on T yields MT =
+βT PT + (1 −βT )QT , where βT = βP(T)/M(T). Apply-
+ing Eq. (S3) to both KLs and factoring out M(T) gives
+JSDβ(P, Q) −JSDβ( eP, eQ)
+= M(T) JSDβT (PT , QT ).
+(S4)
+With both tail masses positive, the gap is nonnega-
+tive and vanishes exactly when PT = QT . Since MT ≥
+βT PT and MT ≥(1 −βT )QT , the conditional KLs are
+bounded by −log βT and −log(1 −βT ). Hence the gap
+is at most M(T)Hb(βT ), where Hb(x) = −x log x −
+(1 −x) log(1 −x) is binary entropy.
+Terms with zero
+mass are omitted.
+If either tail mass is zero, the gap is
+zero. For P = (0.8, 0.2, 0), Q = (0.8, 0, 0.2), and β =
+1/2, retaining the first token yields zero coarsened JSD.
+The full JSD reaches the upper bound 0.2 log 2 because
+the conditional tails have disjoint support and the mix-
+ture assigns equal weight to both.
+What the tail mass controls. Since Hb(βT ) ≤log 2,
+the total mass M(T) alone yields the pointwise upper
+bound M(T) log 2, even when the two conditional distri-
+butions are unknown. If their mixture puts at most 0.05
+of its probability in the tail, for example, the lost JSD is
+at most 0.05 log 2 nats at that prefix. The tighter entropy
+bound applies when one side supplies most of the tail mass.
+For fixed S and P, the coarsened loss is constant along
+any redistribution of student tail probabilities that preserves
+Q(T). The bucket registers the total probability assigned
+to the tail, while Eq. (S4) accounts for disagreement over
+how that probability is allocated within it.
+E.3. When the sampled KL gradient is unbiased
+At a given input and response prefix h, let p(v) and
+r(v) be the student and frozen reference probabilities of
+token v.
+Both are positive on the vocabulary.
+Let q(v)
+be the actual rollout sampling probability at h, includ-
+ing any sampling filters. For student parameters θ, define
+Fθ(h) = DKL(p∥r), fv = log[p(v)/r(v)], and sv =
+∇θ log p(v). Given a scalar baseline b fixed at h, differ-
+entiation with r held fixed gives
+∇θFθ(h) =
+X
+v
+p(v)(fv + 1)sv
+=
+X
+v
+p(v)(fv −b)sv.
+(S5)
+The score identity P
+v p(v)sv = ∇θ
+P
+v p(v) = 0
+follows from the normalization of p.
+The two sums in
+Eq. (S5) differ by (1 + b) P
+v p(v)sv, which vanishes at
+every prefix. The baseline may therefore depend on h as
+long as it has the same value for every vocabulary token
+at that prefix [12]. A token-dependent baseline b(v) would
+instead add the term −P
+v p(v)b(v)sv, which cancels only
+if this weighted score average is zero.
+Bias under the actual sampling law. With a detached
+coefficient, main Eq. (12) contributes bg(v) = w(v)(fv −
+b)sv for a draw v ∼q, where w(v) is the effective impor-
+tance weight. Subtracting Eq. (S5) from its mean gives
+Ev∼q[bg(v)] −∇θFθ(h) =
+X
+v
+[q(v)w(v) −p(v)]
+· (fv −b)sv.
+(S6)
+The bias is zero if q(v)
+>
+0 wherever p(v)
+>
+0 and w(v)
+=
+p(v)/q(v).
+For excluded tokens use
+q(v)w(v)
+=
+0.
+Capping the ratio at c
+>
+0 sets
+q(v)w(v) = min{p(v), cq(v)}. Under truncation or clip-
+ping, a nonzero weighted score sum P
+v q(v)w(v)sv makes
+the bias depend on the baseline.
+A bound from discarded probability.
+With trun-
+cation and optional upper clipping, each deficit p(v) −
+q(v)w(v) is nonnegative when the ratio uses the actual sam-
+pling law. If B bounds ∥(fv −b)sv∥2 over tokens with
+positive deficits, the triangle inequality in Eq. (S6) bounds
+the gradient bias in norm by B(1 −P
+v q(v)w(v)). With
+an exact ratio on the sampled support and no clipping,
+the factor in parentheses is the student mass on excluded
+tokens. The bound depends both on that mass and on the
+size of the omitted score contributions. The rollout sam-
+pler determines which tokens are excluded in this calcu-
+lation.
+The top-Kd partition concerns the separate dis-
+tillation objective in main Eq. (9).
+Variance-minimizing baseline.
+Under the unbi-
+ased conditions, the mean is independent of b.
+The
+covariance trace therefore differs from the second moment
+Eq[w(v)2∥sv∥2
+2(fv −b)2] by a constant in b, with ∥· ∥2
+the Euclidean norm.
+Setting the derivative of that sec-
+ond moment to zero gives
+b∗= Eq[w(v)2∥sv∥2
+2fv]
+Eq[w(v)2∥sv∥2
+2] .
+(S7)
+With finite moments and a positive denominator, the
+second derivative in b is strictly positive, so Eq. (S7)
+gives the unique minimizer.
+From a prefix to the rollout objective. The expecta-
+tion conditions on the prefix before drawing its next token.
+For the weighted batch sum, each weight must be fixed at
+that point. In main Eq. (12), an,t/ZK uses the selector an,t
+for token position t of sequence n and the batch normalizer
+ZK. Either can affect the expectation if it depends on the
+resulting token or completion. If prefix law ρθ(h) varies dif-
+ferentiably on locally fixed support, the product rule gives
+∇θEh∼ρθ[Fθ(h)] = Eh∼ρθ[∇θFθ(h)]
++ Eh∼ρθ[Fθ(h)∇θ log ρθ(h)]. (S8)
+14
+
+
+The second term accounts for changes in prefix visita-
+tion. Under the unbiased conditions above, main Eq. (12)
+estimates the first term with the rollout law fixed. Even
+exact next-token ratios leave the visitation term when the
+prefix law itself is differentiated.
+E.4. Guarantees of the stabilized correction
+Let gM be the distillation gradient from main Eq. (10)
+and gK the sampled retention gradient from main Eq. (12).
+Write γ = ⟨gM, gK⟩and κ = ∥gK∥2
+2, using the Euclidean
+inner product and norm. Along −gM the sampled reten-
+tion loss increases to first order if γ < 0. Main Eq. (13)
+sets gfinal = gM + tgK with t = [−γ]+/(κ + ϵp), where
+[x]+ = max{x, 0} and ϵp > 0 is the stabilizer. Thus
+⟨gfinal, gK⟩= γ + κ[−γ]+
+κ + ϵp
+.
+(S9)
+For γ < 0, the conflict magnitude shrinks to a frac-
+tion ϵp/(κ + ϵp) of its initial value.
+The inner product
+remains negative and the component orthogonal to gK is
+preserved.
+The remaining fraction depends on the rel-
+ative size of ϵp and κ.
+When the retention gradient is
+zero, γ = 0 and the update is gM.
+First-order progress on distillation. In the conflict-
+ing case γ < 0, we have κ > 0. Decompose the original
+gradient as gM = g⊥+ (γ/κ)gK, where ⟨g⊥, gK⟩= 0.
+Substituting the coefficient t from main Eq. (13) rescales the
+parallel term by ϵp/(κ+ϵp). Orthogonality therefore yields
+⟨gM, gfinal⟩= ∥g⊥∥2
+2 +
+ϵp
+κ + ϵp
+γ2
+κ .
+Both terms are nonnegative, and the second is strictly
+positive in the conflicting case for ϵp > 0. For γ ≥0, the
+update stays at gM, giving ∥gM∥2
+2. Thus −gfinal is a first-
+order descent direction for the local distillation loss when-
+ever gM̸ = 0, using the same teacher targets and selected
+support as the original distillation gradient.
+Penalized
+projection.
+The
+corrected
+gradient
+uniquely minimizes a squared displacement from gM
+plus a penalty for negative alignment with gK, given
+by the objective
+1
+2∥g −gM∥2
+2 + [−⟨g, gK⟩]2
++
+2ϵp
+.
+(S10)
+If γ ≥0, both terms vanish at gM. Otherwise, an
+orthogonal displacement only increases the first term, so the
+optimum has the form g = gM + tgK. In the active region
+γ + tκ < 0, stationarity gives t + (γ + tκ)/ϵp = 0. Its
+solution t = −γ/(κ + ϵp) satisfies that region’s inequality.
+Strict convexity gives uniqueness. In the limit ϵp →0+,
+this is the one-sided projection of a conflicting gradient
+pair used in PCGrad [53]. For exactly antiparallel gradi-
+ents the limiting projection is zero because the orthogonal
+component vanishes. A positive stabilizer retains a frac-
+tion of the original direction in that case.
+Full retention gradient. Write FH(θ) for the full-
+vocabulary loss (main Eq. (11)) on the same fixed pre-
+fixes H and with the same position weights. Its gradient
+is g∗
+K = ∇θFH(θ) = gK + e, where e measures the error
+incurred by using the sampled gradient on that batch. Both
+gradients use the same loss normalization.
+Combining Eq. (S9) with Cauchy–Schwarz bounds the
+directional derivative under the full retention loss by
+−⟨g∗
+K, gfinal⟩≤ϵp[−γ]+
+κ + ϵp
++ ∥e∥2∥gfinal∥2.
+(S11)
+The two terms account for residual conflict and esti-
+mation error.
+In a batch where the sampled gradient is
+positively aligned with the correction, keeping the signed
+term gives a sharper criterion.
+Cauchy–Schwarz gives
+⟨g∗
+K, gfinal⟩≥⟨gK, gfinal⟩−∥e∥2∥gfinal∥2. The full reten-
+tion loss therefore decreases to first order along −gfinal if
+the sampled alignment exceeds the error term. This crite-
+rion makes the role of the gradient estimate explicit when
+the distillation and retention gradients agree.
+Actual optimizer step.
+Scalar clipping by a pos-
+itive factor preserves the sign in Eq. (S9).
+Coordinate-
+wise scaling can reverse it.
+With gK
+= (1, 1), scal-
+ing (2, −1) to (2, −3) changes the inner product from 1
+to −1.
+Let ∆θ denote the actual AdamW displacement
+and assume the gradient of FH is L-Lipschitz on that seg-
+ment.
+Integrating along the step gives
+FH(θ + ∆θ) −FH(θ) ≤⟨g∗
+K, ∆θ⟩
++ L
+2 ∥∆θ∥2
+2.
+(S12)
+At step fraction s, the gradient changes by at most
+Ls∥∆θ∥2.
+Its integrated contribution is the quadratic
+remainder in Eq. (S12). A negative right-hand side certi-
+fies a finite-step decrease. For a plain step ∆θ = −ηgfinal
+with positive full-gradient alignment and L > 0, a suf-
+ficient step-size interval is
+0 < η < 2⟨g∗
+K, gfinal⟩
+L∥gfinal∥2
+2
+.
+For AdamW, use the displacement after momentum,
+adaptive preconditioning, and weight decay. Evaluate FH
+before and after the step on the same prefixes and with the
+same position weights and frozen reference in both eval-
+uations. For a nonzero displacement, Eq. (S12) certifies
+decrease once the negative linear term per unit squared step
+exceeds L/2. This comparison uses the actual direction and
+length of the AdamW update.
+15
+
+
+F. Cost
+Main Table 4 reports end-to-end times for 1,000 serial re-
+quests on one A100, including loading, preprocessing and
+generation.
+Relative to Overview, adding JOINT costs
+36.72 s at 4B and 51.10 s at 9B. Adding CPA on top of
+JOINT costs 0.94 s and 6.04 s, respectively.
+The total increase over Overview is 37.66 s at 4B and
+57.14 s at 9B. JOINT accounts for about 98% and 89% of
+those increases, respectively. At deployment, the student
+runs on Overview alone.
+G. Qualitative Visualizations
+The white box in Overview marks the JOINT window.
+Crop colors match the boxes in JOINT. Center coordinates
+in each check are percentages of the JOINT width or height,
+measured from the left or top.
+The Overview text describes plausible errors.
+For
+archived cases, answer changes compare the JOINT and
+JOINT+CPA teachers. Gray padding marks a source edge
+with limited context.
+Binding two similar fishing boats
+Question
+Is the teal-covered boat left or right of the boat with the green coil?
+A. Left B. Right
+Overview
+JOINT
+Object crops
+A
+B
+Overview evidence
+Wrong answer
+B. Right
+Both boats share blue hulls and yellow trim, so color alone
+gives the same description for two distinct instances. If the teal
+cover is attributed to the boat with the green coil, the two iden-
+tities swap while their locations stay fixed. This reverses the
+answer.
+−→
+JOINT/Crop evidence
+Correct answer
+A. Left
+Crop A shows a flat sheet stretched over the hull. Crop B
+shows the raised loops of the coil. JOINT ties the sheet to the
+left-hand hull and the coil to the right-hand hull. The center
+comparison then yields Left.
+JOINT center check
+Horizontal order. xA = 22.3 < xB = 78.1.
+The 55.8-point separation is wide. Swapping the identities suffices to reverse the answer.
+With both hull identities fixed, the gap allows about 27.9 points of horizontal error per center before a tie is possible.
+Figure 4. The teal cover identifies the left boat, and the green coil identifies the right boat.
+16
+
+
+Ordering three targets on a station fac¸ade
+Question
+Which of the following has the smallest vertical image coordinate?
+A. Station-name lettering B. Red rail-symbol sign C. Round clock
+Overview
+JOINT
+Object crops
+A
+B
+C
+Overview evidence
+Wrong answer
+A. Station-name lettering
+The name stretches across the fac¸ade, while the clock is a
+smaller feature near the top of the entrance. A search that prior-
+itizes legible lettering can omit the dial. The station name then
+beats the red sign in a comparison of the remaining targets.
+−→
+JOINT/Crop evidence
+Correct answer
+C. Round clock
+Crop C resolves the dial, A the block lettering, and B the rail
+symbol. JOINT places the dial above the name band and the red
+sign well below both. Since image y increases downward, the
+smaller center coordinate belongs to the clock.
+JOINT center check
+Vertical order. yC = 28.2 < yA = 41.9 < yB = 94.9.
+The clock leads the lettering by 13.7 points of JOINT height.
+The nearest gap gives a radius of about 6.8 points per center for preserving the clock as the vertical minimum.
+Figure 5. The clock’s center is above those of the station lettering and rail sign.
+Identifying targets in clutter
+First identify the intended instance, then compare its position with the other candidates. A shared crop and resize
+preserve horizontal order by Eq. (S1).
+Distinguishing two similar drinks at a food counter
+Question
+Select the listed object with the largest horizontal image coordinate.
+A. the strawless orange drink B. the drink with the purple straw C. the salad bowl
+Overview
+JOINT
+Object crops
+A
+B
+C
+Overview evidence
+Illustrative distractor
+A. the strawless orange drink
+The two orange drinks have nearly the same color.
+The
+larger, strawless glass is prominent in the foreground, so a quick
+scan can miss the glass with the purple straw. In that reduced
+comparison, the foreground glass lies to the right of the salad
+bowl.
+−→
+JOINT/Crop evidence
+Geometric answer
+B. the drink with the purple straw
+Crop B shows the purple straw, crop A shows the strawless
+glass, and crop C shows the salad bowl. JOINT keeps the two
+glasses in one coordinate frame. Their box centers place the
+drink with the straw farthest right.
+JOINT center check
+Horizontal order. xC = 25.3 < xA = 61.3 < xB = 86.9.
+The drink with the straw is 25.6 points of JOINT width right of the other glass.
+The closest box edges are separated by 9.0 points of JOINT width.
+Figure 6. The orange drink with the purple straw has the rightmost center.
+17
+
+
+Matching similar furniture finishes
+Question
+Select the listed object with the largest horizontal image coordinate.
+A. the tables B. the table C. the counter
+Overview
+JOINT
+Object crops
+A
+B
+C
+Overview evidence
+Wrong answer
+C. the counter
+The table and counter near the right edge share a pale finish.
+Matching by finish can conflate the two. If the table is missed,
+the counter has the rightmost center among the remaining can-
+didates, yielding C.
+−→
+JOINT/Crop evidence
+Correct answer
+B. the table
+Shape distinguishes the similar finishes. A is round, B has
+a straight tabletop edge, and C shows vertical counter panels.
+JOINT places the table and counter in separate boxes, with B
+farther right.
+JOINT center check
+Horizontal order. xA = 16.0 < xC = 62.0 < xB = 90.8.
+The table is 28.8 points farther right than the counter, its closest rival for the maximum.
+The measured gap gives a radius of about 14.39 points of horizontal error per center for the table and the counter.
+Below that radius, B remains the maximum when all three furniture candidates are matched to their annotated boxes.
+Figure 7. The straight-edged table has the rightmost center, beyond the similarly finished counter.
+A small target beside a vehicle
+Question
+Select the listed object with the largest horizontal image coordinate.
+A. the people B. the woman C. the steering wheel
+Overview
+JOINT
+Object crops
+A
+B
+C
+Overview evidence
+Wrong answer
+C. the steering wheel
+The vehicle dominates the Overview and draws the search to
+its windshield. If the woman on the right is missed, the wheel
+wins the comparison against the group of people.
+−→
+JOINT/Crop evidence
+Correct answer
+B. the woman
+Crop B identifies the red coat, while C resolves the wheel
+through the windshield. JOINT places both in the same frame
+as the group. The coat belongs to the rightmost box, so the
+ranking selects the woman.
+JOINT center check
+Horizontal order. xA = 6.9 < xC = 49.8 < xB = 92.2.
+The woman’s center leads the wheel by 42.4 points, measured before rounding the centers.
+The wheel leads the group by 42.9 points when B is absent, so the reduced set has a clear maximum.
+Restoring the pedestrian changes the answer while leaving the centers of the other two candidates fixed.
+Figure 8. The woman in red has the rightmost center, beyond the steering wheel and the group of people.
+18
+
+
+Finding the leftmost target on a shopping street
+Question
+Select the listed object with the smallest horizontal image coordinate.
+A. the street light B. the man C. the books
+Overview
+JOINT
+Object crops
+A
+B
+C
+Overview evidence
+Wrong answer
+C. the books
+The book display and lamp belong to the shopfront. A search
+focused on the fac¸ade can miss the pedestrian. The books sit left
+of the lamp and win that incomplete comparison.
+−→
+JOINT/Crop evidence
+Correct answer
+B. the man
+The red shirt in B, book spines in C and curved bracket in
+A anchor the three boxes. The pedestrian is farther back but
+has the smallest horizontal center. The image-axis comparison
+depends on the box centers, regardless of depth.
+JOINT center check
+Horizontal order. xB = 17.7 < xC = 58.0 < xA = 86.8.
+The man’s center lies 40.3 points to the left of the book display.
+In the two-candidate comparison, the books lead the lamp by 28.7 points even though both boxes lie on the shopfront.
+Adding the pedestrian introduces a center to the left of that entire interval and therefore changes the minimum.
+Figure 9. The pedestrian’s center lies to the left of both the book display and the street light.
+Selecting a horizontal extreme among four targets
+Question
+Which target has the largest x? A. Blue hatchback B. Double-headed lamp C. Bicycle rack D. Caf´e sign
+Overview
+JOINT
+Object crops
+A
+B
+C
+D
+Overview evidence
+Wrong answer
+C. Bicycle rack
+The fountain draws attention to the center, and the bicycle
+rack sits beyond it. The caf´e sign is a small patch under the
+far-right tree. A search that ends at the fountain leaves out that
+region.
+The rack would then win a comparison among the car, lamp
+and rack. That answer is consistent with the visible subset. The
+search has stopped before all four named objects have been lo-
+cated.
+−→
+JOINT/Crop evidence
+Correct answer
+D. Caf´e sign
+Crop D isolates the white caf´e lettering, and crop C shows
+repeated metal loops. These local cues distinguish the two right-
+most candidates, even though the sign takes up little of the
+scene.
+In JOINT the car and lamp are close on the left, followed by
+the rack and the sign. Their close ordering on the left has no
+bearing on the maximum. Comparing the two rightmost candi-
+dates selects D.
+JOINT center check
+Horizontal order. xA = 13.6 < xB = 15.7 < xC = 61.5 < xD = 78.6.
+The sign clears the rack by 17.1 points. The car and lamp are separated by only 2.1 points.
+Figure 10. The small caf´e sign has the rightmost center, beyond the bicycle rack.
+19
+
+
+Locating the leftmost object in a kitchen
+Question
+Select the listed object with the smallest horizontal image coordinate.
+A. the lidded jar B. the glass cake stand C. the woven basket
+Overview
+JOINT
+Object crops
+A
+B
+C
+Overview evidence
+Illustrative distractor
+C. the woven basket
+The transparent cake stand blends into the reflections and
+glassware on the island. The woven basket has a distinct silhou-
+ette near the doorway and is easier to pick out in the full scene.
+If the stand is missed, the basket lies left of the jar and be-
+comes the leftmost remaining candidate.
+−→
+JOINT/Crop evidence
+Geometric answer
+B. the glass cake stand
+Crop B shows the clear pedestal and the pastry it supports.
+The basket in C sits near the doorway. The lidded jar in A is on
+the right counter.
+In JOINT, the cake stand sits to the left of both objects. Its
+box center is the leftmost of the three.
+JOINT center check
+Horizontal order. xB = 15.7 < xC = 53.9 < xA = 91.8.
+The cake stand is 38.2 points of JOINT width left of the basket, its nearest rival.
+The closest box edges are separated by 29.5 points of JOINT width.
+Figure 11. The glass cake stand’s center lies to the left of the woven basket and lidded jar.
+20

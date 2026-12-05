@@ -1,0 +1,3011 @@
+Think More or Look Again?
+Training-Free Test-Time Scaling for Multi-Image Medical Reasoning
+Ali Khoramfar1
+Mohammad Mahdi Salmani-Zarchi1
+Mohammad Javad Dousti1
+Alireza Mohamadian2
+Heshaam Faili1
+1Department of Electrical and Computer Engineering, College of Engineering,
+University of Tehran, Tehran, Iran
+2Advanced Diagnostic and Interventional Radiology Research Center (ADIR),
+Tehran University of Medical Sciences, Tehran, Iran
+1{khoramfar, m.salmani78, mjdousti, hfaili}@ut.ac.ir,
+2alirezamohamadian.md@gmail.com
+Abstract
+Medical image interpretation often requires integrating
+complementary evidence distributed across multiple imag-
+ing sequences.
+Although test-time scaling may improve
+model performance by allocating additional inference com-
+putation, extending textual reasoning alone can reduce
+visual grounding.
+We study staged visual inference, a
+training-free strategy in which a vision-language model first
+interprets one imaging sequence and subsequently receives
+complementary images while preserving its inference pre-
+fix. Experiments with Qwen3.5-9B and InternVL3.5-8B on
+a balanced cohort of 90 patients with brain MRI examina-
+tions show that the timing and direction of evidence presen-
+tation materially affect diagnostic performance. Presenting
+T2 before T1CE improves balanced accuracy over the cor-
+responding joint-input baseline by 16.7 and 11.1 percentage
+points for Qwen3.5-9B and InternVL3.5-8B, respectively.
+These gains are not reproduced by text-only continuation,
+which consistently increases prediction instability and re-
+duces accuracy. Built-in thinking also incurs substantially
+greater token and latency costs and can degrade staged
+inference. Evaluation on prostate and liver MRI demon-
+strates that the benefits transfer selectively across datasets
+and models. Overall, staged visual presentation can sup-
+port diagnostic revision without retraining or architectural
+modification, but its effectiveness depends on sequence or-
+der, model behavior, and the clinical task.
+1. Introduction
+Test-time scaling has emerged as a promising paradigm
+for improving model performance by allocating additional
+computation during inference [21]. Rather than committing
+Standard Inference
+Think More
+Look Again
+IA
+IB
+ŷ
+Reasoning
+IA
+IB
+Wait
+ŷ
+Initial reasoning
+More reasoning
+IA
+IB
+ŷ
+Initial reasoning
+Revised reasoning
+Figure 1. Standard inference uses joint inputs; Think More extends
+textual reasoning, while Look Again adds complementary images
+mid-inference.
+immediately to a prediction, a model can use this additional
+budget to extend its reasoning, explore alternative solution
+paths, or revisit intermediate conclusions [14]. This shifts
+part of the scaling problem from training increasingly spe-
+cialized models to determining how the capabilities of an
+existing model can be used more effectively at test time.
+For Vision-Language Models (VLMs), making better
+use of existing capabilities involves more than extending the
+reasoning process. These models form their predictions by
+combining language-based reasoning with information ex-
+tracted from the visual input [24, 25]. Additional test-time
+computation therefore creates a choice: Should the model
+think more about its current interpretation, or look again at
+1
+arXiv:2611.36166v1  [cs.CV]  26 Nov 2026
+
+
+1
+Initial prefill
+Prompt + images IA
+Frozen VLM
+Initial cache C0
+2
+Decode prefix
+Before final answer
+Generated prefix Z<τ
+z1
+z2
+zτ−1
+Retain cache Cτ
+3
+Insert visual evidence
+Complementary
+images IB
+Cue c
+(optional)
+Native visual encoding
+Extend retained cache
+C+
+τ  =  Extend(Cτ , B(IB , c))
+No prefix replay
+4
+Resume decoding
+Resume from C+
+τ
+zτ
+zτ+1
+Prediction  ŷ
+Cached state (token sequence)
+Initial context XA
+Generated prefix Z<τ
+New visual block B
+Continued output Z≥τ
+Retained
+Appended
+Figure 2. After initial prefill and prefix decoding, complementary images (and an optional cue) are appended to the retained cache; decoding
+resumes without prefix replay.
+the visual evidence before reaching a final prediction? This
+question is particularly important in the medical domain,
+where diagnostic decisions depend heavily on information
+contained in the images.
+Medical imaging makes this choice especially conse-
+quential because diagnostic evidence is rarely confined to a
+single image. A clinical examination may contain multiple
+views, slices, or imaging sequences, each contributing dif-
+ferent information about the same case [9]. The challenge
+is therefore not only to make this evidence available to the
+model, but also to determine how it should be incorporated
+as the diagnostic interpretation develops.
+Existing approaches commonly address these challenges
+through domain-specific training, specialized volumetric
+representations, or learned mechanisms for selecting diag-
+nostically relevant images [2, 4, 23]. While these directions
+have advanced medical image understanding, they typically
+require additional data, optimization, or task-specific com-
+ponents to integrate information across multiple images and
+complementary imaging sequences. Test-time scaling of-
+fers a different possibility: Can a frozen VLM reason more
+effectively over such complex imaging studies without ad-
+ditional training or architectural modification?
+Real-world medical imaging further complicates this
+question.
+Relevant findings may be subtle, distributed
+across an examination, or visible only through complemen-
+tary visual information.
+Effective test-time scaling must
+therefore do more than prolong the model’s reasoning: It
+must determine how visual evidence should enter and in-
+form the evolving diagnostic interpretation.
+In this work, we investigate this possibility using a cu-
+rated cohort of multi-sequence brain magnetic resonance
+imaging (MRI) examinations. We compare three inference
+settings: joint-input standard inference, extended textual
+continuation (Think More), and staged introduction of com-
+plementary visual evidence (Look Again) (Figure 1).
+Our findings show that evidence timing matters: Look
+Again can substantially outperform standard joint-input in-
+ference, whereas Think More fails to reproduce these gains.
+Our main contributions are summarized as follows:
+• Staged Visual Inference: We propose a training-free in-
+ference strategy that presents complementary imaging se-
+quences in stages, enabling newly introduced visual evi-
+dence to refine an existing diagnostic interpretation.
+• Mechanistic Characterization: We show that the bene-
+fits of staging arise from visually grounded diagnostic re-
+vision rather than additional generation steps: Text-only
+continuation destabilizes predictions, while prolonged
+built-in thinking can dilute visual attention and increase
+computational cost.
+• Multi-task Evaluation: We evaluate two open-source
+VLMs on multi-sequence brain, prostate, and liver MRI
+cohorts, identifying substantial improvements in favor-
+able configurations alongside important dependencies on
+sequence order, model architecture, and clinical task.
+2
+
+
+2. Related Work
+Test-time scaling and visual grounding.
+Test-time scal-
+ing improves large language model (LLM) reasoning by al-
+locating additional inference computation, such as extend-
+ing generation with continuation cues (e.g., budget forc-
+ing in s1 [14]) or exploring alternative reasoning trajecto-
+ries [21]. When transferred to VLMs, however, prolonged
+textual reasoning often shifts attention away from image
+tokens and degrades visual grounding [3, 19]. In medical
+benchmarks, extended reasoning budgets and purely tex-
+tual budget forcing similarly exhibit diminishing returns
+or overthinking [15].
+Rather than scaling computation
+through longer textual reasoning alone, our work evaluates
+whether introducing a complementary imaging sequence
+mid-inference enables more effective diagnostic revision
+than text-only continuation or built-in thinking mode.
+Iterative visual reasoning and multi-image order sensi-
+tivity.
+Several recent methods enhance multimodal rea-
+soning through iterative perception, such as interleaving
+attention-selected crops with rationales [6], dynamically
+zooming into informative regions [11, 13], decoupling vi-
+sual search from reasoning [1], or revisiting tokens and
+perception traces within a given image [7, 10]. These ap-
+proaches operate on visual content that is already present
+in the input and focus on spatial refinement.
+In clinical
+imaging, however, diagnostic findings are frequently dis-
+tributed across distinct, complementary sequences (e.g., T2-
+weighted and post-contrast T1 MRI) rather than localized
+within a single high-resolution view.
+Moreover, multi-
+image VLMs are sensitive to input ordering and exhibit
+pronounced position bias across images [22]. To separate
+the effect of evidence timing from presentation order, our
+primary brain MRI evaluation tests both staging directions
+against order-matched joint baselines.
+Multi-sequence medical imaging with VLMs.
+In clini-
+cal radiology, accurate diagnosis on volumetric computed
+tomography (CT) and multi-sequence MRI requires syn-
+thesizing complementary findings across distinct acquisi-
+tions and hundreds of slices. Prior medical VLM research
+has largely tackled this complexity through specialized en-
+gineering: training domain-adapted volumetric or multi-
+sequence models [2, 9, 12, 23], developing learned slice-
+selection modules to filter relevant frames [4, 8], or bench-
+marking diagnostic accuracy on multi-sequence cohorts [5].
+While effective within their target settings, such pipelines
+depend on costly data curation, extensive retraining, or task-
+specific architectural components that limit plug-and-play
+deployment across clinical protocols. At the same time,
+modern general-purpose VLMs natively accept long multi-
+image contexts, raising a natural yet underexplored ques-
+tion: To what extent can their existing capabilities be har-
+nessed for real-world multi-sequence diagnosis without pa-
+rameter updates or learned pre-selectors? Rather than build-
+ing specialized medical architectures, we frame inference-
+time sequence organization as a zero-training probe of
+frozen VLMs—evaluating both the potential and the practi-
+cal boundary conditions of visual presentation across clini-
+cal multi-sequence tasks.
+3. Methodology
+3.1. Formulation and Inference Conditions
+Let IA and IB denote two ordered imaging sequences (or
+sequence groups) that provide complementary evidence for
+the same case, and let ˆy denote the final case-level predic-
+tion. Using a fixed VLM, we compare three ways of pre-
+senting the available evidence.
+In the single-sequence condition, the model receives ei-
+ther IA or IB. In the joint condition, both sequences are
+available from the beginning. In the staged condition, the
+model first examines IA and reaches an intermediate infer-
+ence state zA. Before the model commits to its final pre-
+diction, the complementary sequence IB is introduced and
+inference continues toward ˆy.
+The three conditions are summarized as
+Single:
+IA →ˆy,
+Joint:
+(IA, IB) →ˆy,
+Staged:
+IA →zA →IB →ˆy.
+(1)
+The staged condition retains the inference developed
+from IA, allowing the newly introduced evidence to refine
+an existing interpretation rather than initiating a new predic-
+tion process. In our implementation, IB is introduced either
+directly or with a short continuation cue (such as Wait),
+and inference resumes from the retained state. This creates
+a visual form of test-time scaling in which additional com-
+putation processes new evidence instead of only extending
+the textual trajectory.
+3.2. Cache-Preserving Visual Injection
+Figure 2 details the staged execution. Initial prefill pro-
+cesses the diagnostic prompt and images IA, forming con-
+text XA and an initial inference cache C0. The model then
+decodes a textual prefix Z<τ, whose generated content and
+retained state instantiate zA. At the intervention point τ—
+triggered when decoding reaches the commitment bound-
+ary (Final Answer: in standard mode or </think>
+in thinking mode)—generation pauses before the boundary
+is committed and the current cache Cτ is retained.
+Complementary images IB are processed through the
+model’s native visual encoder and packaged with an op-
+tional continuation cue c into an appended block B(IB, c).
+3
+
+
+Table 1. Primary comparison across single-sequence, joint, and staged inference on the brain MRI cohort. Following Equation (1), under-
+lined pairs denote joint presentation and arrows (→) denote staged injection of the complementary sequence after an initial interpretation.
+Best Balanced Accuracy and Macro-F1 per model are in bold.
+Overall (%)
+Per-Class Recall (%)
+Model
+Condition
+Input Flow
+Balanced
+Accuracy
+Macro-F1
+GBM
+MET
+Median
+Latency (s)
+Qwen3.5-9B
+Single
+T1CE
+64.4
+60.0
+31.1
+97.8
+11.7
+T2
+65.6
+65.5
+62.2
+68.9
+12.4
+Joint
+(T1CE, T2)
+64.4
+60.0
+31.1
+97.8
+12.7
+(T2, T1CE)
+58.9
+50.5
+17.8
+100.0
+12.1
+T1CE →T2
+64.4
+63.0
+44.4
+84.4
+21.8
+Staged (Ours)
+T2 →T1CE
+75.6
+75.5
+71.1
+80.0
+23.9
+InternVL3.5-8B
+Single
+T1CE
+55.6
+45.9
+13.3
+97.8
+4.8
+T2
+57.8
+56.0
+37.8
+77.8
+4.9
+Joint
+(T1CE, T2)
+60.0
+54.2
+24.4
+95.6
+6.7
+(T2, T1CE)
+54.4
+48.3
+20.0
+88.9
+6.1
+T1CE →T2
+65.6
+65.5
+62.2
+68.9
+11.9
+Staged (Ours)
+T2 →T1CE
+65.6
+65.2
+55.6
+75.6
+11.8
+The cache update is
+C+
+τ = Extend(Cτ, B(IB, c)) ,
+(2)
+where Extend executes a single incremental forward pass
+over B(IB, c) conditioned on Cτ.
+Across architectures,
+this updates multimodal states and positional coordinates
+without prefix replay—advancing hybrid recurrent Gated
+DeltaNet states alongside full-attention key–value (KV)
+caches and 3D multimodal rotary position embedding (M-
+RoPE) offsets in Qwen3.5-9B [17], or injecting Vision
+Transformer (ViT) embeddings along contiguous 1D cache
+positions in InternVL3.5-8B [16] (Appendix B.2). Decod-
+ing resumes from C+
+τ to produce Z≥τ and the final predic-
+tion ˆy. Text-only continuation appends a cue without com-
+plementary images, while cue-free staging appends the vi-
+sual block without c. All conditions use the frozen model’s
+existing visual and language components.
+3.3. Datasets and Clinical Tasks
+Primary brain MRI cohort.
+Our primary evaluation
+uses a curated multi-center cohort of 90 patients, balanced
+between 45 glioblastoma (GBM) and 45 brain metastasis
+(MET) cases.
+Each patient includes paired T1-weighted
+post-contrast (T1CE) and T2-weighted (T2) MRI volumes,
+and all diagnostic labels are histopathologically confirmed
+from surgical resection or biopsy. This independently col-
+lected clinical cohort provides a controlled primary test set
+with a reduced risk of data contamination.
+External evaluation.
+We additionally evaluate the staged
+presentation protocol on two public multi-sequence MRI
+datasets. OpenSwissHCC contains 132 liver MRI examina-
+tions for hepatocellular carcinoma (HCC) classification, in-
+cluding 63 HCC-positive and 69 HCC-negative cases [20];
+we use the complementary arterial-phase (Art.) and portal-
+venous-phase (PV) T1-weighted volumes. Prostate Imag-
+ing: Cancer AI (PI-CAI) is a large multi-center prostate
+MRI resource for detecting clinically significant prostate
+cancer (csPCa) [18]; we evaluate the official fold 0 par-
+tition of 300 cases (87 positive and 213 negative) using the
+complementary T2-weighted (T2W), apparent diffusion co-
+efficient (ADC), and high-b-value (HBV) volumes for bi-
+nary case-level classification. Across all three cohorts, all
+available slices from the selected sequences are used with-
+out subsampling, and no lesion annotations, masks, or clini-
+cal metadata are provided to the model. Extended specifica-
+tions and preprocessing details are provided in Appendix A.
+3.4. Models and Inference Protocol
+We evaluate Qwen3.5-9B [17] and InternVL3.5-8B [16],
+two open-source VLMs with native support for multi-image
+inputs. All evaluations are performed without parameter up-
+dates.
+Each sequence is preceded by its sequence name, with its
+slices presented as independent frames in anatomical order.
+The diagnostic prompt, candidate labels, output format, and
+decoding configuration remain fixed across the compared
+conditions. Primary experiments use deterministic greedy
+4
+
+
+Table 2. Textual continuation versus staged visual presentation on brain MRI. Underlined pairs denote joint inputs. Text-only continuation
+reduces accuracy relative to the corresponding single or joint baseline, whereas T2-to-T1CE staging improves performance even without a
+cue (—). Best results per model are in bold.
+Qwen3.5-9B
+InternVL3.5-8B
+Condition
+Input Flow
+Cue
+New Img.
+Bal. Acc.
+Macro-F1
+Lat. (s)
+Bal. Acc.
+Macro-F1
+Lat. (s)
+Text-Only
+T1CE
+Wait
+—
+48.9
+48.0
+25.1
+48.9
+47.6
+7.6
+T2
+Wait
+—
+40.0
+39.5
+24.4
+46.7
+46.6
+7.9
+(T1CE, T2)
+Wait
+—
+43.3
+39.4
+27.0
+53.3
+52.5
+10.5
+(T2, T1CE)
+Wait
+—
+50.0
+45.8
+31.3
+48.9
+48.9
+9.3
+T1CE →T2
+—
+✓
+60.0
+55.7
+20.6
+64.4
+64.4
+11.7
+T1CE →T2
+Wait
+✓
+64.4
+63.0
+21.8
+65.6
+65.5
+11.9
+T2 →T1CE
+—
+✓
+76.7
+76.7
+21.8
+67.8
+67.3
+12.1
+Staged (Ours)
+T2 →T1CE
+Wait
+✓
+75.6
+75.5
+23.9
+65.6
+65.2
+11.8
+Table 3. Paired prediction changes relative to order-matched joint baselines. Underlined pairs denote joint presentation as a single bundle.
+Best values among staged conditions per model are in bold. W →C and C →W denote wrong-to-correct and correct-to-wrong transitions.
+Qwen3.5-9B
+InternVL3.5-8B
+Condition
+Comparison vs. Joint
+W→C ↑
+C→W ↓
+Net (∆Acc.)
+W→C ↑
+C→W ↓
+Net (∆Acc.)
+Text-Only
+(T1CE, T2) + Wait vs. (T1CE, T2)
+23
+42
+−19
+(−21.1%)
+19
+25
+−6 (−6.7%)
+(T2, T1CE) + Wait vs. (T2, T1CE)
+30
+38
+−8 (−8.9%)
+26
+31
+−5 (−5.6%)
+T1CE →T2 vs. (T1CE, T2)
+12
+12
+0 (+0.0%)
+19
+14
++5 (+5.6%)
+Staged (Ours)
+T2 →T1CE vs. (T2, T1CE)
+25
+10
++15 (+16.7%)
+19
+9
++10 (+11.1%)
+decoding with thinking mode disabled and a fixed random
+seed across conditions to ensure reproducibility.
+Image preprocessing is fixed before inference and does
+not depend on the ground-truth label or model output.
+Thinking-mode ablations follow the corresponding model-
+specific protocol and are reported separately from the pri-
+mary thinking-disabled comparisons.
+Full preprocessing
+parameters, prompts, and implementation details are in-
+cluded in Appendix A.3 and Appendix B.
+3.5. Evaluation Conditions
+The primary comparison includes three conditions: single-
+sequence, joint, and staged presentation. Single-sequence
+inference uses each available sequence independently. Joint
+inference provides all complementary sequences from the
+beginning.
+Staged inference presents one sequence first
+and introduces the complementary sequence before the fi-
+nal prediction. Unless otherwise specified, staged runs use
+the minimal Wait continuation cue as the default setting.
+For the primary brain MRI cohort, we evaluate both
+T1CE-to-T2 and T2-to-T1CE directions, together with the
+corresponding joint input orders. Additional analyses ex-
+amine textual continuation without new images, alternative
+continuation cues, removal of the cue, and the model’s built-
+in thinking mode. These analyses are reported separately
+from the primary comparison. Extended ablations, sensitiv-
+ity analyses, and per-case transition results are provided in
+Appendix C and Appendix D.
+3.6. Metrics and Statistical Analysis
+The patient is the unit of evaluation. Our primary diagnostic
+metric is balanced accuracy,
+BA = 1
+C
+C
+X
+c=1
+Recallc,
+(3)
+where C is the number of diagnostic classes. Balanced ac-
+curacy assigns equal weight to each class and is therefore
+comparable across binary, imbalanced, and multiclass tasks.
+We additionally report macro-F1,
+MacroF1 = 1
+C
+C
+X
+c=1
+F1c.
+(4)
+Macro-F1 complements balanced accuracy by incorporat-
+ing both precision and recall while weighting all classes
+equally.
+5
+
+
+Table 4. Effect of built-in thinking (Think ON vs. OFF) along
+the T2-first dual-sequence pathway. Best Balanced Accuracy and
+Macro-F1 per model are in bold.
+Input Flow
+Think
+Bal.
+Acc.
+Macro-
+F1
+Med.
+Tok.
+Med.
+Lat.(s)
+Qwen3.5-9B
+(T2, T1CE)
+OFF
+58.9
+50.5
+194
+12.1
+(T2, T1CE)
+ON
+58.9
+52.5
+3913
+173.0
+T2 →T1CE
+OFF
+75.6
+75.5
+352
+23.9
+T2 →T1CE
+ON
+60.0
+55.0
+5948
+287.3
+InternVL3.5-8B
+(T2, T1CE)
+OFF
+54.4
+48.3
+72
+6.1
+(T2, T1CE)
+ON
+65.6
+65.3
+1926
+112.0
+T2 →T1CE
+OFF
+65.6
+65.2
+178
+11.8
+T2 →T1CE
+ON
+58.9
+58.8
+3750
+178.9
+Because all inference conditions are evaluated on the
+same cases, we also report paired prediction changes, in-
+cluding wrong-to-correct (W →C) and correct-to-wrong
+(C →W) transitions.
+We report recorded median inference latency within each
+model. Macro-F1 is recomputed from case-level predic-
+tions, assigning zero F1 to supported classes with no pre-
+dicted positives. Additional uncertainty estimates and sta-
+tistical analyses, including 95% confidence intervals for the
+primary comparisons, are provided in Appendix D.
+4. Results
+4.1. Primary Comparison on Brain MRI
+Table 1 highlights a key bottleneck in how frozen VLMs in-
+tegrate multi-sequence MRI: diagnostic failure under joint
+presentation appears driven largely by modality dominance
+rather than missing information. Even in isolation, T1CE
+induces a strong metastasis prior across both models—
+yielding near-ceiling MET recall while severely under-
+detecting GBM—likely because contrast-enhancing lesions
+and central necrosis visually overlap across both tumor
+types. By contrast, T2 highlights peritumoral edema and
+parenchymal structure without contrast dominance, pro-
+ducing substantially more balanced predictions. Crucially,
+bundling both sequences together fails to yield synergy; in-
+stead, the T1CE prior tends to override T2 cues, particularly
+when T1CE appears second in (T2, T1CE), consistent with
+a recency bias that pulls overall accuracy even below T2
+alone.
+Staged inference mitigates this joint interference by sep-
+arating initial hypothesis formation from secondary integra-
+tion, consistently improving GBM sensitivity. Yet the two
+architectures exhibit distinct revision dynamics. Qwen3.5-
+0%
+20%
+40%
+60%
+Visual Attention
+25%
+50%
+75%
+100%
+Response Progress
+0%
+20%
+40%
+60%
+Visual Attention
+Think ON
+Think OFF
+Median Injection Point
+Figure 3. Mean visual attention share across normalized response
+progress for Qwen3.5-9B along the staged T2 →T1CE pathway
+(Think ON vs. Think OFF) over paired cases. Vertical dashed lines
+mark the median point of T1CE injection.
+9B shows strong initial-impression anchoring: starting on
+T1CE (T1CE →T2) leaves performance near its T1CE-
+only baseline, whereas starting on the more balanced T2
+sequence (T2 →T1CE) allows subsequent T1CE evidence
+to refine rather than override the interpretation—lifting bal-
+anced accuracy to 75.6% (+16.7 percentage points over its
+order-matched joint baseline). InternVL3.5-8B instead im-
+proves symmetrically to 65.6% balanced accuracy in both
+directions, suggesting that temporal separation alone helps
+relieve cross-sequence interference in this model.
+These gains incur roughly double the median latency
+due to two-stage generation and mid-inference visual pre-
+fill.
+More importantly, they raise a critical mechanistic
+question: whether the improvement genuinely arises from
+injecting complementary visual evidence mid-inference, or
+merely from giving the model extra generation steps to re-
+consider its output—a distinction we isolate next.
+4.2. Think More or Look Again
+To test whether staged gains stem from new visual evi-
+dence rather than additional reasoning steps, Table 2 con-
+trasts staged injection against text-only continuation (Wait
+without new images). Across every single-sequence and
+joint baseline on both models, prolonging generation with-
+out fresh visual input consistently degrades performance,
+collapsing balanced accuracy into the 40.0–53.3% range—
+near or below random chance—while consuming sub-
+stantial inference time (even exceeding staged latency on
+Qwen3.5-9B). Without new visual evidence to ground re-
+6
+
+
+Table 5. External evaluation on PI-CAI (prostate MRI) and OpenSwissHCC (liver MRI). Best Balanced Accuracy and Macro-F1 per
+dataset and model are in bold.
+Overall (%)
+Per-Class Recall (%)
+Dataset
+Model
+Condition
+Input Flow
+Balanced
+Accuracy
+Macro-F1
+Positive
+Negative
+PI-CAI
+Qwen3.5-9B
+Joint
+(T2W, ADC, HBV)
+47.1
+46.9
+21.8
+72.3
+Staged (Ours)
+T2W →ADC, HBV
+57.2
+57.4
+27.6
+86.9
+InternVL3.5-8B
+Joint
+(T2W, ADC, HBV)
+47.2
+43.4
+5.7
+88.7
+Staged (Ours)
+T2W →ADC, HBV
+46.6
+45.4
+13.8
+79.3
+OpenSwissHCC
+Qwen3.5-9B
+Joint
+(Art., PV)
+54.8
+45.1
+11.1
+98.6
+Staged (Ours)
+Art. →PV
+61.9
+60.7
+41.3
+82.6
+InternVL3.5-8B
+Joint
+(Art., PV)
+50.0
+34.3
+0.0
+100.0
+Staged (Ours)
+Art. →PV
+52.2
+47.0
+19.4
+85.1
+vision, forced continuation appears to induce ungrounded
+self-contradiction, causing models to talk themselves out of
+valid initial impressions. These results suggest that extra
+generation steps or explicit hesitation prompting alone do
+not explain the staged improvement.
+Comparing staged inference with and without the Wait
+cue further points to visual injection as the primary driver,
+while clarifying its boundary conditions. Along the T2 →
+T1CE trajectory in Table 2, omitting the cue achieves
+76.7% on Qwen3.5-9B and 67.8% on InternVL3.5-8B—
+performing comparably to or slightly above the Wait-
+prompted runs (a difference of one to two cases at N =
+90).
+Once a balanced T2 representation is formed, in-
+troducing T1CE directly appears sufficient without verbal
+nudging.
+However, this does not rescue an unfavorable
+initial anchor on Qwen3.5-9B: under T1CE →T2, cue-
+free injection dips to 60.0% (below the 64.4% T1CE base-
+line) and adding Wait merely restores baseline perfor-
+mance, whereas InternVL3.5-8B preserves its gains over
+joint baselines regardless of cueing. An extended ablation
+with an attention-directing cue (New evidence) in Ap-
+pendix C.1 shows a similar trend, yielding no consistent ad-
+vantage over cue-free injection (reducing Qwen3.5-9B on
+T2 →T1CE while modestly improving InternVL3.5-8B),
+while Appendix C.3 summarizes the accompanying class-
+prediction shifts under text-only continuation.
+4.3. Case-Level Revision Dynamics
+Aggregate accuracy cannot separate genuine error correc-
+tion from prediction shuffling.
+Table 3 therefore tracks
+paired transitions against order-matched joint baselines,
+separating constructive fixes (W →C) from regressions
+(C →W). This breakdown illuminates the behavior behind
+the text-only drop: prompting Wait without new images
+does not leave the model anchored on its prior guess, but is
+accompanied by widespread label churn—flipping roughly
+half to three-quarters of patients, with regressions consis-
+tently outnumbering fixes (net −5 to −19 cases) and over-
+turning valid diagnoses faster than correcting mistakes.
+Staged visual injection shifts this behavior from erratic
+churn to selective, net-positive updating. Turnover drops
+markedly, and along T2 →T1CE, fixes outnumber re-
+gressions by more than two-to-one (+15 on Qwen3.5-9B;
++10 on InternVL3.5-8B). Crucially, revision is not mono-
+tonic: 9–10 initially correct joint predictions still regress,
+indicating that overall gains reflect a favorable correction–
+regression balance rather than error-free updating.
+Di-
+rectional asymmetry is likewise visible: under T1CE →
+T2, InternVL3.5-8B keeps a modest net gain (+5) while
+Qwen3.5-9B trades 12-for-12 (zero net change), suggest-
+ing that an unfavorable starting sequence reshuffles predic-
+tions without net diagnostic benefit. Full paired transition
+counts, significance tests, and 95% confidence intervals are
+provided in Appendix D.
+4.4. Built-in Thinking vs. Staged Visual Inference
+Table 4 evaluates whether built-in thinking can substitute
+for, or enhance, T2-first staging. First, Think OFF stag-
+ing matches or outperforms Think ON joint inference at
+a fraction of the compute: on Qwen3.5-9B, thinking on
+(T2, T1CE) inflates tokens roughly twentyfold with zero
+balanced-accuracy gain (58.9% vs. 75.6% staged), while
+on InternVL3.5-8B thinking helps resolve joint inputs (lift-
+ing (T2, T1CE) to 65.6%) yet Think OFF staging matches
+that accuracy with roughly 10× fewer tokens and latency.
+Second, pairing T2 →T1CE staging with Think ON de-
+grades both models in Table 4 (to 60.0% and 58.9%) while
+expanding outputs to thousands of tokens. Broader compar-
+isons across both sequence orders and cue settings in Ap-
+pendix C.2 show that Think ON consistently underperforms
+7
+
+
+concise staging on Qwen3.5-9B and exhibits sensitivity to
+pre-injection chain length and cueing on InternVL3.5-8B at
+roughly tenfold higher compute cost.
+Figure 3 compares visual-token attention trajectories
+across both conditions on Qwen3.5-9B. Under Think ON,
+visual attention falls early in the extended chain into a
+low plateau (<10%) with little rebound when T1CE ar-
+rives roughly two-thirds into generation. Under Think OFF,
+by contrast, the model maintains a higher visual attention
+share and shows a clear upward shift immediately after mid-
+point T1CE injection. These observational patterns suggest
+that prolonged internal reasoning shifts focus away from vi-
+sual inputs as self-generated text accumulates, whereas con-
+cise decoding preserves stronger engagement with newly
+introduced images; corresponding attention budgets and
+InternVL3.5-8B trajectories are detailed in Appendix E.1.
+4.5. External Transfer to Prostate and Liver MRI
+Most existing general-purpose VLM benchmarks focus on
+single-image perception or synthetic multi-image visual
+question answering (VQA) rather than real-world tasks re-
+quiring genuinely complementary acquisitions of the same
+physical subject.
+To evaluate whether staged presenta-
+tion transfers beyond neuro-oncology in such settings, Ta-
+ble 5 reports zero-shot generalization on two public multi-
+sequence MRI cohorts using full, unmasked volumes with-
+out clinical metadata. On PI-CAI, the task is case-level de-
+tection of csPCa (Gleason grade group ≥2) versus benign
+or indolent findings; staging T2W →ADC, HBV presents
+zonal prostate anatomy first before introducing diffusion-
+restriction cues. On OpenSwissHCC, the task is identifying
+HCC in patients with chronic liver disease—a challenging
+setting where background cirrhosis and benign nodules fre-
+quently confound diagnosis—and staging Art. →PV aligns
+with clinical contrast assessment by presenting arterial en-
+hancement prior to portal-venous washout.
+Across both external tasks, joint presentation again ex-
+hibits severe single-class collapse, here skewing heavily to-
+ward negative predictions (with positive sensitivity falling
+to 0–22% under joint inputs). Staged inference mitigates
+this bias most consistently on Qwen3.5-9B. On PI-CAI,
+staging raises balanced accuracy from 47.1% to 57.2% and
+Macro-F1 to 57.4% (+10.1 and +10.5 points), improv-
+ing both positive and negative recall. On OpenSwissHCC,
+staging improves balanced accuracy from 54.8% to 61.9%
+and Macro-F1 by +15.6 points (to 60.7%) by nearly qua-
+drupling positive sensitivity.
+On InternVL3.5-8B, stag-
+ing breaks total negative-class collapse on OpenSwissHCC
+(lifting Macro-F1 by +12.7 points as positive recall rises
+from 0.0% to 19.4%, with balanced accuracy at 52.2% over
+the 129/132 valid examinations; Appendix D), whereas PI-
+CAI remains near chance (46.6% vs. 47.2% balanced accu-
+racy).
+Together, these findings delineate both the potential and
+the practical boundary conditions of inference-time stag-
+ing. When a frozen VLM retains usable sensitivity to the
+underlying imaging cues—as Qwen3.5-9B exhibits on both
+prostate and liver MRI—decoupling sequence presentation
+consistently mitigates joint-input collapse and yields mean-
+ingful relative gains. Conversely, InternVL3.5-8B’s near-
+chance performance on PI-CAI highlights a clear boundary:
+staging can reorganize and unlock visual evidence a frozen
+backbone already perceives, but cannot compensate when
+subtle focal lesions across unlocalized 3D studies fall be-
+low baseline perceptual sensitivity.
+4.6. Mechanistic and Exploratory Audit
+To examine the internal behavior underlying these results,
+Appendix E presents a mechanistic and exploratory audit
+with full visualizations on the brain MRI cohort. Two con-
+sistent observations emerge. First, under Think OFF, both
+models actively attend to whichever sequence is injected
+second, indicating that Qwen3.5-9B’s weaker performance
+under T1CE →T2 does not stem from simply neglecting
+late T2 frames—whereas enabling Think ON shifts the ma-
+jority of context attention onto self-generated text. At the
+case level, T2 →T1CE staging primarily recovers GBM
+cases masked under joint T1CE dominance, in contrast to
+text-only continuation which predominantly overturns valid
+MET calls.
+Second, diagnostic errors under joint inputs do not
+simply reflect a failure to attend to tumor-bearing slices.
+Qwen3.5-9B already assigns higher raw attention to tumor
+slices across both correct and misclassified cases, whereas
+InternVL3.5-8B still benefits from staging despite pro-
+nounced opening-slice positional sinks and weak tumor-
+slice separation. Together, these observations suggest that
+the multi-sequence bottleneck lies less in whether the model
+notices relevant frames or slices, and more in how comple-
+mentary sequences are ordered and integrated during infer-
+ence.
+5. Conclusion
+We studied staged visual inference, a training-free test-time
+strategy that organizes when complementary imaging se-
+quences enter frozen VLMs. On multi-sequence brain MRI,
+presenting T2 before T1CE substantially improves diagnos-
+tic performance over joint inputs, whereas text-only con-
+tinuation destabilizes predictions and built-in thinking adds
+heavy compute overhead without reliable gains. Evalua-
+tions on prostate and liver MRI further show that staging
+can mitigate single-class collapse across clinical tasks with-
+out retraining or architectural modifications. Overall, de-
+coupling how complementary visual evidence enters infer-
+ence offers a simple and effective paradigm for test-time
+scaling in multimodal medical reasoning.
+8
+
+
+References
+[1] Niccol`o Avogaro, Nayanika Debnath, Li Mi, Thomas Frick,
+Junling Wang, Zexue He, Hang Hua, Konrad Schindler, and
+Mattia Rigotti. SPARC: Separating perception and reasoning
+circuits for test-time scaling of VLMs. In Proceedings of the
+43rd International Conference on Machine Learning, pages
+4415–4442, 2026. 3
+[2] Fan Bai, Yuxin Du, Tiejun Huang, Max Q.-H. Meng, and
+Bo Zhao.
+M3D: Advancing 3D Medical Image Analysis
+with Multi-Modal Large Language Models. arXiv preprint
+arXiv:2404.00578, 2024. 2, 3
+[3] Jing Bi, Filippos Bellos, Junjia Guo, Yayuan Li, Chao
+Huang,
+Yunlong Tang,
+Luchuan Song,
+Susan Liang,
+Zhongfei Zhang, Jason J. Corso, and Chenliang Xu. When
+to Think and When to Look: Uncertainty-Guided Lookback.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 5104–5113, 2026. 3
+[4] Hongzhuo Chen, Rahul Shukla, Ruiming Wu, Shu Yang,
+Duy Duong-Tran, Duy Minh Ho Nguyen, Mathias Niepert,
+Cameron Beeche, James Gee, Jeffrey Duda, Rakesh Sharma,
+Christos Davatzikos, Walter Witschey, Bojian Hou, and Li
+Shen. Adapting Vision-Language Models for 3D CT/MRI
+Understanding on PMBB via Slice Selection and Explana-
+tion Analysis. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision Workshops, pages 2294–
+2303, 2025. 2, 3
+[5] Ahmed T. Elboardy, Ghada Khoriba, Mohammad al Sha-
+touri, Mohammed Mousa, and Essam A. Rashed. Bench-
+marking Vision-Language Models for Brain Cancer Diag-
+nosis Using Multisequence MRI. Informatics in Medicine
+Unlocked, 58:101692, 2025. 3
+[6] Jun Gao,
+Yongqi Li,
+Ziqiang Cao,
+and Wenjie Li.
+Interleaved-Modal Chain-of-Thought.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 19520–19529, 2025. 3
+[7] Soumya Suvra Ghosal, Youngeun Kim, Zhuowei Li, Ritwick
+Chaudhry, Linghan Xu, Hongjing Zhang, Jakub Zablocki,
+Yifan Xing, and Qin Zhang.
+VisRef: Visual Refocusing
+while Thinking Improves Test-Time Scaling in Multi-Modal
+Large Reasoning Models. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+pages 33404–33414, 2026. 3
+[8] Michael Gl¨ockler and Timo Ropinski.
+XGLASS: X-Ray,
+Gaze and Language Assisted Slice Sequencing for CT Vol-
+umes. arXiv preprint arXiv:2610.26255, 2026. 3
+[9] Iryna Hartsock and Ghulam Rasool. Vision-language mod-
+els for medical report generation and visual question answer-
+ing: a review. Frontiers in Artificial Intelligence, Volume 7 -
+2024, 2024. 2, 3
+[10] Zheng Jiang, Yiming Chen, Nan He, Jiahui Chen, Chaoyang
+Li, Houde Qian, and Lifeng Sun.
+Test-time Scaling over
+Perception: Resolving the Grounding Paradox in Thinking
+with Images. arXiv preprint arXiv:2604.11025, 2026. 3
+[11] Zichuan Lin, Yicheng Liu, Yang Yang, Lvfang Tao, and De-
+heng Ye.
+AdaptVision: Efficient Vision-Language Mod-
+els via Adaptive Visual Acquisition.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 11923–11932, 2026. 3
+[12] Diala Lteif, Shuyue Jia, Subhrangshu Bit, Artem Kali-
+aev, Asim Z. Mian, Juan E. Small, Balamurugan Man-
+galeswaran, Bryan A. Plummer, Sarah A. Bargal, Rhoda
+Au, and Vijaya B. Kolachalama. Vision-Language Frame-
+work for Multi-Sequence Brain Magnetic Resonance Imag-
+ing. medRxiv, 2026. Preprint. 3
+[13] Tiange Luo, Lajanugen Logeswaran, Justin Johnson, and
+Honglak Lee.
+Visual Test-time Scaling for GUI Agent
+Grounding. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision, pages 19989–19998, 2025.
+3
+[14] Niklas Muennighoff, Zitong Yang, Weijia Shi, Xiang Lisa Li,
+Li Fei-Fei, Hannaneh Hajishirzi, Luke Zettlemoyer, Percy
+Liang, Emmanuel Cand`es, and Tatsunori Hashimoto.
+s1:
+Simple Test-Time Scaling. In Proceedings of the 2025 Con-
+ference on Empirical Methods in Natural Language Process-
+ing, pages 20275–20321, 2025. 1, 3
+[15] Gyutaek Oh, Seoyeon Kim, Sangjoon Park, and Byung-
+Hoon Kim.
+Model and Task-Aware Test-Time Scaling
+Strategies for Large Language and Vision-Language Models
+in Medicine: Evaluation Study. Journal of Medical Internet
+Research, 28:e90693, 2026. 3
+[16] OpenGVLab. InternVL3.5-8B Model Card. Hugging Face,
+2025. Accessed November 14, 2026. 4
+[17] Qwen Team. Qwen3.5-9B Model Card. Hugging Face, 2026.
+Accessed November 14, 2026. 4
+[18] Anindo Saha, Joeran Bosma, Jasper Twilt, Bram van Gin-
+neken, Derya Yakar, Mattijs Elschot, Jeroen Veltman, Jurgen
+F¨utterer, Maarten de Rooij, and henkjan huisman. Artificial
+Intelligence and Radiologists at Prostate Cancer Detection
+in MRI — The PI-CAI Challenge. In Medical Imaging with
+Deep Learning, short paper track, 2023. 4, 10, 21
+[19] Fawaz Sammani, Tzoulio Chamiti, and Nikos Deligiannis.
+On Test-Time Scaling for Vision-Language Models. In Eu-
+ropean Conference on Computer Vision, 2026. 3
+[20] George Sgourakis. Hepatocellular Carcinoma Segmentation
+on MRI: Five-Fold ATLAS Benchmarking, Phase-Wise Ex-
+ternal Stress Testing, and Multiphasic OpenSwissHCC Ab-
+lation. Tomography, 12(9), 2026. 4, 10, 21
+[21] Charlie Snell, Jaehoon Lee, Kelvin Xu, and Aviral Kumar.
+Scaling LLM Test-Time Compute Optimally can be More
+Effective than Scaling Model Parameters, 2024. 1, 3
+[22] Xinyu Tian, Shu Zou, Zhaoyuan Yang, and Jing Zhang. Iden-
+tifying and Mitigating Position Bias of Multi-image Vision-
+Language Models. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+10599–10609, 2025. 3
+[23] Yu Xin, Gorkem Can Ates, Kuang Gong, and Wei Shao.
+Med3DVLM: An Efficient Vision-Language Model for 3D
+Medical Image Analysis. arXiv preprint arXiv:2503.20047,
+2025. 2, 3
+[24] Shukang Yin, Chaoyou Fu, Sirui Zhao, Ke Li, Xing Sun,
+Tong Xu, and Enhong Chen.
+A survey on multimodal
+large language models.
+National Science Review, 11(12):
+nwae403, 2024. 1
+[25] Jingyi Zhang, Jiaxing Huang, Sheng Jin, and Shijian Lu.
+Vision-Language Models for Vision Tasks: A Survey. IEEE
+Transactions on Pattern Analysis and Machine Intelligence,
+46(8):5625–5644, 2024. 1
+9
+
+
+A. Extended Dataset Details and Preprocessing
+To evaluate training-free staged visual inference across di-
+verse clinical domains, acquisition protocols, and contami-
+nation regimes, we consider three multi-sequence volumet-
+ric MRI cohorts spanning neuro-oncology, prostate imag-
+ing, and liver imaging.
+All three datasets are processed and presented under a
+unified, label-blind evaluation protocol: frozen models re-
+ceive complete axial slice sequences directly in anatomical
+order without subsampling, spatial lesion masks, bounding
+boxes, or clinical metadata.
+A.1. Cohort Specifications
+Brain MRI (Primary Cohort).
+Our primary cohort com-
+prises 90 retrospectively collected patients balanced equally
+between GBM (n = 45) and MET (n = 45). Examinations
+were acquired during routine clinical workflows across four
+academic hospitals using Siemens MRI scanners, totaling
+4,091 axial slices across paired T1CE and T2 sequences.
+All diagnostic labels were established strictly via
+histopathological confirmation from surgical resection or
+biopsy specimens rather than preoperative radiological im-
+pressions. Because this clinical dataset was independently
+curated from institutional records rather than public repos-
+itories, it minimizes the risk of pretraining data contamina-
+tion.
+PI-CAI (Prostate MRI).
+To evaluate multi-sequence
+generalization in a three-sequence diagnostic setting,
+we use the public PI-CAI training and development
+archive [18], acquired across three Dutch tertiary centers
+on 1.5T and 3T scanners (Siemens Healthineers and Philips
+Medical Systems). To ensure an unbiased, predefined test
+split without ad-hoc case selection, we evaluate the en-
+tire official fold 0 partition (N = 300 examinations:
+87 csPCa [Gleason grade group ≥2] and 213 benign or
+indolent cases [Gleason grade group ≤1], confirmed by
+histopathology and/or ≥3-year clinical follow-up). Every
+examination includes paired axial T2W, ADC, and HBV se-
+quences.
+OpenSwissHCC (Liver MRI).
+To evaluate generaliza-
+tion on a newly released, low-contamination cohort, we test
+on OpenSwissHCC [20], a multiphasic liver MRI resource
+released in 2026 comprising 132 adult patients with chronic
+liver disease scanned on 1.5T and 3T systems (63 HCC-
+positive and 69 HCC-negative examinations).
+Released
+contemporaneously with or after the evaluated VLM check-
+points, OpenSwissHCC reduces pretraining memorization
+risk while presenting a challenging diagnostic background
+of cirrhosis and benign regenerative nodules.
+For every
+examination, we pair the water-only T1-weighted Art. and
+PV volumes (using the clinically designated arterial phase
+recorded in the cohort metadata when multiple dynamic
+timing-test captures are present).
+A.2. Rationale for Sequence Complementarity
+Across all three tasks, reliable diagnosis requires integrating
+complementary imaging characteristics distributed across
+distinct MRI acquisitions rather than relying on any single
+sequence alone:
+• Brain MRI (T2 and T1CE): Differentiating GBM from
+brain MET on structural MRI is clinically challenging be-
+cause both frequently show ring enhancement and central
+necrosis. T2 highlights tissue water content, parenchymal
+mass effect, and peritumoral edema extending beyond the
+tumor margin, whereas T1CE captures gadolinium leak-
+age across a disrupted blood–brain barrier, delineating en-
+hancing tumor walls and necrotic cores.
+• Prostate MRI (T2W, ADC, and HBV): T2W provides
+high-resolution zonal anatomy for localizing the periph-
+eral and transition zones, while paired diffusion acqui-
+sitions (ADC maps and HBV images) capture restricted
+water diffusion characteristic of densely packed, clini-
+cally significant malignancies.
+• Liver MRI (Art. and PV): Multiphasic HCC assessment
+relies on hemodynamic contrast dynamics across phases:
+Art. imaging captures arterial phase hyperenhancement of
+hypervascular lesions, whereas PV imaging reveals sub-
+sequent contrast washout relative to surrounding cirrhotic
+parenchyma.
+A.3. Image Conversion and Presentation Protocol
+All three cohorts were prepared and supplied to the frozen
+VLMs through an identical volumetric export and input-
+formatting pipeline, ensuring that cross-dataset compar-
+isons reflect diagnostic reasoning behavior rather than dif-
+ferences in preprocessing:
+Volumetric-to-2D Export.
+Original 3D volumes were
+reoriented to canonical RAS anatomical coordinates and
+stripped of all patient identifiers and metadata headers be-
+fore axial slicing. To preserve soft-tissue contrast and avoid
+dynamic-range compression from bright vascular or coil ar-
+tifacts, voxel intensities were clipped per volume between
+the 0.5th and 99.5th percentiles of finite values, linearly
+rescaled to 8-bit integers ([0, 255]), and exported sequen-
+tially along the axial plane as high-quality JPEG images
+(quality = 98).
+10
+
+
+Table 6. Cohort composition and per-sequence axial slice counts across the primary and external multi-sequence MRI evaluations.
+Dataset
+Clinical Task
+Cases (Pos / Neg)
+Field Strength
+Sequence
+Slices / Volume (Min–Max)
+Brain MRI (Primary)
+GBM vs. MET
+90 (45 / 45)
+1.5T
+T1CE
+15–160
+T2
+15–62
+PI-CAI (Fold 0)
+csPCa vs. Negative
+300 (87 / 213)
+1.5T / 3T
+T2W
+17–33
+ADC
+16–33
+HBV
+16–33
+OpenSwissHCC
+HCC+ vs. HCC−
+132 (63 / 69)
+1.5T / 3T
+Art.
+48–104
+PV
+48–104
+Full-Volume Sequencing and Independent Framing.
+Across all cohorts and conditions, every exported slice from
+each selected sequence was loaded in RGB format and
+passed in ascending anatomical order without slice filtering,
+cropping, or subsampling (Table 6). Each slice was pre-
+sented as an independent visual frame rather than merged
+into multi-slice grid mosaics, preserving native per-slice
+resolution and spatial structure. Immediately before each
+sequence’s frames, a concise sequence-name header was
+inserted so the model could distinguish acquisition phases
+without access to patient identifiers or clinical annotations.
+B. Prompts and Intervention Protocol
+B.1. Diagnostic Prompts and Continuation Cues
+Across all three cohorts, each imaging sequence is preceded
+by a concise text header identifying the sequence name
+(e.g., T1-weighted post-contrast MRI, T2-weighted MRI,
+ADC, high-b-value diffusion-weighted imaging (DWI),
+arterial-phase T1-weighted MRI, or portal-venous-phase
+T1-weighted MRI). Models receive a standardized task in-
+struction specifying the candidate labels, requesting one
+brief explanatory paragraph, and enforcing a final answer
+line. The exact prompts for the brain, prostate, and liver
+tasks are shown below.
+Brain MRI Diagnostic Prompt (GBM vs. MET)
+Review the brain MRI images as one volumetric case.
+Choose the more likely diagnosis:
+- Metastasis
+- Glioblastoma
+Give one brief paragraph stating the main distinguishing evidence.
+End with exactly one line:
+Final Answer: Metastasis
+or
+Final Answer: Glioblastoma
+Prostate MRI Diagnostic Prompt (csPCa vs. Non-csPCa)
+Review the prostate MRI images as one volumetric examination.
+Choose the more likely diagnosis:
+- NO CSPCA
+- CSPCA
+NO CSPCA means no clinically significant prostate cancer.
+CSPCA means clinically significant prostate cancer.
+Give one brief paragraph stating the main distinguishing evidence.
+End with exactly one line:
+Final Answer: NO CSPCA
+or
+Final Answer: CSPCA
+Liver MRI Diagnostic Prompt (HCC+ vs. HCC−)
+Review the liver MRI images as one volumetric examination.
+Choose the more likely diagnosis:
+- HCC NEGATIVE
+- HCC POSITIVE
+HCC NEGATIVE means no hepatocellular carcinoma is present.
+HCC POSITIVE means hepatocellular carcinoma is present.
+Give one brief paragraph stating the main distinguishing evidence.
+End with exactly one line:
+Final Answer: HCC NEGATIVE
+or
+Final Answer: HCC POSITIVE
+Continuation Cues.
+For staged visual inference and text-
+only continuation ablations, we evaluate three cue config-
+urations when resuming generation: a minimal hesitation
+cue (Wait), direct visual injection without any cue (—),
+and an explicit attention-directing cue for ablation study
+(New evidence: “Wait, these additional images may re-
+veal something important.”).
+11
+
+
+Table 7.
+Cue-framing ablation for staged visual inference (Think OFF) on the brain MRI cohort (New evid.
+denotes the New
+evidence cue). Best Balanced Accuracy and Macro-F1 per model are in bold.
+Overall (%)
+Recall (%)
+Med. Tokens
+Model
+Input Flow
+Cue
+Bal.
+Acc.
+Macro-
+F1
+GBM
+MET
+Pre
+Post
+Tot.
+Lat.
+(s)
+Qwen3.5-9B
+T1CE →T2
+—
+60.0
+55.7
+28.9
+91.1
+172
+170
+346
+20.6
+T1CE →T2
+Wait
+64.4
+63.0
+44.4
+84.4
+172
+182
+356
+21.8
+T1CE →T2
+New evid.
+60.0
+56.9
+33.3
+86.7
+172
+206
+378
+24.2
+T2 →T1CE
+—
+76.7
+76.7
+75.6
+77.8
+174
+172
+350
+21.8
+T2 →T1CE
+Wait
+75.6
+75.5
+71.1
+80.0
+174
+176
+352
+23.9
+T2 →T1CE
+New evid.
+71.1
+71.1
+66.7
+75.6
+174
+194
+369
+24.4
+InternVL3.5-8B
+T1CE →T2
+—
+64.4
+64.4
+60.0
+68.9
+80
+93
+173
+11.7
+T1CE →T2
+Wait
+65.6
+65.5
+62.2
+68.9
+80
+92
+169
+11.9
+T1CE →T2
+New evid.
+66.7
+66.7
+66.7
+66.7
+80
+93
+174
+11.8
+T2 →T1CE
+—
+67.8
+67.3
+55.6
+80.0
+84
+95
+180
+12.1
+T2 →T1CE
+Wait
+65.6
+65.2
+55.6
+75.6
+84
+94
+178
+11.8
+T2 →T1CE
+New evid.
+68.9
+68.5
+57.8
+80.0
+84
+95
+178
+11.9
+B.2. Intervention Protocol
+Intervention Trigger (τ).
+In standard mode (Think
+OFF), decoding from the initial sequence IA pauses upon
+detecting the commitment prefix (Final Answer:); in
+thinking mode (Think ON), decoding pauses upon encoun-
+tering the closing reasoning tag (</think>).
+In both
+regimes, the commitment boundary is withheld prior to state
+insertion so the retained context remains uncommitted.
+Architecture-Aware Multimodal State Extension.
+Un-
+like text-only test-time scaling, extending an active multi-
+modal inference state mid-decoding without prefix replay
+(Equation (2)) requires maintaining representation and po-
+sitional continuity across two distinct architectural state
+paradigms:
+• Hybrid
+Recurrent–Attention
+with
+3D
+M-RoPE.
+Qwen3.5-9B uses a 32-layer hybrid stack interleaving
+24 linear-attention Gated DeltaNet layers (maintain-
+ing recurrent state) with 8 full Gated Attention layers
+(maintaining KV cache and interleaved 3D M-RoPE).
+Our Extend(Cτ, B(IB, c)) operator executes a single
+incremental forward pass over B(IB, c) conditioned
+on Cτ: advancing recurrent DeltaNet states in place,
+appending new visual–text KV entries in full-attention
+layers, computing local 3D spatio-temporal coordinates
+via get rope index over mm token type ids and
+image grid thw anchored at cache sequence length
+|Cτ| plus rope deltas, and immediately updating
+rope deltas so subsequent token decoding progresses
+monotonically.
+• ViT–MLP–LLM Embedding Injection with 1D Cache
+Position. InternVL3.5-8B couples InternViT-300M
+(compressing each 448 × 448 axial frame into 256 vi-
+sual tokens) through a multilayer perceptron (MLP) pro-
+jector with a Qwen3-8B language backbone. Visual rep-
+resentations extracted for IB replace <IMG CONTEXT>
+placeholder embeddings inside B(IB, c) prior to ex-
+tending
+past key values
+along
+contiguous
+1D
+cache position indices starting at |Cτ|.
+Across both architectures, the attention mask is ex-
+tended across B(IB, c),
+and decoding verifies cache
+sequence-length progression without prefix replay (enforc-
+ing exact visual-token-to-feature alignment, along with pre-
+injection, post-injection (|C+
+τ | = |Cτ| + |B(IB, c)|), and
+end-to-end cache-length assertions in InternVL3.5-8B, as
+well as step-wise cache-length assertions in Qwen3.5-9B).
+Decoding Settings and Output Parsing.
+All primary
+experiments (Think OFF) use deterministic greedy de-
+coding (do sample=False) with fixed seed 42.
+For
+Think ON ablations,
+each model follows its official
+recommended reasoning configuration to prevent repet-
+itive looping in long chains:
+Qwen3.5-9B uses native
+thinking mode (temperature
+=
+1.0, top p
+=
+0.95,
+top k
+=
+20, presence penalty
+=
+1.5, deterministic
+per-case seed), whereas InternVL3.5-8B uses its official
+R1 SYSTEM PROMPT <think>...</think> protocol
+(do sample=True, temperature = 0.6, seed 42).
+Case-
+level predictions are extracted from the post-intervention
+text (and strictly post-</think> in Think ON) via case-
+insensitive matching on Final Answer:
+<Label>.
+12
+
+
+Table 8. Paired Think OFF versus Think ON comparison across both sequence orders and cue settings on the brain MRI cohort. Best
+Balanced Accuracy and Macro-F1 per model are in bold.
+Overall (%)
+Recall (%)
+Med. Tokens
+Cond.
+Input Flow
+Cue
+Think
+Bal.
+Acc.
+Macro-
+F1
+GBM
+MET
+Pre
+Post
+Tot.
+Lat.
+(s)
+Qwen3.5-9B
+Joint
+(T1CE, T2)
+—
+OFF
+64.4
+60.0
+31.1
+97.8
+—
+—
+182
+12.7
+(T1CE, T2)
+—
+ON
+62.2
+58.8
+33.3
+91.1
+—
+—
+3118
+137.7
+(T2, T1CE)
+—
+OFF
+58.9
+50.5
+17.8
+100.0
+—
+—
+194
+12.1
+(T2, T1CE)
+—
+ON
+58.9
+52.5
+22.2
+95.6
+—
+—
+3913
+173.0
+T1CE →T2
+—
+OFF
+60.0
+55.7
+28.9
+91.1
+172
+170
+346
+20.6
+T1CE →T2
+—
+ON
+61.1
+55.9
+26.7
+95.6
+2448
+728
+3936
+174.8
+T1CE →T2 Wait
+OFF
+64.4
+63.0
+44.4
+84.4
+172
+182
+356
+21.8
+T1CE →T2 Wait
+ON
+64.4
+61.2
+35.6
+93.3
+2634
+1615
+4762
+208.9
+T2 →T1CE
+—
+OFF
+76.7
+76.7
+75.6
+77.8
+174
+172
+350
+21.8
+T2 →T1CE
+—
+ON
+57.8
+50.7
+20.0
+95.6
+3564
+1208
+5422
+234.9
+T2 →T1CE Wait
+OFF
+75.6
+75.5
+71.1
+80.0
+174
+176
+352
+23.9
+Staged
+T2 →T1CE Wait
+ON
+60.0
+55.0
+26.7
+93.3
+3666
+2131
+5948
+287.3
+InternVL3.5-8B
+Joint
+(T1CE, T2)
+—
+OFF
+60.0
+54.2
+24.4
+95.6
+—
+—
+78
+6.7
+(T1CE, T2)
+—
+ON
+64.4
+64.2
+55.6
+73.3
+—
+—
+1956
+104.9
+(T2, T1CE)
+—
+OFF
+54.4
+48.3
+20.0
+88.9
+—
+—
+72
+6.1
+(T2, T1CE)
+—
+ON
+65.6
+65.3
+57.8
+73.3
+—
+—
+1926
+112.0
+T1CE →T2
+—
+OFF
+64.4
+64.4
+60.0
+68.9
+80
+93
+173
+11.7
+T1CE →T2
+—
+ON
+66.7
+66.4
+57.8
+75.6
+1052
+174
+1581
+72.4
+T1CE →T2 Wait
+OFF
+65.6
+65.5
+62.2
+68.9
+80
+92
+169
+11.9
+T1CE →T2 Wait
+ON
+71.1
+70.8
+60.0
+82.2
+1433
+563
+2064
+110.0
+T2 →T1CE
+—
+OFF
+67.8
+67.3
+55.6
+80.0
+84
+95
+180
+12.1
+T2 →T1CE
+—
+ON
+67.8
+67.8
+66.7
+68.9
+2888
+194
+3400
+149.3
+T2 →T1CE Wait
+OFF
+65.6
+65.2
+55.6
+75.6
+84
+94
+178
+11.8
+Staged
+T2 →T1CE Wait
+ON
+58.9
+58.8
+64.4
+53.3
+2646
+826
+3750
+178.9
+B.3. Compute Infrastructure
+All experiments were executed in bfloat16 precision on
+NVIDIA GeForce RTX 3090 GPUs (24 GB VRAM per
+GPU) using PyTorch and Hugging Face transformers
+with each model’s native multi-image implementation.
+C. Extended Ablations
+This section provides targeted ablations complementing Ta-
+bles 1, 2 and 4 of the main paper. We isolate three factors
+relevant to test-time scaling reliability: sensitivity to verbal
+continuation cues, the effect of built-in thinking across both
+sequence orders, and how joint, text-only, and staged infer-
+ence alter marginal class-prediction balance. Every eval-
+uation across these brain MRI conditions yielded a valid
+diagnostic prediction with zero parse failures.
+C.1. Cue-Framing Sensitivity
+A key question for staged inference is whether gains arise
+from explicit prompt engineering around the Wait cue,
+or whether stronger instructions emphasizing the newly
+arriving images could rescue unfavorable sequence or-
+ders. Table 7 compares three cue variants under thinking-
+disabled inference: cue-free injection (—), minimal hesita-
+tion (Wait), and an explicit attention-directing cue (New
+evidence: “Wait, these additional images may reveal
+something important.”).
+Across both architectures, all three cue settings along
+T2 →T1CE substantially improve over the order-matched
+(T2, T1CE) baseline, confirming that visual staging—rather
+than specific wording—drives the gain. Notably, adding
+persuasive framing (New evidence) offers no consistent
+13
+
+
+Table 9. Marginal class-prediction distribution (%) under Think OFF on the balanced brain MRI cohort (true prevalence: 50.0% GBM /
+50.0% MET). Bias denotes (Pred. GBM −50.0) in percentage points.
+Qwen3.5-9B
+InternVL3.5-8B
+Condition
+Input Flow
+Cue
+Pred. GBM
+Pred. MET
+Bias (pp)
+Pred. GBM
+Pred. MET
+Bias (pp)
+Joint
+(T1CE, T2)
+—
+16.7
+83.3
+−33.3
+14.4
+85.6
+−35.6
+(T2, T1CE)
+—
+8.9
+91.1
+−41.1
+15.6
+84.4
+−34.4
+Text-Only
+(T1CE, T2)
+Wait
+75.6
+24.4
++25.6
+36.7
+63.3
+−13.3
+(T2, T1CE)
+Wait
+77.8
+22.2
++27.8
+52.2
+47.8
++2.2
+T1CE →T2
+—
+18.9
+81.1
+−31.1
+45.6
+54.4
+−4.4
+T1CE →T2
+Wait
+30.0
+70.0
+−20.0
+46.7
+53.3
+−3.3
+T1CE →T2
+New evid.
+23.3
+76.7
+−26.7
+50.0
+50.0
+0.0
+T2 →T1CE
+—
+48.9
+51.1
+−1.1
+37.8
+62.2
+−12.2
+T2 →T1CE
+Wait
+45.6
+54.4
+−4.4
+40.0
+60.0
+−10.0
+Staged
+T2 →T1CE
+New evid.
+45.6
+54.4
+−4.4
+38.9
+61.1
+−11.1
+benefit over cue-free or minimal injection. On Qwen3.5-9B,
+New evidence slightly degrades T2 →T1CE perfor-
+mance relative to cue-free injection (inducing 21 prediction
+flips, of which 13 are regressions vs. 8 fixes) while lengthen-
+ing post-injection explanations. One plausible explanation
+is that stronger instruction-tuned models interpret sugges-
+tive phrasing as an implicit directive to revise an already
+calibrated initial T2 assessment. Conversely, InternVL3.5-
+8B produces much shorter initial prefixes (∼80–84 to-
+kens vs. 172–174 on Qwen3.5-9B) and exhibits slightly
+higher stability and accuracy under New evidence. This
+prefix-length difference also aligns with the order asym-
+metry observed under T1CE →T2: Qwen3.5-9B com-
+mits a longer initial rationale to its KV cache when start-
+ing on T1CE, resisting late T2 updates across all cues,
+whereas InternVL3.5-8B’s shorter prefix permits consistent
+improvement regardless of cue wording.
+C.2. Built-In Thinking
+To verify that the findings in Table 4 of the main paper are
+not specific to the T2-first pathway or the Wait cue, Table 8
+extends the Think OFF vs. Think ON comparison across
+both sequence directions and cue settings.
+On Qwen3.5-9B, enabling thinking never recovers the
+gains of concise staged inference under any order or cue,
+keeping balanced accuracy trapped near joint baselines
+while inflating token consumption by an order of magni-
+tude. On InternVL3.5-8B, Think ON reveals a sharp con-
+trast between pathways that aligns with pre-injection chain
+length: along T2 →T1CE, pre-injection reasoning ex-
+pands to nearly 2,650–2,900 tokens and limits or degrades
+post-injection revision (yielding no gain over Think OFF
+without a cue and dropping to 58.9% with Wait); along
+T1CE →T2, pre-injection chains stay roughly half as long,
+allowing Wait-cued Think ON to reach 71.1% balanced
+accuracy—though at roughly 9× the latency and 12× the
+token cost of Think OFF staging, and with renewed drop-
+off when the cue is omitted. Consistent with the visual-
+attention decay observed in Figure 3 of the main paper, pro-
+longed internal deliberation tends to weaken cross-modal
+revision unless pre-injection chains remain tightly bounded.
+Concise Think OFF staging avoids this fragility while pro-
+viding a substantially more favorable accuracy–compute
+trade-off across both backbones.
+C.3. Class-Prediction Balance
+To clarify why text-only continuation reduces accuracy in
+Table 2 of the main paper rather than merely leaving pre-
+dictions unchanged, Table 9 reports the marginal class-
+prediction proportions under Think OFF on this balanced
+(50% GBM / 50% MET) cohort.
+Joint presentation suffers severe modality dominance
+toward MET, assigning over 83% of cases to MET on
+both models and missing most GBM cases.
+When in-
+terrupted with text-only Wait without new visual input,
+models do not maintain calibrated confidence on their
+cached images; instead, they treat the hesitation prompt
+as a conversational cue to overturn their initial decision,
+swinging sharply toward GBM over-prediction while low-
+ering overall accuracy.
+Staged T2 →T1CE presenta-
+tion avoids both extremes—bringing Qwen3.5-9B close
+to balanced class parity and mitigating InternVL3.5-8B’s
+MET skew—confirming that introducing complementary
+visual evidence supports calibrated cross-sequence adjust-
+ment rather than ungrounded label reversal.
+14
+
+
+Table 10. Point estimates and 95% confidence intervals (%) for all primary Think OFF evaluations on the brain MRI cohort.
+Model
+Condition Input Flow (Cue)
+Bal. Acc.
+[95% CI]
+Macro-F1
+[95% CI]
+GBM Rec.
+[95% CI]
+MET Rec.
+[95% CI]
+Qwen3.5-9B
+Single
+T1CE
+64.4 [57.4, 71.7]
+60.0 [49.1, 70.3]
+31.1 [18.2, 46.6]
+97.8 [88.2, 99.9]
+T2
+65.6 [55.6, 75.3]
+65.5 [55.4, 75.1]
+62.2 [46.5, 76.2]
+68.9 [53.4, 81.8]
+Joint
+(T1CE, T2)
+64.4 [57.5, 71.6]
+60.0 [49.1, 70.0]
+31.1 [18.2, 46.6]
+97.8 [88.2, 99.9]
+(T2, T1CE)
+58.9 [53.6, 64.9]
+50.5 [40.2, 60.9]
+17.8 [8.0, 32.1]
+100.0 [92.1, 100.0]
+Text-Only
+T1CE (Wait)
+48.9 [38.9, 58.8]
+48.0 [37.5, 57.9]
+62.2 [46.5, 76.2]
+35.6 [21.9, 51.2]
+T2 (Wait)
+40.0 [30.1, 49.9]
+39.5 [29.3, 49.1]
+31.1 [18.2, 46.6]
+48.9 [33.7, 64.2]
+(T1CE, T2) (Wait)
+43.3 [34.5, 52.4]
+39.4 [29.7, 49.4]
+68.9 [53.4, 81.8]
+17.8 [8.0, 32.1]
+(T2, T1CE) (Wait)
+50.0 [41.2, 58.7]
+45.8 [35.4, 56.0]
+77.8 [62.9, 88.8]
+22.2 [11.2, 37.1]
+T1CE →T2 (—)
+60.0 [52.2, 67.8]
+55.7 [45.1, 66.1]
+28.9 [16.4, 44.3]
+91.1 [78.8, 97.5]
+T1CE →T2 (Wait)
+64.4 [55.2, 73.3]
+63.0 [52.3, 72.7]
+44.4 [29.6, 60.0]
+84.4 [70.5, 93.5]
+T1CE →T2 (New evid.) 60.0 [51.6, 68.4]
+56.9 [46.2, 67.3]
+33.3 [20.0, 49.0]
+86.7 [73.2, 94.9]
+T2 →T1CE (—)
+76.7 [67.6, 85.3]
+76.7 [67.5, 85.3]
+75.6 [60.5, 87.1]
+77.8 [62.9, 88.8]
+T2 →T1CE (Wait)
+75.6 [66.5, 84.3]
+75.5 [66.2, 84.2]
+71.1 [55.7, 83.6]
+80.0 [65.4, 90.4]
+Staged
+T2 →T1CE (New evid.) 71.1 [61.6, 80.2]
+71.1 [61.1, 80.0]
+66.7 [51.0, 80.0]
+75.6 [60.5, 87.1]
+InternVL3.5-8B
+Single
+T1CE
+55.6 [50.3, 61.2]
+45.9 [36.3, 55.9]
+13.3 [5.1, 26.8]
+97.8 [88.2, 99.9]
+T2
+57.8 [48.3, 67.2]
+56.0 [45.3, 66.1]
+37.8 [23.8, 53.5]
+77.8 [62.9, 88.8]
+Joint
+(T1CE, T2)
+60.0 [53.2, 67.1]
+54.2 [43.3, 64.6]
+24.4 [12.9, 39.5]
+95.6 [84.9, 99.5]
+(T2, T1CE)
+54.4 [47.2, 61.9]
+48.3 [38.4, 58.4]
+20.0 [9.6, 34.6]
+88.9 [75.9, 96.3]
+Text-Only
+T1CE (Wait)
+48.9 [39.0, 58.9]
+47.6 [37.0, 57.9]
+64.4 [48.8, 78.1]
+33.3 [20.0, 49.0]
+T2 (Wait)
+46.7 [36.5, 57.0]
+46.6 [36.2, 56.6]
+51.1 [35.8, 66.3]
+42.2 [27.7, 57.8]
+(T1CE, T2) (Wait)
+53.3 [43.2, 63.3]
+52.5 [41.8, 62.6]
+40.0 [25.7, 55.7]
+66.7 [51.0, 80.0]
+(T2, T1CE) (Wait)
+48.9 [38.5, 59.1]
+48.9 [38.3, 58.8]
+51.1 [35.8, 66.3]
+46.7 [31.7, 62.1]
+T1CE →T2 (—)
+64.4 [54.4, 74.1]
+64.4 [54.2, 73.7]
+60.0 [44.3, 74.3]
+68.9 [53.4, 81.8]
+T1CE →T2 (Wait)
+65.6 [55.6, 75.4]
+65.5 [55.4, 75.1]
+62.2 [46.5, 76.2]
+68.9 [53.4, 81.8]
+T1CE →T2 (New evid.) 66.7 [56.7, 76.3]
+66.7 [56.5, 76.2]
+66.7 [51.0, 80.0]
+66.7 [51.0, 80.0]
+T2 →T1CE (—)
+67.8 [58.3, 77.0]
+67.3 [57.0, 76.6]
+55.6 [40.0, 70.4]
+80.0 [65.4, 90.4]
+T2 →T1CE (Wait)
+65.6 [56.0, 75.0]
+65.2 [55.1, 74.5]
+55.6 [40.0, 70.4]
+75.6 [60.5, 87.1]
+Staged
+T2 →T1CE (New evid.) 68.9 [59.3, 77.9]
+68.5 [58.4, 77.7]
+57.8 [42.2, 72.3]
+80.0 [65.4, 90.4]
+D. Statistical Analyses
+This section provides 95% confidence intervals (CIs),
+paired hypothesis tests, and complete case-level transition
+breakdowns on the primary brain MRI cohort.
+Statistical Protocol.
+Single-condition 95% CIs are com-
+puted using 10,000 patient-level bootstrap resamples for
+balanced accuracy and Macro-F1, and exact Clopper–
+Pearson binomial intervals (n = 45 per class) for per-
+class recall. For paired comparisons across the same 90
+patients, we report paired differences in Balanced Accuracy
+(∆BA) and Macro-F1 (∆F1) with 10,000-resample paired
+bootstrap 95% CIs, alongside exact two-sided McNemar p-
+values (pMcN) on case-level correctness and 10,000-swap
+paired permutation p-values (pF1) on Macro-F1. Reporting
+pF1 alongside pMcN is important because unweighted Mc-
+Nemar treats extreme single-class collapse (e.g., near-100%
+MET recall with severe GBM under-detection) identically
+to a balanced classifier of equal raw accuracy, whereas
+Macro-F1 directly evaluates class-balanced diagnostic per-
+formance.
+D.1. Confidence Intervals
+Table 10 reports 95% CIs for all primary thinking-disabled
+configurations (Tables 1 and 2 of the main paper and the cue
+ablation), while Table 11 reports CIs for the dual-sequence
+thinking-enabled ablations.
+With N = 90 patients, marginal single-condition inter-
+vals naturally reflect inter-patient variability; accordingly,
+overlapping marginal intervals between two conditions do
+not imply a non-significant paired difference, since shared
+15
+
+
+Table 11. Point estimates and 95% confidence intervals (%) for dual-sequence Think ON ablations on the brain MRI cohort.
+Model
+Condition
+Input Flow (Cue)
+Bal. Acc. [95%
+CI]
+Macro-F1 [95%
+CI]
+GBM Rec. [95%
+CI]
+MET Rec. [95%
+CI]
+Qwen3.5-9B
+Joint
+(T1CE, T2)
+62.2 [54.1, 70.4]
+58.8 [47.6, 68.9]
+33.3 [20.0, 49.0]
+91.1 [78.8, 97.5]
+(T2, T1CE)
+58.9 [52.2, 65.9]
+52.5 [41.7, 62.7]
+22.2 [11.2, 37.1]
+95.6 [84.9, 99.5]
+T1CE →T2 (—)
+61.1 [54.3, 68.3]
+55.9 [45.3, 66.1]
+26.7 [14.6, 41.9]
+95.6 [84.9, 99.5]
+T1CE →T2 (Wait)
+64.4 [56.7, 72.3]
+61.2 [50.6, 71.2]
+35.6 [21.9, 51.2]
+93.3 [81.7, 98.6]
+T2 →T1CE (—)
+57.8 [51.4, 64.6]
+50.7 [40.3, 61.1]
+20.0 [9.6, 34.6]
+95.6 [84.9, 99.5]
+Staged
+T2 →T1CE (Wait)
+60.0 [52.7, 67.8]
+55.0 [44.2, 65.6]
+26.7 [14.6, 41.9]
+93.3 [81.7, 98.6]
+InternVL3.5-8B
+Joint
+(T1CE, T2)
+64.4 [54.6, 74.0]
+64.2 [54.0, 73.7]
+55.6 [40.0, 70.4]
+73.3 [58.1, 85.4]
+(T2, T1CE)
+65.6 [55.8, 75.4]
+65.3 [55.1, 75.2]
+57.8 [42.2, 72.3]
+73.3 [58.1, 85.4]
+T1CE →T2 (—)
+66.7 [57.0, 76.0]
+66.4 [56.4, 75.6]
+57.8 [42.2, 72.3]
+75.6 [60.5, 87.1]
+T1CE →T2 (Wait)
+71.1 [61.9, 80.1]
+70.8 [60.9, 79.9]
+60.0 [44.3, 74.3]
+82.2 [67.9, 92.0]
+T2 →T1CE (—)
+67.8 [57.8, 77.6]
+67.8 [57.6, 77.5]
+66.7 [51.0, 80.0]
+68.9 [53.4, 81.8]
+Staged
+T2 →T1CE (Wait)
+58.9 [48.9, 68.9]
+58.8 [48.5, 68.8]
+64.4 [48.8, 78.1]
+53.3 [37.9, 68.3]
+Table 12. Paired prediction transitions and paired bootstrap 95% CIs relative to order-matched joint baselines across dual-sequence Think
+OFF evaluations (W: wrong; C: correct; ∆BA/∆F1: changes in Balanced Accuracy and Macro-F1). Best values per model are in bold.
+Condition
+Comparison vs. Joint
+Flip%
+W→C
+C→W
+Net
+C→C / W→W
+∆BA [95% CI]
+∆F1 [95% CI]
+Qwen3.5-9B
+Text-Only
+(T1CE, T2) + Wait
+72.2
+23
+42
+−19
+16 / 9
+−21.1 [−33.3, −9.1]
+−20.6 [−36.1, −4.9]
+(T2, T1CE) + Wait
+75.6
+30
+38
+−8
+15 / 7
+−8.9 [−20.2, +2.0]
+−4.7 [−20.8, +11.1]
+T1CE →T2 (—)
+20.0
+7
+11
+−4
+47 / 25
+−4.4 [−13.9, +4.6]
+−4.3 [−16.3, +7.3]
+T1CE →T2 (Wait)
+26.7
+12
+12
+0
+46 / 20
++0.0 [−10.8, +10.4]
++3.0 [−9.5, +15.6]
+T1CE →T2 (New evid.)
+24.4
+9
+13
+−4
+45 / 23
+−4.4 [−14.7, +5.4]
+−3.1 [−15.7, +9.4]
+T2 →T1CE (—)
+40.0
+26
+10
++16
+43 / 11
++17.8 [+8.2, +27.1]
++26.1 [+13.8, +38.6]
+T2 →T1CE (Wait)
+38.9
+25
+10
++15
+43 / 12
++16.7 [+6.6, +26.4]
++25.0 [+12.2, +37.6]
+Staged
+T2 →T1CE (New evid.)
+36.7
+22
+11
++11
+42 / 15
++12.2 [+2.5, +21.9]
++20.5 [+8.6, +32.6]
+InternVL3.5-8B
+Text-Only
+(T1CE, T2) + Wait
+48.9
+19
+25
+−6
+29 / 17
+−6.7 [−20.8, +6.9]
+−1.7 [−18.8, +14.5]
+(T2, T1CE) + Wait
+63.3
+26
+31
+−5
+18 / 15
+−5.6 [−20.2, +8.7]
++0.6 [−16.2, +16.5]
+T1CE →T2 (—)
+35.6
+18
+14
++4
+40 / 18
++4.4 [−6.2, +14.9]
++10.2 [−2.6, +23.1]
+T1CE →T2 (Wait)
+36.7
+19
+14
++5
+40 / 17
++5.6 [−5.2, +16.1]
++11.3 [−1.8, +24.4]
+T1CE →T2 (New evid.)
+40.0
+21
+15
++6
+39 / 15
++6.7 [−4.4, +17.4]
++12.5 [−0.9, +25.8]
+T2 →T1CE (—)
+28.9
+19
+7
++12
+42 / 22
++13.3 [+3.4, +23.3]
++19.0 [+8.1, +29.9]
+T2 →T1CE (Wait)
+31.1
+19
+9
++10
+40 / 22
++11.1 [+1.1, +21.3]
++16.9 [+5.8, +28.1]
+Staged
+T2 →T1CE (New evid.)
+32.2
+21
+8
++13
+41 / 20
++14.4 [+4.2, +24.7]
++20.2 [+8.8, +31.4]
+patient-level difficulty is removed only in paired compar-
+isons (Appendix D.2). Structurally, Table 10 shows two
+consistent patterns under Think OFF: text-only continuation
+widens uncertainty around chance-level accuracy while in-
+verting class recall bounds, whereas staged T2 →T1CE
+shifts both GBM and MET recall intervals upward into
+well-balanced operating ranges without relying on single-
+class skew.
+D.2. Paired Transitions and Hypothesis Tests
+Table 12 expands Table 3 of the main manuscript across
+all primary thinking-disabled dual-sequence conditions rel-
+ative to order-matched joint baselines, reporting predic-
+tion turnover (Flip%), full case-level transition counts, and
+paired bootstrap 95% CIs for ∆BA and ∆F1.
+Together with paired significance testing, these results
+support three core conclusions:
+• Selective revision versus ungrounded churn. Prompt-
+ing Wait without new visual evidence destabilizes pre-
+16
+
+
+Joint
+(T2, T1CE)
+[OFF]
+Staged
+Pre-Inj.
+[OFF]
+Staged
+Post-Inj.
+[OFF]
+Staged
+Pre-Inj.
+[ON]
+Staged
+Post-Inj.
+[ON]
+0%
+20%
+40%
+60%
+80%
+100%
+Mean Context Attention Share
+Qwen3.5-9B
+30%
+48%
+30%
+47%
+23%
+60%
+10.7%
+81%
+8.3%
+84%
+Joint
+(T2, T1CE)
+[OFF]
+Staged
+Pre-Inj.
+[OFF]
+Staged
+Post-Inj.
+[OFF]
+Staged
+Pre-Inj.
+[ON]
+Staged
+Post-Inj.
+[ON]
+InternVL3.5-8B
+24%
+23%
+19%
+32%
+22%
+36%
+7.5%
+51%
+13%
+52%
+Visual (MRI Slices)
+Prompt & Sequence Headers
+Self-Generated Text
+Figure 4. Mean context attention allocation across visual MRI tokens, prompt/sequence headers, and self-generated assistant text along the
+T2-first pathway. Enabling built-in thinking shifts the attention budget heavily toward self-generated reasoning tokens in both architectures.
+0%
+20%
+40%
+60%
+Visual Attention
+Qwen3.5-9B: T2 →T1CE
+Qwen3.5-9B: T1CE →T2
+Start
+50% Pre
+Inject
+50% Post
+End
+Response Progress (Aligned at Injection)
+0%
+20%
+40%
+60%
+Visual Attention
+InternVL3.5-8B: T2 →T1CE
+Start
+50% Pre
+Inject
+50% Post
+End
+Response Progress (Aligned at Injection)
+InternVL3.5-8B: T1CE →T2
+T2 Attention
+T1CE Attention
+Visual Injection
+Figure 5. Visual attention between T2 and T1CE aligned at the injection point across both staging directions (Think OFF). Shaded regions
+denote pre-injection prefix decoding on the initial sequence alone; dashed lines mark complementary visual injection.
+dictions across both single-sequence and joint baselines,
+causing roughly half to three-quarters of patients to flip
+labels and yielding consistent net accuracy losses (worst
+on single-sequence T2). Staged visual injection sharply
+curtails this turnover and, along T2 →T1CE, reverses
+the balance so constructive fixes outnumber regressions
+by at least two-to-one under every cue setting. Class-
+stratified inspection confirms that these gains stem over-
+whelmingly from recovering GBM previously masked
+under joint T1CE dominance (p < 0.0001 across cues
+in both models), while the modest remaining regressions
+show that staging shifts the revision balance favorably
+rather than making updates monotonic.
+• Significance over order-matched and stronger joint
+baselines. Along T2 →T1CE, every cue setting achieves
+paired 95% CIs strictly excluding zero for both ∆BA
+17
+
+
+0%
+10%
+20%
+30%
+40%
+Visual Attention
+25%
+50%
+75%
+100%
+Response Progress
+0%
+10%
+20%
+30%
+40%
+Visual Attention
+Think ON
+Think OFF
+Median Injection Point
+Figure 6.
+Visual attention share across normalized response
+progress for InternVL3.5-8B along the staged T2 →T1CE path-
+way (Think ON vs. Think OFF), complementing Figure 3 of the
+main paper.
+and ∆F1 across both architectures (Table 12).
+Paired
+permutation tests confirm significant Macro-F1 gains in
+both models (pF1 ≤0.002 on Qwen3.5-9B; pF1 ≤0.007
+on InternVL3.5-8B), backed by exact McNemar signifi-
+cance (pMcN ≤0.017 on Qwen3.5-9B for cue-free and
+Wait; pMcN ≤0.029 on InternVL3.5-8B for cue-free and
+New evidence).
+Notably, on Qwen3.5-9B—where
+(T1CE, T2) is the stronger joint order—T2 →T1CE
+also significantly outperforms that stronger joint baseline
+(paired 95% CIs strictly above zero and pF1 < 0.02 for
+cue-free and Wait), verifying that staged gains are not
+an artifact of a weak ordering comparator.
+• Advantage over text-only continuation and built-in
+thinking.
+Staged T2 →T1CE (Wait) significantly
+outperforms order-matched text-only continuation across
+both backbones (pMcN < 0.001 on Qwen3.5-9B; pMcN <
+0.04 on InternVL3.5-8B), confirming that complemen-
+tary visual evidence rather than hesitation prompting
+drives diagnostic improvement. Relative to built-in think-
+ing (Table 4 of the main paper), concise Think OFF T2 →
+T1CE significantly outperforms both joint and staged
+Think ON on Qwen3.5-9B (pMcN ≤0.020, pF1 ≤0.002),
+and matches InternVL3.5-8B joint Think ON (p = 1.00)
+at roughly an order-of-magnitude lower compute cost.
+External Cohort Completeness.
+Across the external co-
+horts without slice subsampling or lesion localization,
+InternVL3.5-8B exhibits weak baseline sensitivity overall,
+performing near chance on both PI-CAI and OpenSwis-
+sHCC. All external evaluations completed with valid pre-
+dictions across the full cohorts except for the single staged
+InternVL3.5-8B run on OpenSwissHCC, in which three ex-
+aminations did not yield a valid output; Table 5 of the main
+paper therefore reports metrics over the completed valid
+cases for that condition.
+E. Mechanistic and Exploratory Audit
+To elucidate why staged visual presentation succeeds where
+prolonged textual reasoning and ungrounded continua-
+tion fail, we audit context attention allocation, response-
+progress sequence flow, case-level revision anatomy, and
+exploratory slice-level signals across the brain MRI co-
+hort.
+All mechanistic measurements keep model param-
+eters frozen and mirror the exact decoding configurations
+of the main evaluation; for Qwen3.5-9B’s hybrid stack,
+token-level attention shares are extracted across its eight full
+Gated Attention layers alongside InternVL3.5-8B’s dense
+self-attention layers.
+E.1. Attention Grounding, Self-Conditioning, and
+Sequence Flow
+A central question raised by our behavioral ablations is why
+built-in thinking (Think ON) degrades staged revision de-
+spite generating substantially more tokens. Partitioning the
+context attention budget in Figure 4 clarifies the underly-
+ing mechanism. Under concise Think OFF execution, both
+joint and staged inference maintain strong visual grounding
+before and after complementary evidence arrives.
+By contrast, enabling Think ON induces pronounced
+self-conditioning: as long reasoning chains accumulate in
+the KV cache, attention shifts disproportionately onto the
+model’s own generated tokens, crowding out visual slices.
+This self-conditioning bottleneck is markedly stronger
+in Qwen3.5-9B—where self-generated text dominates the
+context budget and compresses visual share throughout
+both phases—aligning with its steeper accuracy drop under
+staged Think ON relative to InternVL3.5-8B (Table 4 of the
+main paper).
+Figure 6 confirms the temporal dynamics of this visual-
+grounding erosion on InternVL3.5-8B along the T2 →
+T1CE pathway, directly complementing Figure 3 of the
+main paper.
+Under Think ON, visual attention decays
+rapidly early in generation onto a low plateau and shows
+only a muted uptick after T1CE injection.
+Under Think
+OFF, by contrast, InternVL3.5-8B sustains higher visual
+engagement throughout prefix formation and exhibits an
+immediate, sustained rebound upon complementary T1CE
+arrival. Concise inference thus co-occurs with stronger vi-
+sual grounding as newly introduced evidence arrives.
+To understand how staging resolves joint modality
+interference—and why sequence order governs perfor-
+18
+
+
+Text-Only
+(T1CE, T2) + Wait
+Text-Only
+(T2, T1CE) + Wait
+Staged
+T1CE → T2
+Staged
+T2 → T1CE
+-50
+-25
+0
++25
++50
+Patient Predictions Flipped (Fixes + / Regr. −)
++23
+-42
++30
+-38
++12
+-12
++25
+-10
+Qwen3.5-9B
+Text-Only
+(T1CE, T2) + Wait
+Text-Only
+(T2, T1CE) + Wait
+Staged
+T1CE → T2
+Staged
+T2 → T1CE
++19
+-25
++26
+-31
++19
+-14
++19
+-9
+InternVL3.5-8B
+Metastasis → Glioblastoma Fix
+Metastasis → Glioblastoma Regr.
+Glioblastoma → Metastasis Fix
+Glioblastoma → Metastasis Regr.
+Net Change
+Figure 7. Case-level prediction transition directions relative to order-matched joint baselines on the full brain MRI cohort (Think OFF,
+Wait cue). Diamonds mark net accuracy change (constructive fixes minus regressions).
+0.0×
+1.0×
+2.0×
+3.0×
+4.0×
+5.0×
+Rel. Attention (× Unif.)
+Qwen3.5-9B
+0% (First)
+25%
+50%
+75%
+100% (Last)
+Normalized Slice Position (T2 Sequence)
+0.0×
+1.0×
+2.0×
+3.0×
+4.0×
+5.0×
+Rel. Attention (× Unif.)
+InternVL3.5-8B
+First 5 Tokens
+Later Tokens
+Uniform Baseline
+Figure 8. Relative slice attention across normalized T2 slice po-
+sitions (1.0× denotes uniform allocation across slices) comparing
+the first five generated tokens against later decoding steps.
+mance on Qwen3.5-9B—Figure 5 tracks sequence-specific
+visual attention across both T2 →T1CE and T1CE →
+T2 directions under Think OFF. During the shaded pre-
+injection stage, each model inspects the initial sequence
+free from competition by the complementary modality. Im-
+mediately following injection, both architectures actively
+engage the newly introduced sequence in either direc-
+tion, revealing two distinct integration styles: Qwen3.5-9B
+shifts the majority of post-injection visual attention toward
+whichever sequence arrives second, whereas InternVL3.5-
+8B distributes post-injection attention more evenly across
+both acquisitions. Crucially, the strong post-injection surge
+onto T2 frames in Qwen3.5-9B under T1CE →T2 ar-
+gues against visual neglect as the sole driver of its direc-
+tional asymmetry (Table 1 of the main paper): Qwen3.5-
+9B clearly attends to late T2 slices, consistent with concep-
+tual anchoring to the initial hypothesis committed inside its
+longer T1CE prefix cache (Appendix C.1). Presenting T2
+first prevents premature contrast-driven commitment, turn-
+ing Qwen3.5-9B’s strong post-injection focus on T1CE into
+productive diagnostic refinement.
+E.2. Anatomy of Case-Level Prediction Revisions
+Figure 7 connects these internal attention dynamics directly
+to directional case-level outcome transitions across all 90
+patients. Consistent with the marginal class-balance shifts
+in Appendix C.3, appending a text-only Wait cue without
+new images does not encourage calibrated verification of
+cached visual evidence; instead, it triggers widespread, un-
+grounded label reversals—predominantly overturning valid
+MET predictions into false GBM calls—yielding negative
+net accuracy across all text-only runs in both models.
+Replacing ungrounded continuation with staged T2 →
+T1CE visual injection transforms revision behavior from
+noisy label churn into targeted diagnostic correction.
+Overall turnover drops substantially,
+and constructive
+Metastasis
+→
+Glioblastoma fixes—recovering GBM
+masked by T1CE dominance under joint bundling—
+decisively outnumber regressions in both architectures. Ar-
+chitectural differences in prefix anchoring remain directly
+visible in the opposite T1CE →T2 direction: InternVL3.5-
+8B achieves modest net refinement regardless of order,
+19
+
+
+Mean Slice
+Attention
+Temporal Spike
+Concentration
+−20%
+−10%
+0%
+10%
+20%
+30%
+40%
+Tumor vs. Non-Tumor Percentile Gap
+(a) Raw Slice Attention & Spike Alignment
+Qwen: Staged Pre-Inj.
+Qwen: Joint (T2, T1CE)
+InternVL: Staged Pre-Inj.
+InternVL: Joint (T2, T1CE)
+Qwen3.5-9B
+InternVL3.5-8B
+−20%
+−10%
+0%
+10%
+20%
+30%
+40%
+Mean Slice Attention Gap (Tumor vs. Normal)
+(b) Accuracy Independence (T2 →T1CE)
+Correct Diagnosis
+Incorrect Diagnosis
+Figure 9. Exploratory T2 slice-level separation and case-level outcome audit (mean percentile gap with 95% bootstrap CIs). (a) Tumor-
+versus-normal slice gap for time-averaged slice attention and temporal spike concentration. (b) Mean slice attention gap stratified by
+case-level diagnostic correctness under T2 →T1CE.
+Tumor
+Adjacent (±1)
+Near (±2)
+Far (>2)
+3D Slice Neighborhood (T2 MRI)
+30%
+40%
+50%
+60%
+70%
+Feature Heterogeneity Percentile (95% CI)
+Glioblastoma
+Metastasis
+Figure 10.
+Mid-depth within-slice visual feature heterogeneity
+across T2 3D slice neighborhoods on the brain MRI cohort (95%
+patient-bootstrap CIs).
+whereas Qwen3.5-9B trades corrections and regressions
+evenly when anchored on an initial T1CE impression.
+E.3. Exploratory Slice-Level Attention
+Finally, we summarize the exploratory slice-level analy-
+ses referenced in Section 4.6 of the main paper, examining
+whether case-level diagnostic integration mirrors raw slice-
+level attention salience. Across normalized anatomical T2
+slice depth (Figure 8), both backbones exhibit positional
+sinks on early boundary frames during the initial five gen-
+erated tokens rather than uniform volumetric weighting. As
+decoding proceeds, Qwen3.5-9B relaxes this opening-slice
+bias and distributes attention more evenly across interior
+slices, whereas InternVL3.5-8B maintains a pronounced an-
+chor on the first frame throughout generation.
+Evaluating these raw slice weights against tumor-bearing
+slices in Figure 9(a) highlights why static slice-level at-
+tention should not be conflated with diagnostic reasoning.
+Brief, temporally concentrated attention spikes fail to reli-
+ably isolate tumor-bearing slices across either model. Time-
+averaged slice attention achieves clear tumor-versus-normal
+separation in Qwen3.5-9B—consistent with its interior-
+slice engagement in Figure 8—while remaining near zero in
+InternVL3.5-8B due to its persistent boundary sink. Qual-
+itatively, cross-architecture alignment with lesion-bearing
+slices emerges primarily when tracking step-wise relative
+slice prominence jointly with fluctuations in overall visual
+attention, rather than in static averages or isolated spikes.
+More importantly, stratifying cases by diagnostic correct-
+ness under T2 →T1CE (Figure 9(b)) reveals an informa-
+tive dissociation: correctly diagnosed examinations do not
+exhibit higher raw tumor-slice attention than misclassified
+ones on either backbone, and InternVL3.5-8B realizes reli-
+able staged diagnostic gains even without strong static slice
+separation.
+To verify whether the underlying visual encoders capture
+spatially meaningful lesion structure independently of these
+decoding-time attention sinks, Figure 10 examines mid-
+depth projected visual feature dispersion across T2 slice
+neighborhoods. For both GBM and MET, within-slice fea-
+ture heterogeneity peaks on tumor-bearing slices (trending
+slightly higher on average in GBM, with overlapping con-
+fidence intervals) and tapers monotonically across adjacent
+(±1), near (±2), and distant (> 2) normal slices. Taken
+together, these exploratory findings indicate that rich volu-
+metric lesion cues are already encoded inside frozen VLM
+20
+
+
+visual representations, while raw slice-attention salience
+reflects decoding-time positional heuristics rather than a
+causal determinant of diagnostic accuracy. Staged visual
+inference succeeds by organizing when and in what or-
+der complementary evidence enters the context, giving
+frozen models an uncluttered reasoning trajectory to inte-
+grate those cues across sequences.
+F. Ethical Considerations
+IRB Oversight and De-Identification.
+This study in-
+volved only retrospective analysis of historical clinical
+imaging records and publicly released benchmarks, with
+no prospective patient recruitment, clinical intervention, or
+direct patient interaction.
+Retrospective use of the insti-
+tutional multi-center brain MRI cohort was reviewed and
+approved by the Institutional Review Boards (IRBs) and
+Ethics Committees of the participating academic hospi-
+tals.
+Prior to any computational evaluation, all DICOM
+headers, metadata, and protected health information were
+stripped during volumetric export (Appendix A.3), followed
+by manual verification to ensure that no personal identifiers
+remained in the derived 2D image files. The two external
+cohorts, PI-CAI [18] and OpenSwissHCC [20], were used
+strictly in accordance with their original public releases, de-
+identification standards, and governance terms.
+Clinical Safety and Responsible Release.
+The VLMs
+evaluated in this work are studied solely as academic re-
+search probes and are not validated, cleared, or intended
+for clinical diagnosis, patient triage, or autonomous medi-
+cal deployment. Upon acceptance, our de-identified evalua-
+tion data and inference code will be released publicly under
+research-only terms of use, accompanied by clear documen-
+tation of intended scientific scope and known limitations to
+prevent clinical or commercial misuse.
+21

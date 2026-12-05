@@ -1,0 +1,2631 @@
+When Text Lies, Patches Don’t:
+Jacobian Lenses for Object Hallucination Detection in Multimodal LLMs
+Davide Bucciarelli1,2,3
+Chongzhe Zhang3,4
+Driton Salihu3
+Marcella Cornia1
+Lorenzo Baraldi1
+Feng Liu3
+1University of Modena and Reggio Emilia, Italy
+2University of Pisa, Italy
+3AI Reliability Lab, Huawei Heisenberg Research Center, Munich, Germany
+4Technical University of Berlin, Germany
+1{name.surname}@unimore.it,
+2{name.surname}@phd.unipi.it,
+3{name.surname}@huawei.com
+Abstract
+While Multimodal Large Language Models (MLLMs) ex-
+hibit remarkable capabilities, they remain prone to halluci-
+nating nonexistent objects when describing visual scenes. A
+natural approach to detect such hallucinations is to inspect
+intermediate hidden states via representation lenses to ver-
+ify whether a generated object is genuinely supported by vi-
+sual evidence. However, existing approaches fail when ap-
+plied to visual tokens, which are typically masked from the
+language-modeling loss during training and follow a distri-
+bution misaligned with that of textual tokens. In this work,
+we decode intermediate visual representations by introduc-
+ing a closed-form Jacobian lens that maps visual tokens
+to the vocabulary space by computing the sensitivity of su-
+pervised textual outputs with respect to intermediate visual
+states. Across semantic segmentation evaluations, our lens
+decodes object content with substantially higher accuracy
+than existing representation lenses throughout the network.
+We then show that multi-layer visual evidence extracted via
+our lens, paired with a text-side decoding state, provides
+strong complementary signals for object hallucination de-
+tection.
+Combining both sources with a lightweight lin-
+ear classifier, our detector, JAMES (JAcobian MEntion
+Scorer), achieves state-of-the-art performance on COCO
+(up to 95.6 AUROC) and generalizes zero-shot to Ob-
+jects365 and Pascal VOC, outperforming 14 recent com-
+petitors across six different MLLM backbones. Code and
+checkpoints are publicly available here.
+1. Introduction
+Multimodal Large Language Models (MLLMs) [15, 34, 42]
+have achieved remarkable fluency in visual reasoning and
+open-ended image description [4, 6]. Yet, their reliability
+remains undermined by object hallucinations, the tendency
+to confidently generate descriptions of entities that are ab-
+sent from the visual input [44, 51]. A growing body of work
+suggests that these failures can be traced back to how the
+User: Describe the given image in detail.
+VLM:
+hm = residual at the mention
+The image features a cat sitting under an open umbrella, …
+… curious about the umbrella or the person holding it.
+J-List lens on the image tokens   vs. logit lens
+“cat”
+real
+logit lens
++
+hm
+logit 0.01 JAMES 0.00
+“umbrella”
+real
+logit lens
++
+hm
+logit 0.05 JAMES 0.06
+“person”
+hallucinated
+logit lens
++
+hm
+logit 0.35 JAMES 0.90 p(halluc.)
+rank of the word in the lens top-5
+1
+2
+3
+4
+5
+Figure 1. J-List vs. Logit Lens on a generated caption. For each
+object mention in the generated caption, we highlight the patches
+where the word appears in the top-5 lens readouts (color reflects
+token rank). Unlike the Logit Lens, our J-List clearly localizes
+real objects while remaining silent on the hallucinated one. Pairing
+this visual evidence with the mention’s textual decoding state (hm)
+enables JAMES to accurately estimate the hallucination probabil-
+ity p(halluc.) and separate real from hallucinated mentions.
+language backbone processes and reads intermediate visual
+tokens across layers [13, 22, 40]: if the model fails to extract
+or attend to the visual evidence encoded in image patches,
+generation drifts toward unimodal language priors and spu-
+rious co-occurrences [30, 44]. Detecting which mentions
+are hallucinated is thus key to deploying MLLMs reliably.
+Despite this connection, existing hallucination detec-
+tors rarely decode intermediate visual content with ex-
+pressive tools. Most methods rely exclusively on textual
+decoding states [49, 53, 54] or vision–text attention pat-
+terns [14, 46, 56], leaving the semantics encoded in image
+tokens under-examined. Even approaches inspecting image
+patches fall back on visual–textual similarity [39, 40] or on
+the training-free Logit Lens [22, 37], which decodes a hid-
+den state with the final unembedding matrix as if it came
+1
+arXiv:2612.04517v1  [cs.CV]  2 Dec 2026
+
+
+from the last layer. Yet intermediate layers are misaligned
+with the vocabulary, making this readout unreliable, while
+similarity captures geometric proximity without decoding
+token content. Consequently, substantial visual evidence
+goes unread, especially in early and middle layers.
+Meanwhile,
+recent advances in mechanistic inter-
+pretability have introduced more expressive paradigms for
+decoding hidden states, ranging from Sparse Autoencoders
+(SAEs) [3, 21] and LLM-based Activation Oracles [1, 24]
+to output-centric linearizations such as the Jacobian Lens
+(J-Lens) [16], which translates intermediate representations
+through their direct causal sensitivity on the model’s final
+output. However, adapting these tools to MLLM visual to-
+kens faces a fundamental obstacle: while SAEs and Acti-
+vation Oracles require costly training and inference, fitting
+gradient- or distillation-based lenses [2, 16] on visual po-
+sitions fails because image tokens are often masked from
+the language-modeling loss during training [33, 34]. Their
+final-layer states are thus unaligned with the vocabulary, an
+uninformative target for lens estimation.
+We bridge this gap by introducing J-List, a closed-form
+Jacobian lens designed to decode intermediate visual tokens
+in MLLMs. Our key insight is to decouple the source and
+target positions of the input–output Jacobian: we measure
+how intermediate visual patch states causally steer the final-
+layer representations of supervised assistant tokens. By es-
+timating this Jacobian under a visually dense object-listing
+prompt on just 100 unlabeled images, J-List recovers sharp,
+spatially localized object semantics from the very first lay-
+ers across diverse MLLM architectures (Fig. 1).
+Building on J-List, we propose JAMES (JAcobian
+MEntion Scorer), a lightweight and data-efficient halluci-
+nation detector that unifies two complementary signals for
+each generated object mention: (i) multi-layer visual evi-
+dence, measuring how strongly and how widely J-List de-
+codes the mention across the image patches, and (ii) a com-
+pact decoding-state representation extracted at the textual
+position of the mention, capturing the language-side con-
+text driving its generation.
+Experimentally, we first evaluate J-List as a readout of
+visual tokens, measuring how well its per-patch decodings
+match COCO segmentation masks across all layers of six
+MLLMs from the LLaVA-1.5 [34], Gemma-3 [15], and
+Qwen3.5 [42] families: J-List is the most accurate lens in
+early and middle layers (Fig. 3). We then compare JAMES
+against 14 zero-shot and learned hallucination detectors.
+Trained on 500 COCO [31] images, JAMES obtains the
+best AUROC and AUPR on COCO for all six models, and
+transfers zero-shot to Objects365 [47] and Pascal VOC [12]
+without refitting.
+In summary, our main contributions are as follows:
+• We propose J-List, a Jacobian lens tailored for visual
+tokens, which decouples visual sources from supervised
+textual targets under an object-listing prompt to accu-
+rately decode intermediate image patches in closed form.
+• We introduce JAMES, a hallucination detector that com-
+bines J-List visual evidence with textual decoding states
+via logistic regression on 500 calibration images.
+• We show that JAMES outperforms 14 recent competitors
+on COCO across six MLLMs and ranks first in 11 of 12
+zero-shot transfers to Objects365 and Pascal VOC, while
+J-List decodes visual tokens more accurately than existing
+lenses in early and middle layers.
+2. Related Work
+Multimodal large language models. Multimodal Large
+Language Models (MLLMs) extend LLMs with visual per-
+ception [5]. Images are encoded into continuous features
+and mapped into the LLM input space as a sequence of
+visual tokens that are processed in the same stream as
+text. LLaVA [33, 34] established the most widely adopted
+design: image features from CLIP [43] are projected by
+an MLP into the embedding space of a Vicuna LLM [7].
+Among more recent families, Gemma-3 [15] applies bidi-
+rectional attention among its 256 image tokens, while
+Qwen3.5 [42] is natively multimodal from the first stage of
+pre-training and interleaves linear- and full-attention layers.
+Despite these advances, all these models are prone to object
+hallucination [9, 30, 41, 44]. As J-List is fitted in closed
+form per model, JAMES applies to all of them despite their
+architectural differences.
+Interpreting hidden states.
+Recent mechanistic inter-
+pretability tools decode hidden states either by decompos-
+ing them via Sparse Autoencoders [3, 21, 38, 55], or by
+verbalizing them through auxiliary LLMs [1, 24]. Both,
+however, require costly training and inference. Lighter ap-
+proaches, termed lenses, map intermediate representations
+directly to vocabulary distributions. The Logit Lens [37]
+applies the final unembedding layer to intermediate hidden
+states, and the Tuned Lens [2] improves its fidelity with an
+affine translator distilled towards the final-layer distribution.
+The J-Lens [16] instead obtains this translator as the aver-
+age Jacobian of the final layer states with respect to inter-
+mediate ones. These lenses, designed for textual positions,
+have been adapted to visual encoders [18, 45]; on MLLM
+visual tokens, their readouts become interpretable only pro-
+gressively with depth [36]. Among multimodal alternatives,
+EmbedLens [13] ranks the vocabulary by the similarity be-
+tween visual tokens and the input embedding matrix, while
+LatentLens [26] matches them against contextual text repre-
+sentations extracted from a prebuilt reference corpus. Dif-
+ferently from these works, we fit the J-Lens from visual
+sources to supervised response targets, reading how visual
+tokens shape the response without requiring any external
+reference corpus.
+2
+
+
+(a) Fitting Jlist
+“List all the objects
+in this image.”
+self-generated:
+dog, frisbee, grass
+layer L: targets 𝒯 (response tokens)
+×
+layer : sources 𝒮 (image tokens)
+(visual sinks × removed)
+J
+one lens J fitted at every layer
+“List all the objects
+in this image.”
+self-generated:
+dog, frisbee, grass
+Jl = Et∈S
+[ ∑
+t′∈T
+∂hL[t′]
+∂hl[t]
+]
+pl( · | h) = softmax
+(
+WU norm(Jl h)
+)
+(b) Scoring each object mention m of a caption
+prompt A dog
+near a bench
+image tokens
+k1. . kP
+generated caption
+MLLM, during generation
+image
+Describe
+the image.
+m is the top­1 readout
+m in the top­5
+visual sink (excluded)
+mention state
+Visual evidence: vm
+readout of every image token at layer l
+layer l
+# patches top­1
+1/r top­5
+# patches top­1
+1/r top­5
+log maxi pl(sm | hl[ki])
+} word
+} class
+stack all layers l = 1. . L, append 2 flags
+l = 1
+l = 2
+l = L
+flags
+vm ∈
+5L + 2
+Decoding state: hm
+hidden state of m at one layer l *
+hl *[tm] (d dims)
+PCA
+q dims
+hm ∈
+q
+Detector
+dog
+bench
+vm
+hm
+standardize +
+2 logistic regression
+(~500 labeled images)
+p(hallucinated | m)
+dog
+0.06
+bench
+0.91
+l
+l
+×
+Figure 2. Overview of JAMES. (a) J-List is fitted on images paired with the object lists generated by the MLLM. (b) Each mention m of
+a generated caption is described by the visual evidence vm, read by J-List on the image patches at every layer, and by the decoding state
+hm at its position; a logistic regression on [vm, hm] classifies it as grounded or hallucinated.
+Object hallucination detection.
+Beyond mitigation
+through decoding [20, 28] or hidden-state editing [11, 32],
+hallucinations can be detected zero-shot or via learned
+probes. Many approaches rely on text-side or cross-modal
+routing signals: zero-shot heuristics track instruction influ-
+ence [27], prefix reliance [17], or intra-text attention [19],
+whereas learned detectors classify mentions from vision–
+text attention statistics [14, 48, 52, 56] or text-token hidden
+states [46, 49, 53, 54]. Since these methods never decode
+image tokens, they capture visual evidence only indirectly.
+Closest to ours, ProjectAway [22] reads image patches with
+the Logit Lens, which struggles on misaligned intermedi-
+ate layers, while Contextual lens [40] and GLSim [39] only
+measure their similarity to the mention. In contrast, JAMES
+decodes image tokens at every layer through J-List and pairs
+this visual evidence with the decoding state of the mention.
+3. Method
+We first recall the standard J-Lens (Sec. 3.1), then describe
+how we fit it on visual tokens, obtaining J-List, and which
+design choices matter (Sec. 3.2). Finally, we show how the
+resulting readouts become JAMES, our object-level halluci-
+nation detector, when combined with the decoding state of
+each mention (Sec. 3.3); Fig. 2 gives an overview.
+3.1. Preliminaries: Lenses on the Residual Stream
+Representation lenses [2, 37] decode intermediate hidden
+states into distributions over the vocabulary V. Formally,
+consider a decoder-only transformer with L layers, resid-
+ual stream states hl[t] ∈Rd at layer l ∈{1, . . . , L} and
+token position t, final layer normalization norm(·), and
+unembedding matrix WU ∈R|V|×d.
+At the final layer
+L, the model maps hL[t] to next-token probabilities via
+softmax(WU norm(hL[t])). However, the same readout is
+unreliable on an intermediate state hl[t] (l < L), whose
+representation is misaligned with the unembedding basis.
+To overcome this, a lens introduces a layer-specific transla-
+tor Tl : Rd →Rd that projects intermediate states into the
+final-layer basis prior to unembedding:
+pl(· | hl[t]) = softmax
+ WU norm(Tl(hl[t]))
+
+.
+(1)
+In this work, we build upon the J-Lens [16], which de-
+rives Tl from the network itself by linearizing its forward
+computation: Tl(h) = Jlh, where Jl ∈Rd×d is a single,
+context-independent matrix given by the expected input–
+output Jacobian between layer l and the final layer L:
+Jl =
+E
+x∼D
+t∈S(x)
+X
+t′∈T (x)
+t′≥t
+∂hL[t′]
+∂hl[t] ,
+(2)
+where D is a reference corpus, and S(x) and T (x) are the
+sets of source and target token positions of an input se-
+quence x. Summing over all downstream positions t′ ≥t
+captures both the effect of hl[t] on its own position and the
+attention-mediated effects on later ones. Hence, Jlhl[t] de-
+codes not only the next token at step t, but also the con-
+cepts that hl[t] steers the model to generate afterwards. In
+practice, Jl is obtained in closed form, without any opti-
+mization: each backward pass, on a batch of b copies of the
+sequence, injects one-hot gradients on b dimensions of hL
+at all target positions at once, yielding b rows of Jl for every
+layer, so that ⌈d/b⌉passes per sequence suffice. Averaged
+over D, the lens reads what a state tends to elicit across in-
+puts, even if never verbalized [16].
+In its original formulation [16], the J-Lens is fitted on
+text alone: D is a generic web-text corpus, and both S(x)
+and T (x) contain all positions except the leading ones,
+which act as attention sinks. We refer to this estimator as
+the text J-Lens, Jtxt
+l
+(J-Txt).
+3
+
+
+3.2. J-List: A Jacobian Lens for Visual Tokens
+In MLLMs, the image enters the residual stream of the lan-
+guage model as a sequence of visual tokens, projected from
+the features of a visual encoder. Since visual representa-
+tions follow a markedly different distribution from textual
+ones [13, 29, 50], a lens fitted on text would transport them
+poorly, and the lens must be estimated on visual states. The
+natural extension would be to fit Eq. (2) on multimodal se-
+quences x, composed of an image, an instruction prompt,
+and the response generated by the model itself, keeping all
+positions as both sources and targets, as in J-Txt. However,
+visual tokens would then also act as targets, and since the
+language-modeling loss is masked on them [33], their final-
+layer states are not aligned with the vocabulary and would
+provide an uninformative signal; the same would hold with
+both sets restricted to the visual positions.
+To address this, we decouple sources and targets
+(Fig. 2a). The source set S(x) contains the visual positions.
+Mirroring the removal of leading sink positions in [16], we
+discard visual sinks [10, 23] from the computation of the
+average (details in Sec. A.1), but keep them in the forward
+pass to preserve the attention distribution. The target set
+T (x) contains the positions of the assistant response, which
+are supervised during training and thus decodable through
+WU. Since every response token follows the image in the
+sequence, the causal constraint t′ ≥t of Eq. (2) is auto-
+matically satisfied for all (t, t′) ∈S(x) × T (x), lifting the
+restriction. This yields a visual lens Jvis
+l
+that measures how
+each visual state shapes the generated text: all patches are
+evaluated against the exact same target set T (x), removing
+the positional bias of Eq. (2) where earlier sources aggre-
+gate over more targets.
+A second limitation lies in the responses, which deter-
+mine the concepts the targets carry.
+Free-form captions
+spend many positions on function words and syntactic filler
+– tokens that carry no visual concept and dilute the signal
+of those that do. We therefore instruct the model to list the
+objects in the image, so that most target positions explicitly
+name a concept directly grounded in the visual input. We
+denote by J-List (Jlist
+l ) this visual estimator fitted on self-
+generated object lists, and by J-Image the one fitted instead
+on standard descriptive captions.
+3.3. From Lens Readouts to Hallucination Detection
+Given an image and a description generated by the MLLM,
+JAMES classifies each object mention m, i.e. a word of the
+description that names an object, as visually grounded or
+hallucinated (Fig. 2b). We denote by sm ∈V the first gener-
+ated sub-token of m and by tm its position in the sequence.
+The detector is a logistic regression, trained on a small la-
+beled calibration set, on two feature vectors: the visual evi-
+dence vm, read by J-List on the image patches at every layer,
+and the decoding state hm at tm.
+Visual evidence. Intuitively, a grounded mention should
+surface in the readouts of the patches that depict it, while
+a hallucinated one should find no such support. Let x be
+the sequence formed by the image, the prompt, and the gen-
+erated description, and S(x) = {k1, . . . , kP } its non-sink
+visual positions. At every layer l, we read each visual state
+hl[ki] through J-List as
+pl(· | hl[ki]) = softmax
+ WU norm(Jlist
+l
+hl[ki])
+
+,
+(3)
+and denote by topr(ki, l) the token with the r-th highest
+probability under pl(· | hl[ki]). A mention can surface in
+the readouts under several versions, and not all of them are
+single tokens of the vocabulary. We thus collect two token
+sets: the lexical set Vm, with the single-token forms of m,
+and the synonym set Sm, with the single-token synonyms of
+its object category. For a multi-token mention, Vm is empty
+and the evidence relies on Sm; when Sm is empty as well,
+we fall back to the first sub-token, Vm = {sm}.
+The first feature verifies whether at least one patch en-
+codes the mention. Similarly to ProjectAway [22], which
+reads image patches with the Logit Lens, it is the maximum
+log-probability of sm over the image:
+c(l)
+m = log max
+1≤i≤P pl(sm | hl[ki]).
+(4)
+A single peak, however, does not reveal how much of
+the image supports the mention. We measure it with two
+counters of the patches whose readout falls in a token set
+V ∈{Vm, Sm}, either as the top-1 token or, weighted by
+rank, among the top-5:
+N (l)
+1 (V ) =
+P
+X
+i=1
+1
+
+top1(ki, l) ∈V
+
+,
+N (l)
+5 (V ) =
+P
+X
+i=1
+5
+X
+r=1
+1
+r 1
+
+topr(ki, l) ∈V
+
+,
+(5)
+whose range we compress as ˜N (l)
+r (V ) = log
+ 1+N (l)
+r (V )
+
+.
+Since visual tokens become decodable at different depths
+depending on the model [36], we do not select layers by
+hand, but let the classifier weigh them. At layer l, the fea-
+tures of m form the vector
+v(l)
+m =
+
+c(l)
+m , ˜N (l)
+1,5(Vm), ˜N (l)
+1,5(Sm)
+
+∈R5,
+(6)
+where ˜N (l)
+1,5 denotes both counters.
+The visual evidence
+vm ∈R5L+2 concatenates v(1)
+m , . . . , v(L)
+m
+with two binary
+flags, recording whether m and its object category have
+single-token forms in V, so that the classifier does not read
+the zero counters of an empty set as missing evidence.
+Decoding state. The visual evidence ignores how the model
+itself commits to the mention while generating it, a sig-
+nal that detectors based on textual hidden states [49] have
+4
+
+
+0
+10
+20
+30
+Layer
+0
+10
+20
+30
+40
+Pass@10 (%)
+LLaVA-1.5-7B
+0
+10
+20
+30
+Layer
+Gemma-3-4B
+0
+10
+20
+30
+Layer
+Qwen3.5-4B
+0
+10
+20
+30
+Layer
+LLaVA-1.5-13B
+0
+20
+40
+Layer
+Gemma-3-12B
+0
+10
+20
+30
+Layer
+Qwen3.5-9B
+J-List (ours)
+J-Txt
+Tuned lens
+Logit lens
+EmbedLens
+Figure 3. Segmentation performance by layer. Pass@10 (%) of J-List, the text J-Lens (J-Txt) [16], the Tuned Lens [2], the Logit
+Lens [37] and EmbedLens [13] for each layer of six MLLMs. J-List is the most accurate lens in early and middle layers.
+Table 1. Design space of the lens. Visual token segmentation
+(Pass@10, %) averaged over all layers (All) and the first half
+(Early). Here, a →b denotes sources a and targets b in Eq. (2).
+Best in bold, second best underlined.
+LLaVA-1.5-7B Gemma-3-4B Qwen3.5-4B
+Lens fitted with
+All
+Early
+All
+Early
+All
+Early
+Source →target
+text →text (J-Txt) [16]
+14.7
+3.4
+6.7
+0.2
+3.9
+0.4
+response →response
+13.9
+2.4
+6.2
+0.1
+4.0
+0.6
+all →all
+16.7
+6.3
+12.1
+7.6
+6.7
+5.2
+image →image
+15.7
+5.0
+11.0
+8.2
+5.8
+4.6
+image →response (J-Image) 21.2
+19.4
+17.6
+18.9
+13.0
+14.6
+Variations of image →response
++ list prompt (J-List)
+24.4
+22.5
+19.7
+22.7
+17.3
+20.9
++ random targets
+20.9
+18.8
+17.6
+18.6
+12.1
+13.2
++ list prompt, random targets 24.0
+21.9
+19.1
+21.8
+17.3
+21.0
+Baselines
+Logit Lens [37]
+13.3
+1.6
+8.7
+1.8
+2.6
+1.8
+EmbedLens [13]
+15.6
+14.6
+0.0
+0.0
+2.7
+1.2
+Tuned Lens, image [2]
+20.7
+16.7
+12.9
+14.1
+13.0
+14.8
+Tuned Lens, response [2]
+25.4
+19.1
+8.1
+10.6
+11.5
+11.0
+shown to be indicative of hallucinations. We capture it with
+the residual state hl∗[tm] at a layer l∗. To keep the feature
+space compact and limit overfitting, we project it onto the
+first q principal components of the states of the calibration
+mentions, obtaining hm ∈Rq. The layer l∗and the dimen-
+sionality q are selected by cross-validation (Sec. A.2).
+Hallucination classifier.
+We concatenate the standard-
+ized features into [vm, hm] ∈R5L+2+q and train an ℓ2-
+regularized logistic regression to predict whether m is hallu-
+cinated. Since J-List is computed once per model in closed
+form, training requires only the calibration set.
+4. Experiments
+Evaluated models. We evaluate three MLLM families with
+distinct visual tokenization and attention, at two scales each:
+(i) LLaVA-1.5 (7B and 13B) [34] (576 visual tokens); (ii)
+Gemma-3 (4B-it and 12B-it) [15] (256 visual tokens); and
+(iii) Qwen3.5 (4B and 9B) [42] (dynamic h
+32× w
+32 grid).
+4.1. Evaluating Visual Lens Readouts
+Evaluation protocol. We measure whether lens readouts
+are grounded in the image by checking whether the tokens
+decoded at each visual patch name the objects that the patch
+depicts. On 500 COCO [31] validation images, we assign
+to each patch the ground-truth classes whose instance mask
+covers at least 50% of it, and decode the patch at every layer
+with each lens. A (patch, class) pair is a hit at rank k if the
+top-k most probable tokens contain a single-token form of
+the class c (in any capitalization) or of one of its synonyms
+in the CHAIR list [44], or, when neither exists, any sub-
+token of c. We report Pass@k (k = 10), the fraction of
+(patch, class) pairs that are hits at each layer (Sec. A.1).
+Lens baselines. We compare J-List against the training-free
+Logit Lens [37] (Tl(h) = h), EmbedLens [13], which ranks
+the vocabulary by the cosine similarity between h and the
+rows of the input embedding matrix, and the Tuned Lens [2],
+which learns an affine translator Tl(h) = h + Alh + bl to
+match the model’s final-layer distribution at the same token
+position; we train two Tuned Lens variants on visual to-
+kens (image) and assistant tokens (response), respectively.
+To ablate the choice of source and target sets (S →T ) in
+Eq. (2), we also evaluate the text-only J-Lens [16] fitted on
+web-text (text →text, J-Txt), as well as multimodal estima-
+tors fitted on assistant tokens (response →response), the
+full sequence (all →all), or visual tokens alone (image →
+image), and the caption-fitted J-Image (image →response).
+Fitting details. To compute exact Jacobians in Eq. (2), we
+backpropagate through each model’s native multimodal for-
+ward pass, with target sequences T (x) generated greedily.
+For the lens evaluation, all Jacobian lenses are fitted on 50
+COCO images per model across all layers simultaneously
+with block size b = 16, while Tuned Lens baselines [2] are
+trained via KL distillation on 200 images. Fitting corpus,
+sink detection and precision are detailed in Sec. A.1, the
+effect of the number of fitting images in Sec. B.1.
+Results. We report in Table 1, for the smaller model of each
+family, the mean Pass@10 over all layers (All) and over the
+5
+
+
+Table 2. Hallucination detection on COCO. AUROC (AUC) and AUPR with hallucinations as positives (AP) over all mentions of 5,000
+held-out COCO images. Lens-based methods: logistic regression on the visual evidence features vm read by each lens. Best in bold,
+second best underlined.
+LLaVA-1.5-7B
+Gemma-3-4B
+Qwen3.5-4B
+LLaVA-1.5-13B
+Gemma-3-12B
+Qwen3.5-9B
+Method
+Venue
+AUC
+AP
+AUC
+AP
+AUC
+AP
+AUC
+AP
+AUC
+AP
+AUC
+AP
+Zero-shot methods
+ProjectAway [22]
+ICLR’25
+74.7
+46.0
+63.5
+25.6
+68.5
+34.9
+71.5
+39.5
+63.9
+26.1
+67.4
+34.4
+Contextual lens [40]
+NAACL’25
+86.0
+62.9
+78.6
+45.0
+80.8
+49.8
+85.0
+59.3
+81.0
+42.7
+80.8
+51.6
+GLSim [39]
+NeurIPS’25
+83.2
+57.2
+71.3
+36.0
+70.6
+38.7
+82.9
+51.0
+71.5
+32.2
+76.9
+47.2
+PAS [19]
+CVPR’26
+82.5
+51.3
+65.8
+24.4
+68.7
+31.6
+80.6
+42.8
+69.7
+26.0
+68.4
+30.0
+InsLen [27]
+ICML’26
+81.1
+51.9
+46.0
+16.4
+76.9
+41.3
+82.5
+48.9
+63.8
+24.8
+73.9
+36.1
+VisER [17]
+EMNLP’26
+79.6
+51.0
+62.8
+22.3
+66.3
+28.8
+80.0
+45.7
+65.0
+22.6
+66.8
+29.9
+Learned methods
+MetaToken [14]
+VISAPP’25
+89.0
+68.2
+80.6
+43.8
+80.6
+48.4
+88.7
+64.9
+80.4
+42.0
+81.6
+49.7
+HIRE (router) [49]
+ICLR’26
+82.3
+55.6
+44.6
+14.7
+46.8
+17.6
+80.7
+50.6
+65.8
+27.9
+44.7
+17.6
+Overthinking [48]
+CVPRF’26
+87.2
+64.4
+81.0
+46.4
+68.6
+36.4
+86.1
+58.9
+80.8
+42.4
+78.2
+45.0
+VIB-Probe [54]
+ACL’26
+89.7
+71.4
+91.2
+71.2
+93.0
+77.5
+90.1
+70.3
+91.4
+69.1
+93.5
+79.3
+HaloProbe [56]
+ICML’26
+90.5
+70.5
+90.9
+69.8
+91.6
+73.5
+89.6
+67.1
+89.9
+64.6
+91.2
+72.6
+TruthLens [53]
+ECCV’26
+90.8
+69.4
+90.0
+63.5
+91.6
+70.4
+91.2
+67.5
+92.4
+68.2
+92.0
+72.4
+UniProbe [46]
+arXiv’26
+90.1
+67.0
+91.4
+69.8
+92.1
+75.6
+89.7
+65.8
+91.6
+67.2
+91.4
+73.7
+CADMP [52]
+arXiv’26
+84.4
+59.3
+79.9
+43.4
+69.9
+36.2
+83.9
+55.3
+79.9
+42.2
+69.3
+35.8
+Lens-based methods (Ours)
+vm (Logit Lens) [37]
+84.9
+64.3
+89.4
+63.5
+89.8
+73.4
+86.1
+62.7
+90.1
+65.3
+87.6
+69.0
+vm (J-Txt) [16]
+87.4
+67.8
+89.8
+68.7
+91.5
+76.5
+87.1
+63.6
+89.2
+63.3
+89.9
+73.3
+vm (Tuned Lens) [2]
+84.0
+64.2
+87.6
+63.6
+89.5
+73.5
+83.4
+58.2
+87.8
+62.2
+88.5
+71.7
+vm (J-List)
+89.7
+70.5
+90.0
+65.1
+93.3
+79.5
+89.5
+67.8
+90.7
+67.5
+92.7
+77.9
+vm (J-List) + hm (JAMES)
+92.3
+77.9
+94.0
+79.0
+95.5
+85.4
+92.3
+75.6
+94.3
+79.0
+95.6
+86.1
+first half of the network (Early), and in Fig. 3 the layer-wise
+curves of all six models. As it can be seen, the Logit Lens
+fails in early layers (1.6–1.8% Early) and becomes compet-
+itive only near the output, confirming that intermediate vi-
+sual representations are not aligned with WU. EmbedLens
+reads visual tokens only on LLaVA-1.5 (15.6% All on the
+7B, flat across depth), and remains at 0.0–2.7% on Gemma-
+3-4B and Qwen3.5-4B. Lenses estimated on text sources (J-
+Txt and response →response) behave similarly to the Logit
+Lens (0.1–3.4% Early): as argued in Sec. 3.2, the lens must
+be fitted on visual states. However, using final-layer visual
+states as targets also limits the readouts: the Jacobian fitted
+on visual tokens alone (image →image) or on the full se-
+quence (all →all) stays at 5.8–16.7% All, and the Tuned
+Lens trained on them (Tuned Lens, image) remains below
+J-List on all three models despite using more fitting images,
+since visual positions are not supervised.
+Decoupling visual sources from supervised response tar-
+gets (image →response, J-Image) raises All Pass@10 to
+21.2%, 17.6%, and 13.0% on LLaVA-1.5-7B, Gemma-
+3-4B, and Qwen3.5-4B, respectively, and Early by 14–
+19 points over J-Txt.
+Fitting on object lists further im-
+proves the readouts (+2.1 to +4.3 All over J-Image). J-
+List achieves the best Early Pass@10 on LLaVA-1.5-7B
+and Gemma-3-4B (22.5% and 22.7%) and is on par with
+the best on Qwen3.5-4B (20.9% vs. 21.0%). It reaches up
+to 24.4% All, exceeded only on LLaVA by the response
+Tuned Lens, which stays ≤11.5% elsewhere. J-List also
+dominates the early and middle layers in Fig. 3 across all
+architectures and scales. Notably, subsampling random tar-
+get positions to control for their number (+ random targets)
+has minimal impact (≤0.9 points All) once the prompt is
+fixed: we thus attribute the advantage of J-List to the higher
+density of visually grounded tokens in the object lists. Fi-
+nally, J-List drops sharply in the last layers of all models,
+where visual states barely influence the response. An in-
+depth analysis is shown in Sec. B.2.
+4.2. Hallucination Detection
+Benchmarks and evaluation protocol. Following the eval-
+uation protocol of GLSim [39], we generate image descrip-
+tions on COCO [31] using 500 images as our calibration
+set both to train the logistic classifier and to select the PCA
+hyperparameters. A disjoint set of 5,000 images is used for
+testing (prompt and decoding settings in Sec. A.2). Ground-
+truth labels are assigned via CHAIR [44], which maps men-
+tions to the 80 COCO categories through a canonical syn-
+onym list and flags a mention as hallucinated if its cate-
+gory is absent from both segmentation and caption annota-
+tions. To evaluate zero-shot out-of-domain generalization,
+we apply the detector trained on the 500 COCO calibra-
+tion images without refitting either the lens or the classi-
+fier to two additional benchmarks: (i) Objects365 [47], us-
+ing the 5,000 test images and CHAIR-style evaluator from
+TruthLens [53] spanning 365 fine-grained categories; and
+(ii) Pascal VOC [12], using all 5,823 images of the VOC
+2012 val split as in PAS [19], with the CHAIR evaluator
+restricted to the 20 VOC classes and their object annota-
+6
+
+
+Table 3. Out-of-domain hallucination detection. Every learned detector is fitted on COCO and applied zero-shot to Objects365 and to
+Pascal VOC 2012. AUROC over all mentions. Best in bold, second best underlined.
+Objects365
+Pascal VOC
+LLaVA-1.5
+Gemma-3
+Qwen3.5
+LLaVA-1.5
+Gemma-3
+Qwen3.5
+Method
+7B
+13B
+4B
+12B
+4B
+9B
+7B
+13B
+4B
+12B
+4B
+9B
+Zero-shot methods
+ProjectAway [22]
+69.3
+66.8
+59.3
+61.3
+66.0
+66.3
+68.1
+67.1
+59.8
+63.7
+63.3
+63.5
+Contextual lens [40]
+75.7
+75.7
+73.1
+70.1
+77.9
+77.2
+84.7
+81.9
+71.2
+77.3
+75.1
+74.6
+GLSim [39]
+70.1
+70.0
+61.5
+64.0
+64.5
+66.4
+84.1
+82.6
+70.2
+73.8
+64.6
+72.9
+PAS [19]
+71.5
+69.4
+56.4
+57.9
+60.7
+60.8
+80.5
+80.1
+67.4
+70.0
+66.1
+65.9
+InsLen [27]
+69.9
+69.4
+46.4
+51.9
+67.0
+64.4
+83.5
+85.5
+47.2
+59.4
+76.8
+75.1
+VisER [17]
+73.1
+73.3
+59.9
+61.5
+62.2
+63.3
+76.4
+75.5
+58.4
+64.1
+62.3
+62.4
+Learned methods
+MetaToken [14]
+76.3
+75.4
+71.4
+70.7
+70.9
+72.3
+84.2
+85.2
+76.6
+74.2
+74.0
+74.3
+HIRE (router) [49]
+68.5
+66.7
+51.9
+58.0
+46.1
+45.6
+81.0
+76.9
+44.3
+68.6
+55.2
+60.5
+Overthinking [48]
+76.4
+74.6
+68.9
+69.7
+63.3
+68.3
+85.7
+85.4
+79.2
+79.3
+72.9
+73.2
+VIB-Probe [54]
+78.1
+78.3
+79.2
+80.8
+81.4
+81.9
+87.7
+88.7
+89.6
+87.1
+90.9
+88.6
+HaloProbe [56]
+79.5
+77.6
+78.4
+77.0
+81.2
+80.1
+88.0
+86.9
+85.9
+85.8
+87.4
+88.7
+TruthLens [53]
+78.8
+78.4
+75.5
+79.8
+79.2
+79.5
+91.8
+91.9
+87.9
+89.2
+89.0
+89.4
+UniProbe [46]
+79.9
+77.8
+77.0
+79.2
+80.4
+79.6
+88.3
+89.8
+89.5
+89.9
+88.5
+88.7
+CADMP [52]
+72.1
+70.9
+67.8
+69.2
+62.9
+63.2
+83.2
+83.0
+77.3
+77.1
+67.6
+64.2
+vm (J-List) + hm (JAMES)
+83.9
+82.3
+82.7
+82.4
+85.8
+85.2
+91.5
+92.1
+93.5
+94.5
+94.9
+94.1
+tions. Results on AMBER [51] are in Sec. B.4. Across
+all datasets, we report area under the ROC curve (AUROC)
+over all mentions, complemented on COCO by the area un-
+der the precision-recall curve (AUPR, hallucinations as the
+positive class). Hallucinated mentions constitute 16–22%
+of total mentions on COCO, 35–40% on Objects365, and
+18–27% on Pascal VOC across models.
+Competitors.
+We compare against fourteen detectors
+published between 2025 and 2026.
+Zero-shot methods
+score the visual evidence for a mention without train-
+ing: ProjectAway [22], Contextual lens [40], GLSim [39],
+PAS [19], InsLen [27] and VisER [17].
+Learned meth-
+ods train a classifier on output statistics or internal states:
+MetaToken [14], HIRE [49], Overthinking [48], VIB-
+Probe [54], HaloProbe [56], TruthLens [53], UniProbe [46]
+and CADMP [52]. Their implementation and hyperparam-
+eters are detailed in Sec. A.3.
+Training details. JAMES is fitted on the mentions of the
+500 calibration images, which also select its hyperparame-
+ters; J-List itself is fitted once per model on 100 unlabeled
+COCO images.
+To compare at equal supervision, every
+learned competitor whose recipe allows it is refitted on the
+same calibration mentions. The two exceptions are Truth-
+Lens [53] and HIRE [49], which fine-tune components of
+the model and are retrained on each MLLM with their au-
+thors’ recipe and data: 4,000 COCO images for TruthLens
+and 8,000 COCO images for the HIRE router. Zero-shot
+methods also choose their hyperparameters on the calibra-
+tion images themselves. Further implementation details of
+the classifier are provided in Sec. A.2.
+In-domain results on COCO. Table 2 reports in-
+domain hallucination detection results on COCO across six
+Table 4. Feature ablation. AUROC on COCO, adding the J-List
+visual-evidence features of Sec. 3.3 one group at a time to hm:
+peak visual probability cm (Eq. (4)), top-1 and rank-weighted top-
+5 patch counts (Eq. (5)), and finally the two flags. Best in bold.
+Features
+LLaVA-1.5-7B Gemma-3-4B Qwen3.5-4B
+hm
+91.3
+90.9
+93.2
++ cm
+91.9
+91.2
+93.4
++ top-1 counts ˜N1
+92.2
+93.4
+95.0
++ top-5 counts ˜N5
+92.3
+93.4
+95.1
++ flags (= vm (J-List) + hm)
+92.3
+94.0
+95.5
+MLLMs. First, inspecting the lens-based probes that rely
+exclusively on visual evidence features (vm), we observe
+that detection performance mirrors the semantic segmenta-
+tion quality established in Table 1. Specifically, replacing
+standard readouts such as the Logit Lens or the Tuned Lens
+with J-Txt yields moderate gains on most models, while our
+visually grounded J-List achieves the strongest standalone
+AUROC across all six models (up to 93.3 AUROC and 79.5
+AUPR on Qwen3.5-4B). Notably, vm (J-List) alone already
+outperforms all zero-shot baselines by a wide margin (+3.7
+to +12.5 AUROC over the strongest zero-shot competitor)
+and matches or surpasses several learned detectors trained
+on internal states. This confirms that a more accurate visual
+lens directly translates into substantial gains in hallucination
+detection. Pairing J-List visual evidence (vm) with the text-
+side decoding state (hm) brings a further gain across ev-
+ery architecture (+2.2 to +4.0 AUROC and +5.9 to +13.9
+AUPR over vm alone). In particular JAMES reaches 92.3
+AUROC on both LLaVA-1.5 scales, 94.0 / 94.3 on Gemma-
+3, and 95.5 / 95.6 on Qwen3.5, consistently outperforming
+all 14 zero-shot and learned competitors in both AUROC
+and AUPR, by +1.1 to +2.6 AUROC and +5.3 to +9.9
+7
+
+
+Logit lens
+p(hall) 0.14 ✗
+J-List (ours)
+p(hall) 0.73 ✓
+Logit lens
+p(hall) 0.62 ✗
+J-List (ours)
+p(hall) 0.14 ✓
+Logit lens
+p(hall) 0.84 ✗
+J-List (ours)
+p(hall) 0.23 ✓
+LLaVA-1.5-7B
+“cat” (hallucinated)
+Gemma-3-4B
+“tangerine” (real)
+Qwen3.5-4B
+“book” (real)
+Figure 4. Qualitative examples. For each mention, the visual tokens where the word is in the top-5 decoded by the Logit Lens (left) or
+J-List (right) at any layer (darker: higher rank). Below each map, JAMES’s hallucination probability with that lens.
+25
+100
+500
+4k
+70
+75
+80
+85
+90
+95
+COCO AUROC
+LLaVA-1.5-7B
+25
+100
+500
+4k
+COCO training images
+Gemma-3-4B
+25
+100
+500
+4k
+Qwen3.5-4B
+JAMES
+UniProbe
+VIB-Probe
+HaloProbe
+TruthLens
+Overthinking
+MetaToken
+Figure 5. Label efficiency against the competitors. AUROC on
+held-out COCO as a function of the number of training images
+(log scale) for trained detectors.
+AUPR over the best one. This confirms that vm and hm
+carry complementary information. On reasoning models, J-
+List also complements reasoning-trace readouts (Sec. B.6).
+Out-of-domain generalization.
+To test whether these
+gains stem from genuine visual grounding rather than
+dataset-specific priors, Table 3 evaluates all detectors trans-
+ferred zero-shot from COCO to Objects365 and Pascal
+VOC (AMBER in Sec. B.4). Under distribution shift, exist-
+ing learned probes suffer noticeable performance degrada-
+tion or fail to generalize consistently across model families.
+Zero-shot methods lag further behind, never exceeding 77.9
+AUROC on Objects365. In contrast, JAMES keeps a clear
+lead on both benchmarks. On the challenging, fine-grained
+Objects365 dataset (365 classes), JAMES outperforms the
+strongest competitor on all six models by +1.6 to +4.4 AU-
+ROC (reaching 83.9 on LLaVA-1.5-7B, 82.7 on Gemma-3-
+4B, and 85.8 on Qwen3.5-4B). Similarly, on Pascal VOC,
+JAMES achieves the highest AUROC on five out of six
+models (TruthLens has a marginal 0.3 lead on LLaVA-1.5-
+7B), widening the margin over the best baseline to +3.9 /
++4.6 points on Gemma-3 and +4.0 / +4.7 on Qwen3.5.
+We attribute this transfer to two factors: (i) the localization
+accuracy of J-List, which extracts object-level visual sup-
+port that does not depend on the training domain, and (ii)
+the complementarity between multi-layer visual evidence
+(vm) and the textual decoding state (hm). Qualitatively, in
+Fig. 4, J-List decodes mentioned objects on patches that
+depict them and finds no support for hallucinated ones,
+whereas the Logit Lens reads the word on unrelated patches
+or misses the object altogether (see also Sec. D).
+Label efficiency.
+Figure 5 evaluates detection as the
+training budget grows from N
+= 25 to 4,000 labeled
+COCO images. JAMES is more sample-efficient than the
+learned probes, which degrade markedly when supervision
+is scarce.
+With just N = 100 images, JAMES already
+achieves 89.8–94.5 AUROC on COCO, outperforming the
+best competitor at the same budget by +3.0 to +4.9 AU-
+ROC points and beating several baselines trained on 500–
+4,000 images. The lead persists up to N = 4,000 (+0.4
+to +0.8). Section B.5 repeats this analysis with four non-
+linear classifiers, with no clear gain over logistic regression.
+Feature ablation. In Table 4, we assess the contribution of
+each visual-evidence component in vm (Sec. 3.3) on COCO.
+While hm alone already provides a competitive baseline
+(90.9–93.2 AUROC), incorporating the peak visual proba-
+bility cm brings a consistent initial gain (+0.2 to +0.6), as it
+verifies whether at least one image patch strongly encodes
+the mentioned concept. However, the largest gain comes
+from the spatial coverage counters ˜N1 (+2.2 AUROC on
+Gemma-3 and +1.6 on Qwen3.5), since measuring the ex-
+tent of an object readout across the patch grid is more infor-
+mative than a single peak. Adding the rank-weighted top-5
+counters ˜N5 and the vocabulary flags further refines the rep-
+resentation (up to +0.6), allowing the classifier to adjust for
+multi-token mentions. Furthermore, Sec. B.3 separates the
+contributions of lexical and synonym sets.
+5. Conclusion
+We introduced J-List, a Jacobian lens that decodes interme-
+diate visual tokens via their causal sensitivity on supervised
+outputs, and JAMES, a lightweight hallucination detector
+pairing this multi-layer evidence with the mention’s textual
+decoding state. Across six MLLMs, JAMES sets a new state
+of the art on COCO and transfers out of domain, showing
+that visual and language-side signals are complementary.
+8
+
+
+LLM Usage Statement
+We used Claude (Anthropic) and ChatGPT (OpenAI) for
+code review and as support for literature search, and Gem-
+ini (Google) for manuscript revision, limited to grammar
+correction, rephrasing, and aesthetic improvements to fig-
+ures and tables. All ideas, experiments, results, and claims
+were produced and verified by the authors, who take full
+responsibility for the content.
+Acknowledgments
+Marcella Cornia and Lorenzo Baraldi acknowledge fund-
+ing from the EU Horizon project ELLIOT (GA No.
+101214398).
+References
+[1] Jan Philipp Bauer, Celeste De Schamphelaere, Adam Karvo-
+nen, Niclas Luick, and Neel Nanda. Building Better Acti-
+vation Oracles. In Mechanistic Interpretability Workshop at
+ICML 2026, 2026. 2
+[2] Nora Belrose, Igor Ostrovsky, Lev McKinney, Zach Fur-
+man, Logan Smith, Danny Halawi, Stella Biderman, and Ja-
+cob Steinhardt. Eliciting Latent Predictions from Transform-
+ers with the Tuned Lens. arXiv preprint arXiv:2303.08112,
+2023. 2, 3, 5, 6
+[3] Trenton Bricken, Adly Templeton, Joshua Batson, Brian
+Chen, Adam Jermyn, Tom Conerly, Nick Turner, Cem
+Anil, Carson Denison, Amanda Askell, Robert Lasenby, Yi-
+fan Wu, Shauna Kravec, Nicholas Schiefer, Tim Maxwell,
+Nicholas Joseph, Zac Hatfield-Dodds, Alex Tamkin, Karina
+Nguyen, Brayden McLean, Josiah E Burke, Tristan Hume,
+Shan Carter, Tom Henighan, and Christopher Olah.
+To-
+wards Monosemanticity: Decomposing Language Models
+With Dictionary Learning.
+Transformer Circuits Thread,
+2023. 2
+[4] Davide Bucciarelli, Nicholas Moratelli, Marcella Cornia,
+Lorenzo Baraldi, and Rita Cucchiara. Personalizing Mul-
+timodal Large Language Models for Image Captioning: An
+Experimental Analysis. In ECCV, 2024. 1
+[5] Davide
+Caffagni,
+Federico
+Cocchi,
+Luca
+Barsellotti,
+Nicholas Moratelli, Sara Sarto, Lorenzo Baraldi, Marcella
+Cornia, and Rita Cucchiara. The Revolution of Multimodal
+Large Language Models: A Survey. In ACL Findings, 2024.
+2
+[6] Davide Caffagni, Alberto Compagnoni, Federico Melis, Sara
+Sarto, Pier Luigi Dovesi, Mark Granroth-Wilding, Marcella
+Cornia, and Lorenzo Baraldi.
+Mind the Heads: Topolog-
+ical Representation Alignment for Multimodal LLMs.
+In
+NeurIPS, 2026. 1
+[7] Wei-Lin Chiang, Zhuohan Li, Zi Lin, Ying Sheng, Zhanghao
+Wu, Hao Zhang, Lianmin Zheng, Siyuan Zhuang, Yonghao
+Zhuang, Joseph E. Gonzalez, Ion Stoica, and Eric P. Xing.
+Vicuna: An Open-Source Chatbot Impressing GPT-4 with
+90%* ChatGPT Quality, 2023. 2
+[8] Kyunghyun Cho, Bart van Merri¨enboer, Caglar Gulcehre,
+Dzmitry Bahdanau, Fethi Bougares, Holger Schwenk, and
+Yoshua Bengio.
+Learning phrase representations using
+RNN encoder–decoder for statistical machine translation. In
+EMNLP, 2014. 14
+[9] Alberto Compagnoni, Davide Caffagni, Nicholas Moratelli,
+Lorenzo Baraldi, Marcella Cornia, and Rita Cucchiara. Miti-
+gating Hallucinations in Multimodal LLMs via Object-aware
+Preference Optimization. In BMVC, 2025. 2
+[10] Timoth´ee Darcet, Maxime Oquab, Julien Mairal, and Piotr
+Bojanowski. Vision Transformers Need Registers. In ICLR,
+2024. 4
+[11] Jinhao Duan, Fei Kong, Hao Cheng, James Diffenderfer,
+Bhavya Kailkhura, Lichao Sun, Xiaofeng Zhu, Xiaoshuang
+Shi, and Kaidi Xu.
+TruthPrInt: Mitigating Large Vision-
+Language Models Object Hallucination Via Latent Truthful-
+Guided Pre-Intervention. In ICCV, 2025. 3
+[12] Mark Everingham,
+Luc Van Gool,
+Christopher K. I.
+Williams, John Winn, and Andrew Zisserman. The Pascal
+Visual Object Classes (VOC) Challenge. IJCV, 88(2):303–
+338, 2010. 2, 6
+[13] Yingqi Fan, Junlong Tong, Anhao Zhao, and Xiaoyu Shen.
+What Do Visual Tokens Really Encode? Uncovering Spar-
+sity and Redundancy in Multimodal Large Language Mod-
+els. In CVPR, 2026. 1, 2, 4, 5, 13
+[14] Laura Fieback, Jakob Spiegelberg, and Hanno Gottschalk.
+MetaToken: Detecting Hallucination in Image Descriptions
+by Meta Classification. In VISAPP, 2025. 1, 3, 6, 7, 13, 16
+[15] Gemma Team. Gemma 3 Technical Report. arXiv preprint
+arXiv:2503.19786, 2025. 1, 2, 5
+[16] Wes Gurnee, Nicholas Sofroniew, Adam Pearce, Mateusz
+Piotrowski, Isaac Kauvar, Runjin Chen, Anna Soligo,
+Paul Bogdan, Euan Ong, Rowan Wang, Ben Thomp-
+son, David Abrahams, Subhash Kantamneni, Emmanuel
+Ameisen, Joshua Batson, and Jack Lindsey.
+Verbalizable
+Representations Form a Global Workspace in Language
+Models. arXiv preprint arXiv:2607.15495, 2026. 2, 3, 4,
+5, 6, 12
+[17] Afsaneh
+Hasanebrahimi,
+Hanxun
+Huang,
+Christopher
+Leckie, and Sarah Erfani. VisER: Visual Evidence and Re-
+liance for Object Hallucination Detection in LVLMs.
+In
+EMNLP, 2026. 3, 6, 7, 13, 16
+[18] Hawrani. Reading into VLM hallucinations using the Jaco-
+bian lens. LessWrong, 2026. 2
+[19] Nhat Hoang, Minh Vu, My T. Thai, and Manish Bhattarai.
+PAS: Prelim Attention Score for Detecting Object Halluci-
+nations in Large Vision-Language Models. In CVPR, 2026.
+3, 6, 7, 13, 16
+[20] Qidong Huang, Xiaoyi Dong, Pan Zhang, Bin Wang, Con-
+ghui He, Jiaqi Wang, Dahua Lin, Weiming Zhang, and
+Nenghai Yu. OPERA: Alleviating Hallucination in Multi-
+Modal Large Language Models via Over-Trust Penalty and
+Retrospection-Allocation. In CVPR, 2024. 3
+[21] Robert Huben, Hoagy Cunningham, Logan Riggs Smith,
+Aidan Ewart, and Lee Sharkey. Sparse Autoencoders Find
+Highly Interpretable Features in Language Models. In ICLR,
+2024. 2
+[22] Nick Jiang, Anish Kachinthaya, Suzie Petryk, and Yossi
+Gandelsman.
+Interpreting and Editing Vision-Language
+9
+
+
+Representations to Mitigate Hallucinations. In ICLR, 2025.
+1, 3, 4, 6, 7, 12, 13, 16
+[23] Seil Kang, Jinyeong Kim, Junhyeok Kim, and Seong Jae
+Hwang. See What You Are Told: Visual Attention Sink in
+Large Multimodal Models. In ICLR, 2025. 4
+[24] Adam Karvonen, James Chua, Cl´ement Dumas, Kit Fraser-
+Taliente, Subhash Kantamneni, Julian Minder, Euan Ong,
+Arnab Sen Sharma, Daniel Wen, Owain Evans, and Samuel
+Marks. Activation Oracles: Training and Evaluating LLMs
+as General-Purpose Activation Explainers. In ICML, 2026.
+2
+[25] Diederik P. Kingma and Jimmy Ba. Adam: A Method for
+Stochastic Optimization. In ICLR, 2015. 14
+[26] Benno Krojer, Shravan Nayak, Oscar Ma˜nas, Vaibhav Ad-
+lakha, Desmond Elliott, Siva Reddy, and Marius Mosbach.
+LatentLens: Revealing Highly Interpretable Visual Tokens
+in LLMs. In ICML, 2026. 2
+[27] Runhe Lai, Xinhua Lu, Yanqi Wu, Jinlun Ye, Weijiang Yu,
+and Ruixuan Wang. Instruction Lens Score: Your Instruc-
+tion Contributes a Powerful Object Hallucination Detector
+for Multimodal Large Language Models. In ICML, 2026. 3,
+6, 7, 13, 16
+[28] Sicong Leng, Hang Zhang, Guanzheng Chen, Xin Li, Shijian
+Lu, Chunyan Miao, and Lidong Bing. Mitigating Object Hal-
+lucinations in Large Vision-Language Models through Vi-
+sual Contrastive Decoding. In CVPR, 2024. 3
+[29] Bozhou Li, Xinda Xue, Sihan Yang, Yang Shi, Xinlong
+Chen, Yushuo Guan, Yuanxing Zhang, and Wentao Zhang.
+The Unseen Bias: How Norm Discrepancy in Pre-Norm
+MLLMs Leads to Visual Information Loss. In ICLR, 2026.
+4
+[30] Yifan Li, Yifan Du, Kun Zhou, Jinpeng Wang, Wayne Xin
+Zhao, and Ji-Rong Wen. Evaluating Object Hallucination in
+Large Vision-Language Models. In EMNLP, 2023. 1, 2
+[31] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+Pietro Perona, Deva Ramanan, Piotr Doll´ar, and C. Lawrence
+Zitnick. Microsoft COCO: Common Objects in Context. In
+ECCV, 2014. 2, 5, 6
+[32] Yangguang Lin, Quan Fang, Yufei Li, Jiachen Sun, Junyu
+Gao, and Jitao Sang.
+HulluEdit: Single-Pass Evidence-
+Consistent Subspace Editing for Mitigating Hallucinations
+in Large Vision-Language Models. In CVPR, 2026. 3
+[33] Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee.
+Visual Instruction Tuning. In NeurIPS, 2023. 2, 4
+[34] Haotian Liu, Chunyuan Li, Yuheng Li, and Yong Jae Lee.
+Improved Baselines with Visual Instruction Tuning.
+In
+CVPR, 2024. 1, 2, 5
+[35] Ilya Loshchilov and Frank Hutter. Decoupled Weight Decay
+Regularization. In ICLR, 2019. 12
+[36] Clement Neo, Luke Ong, Philip Torr, Mor Geva, David
+Krueger, and Fazl Barez. Towards Interpreting Visual In-
+formation Processing in Vision-Language Models. In ICLR,
+2025. 2, 4
+[37] nostalgebraist. interpreting GPT: the logit lens. LessWrong,
+2020. 1, 2, 3, 5, 6
+[38] Mateusz Pach, Shyamgopal Karthik, Quentin Bouniot, Serge
+Belongie, and Zeynep Akata. Sparse Autoencoders Learn
+Monosemantic Features in Vision-Language Models.
+In
+NeurIPS, 2025. 2
+[39] Seongheon Park and Sharon Li. GLSim: Detecting Object
+Hallucinations in LVLMs via Global-Local Similarity.
+In
+NeurIPS, 2025. 1, 3, 6, 7, 12, 13, 16
+[40] Anirudh Phukan, Divyansh, Harshit Kumar Morj, Vaish-
+navi, Apoorv Saxena, and Koustava Goswami. Beyond Logit
+Lens: Contextual Embeddings for Robust Hallucination De-
+tection & Grounding in VLMs. In NAACL, 2025. 1, 3, 6, 7,
+13, 16
+[41] Tobia Poppi, Burak Uzkent, Amanmeet Garg, Lucas Resque
+Porto, Garin N Kessler, Yezhou Yang, Marcella Cornia,
+Lorenzo Baraldi, Rita Cucchiara, and Florian Schiffers.
+CounterVid: Counterfactual Video Generation for Mitigat-
+ing Action and Temporal Hallucinations in Video-Language
+Models. In EMNLP, 2026. 2
+[42] Qwen Team. Qwen3.5: Towards Native Multimodal Agents,
+2026. 1, 2, 5
+[43] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen
+Krueger, and Ilya Sutskever. Learning Transferable Visual
+Models From Natural Language Supervision.
+In ICML,
+2021. 2
+[44] Anna Rohrbach, Lisa Anne Hendricks, Kaylee Burns, Trevor
+Darrell, and Kate Saenko. Object Hallucination in Image
+Captioning. In EMNLP, 2018. 1, 2, 5, 6, 12
+[45] Shreshth Saini, Balu Adsumilli, and Alan C. Bovik. JLD:
+Perceptual Distance Through A Jacobian Lens.
+arXiv
+preprint arXiv:2610.05967, 2026. 2
+[46] Dvir Samuel, Guy Bar-Shalom, Fabrizio Frasca, Ethan
+Fetaya, Yftah Ziser, Gal Chechik, and Haggai Maron.
+UniProbe: A Learnable Token-Level Hallucination Detector
+for Large VLMs using Multi-Structural Internal Representa-
+tions. arXiv preprint arXiv:2608.10835, 2026. 1, 3, 6, 7, 14,
+16
+[47] Shuai Shao, Zeming Li, Tianyuan Zhang, Chao Peng, Gang
+Yu, Xiangyu Zhang, Jing Li, and Jian Sun. Objects365: A
+Large-Scale, High-Quality Dataset for Object Detection. In
+ICCV, 2019. 2, 6
+[48] Abin Shoby, Ta Duc Huy, Tuan Dung Nguyen, Minh Khoi
+Ho, Qi Chen, Anton van den Hengel, Phi Le Nguyen, Jo-
+han W. Verjans, and Vu Minh Hieu Phan.
+Overthinking
+Causes Hallucination: Tracing Confounder Propagation in
+Vision Language Models. In CVPR Findings, 2026. 3, 6, 7,
+13, 16
+[49] Wei Suo, Hanzu Zhang, Lijun Zhang, Ji Ma, Peng Wang,
+and Yanning Zhang. Hallucination-aware Intermediate Rep-
+resentation Edit in Large Vision-Language Models. In ICLR,
+2026. 1, 3, 4, 6, 7, 13, 16
+[50] Constantin Venhoff, Ashkan Khakzar, Sonia Joseph, Philip
+Torr, and Neel Nanda. Too Late to Recall: Explaining the
+Two-Hop Problem in Multimodal Knowledge Retrieval. In
+NeurIPS, 2025. 4
+[51] Junyang Wang, Yuhang Wang, Guohai Xu, Jing Zhang,
+Yukai Gu, Haitao Jia, Jiaqi Wang, Haiyang Xu, Ming Yan,
+Ji Zhang, and Jitao Sang. AMBER: An LLM-free Multi-
+10
+
+
+dimensional Benchmark for MLLMs Hallucination Evalua-
+tion. arXiv preprint arXiv:2311.07397, 2023. 1, 7, 16
+[52] Xuanbing Wen, Boxu Chen, Le Yang, Jiakai Wang, Zhengyu
+Zhao, Chenhao Lin, and Chao Shen. Detecting Object Hal-
+lucinations in Large Vision-Language Models via Cross-
+Modal Attention Drifts and Mask-Based Verification. arXiv
+preprint arXiv:2609.02028, 2026. 3, 6, 7, 14, 16
+[53] Yanqi Wu, Runhe Lai, Xinhua Lu, Qichao Chen, Zhip-
+ing Zhou, Jia-Xin Zhuang, Weijiang Yu, and Ruixuan
+Wang. TruthLens: Object Hallucination Detection via Self-
+Evaluating Truthfulness Scores in LVLMs. In ECCV, 2026.
+1, 3, 6, 7, 14, 16
+[54] Feiran Zhang, Yixin Wu, Zhenghua Wang, Xiaohua Wang,
+Changze Lv, Xuanjing Huang, and Xiaoqing Zheng. VIB-
+Probe: Detecting and Mitigating Hallucinations in Vision-
+Language Models via Variational Information Bottleneck. In
+ACL, 2026. 1, 3, 6, 7, 14, 16
+[55] Yusong Zhao, Hengyi Wang, Tanuja Ganu, Akshay Nambi,
+and Hao Wang. Cascaded Sparse Autoencoders Learn Multi-
+Level Visual Concepts in Multimodal LLMs. In NeurIPS,
+2026. 2
+[56] Reihaneh Zohrabi, Hosein Hasani, Akshita Gupta, Mahdieh
+Soleymani
+Baghshah,
+Anna
+Rohrbach,
+and
+Marcus
+Rohrbach. HaloProbe: Bayesian Detection and Mitigation
+of Object Hallucinations in Vision-Language Models.
+In
+ICML, 2026. 1, 3, 6, 7, 14, 16
+11
+
+
+When Text Lies, Patches Don’t:
+Jacobian Lenses for Object Hallucination Detection in Multimodal LLMs
+Supplementary Material
+A. Additional Implementation Details
+This section details the implementation choices underlying
+Sec. 3 and 4: how J-List is fitted and evaluated (Sec. A.1),
+how the features of our detector are computed and its clas-
+sifier is trained (Sec. A.2), and how each competitor is run
+under our evaluation protocol (Sec. A.3).
+A.1. J-List: Fitting and Evaluation
+Visual sinks. Visual sinks are identified independently at
+every source layer l: an image position k is a sink at layer l
+if its residual norm ∥hl[k]∥2 exceeds 10× the median norm
+over all the image positions of the same image at that layer.
+Sinks are removed from S(x) at that layer only and just for
+lens fitting: activations are untouched in the forward pass.
+They are rare: on average 2.0 to 3.4 tokens out of all image
+positions, depending on the model.
+Fitting details.
+J-List is fitted on the model’s own an-
+swers to the instruction “List all the objects in this image,
+separated by commas.”, decoded greedily with at most 96
+new tokens. For hallucination detection, J-List is fitted on
+the same 100 COCO images on every backbone. Table 5
+reports, for each model, the total number of source and
+target positions that J-List averages over on these images
+(Qwen3.5’s dynamic grid yields 80–400 visual tokens per
+image). Following [16], the target is the final-layer residual
+stream before the final normalization, and all source layers
+are fitted jointly with a single set of backward passes per im-
+age. The forward and backward passes run in each model’s
+native precision (fp16 for LLaVA-1.5, bf16 for Gemma-3
+and Qwen3.5), while the Jacobian rows are averaged over
+source positions and accumulated in fp32.
+Segmentation evaluation. To assign classes to visual to-
+kens, each ground-truth instance mask is passed through
+the same geometric transform as the image, and its cover-
+age of a token is the fraction of that token’s pixel cell it
+covers. For LLaVA-1.5 the mask goes through the model’s
+own image processor (resize and 336×336 center crop) and
+is average-pooled over the 24×24 grid of 14-pixel patches.
+For Gemma-3 it is resized to 896×896 and pooled over the
+16×16 token grid (56-pixel cells). For Qwen3.5 it is re-
+sized, with its aspect ratio kept, to the model’s dynamic grid
+and pooled over the 32×32-pixel cell of each visual token.
+A class is assigned to a token when its coverage is at least
+50%. Tokens flagged as sinks at any layer are excluded from
+scoring. The evaluation images are drawn at random from
+the COCO validation set. Figure 3 and Table 1 report the
+Table 5. Positions used to fit J-List. Total number of source
+(visual) and target (response) positions over the 100 fitting images.
+Model
+Source positions
+Target positions
+LLaVA-1.5-7B
+57.3k
+7.7k
+LLaVA-1.5-13B
+57.3k
+4.9k
+Gemma-3-4B
+25.4k
+5.2k
+Gemma-3-12B
+25.4k
+5.0k
+Qwen3.5-4B
+26.5k
+4.2k
+Qwen3.5-9B
+26.5k
+6.1k
+Table 6. Selected hyperparameters of hm. Layer l∗(out of L
+layer outputs) and number of principal components q, chosen by
+image-grouped 5-fold cross-validation on the 500 COCO calibra-
+tion images, and total dimension of [vm, hm].
+Model
+L
+l∗
+q
+dim[vm, hm]
+LLaVA-1.5-7B
+32
+14
+93
+255
+LLaVA-1.5-13B
+40
+15
+256
+458
+Gemma-3-4B
+34
+21
+93
+265
+Gemma-3-12B
+48
+20
+256
+498
+Qwen3.5-4B
+32
+12
+93
+255
+Qwen3.5-9B
+32
+12
+93
+255
+mean over two independent draws of 500 images each. The
+Tuned Lens baselines start from the Logit Lens (Al = 0,
+bl = 0) and are trained on 200 images with AdamW [35]
+(learning rate 10−3 decayed linearly to zero, weight decay
+10−3) for 250 full-batch steps, i.e. 250 epochs.
+A.2. Detector: Features and Evaluation
+Visual evidence features vm. Like previous detectors [22,
+39], we take as mentions the object words that the CHAIR
+evaluator [44] recognizes in the generated caption, along
+with its synonym list.
+Each distinct word is kept once
+per caption and located at its first occurrence. A vocabu-
+lary token matches a word if, after removing the word-start
+marker and lowercasing, it is alphabetic, at least two char-
+acters long, and equal to the word or to its singular form;
+this merges the variants with and without a leading space,
+capitalized and lowercase forms, and plurals. The lexical
+set Vm contains the tokens that match the mention word.
+The synonym set Sm contains the tokens that match any
+single-word synonym of the mention. c(l)
+m is read for the first
+generated sub-token sm (probability clipped at 10−12), and
+all layer-wise features are computed at every layer output
+l = 1, . . . , L, thus skipping input embeddings. With the two
+flags, vm has 5L + 2 dimensions: 162 features for LLaVA-
+1.5-7B, Qwen3.5-4B and Qwen3.5-9B, 202 for LLaVA-1.5-
+13B, 172 for Gemma-3-4B and 242 for Gemma-3-12B.
+12
+
+
+Decoding-state features. hm is the residual-stream state
+at the position of sm.
+For each candidate layer l∗∈
+{0, . . . , L} and dimensionality q ∈{32, 93, 256}, we fit a
+PCA on the states of all calibration mentions, train a logistic
+regression on the first q components, and score it by 5-fold
+cross-validation on the calibration mentions. The pair with
+the highest mean validation AUROC is kept, and the PCA is
+refitted on all calibration mentions with that setup. Table 6
+reports the selected values. The search lands on q = 93 for
+four of the six models and on q = 256 for LLaVA-1.5-13B
+and Gemma-3-12B, and always on an intermediate layer,
+between 38% and 62% of the depth.
+Hallucination classifier.
+The features are standardized
+with the mean and variance of the calibration mentions, and
+the logistic regression is fitted with an ℓ2 penalty and no
+class reweighting. Its inverse regularization strength is se-
+lected from C ∈{10−4, 10−3, 10−2, 10−1, 1, 10} by the
+same image-grouped 5-fold cross-validation on the calibra-
+tion mentions (mean validation AUROC), and the classifier
+is then refitted on all calibration mentions.
+Generation. Following [39], every model describes each
+image with the prompt “Describe the given image in de-
+tail.”, sampling at temperature 0.1 with up to 512 new to-
+kens. Detectors are then all run on the same generated cap-
+tions and therefore on the same set of mentions.
+A.3. Hallucination Detection Comparison
+All competitors are run on the same captions and men-
+tions as our detector, and scored on the same 5,000 test
+images. Learned detectors are fitted on the 500 calibration
+images unless stated otherwise, and use the official released
+implementations if available. On Qwen3.5, whose Gated-
+DeltaNet layers have no softmax attention, attention-based
+features are computed on its full-attention layers only.
+ProjectAway [22]. The method scores mentions via inter-
+nal confidence: the maximum, over layers and image po-
+sitions, of the logit-lens probability of the mention’s sub-
+tokens.
+Contextual lens [40]. The score is the maximum cosine
+similarity, over image positions, between the contextual
+state of the mention (mean over its sub-tokens) and the
+image-token states. The method needs one (image layer,
+text layer) pair, which we select on the calibration images.
+GLSim [39]. The score combines a global term G (simi-
+larity of the mention with the last prompt state) and a lo-
+cal term L (similarity with its top-K patches ranked by the
+Logit Lens) as w G+(1−w) L. We use the last two hidden
+states as (l, l′), w = 0.6 and K = 32.
+PAS [19]. The score is the attention of the query predicting
+the mention onto the previously generated tokens, read at
+the first decoder layer. It is summed over this prefix and
+averaged over the attention heads, with no normalization.
+10
+50
+200
+0
+10
+20
+Pass@10 (%), all layers
+LLaVA-1.5-7B
+10
+50
+200
+Lens-fitting images
+Gemma-3-4B
+10
+50
+200
+Qwen3.5-4B
+J-List (ours)
+J-Image
+J-Txt
+Tuned Lens
+Logit Lens
+EmbedLens
+Figure 6. Lens-fitting scalability. Pass@10 (%) of the segmenta-
+tion evaluation (Sec. 4.1), averaged over all layers (All in Table 1),
+as a function of the number of COCO images used to fit each lens
+(log scale): J-List, J-Image, J-Txt and the Tuned Lens trained on
+visual tokens. Grey, for reference: the Logit Lens (dashed) and
+EmbedLens [13] (dotted), which are not fitted. Table 1 uses 50
+images for the Jacobian lenses and 200 for the Tuned Lens.
+InsLen [27]. Image states (final layer) and instruction states
+(second-last layer) are ranked by their LM-head probability
+of the mention; the local term is the cosine similarity be-
+tween the state predicting the mention (second-last layer)
+and its top-K image states, the context term its proximity to
+the mean of the top-m instruction states, both scaled by the
+mention’s probability on the instruction. We use tempera-
+ture τ = 10, K = 32, m = 4, α = 2, weights 0.4 and 0.6
+for local and context, first sub-token of the mention.
+VisER [17]. No official implementation is provided, so we
+reimplement the method. We use α = 0.4 and a prefix top-
+k of 10; the scale τ is set without labels from calibration
+images, ranging between 0.92 and 3.50 across models.
+MetaToken [14].
+The method fits a logistic regression
+on hand-crafted features per mention: ten scalar features
+plus the attention of each head of the last decoder layer on
+the image tokens. The logistic regression hyperparameter
+choice follows the protocol of our detector: standardized
+features, ℓ2 penalty, and C ∈{10−4, . . . , 10} selected on
+the calibration set via cross-validation.
+HIRE [49]. We adapt the router, trained by DPO on the
+outcomes of latent edits, as a predictor of the hallucination
+risk of a token, and we use its logit at the mention token
+as the score. We train the router on each MLLM with the
+authors’ recipe: 8,000 COCO train2014 images with 10
+random-edit candidates each, for 100 DPO epochs.
+Overthinking [48]. For each layer, the method computes
+the entropy of the logit-lens distribution and the attention
+of the predicting query onto the image and the text tokens.
+It adds the overthinking score (mean entropy times the frac-
+tion of distinct layer-wise top-1 tokens) and a repetition flag.
+Among the three classifiers proposed in the original paper,
+we keep logistic regression, with C ∈{10−3, . . . , 10} se-
+lected on the calibration mentions, as it performs best in our
+evaluation setting on all six models.
+13
+
+
+0
+5
+10
+15
+20
+25
+30
+0.0
+0.5
+1.0
+1.5
+Fraction of full swap
+LLaVA-1.5-7B
+Gemma-3-4B
+Qwen3.5-4B
+0
+.5
+1
+0
+10
+20
+30
+40
+Pass@10 (%)
+ρ = −0.10
+ρ = −0.77
+LLaVA-1.5-7B
+0
+.5
+1
+ρ = +0.75
+ρ = −0.71
+Gemma-3-4B
+0
+.5
+1
+1.5
+ρ = +0.55
+ρ = −0.81
+Qwen3.5-4B
+Layer
+Causal effect of the visual states
+Causal effect of the visual states at the layer
+Segmentation Pass@10 at each layer
+Layer of the J-List collapse
+J-List (ours)
+Logit Lens
+Figure 7. Causal effect of image tokens at every LLM layer and its correlation with J-List readout performance. Left: content shift
+at real mentions when visual states at layer l are replaced with those of an image with disjoint objects, as a fraction of the full swap at the
+input. Triangles: layer where the J-List Pass@10 of Fig. 3 collapses. Right: one point per layer with its causal effect from the left panel on
+the x axis, and the Pass@10 of the lens at that layer, as in Sec. 4.1, on the y axis.
+VIB-Probe [54]. No official implementation is provided,
+so we reimplement the method. A variational information
+bottleneck probe reads the outputs of all attention heads
+of all layers before the output projection W O, at the last
+sub-token of the mention. The probe is an MLP with hid-
+den sizes 1024/512/256, two residual blocks and a Gaus-
+sian bottleneck with dz = 256, trained with BCE plus a
+β-weighted KL term, with β warmed up to 3 · 10−4, and
+AdamW with learning rate 2·10−5. We use per-feature stan-
+dardization, batch size 32, a 10-epoch β warm-up, weight
+decay 0.01, and up to 100 epochs with early stopping (pa-
+tience 15) on 20% of the calibration images.
+HaloProbe [56]. An MLP on attention and logit features,
+trained balanced across position and repetition, is combined
+with a linear prior on these biases into a posterior. We use
+hidden size 256, Adam [25] with learning rate 10−3 and
+weight decay 10−3, 10 epochs, batch size 128, and 10 posi-
+tion strata given by quantiles of the calibration set.
+TruthLens [53]. A LoRA adapter teaches the model to emit
+a truthfulness score through the log-probability of a special
+token, read at the position predicting the mention. We re-
+train it on each MLLM: LoRA rank 8 and α = 16, learning
+rate 5 · 10−5 with cosine schedule, 2 epochs, β = 0.05,
+cref = −28, KL to the frozen model with weight 1. The
+exact training set is not released, so we sample 8 captions
+for each of 4,000 random COCO train images.
+UniProbe [46]. No official implementation is provided, so
+we reimplement the method. A graph is built from one in-
+termediate layer, with tokens as nodes and the strongest at-
+tention links as edges, and is classified by a typed GNN
+followed by a ViT layer over the image nodes and a Bi-
+GRU [8] over the response. Following the official recipe,
+we use hidden size 256, dropout 0.2/0.1, Adam with learn-
+ing rate 10−3 and weight decay 10−4, 8 epochs, while the
+read-out layer is selected by cross-validation on the calibra-
+tion mentions.
+Table 7. Dependence on lexical and synonym lists. AUROC
+on COCO, adding the J-List visual evidence features of Sec. 3.3
+to the decoding-state features hm: first the peak visual probabil-
+ity cm (Eq. (4)) and the spatial coverage counters on the lexical
+set, ˜
+N1,5(Vm) (Eq. (5)); then the counters on the synonym set,
+˜
+N1,5(Sm). Best in bold.
+Features
+LLaVA-1.5-7B
+Gemma-3-4B
+Qwen3.5-4B
+hm
+91.3
+90.9
+93.2
++ cm, ˜N1,5(Vm)
+91.9
+91.8
+93.8
++ ˜N1,5(Sm)
+92.3
+94.0
+95.5
+CADMP [52]. No official implementation is provided, so
+we reimplement the method. It measures how the attention
+onto the image drifts across layers. The top 30% of pix-
+els are masked with gray (value 128), and the features are
+[K, Porig, Pmasked, Porig −Pmasked], fed to an MLP with hid-
+den sizes 128/64, batch normalization, ReLU and dropout
+0.3. Training uses AdamW with learning rate 5 · 10−4 and
+weight decay 10−4, batch size 128, and early stopping.
+B. Additional Quantitative Results
+This section reports additional quantitative results that com-
+plement Sec. 4. We first study the lens itself: how many
+images are needed to fit it (Sec. B.1) and, through a causal
+analysis, why J-List degrades in the last layers (Sec. B.2).
+We then turn to the detector: we ablate the token sets used
+by the spatial coverage counters (Sec. B.3), assess its zero-
+shot transfer to AMBER (Sec. B.4), and compare it with
+non-linear classifiers (Sec. B.5). Finally, we apply the lens
+to the reasoning trace of Qwen3.5 (Sec. B.6).
+B.1. Number of Lens-Fitting Images
+Figure 6 shows the across-layers average Pass@10 seg-
+mentation results of Table 1 with lenses fitted on 10 to
+200 COCO images.
+Jacobian lenses are highly sample-
+efficient, reaching near-convergence with just 10 images
+14
+
+
+25
+100
+500
+4k
+85
+90
+95
+AUROC
+LLaVA-1.5-7B
+25
+100
+500
+4k
+Gemma-3-4B
+25
+100
+500
+4k
+Qwen3.5-4B
+25
+100
+500
+4k
+75
+80
+85
+AUROC
+LLaVA-1.5-7B
+25
+100
+500
+4k
+Gemma-3-4B
+25
+100
+500
+4k
+Qwen3.5-4B
+COCO training images
+Held-out COCO
+COCO training images
+Objects365 (zero-shot)
+Logistic regression (JAMES)
+Gradient boosting
+RBF-SVM
+MLP, 2 hidden layers
+MLP, 1 hidden layer
+Figure 8. Label efficiency of vm (J-List) + hm. AUROC over all mentions as a function of the number of COCO training images (log
+scale), on held-out COCO (left) and applied zero-shot to Objects365 (right), for five classifiers on the same features. Dotted line: the 500
+calibration images of our standard protocol.
+(24.8% Pass@10 for J-List on LLaVA-1.5-7B). Across fit-
+ting budgets, the performance gaps between J-Txt, J-Image,
+and J-List remain consistent on LLaVA and Gemma, while
+the advantage of J-List even widens on Qwen3.5-4B (+4.2
+points from 10 to 200 images).
+On the other hand, the
+distillation-trained Tuned Lens yields poor results under
+scarce supervision, dropping as low as 6.0% at 10 images
+on Gemma-3-4B, and requires substantially more samples
+to improve, yet fails to match J-List even at 200 images.
+B.2. Causal Role of Visual States
+To understand why J-List collapses in the last layers, we
+measure how much the visual states at each layer influence
+the generated caption (Fig. 7, left). We use a separate set
+of 200 COCO images per model and generate the captions
+with greedy decoding. At the output of decoder layer l, we
+replace the visual states of the image with those of a second
+image, drawn at random among the images whose ground-
+truth COCO classes are all different from those of the first
+one. At the position that predicts each real CHAIR men-
+tion, we then measure the content shift. Let M be the real
+CHAIR mentions of the caption, and let O1 and O2 be the
+object tokens of the classes of the first and second image,
+respectively, namely the first token of every CHAIR syn-
+onym. For a mention m, we denote by Pm(O) the prob-
+ability mass assigned to O at the position that predicts m,
+and by P (l)
+m (O) the same mass after the swap at layer l. The
+content shift of the swap is
+S(l) =
+X
+m∈M
+ 
+log P (l)
+m (O2)
+Pm(O2) −log P (l)
+m (O1)
+Pm(O1)
+!
+.
+(7)
+We report the causal effect of layer l as S(l)/S(in), where
+S(in) is the shift obtained when the second image is
+swapped in at the input, so all curves start at 1.
+Results are shown in Fig. 7, left. On all models, the ef-
+fect gradually decreases in the second half of the LLM and
+reaches zero in the last layers: at these depths, replacing the
+image has almost no causal effect on the response. Since the
+lens is fitted by averaging the causal influence of the visual
+tokens at each layer on the response, its readouts are weak
+at these depths simply because this influence is negligible.
+Causal effect and readout quality. By construction, the
+quality of the J-List readouts at a given layer is therefore
+tied to the importance of that layer in determining the re-
+sponse, a property that proves highly valuable for halluci-
+nation detection. To verify this, we correlate the quality of
+the readouts at each layer to the causal effect of the visual
+states at that layer (Fig. 7, right). We measure the qual-
+ity of the readouts at layer l with the Pass@10 of the seg-
+mentation evaluation (Sec. 4.1). Each point corresponds to
+one layer, with its causal effect from the left panel on the
+x axis and its Pass@10 on the y axis, and ρ is the Spear-
+man correlation between the two across the layers of the
+model. For the Logit Lens, the correlation is strongly nega-
+tive on all models (ρ = −0.77, −0.71, and −0.81): it reads
+best the states that matter least and poorly those that mat-
+ter most. J-List shows the opposite behavior on Gemma-
+3-4B and Qwen3.5-4B, with a clearly positive correlation
+(ρ = +0.75 and +0.55), while it is flat on LLaVA-1.5-7B
+(ρ = −0.10). As a result, J-List reads the most influential
+states far better than the Logit Lens, further justifying the
+better downstream hallucination detection results.
+B.3. Lexical and Synonym Token Sets
+The spatial coverage counters of Sec. 3.3 are evaluated on
+two token sets: the mention’s lexical set Vm and the syn-
+onym set Sm of its CHAIR category. Table 7 isolates their
+contributions, starting from the decoding-state features hm
+alone (91.3 / 90.9 / 93.2 AUROC on LLaVA / Gemma /
+Qwen). Adding the peak visual probability cm and the lex-
+ical counters ˜N1,5(Vm) yields consistent gains (+0.6 / +0.9
+/ +0.6), already outperforming the best baseline of Table 2
+across all models (90.8 / 91.4 / 93.0). Including the syn-
+15
+
+
+Table 8. Out-of-domain detection on AMBER. The detectors of
+Table 3, fitted on COCO, applied zero-shot to the generative task
+of AMBER [51] (1,004 images) with its native object annotations
+and evaluator. AUROC over all mentions. Best in bold, second
+best underlined.
+LLaVA-1.5
+Gemma-3
+Qwen3.5
+Method
+7B
+13B
+4B
+12B
+4B
+9B
+Zero-shot methods
+ProjectAway [22]
+85.1
+80.5
+69.9
+71.3
+72.3
+70.8
+Contextual lens [40]
+84.9
+83.8
+82.3
+79.4
+83.9
+84.2
+GLSim [39]
+85.7
+85.1
+81.9
+79.0
+75.2
+75.9
+PAS [19]
+80.2
+80.4
+66.4
+71.1
+68.1
+69.7
+InsLen [27]
+80.3
+80.5
+49.3
+57.8
+78.2
+75.4
+VisER [17]
+84.0
+86.1
+69.0
+72.1
+66.8
+68.4
+Learned methods
+MetaToken [14]
+81.7
+85.9
+81.3
+82.8
+82.3
+82.9
+HIRE (router) [49]
+76.5
+73.7
+46.0
+60.2
+44.7
+50.3
+Overthinking [48]
+84.0
+82.7
+78.6
+78.7
+70.8
+77.1
+VIB-Probe [54]
+86.3
+83.8
+82.6
+86.3
+85.9
+86.1
+HaloProbe [56]
+88.3
+88.3
+82.3
+86.1
+84.3
+83.1
+TruthLens [53]
+86.5
+86.9
+80.5
+82.5
+80.7
+83.3
+UniProbe [46]
+88.4
+82.7
+85.1
+89.2
+81.9
+83.4
+CADMP [52]
+80.6
+80.5
+75.6
+79.1
+72.4
+69.3
+vm (J-List) + hm (JAMES)
+90.1
+90.2
+86.6
+88.9
+89.5
+88.7
+onym counters ˜N1,5(Sm) completes the detector and brings
+a further +0.4 / +2.2 / +1.7 boost. This gain is most pro-
+nounced on Gemma and Qwen, where both Vm and Sm are
+almost always non-empty, whereas on LLaVA a third of the
+mentions fall back to Vm = {sm} with Sm = ∅.
+B.4. Out-of-Domain Detection on AMBER
+Table 8 applies the detectors of Table 3, fitted on the 500
+COCO calibration images, zero-shot to all 1,004 images of
+the generative split of AMBER [51], labeled with its native
+object annotations and evaluator; hallucinated mentions are
+11–23% of all mentions across models. Despite the shift
+in image domain and object vocabulary, our detector ranks
+first on five out of six models (86.6–90.2 AUROC), out-
+performing the strongest competitor by +1.5 to +3.6 points,
+and is a close second on Gemma-3-12B (88.9 vs. 89.2). No-
+tably, while the runner-up varies across architectures, com-
+bining vm and hm generalizes consistently across all model
+families and scales. Together with Objects365 and Pascal
+VOC (Table 3), our detector is therefore first or a close sec-
+ond on every model and out-of-domain benchmark.
+B.5. Choice of Classifier
+Figure 8 compares five classifiers:
+logistic regression,
+gradient-boosted trees, RBF-SVM, and MLPs with one or
+two hidden layers, all fitted on the same vm + hm fea-
+tures from 25 to 4,000 COCO training images. Across both
+held-out COCO and Objects365, all classifiers yield very
+close results from N = 500 onward (staying within 0.7 and
+1.1 AUROC points, respectively), with logistic regression
+frequently ranking first, especially at low and intermediate
+Table 9. Lens on the reasoning trace. AUROC over all men-
+tions of Qwen3.5-4B and Qwen3.5-9B with thinking enabled, on
+COCO. vm (J-List) are the visual evidence features of Sec. 3.3
+read by J-List on the image tokens, vm (J-Txt) the same features
+read by J-Txt on the tokens of the reasoning trace; hm are the
+decoding-state features (Sec. 3.3). Best in bold.
+Features
+Qwen3.5-4B
+Qwen3.5-9B
+vm (J-List)
+92.8
+92.2
+vm (J-Txt)
+90.9
+90.8
+vm (J-List) + vm (J-Txt)
+93.4
+93.2
+vm (J-List) + vm (J-Txt) + hm
+95.4
+95.5
+sample budgets. The lack of substantial gains from non-
+linear models indicates that JAMES features are already
+largely linearly separable, leaving no meaningful advantage
+of complex classifiers over a simple logistic regression.
+B.6. Grounding on the Reasoning Trace
+We next investigate whether, in models with reasoning ca-
+pabilities, visual grounding can be assessed on the reason-
+ing trace rather than only on the readings of the image it-
+self. To this end, we generate captions with thinking en-
+abled on our 5,000 test images, and train logistic regres-
+sion classifiers on features vm extracted from the reasoning
+traces with the standard textual J-Lens (J-Txt), with fitting
+following the protocol described in Sec. 4.2. As shown in
+Table 9, reasoning-trace features alone achieve an AUROC
+of 90.9 and 90.8 on Qwen3.5-4B and Qwen3.5-9B, respec-
+tively, remaining below the visual evidence (J-List: 92.8
+and 92.2). Concatenating the two sources outperforms ei-
+ther one alone, reaching 93.4 and 93.2. This corresponds to
+a gain of 2.5 and 2.4 points over the reasoning trace, and of
+0.6 and 1.0 points over the visual evidence, suggesting that
+the two signals are partly complementary. Finally, adding
+hm to the training features yields a further gain, for the best
+overall results reaching 95.4 and 95.5 AUROC.
+C. Limitations and Discussion
+A linear, dataset-averaged lens. J-List is a single linear
+map per layer, obtained by averaging Jacobians over a small
+set of images, which is what makes it cheap to fit (Sec. B.1).
+It therefore captures how visual states shape the response on
+average, not the input-specific, non-linear computation of a
+given image. The readout is informative only where visual
+states causally influence the output: in the last layers this
+influence vanishes and the lens degrades with it (Sec. B.2).
+A prompt-agnostic readout.
+J-List decodes the visual
+states into a generic readout of what each image patch con-
+tains: it is fitted once per model and is not tailored to the
+prompt, so it is agnostic to what the request asks or focuses
+on. Therefore, when the request focuses on relations be-
+tween objects, actions, or abstract and non-visible concepts,
+the answer is not something that a patch readout can extract.
+16
+
+
+Input
+J-List
+(ours)
+Logit Lens
+“person”
+JAMES .06 ✓
+Logit .53 ✗
+“hat”
+JAMES .72 ✓
+Logit .13 ✗
+“pancakes”
+JAMES .00 ✓
+Logit .90 ✗
+“tuba”
+JAMES .16 ✓
+Logit .65 ✗
+“flowers”
+JAMES .18 ✓
+Logit .71 ✗
+“pineapple”
+JAMES .21 ✓
+Logit .71 ✗
+LLaVA-1.5-7B
+LLaVA-1.5-13B
+Gemma-3-4B
+Gemma-3-12B
+Qwen3.5-4B
+Qwen3.5-9B
+Figure 9. Qualitative examples. For a mention per model, the original image (top) and the visual tokens on which the mentioned word is
+among the top-5 tokens decoded by J-List (middle) or by the Logit Lens (bottom) at any layer (darker: higher rank). Below: probability of
+hallucination given by our detector JAMES and by JAMES equipped with Logit Lens.
+Conditioning the readout on the prompt is a natural future
+direction to cover these cases.
+Evaluation bounded by the annotations.
+Like all the
+detectors we compare with, JAMES is trained and eval-
+uated on mentions that an annotated vocabulary can la-
+bel: CHAIR on COCO, and the native annotations of Ob-
+jects365, Pascal VOC and AMBER. Mentions outside these
+vocabularies are neither supervised nor assessed. Two re-
+sults suggest that the detector does not depend on a specific
+vocabulary: it transfers zero-shot to datasets with different
+categories (Tables 3 and 8), and the features computed on
+the mention’s own tokens already outperform the best base-
+line without any synonym list (Table 7). Measuring it on
+fully open-vocabulary mentions, however, requires annota-
+tions that current benchmarks do not provide.
+D. Qualitative Examples
+Figure 9 compares JAMES against the same classifier
+equipped with a Logit Lens on one example per model.
+On the hallucinated mention (hat), the Logit Lens produces
+spurious activations across the image patches, whereas J-
+List finds almost no visual support. Conversely, for the five
+ground-truth objects, J-List accurately localizes each target
+while the Logit Lens fails to elicit any meaningful signal.
+Two examples highlight the precision of our readout. In
+the pineapple example (Qwen3.5-9B), where a lunch box
+contains several foods side by side, J-List isolates the exact
+compartment holding the pineapple chunks without bleed-
+ing into adjacent items. In the tuba example (Gemma-3-
+12B), J-List successfully resolves a fine-grained category
+occupying only a small fraction of the image. In both cases,
+the Logit Lens yields flat maps, causing its detector to mis-
+classify valid mentions as hallucinations (scoring .71 and
+.65, compared to .21 and .16 for JAMES).
+17

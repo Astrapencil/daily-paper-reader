@@ -1,0 +1,2943 @@
+SUDOKU: UNDERSTANDING SPATIAL ORGANIZATION
+OF TISSUE BY LEARNING TO GENERATE
+Mo Chen1,2, Junjie Pang4, Adi Lin3, Erpai Luo1, Zhen Li1, Yuxiang Li3,
+Tao Qin2, Haiguang Liu2, Xuegong Zhang1, Shaoshuai Li3∗, Lei Wei1∗, Qijin Yin2∗
+1Tsinghua University
+2Zhongguancun Academy
+3BGI Research
+4University of the Chinese Academy of Sciences
+∗Corresponding authors
+ABSTRACT
+Tissue function emerges from the spatial organization of cells across multiple
+scales. Local interactions shape the state of each cell, and their collective effects
+give rise to multicellular structures. Spatial transcriptomics (ST) now profiles mil-
+lions of cells at known coordinates, making it possible to learn this organization
+from data. Most existing pre-training methods, however, focus on masked recon-
+struction at fixed masking rates to learn representations. Others generate cells au-
+toregressively along an order that tissue does not have. Here we present SUDOKU,
+a spatial foundation model that learns tissue organization through spatial discrete
+denoising. SUDOKU represents cell states with a hierarchical vocabulary, and
+learns the distribution of hidden cell states given spatial context across a full mask-
+ing range. This conditional formulation captures dependencies from local cellular
+interactions to coherent multicellular configurations without imposing a prede-
+fined order, and naturally unifies representation and generation as two inference
+regimes under full and partial observation. Pre-trained on a rigorously quality-
+controlled corpus of 49 million cells from 12 organs across human and mouse,
+SUDOKU outperforms existing pre-trained models and specialized methods on
+niche retrieval, multi-scale clustering, spatial generation and immune-recruitment
+prediction, taking a step toward a virtual tissue model built from ST data.
+1
+INTRODUCTION
+Tissue function emerges from the spatial organization of cells. At the local level, the state of a cell
+is shaped by the identities, states, and positions of surrounding cells through contact and secreted
+signals (Fischer et al., 2023; Cang et al., 2023). Beyond the cellular level, spatially neighboring
+cells organize into higher-order tissue structures such as layers, boundaries, and functional niches
+(Sch¨urch et al., 2020; Bhate et al., 2022). Tissue organization therefore reflects a hierarchy of spatial
+dependencies: local interactions constrain individual cell states, while their coordinated effects give
+rise to collective multicellular organization. Such structures are not simple aggregates of cells, but
+emerge from coordinated spatial relationships among them. A model of tissue must therefore cap-
+ture both local cellular dependencies and the higher-order organization arising from their collective
+arrangement.
+The rapidly growing scale of spatial transcriptomics (ST) makes it increasingly possible to learn
+tissue organization directly from data. Most spatial pre-training methods, however, have focused
+on representation learning. They reconstruct masked gene expression or cell states at one or a
+few predefined masking levels (Wen et al., 2024; Tejada-Lapuerta et al., 2025; Wang et al., 2025),
+regress latent embeddings (Zhao et al., 2025; Liu et al., 2026; Birk et al., 2026), or use contrastive
+objectives (Blampey et al., 2025) to learn representations of cells and neighborhoods. While repre-
+sentation learning serves important downstream analyses, such objectives expose the model to only
+one or a limited set of views of spatial dependency. Yet tissue organization is shaped by complex
+dependencies spanning individual cells, local neighborhoods, and collective multicellular configu-
+rations. Learning these dependencies from only a few predefined settings therefore risks capturing
+particular spatial relationships rather than the broader organizing principles of tissue.
+1
+arXiv:2611.37044v1  [cs.LG]  27 Nov 2026
+
+
+Two-level vector quantization
+Denoising backbone
+transformer blocks
+cell state
+distribution
+cell token
+coordinate
+by 2D-RoPE
+M
+M
+M
+M
+M
+random masking with rate t ~ U(0,1)
+cell and its
+neighborhoods
+expression
+encoder
+decoder
+reconstruction
+Level 1 coarse state
+Level 2 residual
+prediction head
+random masking rate t
+contextual cell
+embedding
+continuous
+embedding
+discrete
+token
+cross entropy loss
+Representation (t = 0)
+Retrieve similar niches
+Resolve at any scale
+niche
+embedding
+pooling
+cell embedding
+Generation (t > 0)
+Step 0
+Step T
+Complete missing region
+Generate around clone
+Learn multiscale spatial
+dependencies by varying t
+1
+0 cell–context
+compatibility
+local
+interaction
+niche
+pattern
+collective 
+organization
+Figure 1: Spatial discrete denoising. A coordinate-aware spatial transformer predicts masked cel-
+lular states from visible spatial context across variable masking rates, learning dependencies from
+local cell–context relationships to multicellular organization. The same model provides contextual
+representations under full observation and generates missing cellular configurations under partial
+observation.
+Generative modeling offers a complementary perspective by asking which cellular configurations
+are compatible with a given spatial context. GeST (Hao et al., 2025) models this autoregressively by
+serializing cells into a one-dimensional sequence. However, a tissue has no natural traversal order,
+and an imposed one lets a cell condition only on the cells listed before it.
+We argue that tissue organization is best learned by varying the observed spatial context. For a set of
+spatially neighboring cells with cell states X at coordinates P, a general tissue model should learn
+p(XM | X ¯
+M, P),
+(1)
+for arbitrary hidden subsets M. With only a few cells hidden, the task primarily probes local cell–
+context dependencies; as more cells are hidden, it increasingly requires recovering coherent mul-
+ticellular configurations. Varying the amount of observed context therefore exposes the model to
+a continuum from local cellular constraints to collective tissue organization. A model trained on
+this conditional then needs no separate objective for representation downstream tasks, as effective
+generative pre-training has been shown to yield transferable representations in language (Radford
+et al., 2018; Sahoo et al., 2024) and vision (Chen et al., 2020; Li et al., 2023a; Gabeur et al., 2026).
+Motivated by this view, we propose SUDOKU1, a spatial foundation model trained with spatial dis-
+crete denoising (Figure 1). A residual-quantized tokenizer maps whole-cell transcriptomes into a
+hierarchical vocabulary of discrete cell states, and a coordinate-aware spatial transformer is trained
+to recover masked cells from their visible context. By sampling the masking rate across nearly
+the full interval from zero to one, SUDOKU learns spatial dependencies under continuously varying
+amounts of observed context, from local cell–context relationships to coherent multicellular organi-
+zation, without imposing an artificial order on cells. Our main contributions are:
+(1) We formulate spatial tissue pre-training as learning conditional cellular distributions under arbi-
+trary partial observation, providing a unified view of local cellular dependence and collective tissue
+organization.
+(2) We introduce spatial discrete denoising as a new pre-training objective for ST. This approach
+combines a hierarchical cell-state vocabulary with a bidirectional, order-free spatial transformer
+trained across the full masking-rate spectrum. The pre-trained backbone serves as an encoder when
+the neighborhood is fully observed and performs generation when there are missing regions.
+1Named after the puzzle, in which each blank cell is filled with one of a fixed set of symbols, constrained
+by the filled cells around it.
+2
+
+
+(3) We pre-train SUDOKU on a high-quality corpus of 49 million cells from 12 organs across human
+and mouse, and show broad transfer across both representation and generation, outperforming exist-
+ing methods on niche retrieval, multi-scale clustering, spatial generation, and immune-recruitment
+prediction.
+2
+BACKGROUND AND RELATED WORK
+2.1
+KEY PROPERTIES OF ST DATA AND CHALLENGES OF DATA MODELING
+ST profiles each tissue section as a gene expression matrix, where each row is a cell and each column
+one of about twenty thousand genes, along with an additional two-dimensional physical coordinate
+for every cell. Here we show three key properties of such data, which bring challenges and call for
+specialized design of the training objective and model architecture.
+Expression is high-dimensional and noisy, and cell states are hierarchical.
+Gene-expression
+profiles are high-dimensional, sparse, and noisy: most entries of the expression matrix are zero
+(Svensson, 2020; Gong et al., 2023), while observed counts also reflect technical artifacts (Hafe-
+meister & Satija, 2019; Hartman & Satija, 2024). A neighborhood of hundreds of cells amounts
+to millions of measurements, too long to model as gene sequences. Meanwhile, cell states are hi-
+erarchically organized, from broad cell types to finer subtypes and functional states (Zeng, 2022;
+Domcke & Shendure, 2023; Bian et al., 2025). Predicting cell states as a flat set of unrelated cate-
+gories thus incorrectly penalizes a closely related state as heavily as an unrelated one.
+Spatial dependence is both local and collective.
+Cell states are shaped by the identities and
+positions of surrounding cells through contact and secreted signals (Fischer et al., 2023; Cang et al.,
+2023). These local relationships collectively organize neighboring cells into recurrent multicellular
+structures that define higher-order tissue organization (Sch¨urch et al., 2020; Bhate et al., 2022). A
+model trained to predict limited missing cells may learn how each cell depends on its surroundings,
+but can hardly understand how cells are jointly arranged into these structures.
+Tissues are not naturally one-dimensional.
+A tissue section is a set of cells embedded in physi-
+cal space. Each cell can be jointly influenced by neighbors from all directions (Fischer et al., 2023;
+Cang et al., 2023; Li et al., 2023b; Shao et al., 2022), and their relative spatial position does not
+change with how cells are listed. Therefore, serializing tissue into one-dimensional cell sequences
+for autoregressive generation imposes an artificial dependency structure, in which each cell is con-
+ditioned only on the cells placed before it, although the neighbors after it influence it just as much.
+Together, these properties require a tissue model to represent cellular states compactly, capture spa-
+tial dependencies from local cell–context relationships to collective organization, and preserve the
+native two-dimensional structure of tissue.
+2.2
+EXISTING PRE-TRAINING PARADIGMS FOR ST
+Representation learning. Most existing methods are designed to learn transferable representations
+of cells or their spatial context. Within this paradigm, several types of pre-training objectives have
+been explored.
+Masked reconstruction in expression space predicts the expression of masked genes or cells from
+the remaining context. CellPLM (Wen et al., 2024), Nicheformer (Tejada-Lapuerta et al., 2025) and
+scGPT-spatial (Wang et al., 2025) adopt this strategy with one or a few fixed masking rates. While
+CellPLM and scGPT-spatial are able to impute missing gene expression profiles, their capability is
+limited to imputation of partly observed cells rather than generating completely missing cell states.
+Masked reconstruction in latent space moves the reconstruction target to a cell embedding. SToFM
+(Zhao et al., 2025) regresses the embeddings of masked cells from a single-cell foundation model,
+and CellWorld (Liu et al., 2026) and TERRA (Birk et al., 2026) predict the latent from a teacher
+encoder. While this keeps prediction in a compact latent space with less noise, the output is still a
+point estimate that cannot be sampled.
+3
+
+
+Table 1: Pre-training objectives of spatial transcriptomics models. Mask rate: masking rate during
+training; Generative: whether the output is a distribution over cell states that can be sampled; Order-
+free: whether generation imposes no order on the cells; Multi-scale: whether the pre-trained model
+gives representations at more than one spatial scale.
+Method
+Token Pre-training task
+Mask rate
+Generative Order-free Multi-scale
+CellPLM
+cell
+masked expression regression 0.75 cells, 0.25 genes
+✗
+–
+✗
+Nicheformer gene
+masked gene prediction
+0.15
+✗
+–
+✗
+scGPT-spatial gene
+masked expression regression 0.25 / 0.5 / 0.75
+✗
+–
+✗
+SToFM
+cell
+masked embedding regression 0.10
+✗
+–
+✓
+CellWorld
+cell
+masked latent regression
+0.6
+✗
+–
+✗
+TERRA
+gene
+masked latent regression
+0.6
+✗
+–
+✗
+Novae
+–
+contrastive learning
+–
+✗
+–
+✓
+GeST
+cell
+autoregressive generation
+–
+✓
+✗
+✗
+SUDOKU
+cell
+discrete denoising
+U(0, 1)
+✓
+✓
+✓
+Contrastive learning avoids explicit reconstruction. Novae learns neighborhood representations
+through graph contrastive learning and prototype assignment (Blampey et al., 2025). These meth-
+ods are common for representation learning, but do not explicitly model the distribution of cellular
+configurations conditioned on spatial context.
+Generative modeling. Generative models instead aim to learn a distribution over cellular states
+or configurations. GeST (Hao et al., 2025) represents cells with discrete meta cells obtained from
+pre-clustering and generates them autoregressively. To apply autoregression, however, cells must
+first be serialized into a one-dimensional sequence with an imposed traversal order.
+Table 1 summarizes these spatial pre-training paradigms and their differences in prediction target,
+masking strategy, generative capability, and dependence on cell ordering.
+2.3
+MASKED DISCRETE GENERATIVE MODELING
+Before spatial transcriptomics, masked discrete modeling had proved effective as an alternative gen-
+erative paradigm to autoregressive factorization in other data modalities, including vision and natural
+language. D3PM introduced diffusion processes in discrete state spaces (Austin et al., 2021), while
+MaskGIT showed that masked tokens can be generated iteratively by repeatedly predicting and com-
+mitting high-confidence states (Chang et al., 2022). More recently, MDLM and RADD established
+that variable-rate masked prediction corresponds to the variational objective of an absorbing-state
+discrete diffusion process (Sahoo et al., 2024; Ou et al., 2025), and LLaDA demonstrated that this
+formulation can scale to large language models (Nie et al., 2025).
+SUDOKU builds on this line of work but differs in several aspects that follow from the properties of
+ST data in Section 2.1: what a token is, how tokens are placed in space, and how the visible context
+enters the model.
+3
+METHOD
+A tissue section is a set of n cells, S = {(pi, xi)}n
+i=1, where pi ∈R2 is the physical coordinate of
+cell i on the section and xi ∈RG is its expression vector over G genes. The neighborhood Ni of
+cell i is the set of cells within radius r of it. The task is to infer the states of the cells hidden in a
+neighborhood from the states of the visible ones and the coordinates of all of them.
+SUDOKU consists of two components: a hierarchical tokenizer that maps continuous cellular pro-
+files into discrete cell states, and a coordinate-aware spatial transformer trained by spatial discrete
+denoising. Together, they define this conditional distribution.
+3.1
+HIERARCHICAL CELL-STATE TOKENIZER
+Discrete denoising requires a compact state space over which masked cellular states can be predicted
+probabilistically. We therefore encode each cell into a discrete representation of its transcriptional
+state, reducing a high-dimensional expression profile to a small number of cell-state codes while
+4
+
+
+preserving relationships among related states. This also makes a neighborhood of hundreds of cells
+tractable as a collection of cellular states rather than millions of gene-level measurements.
+Because cellular states are hierarchically organized, we use residual quantization rather than a flat
+codebook. The first-level code captures a coarse state and the second-level code refines the residual
+variation within it. This structure makes nearby cellular states partially share their discrete represen-
+tation rather than treating all state mismatches equally.
+The tokenizer maps the expression xi ∈RG of a cell over G genes to a two-level residual-quantized
+code. The encoder fφ is an MLP over normalized log expression that outputs a 128-dimensional
+latent zi = fφ(xi). Two codebooks e(1), e(2) each hold K = 256 vectors of dimension 128, making
+the vocabulary size K2 = 65,536. The first level takes the code nearest to zi, the second level the
+code nearest to the residual, and the quantized latent is their sum:
+c(1)
+i
+= NN
+ zi; e(1)
+,
+c(2)
+i
+= NN
+ zi −e(1)
+c(1)
+i ; e(2)
+,
+zq,i = e(1)
+c(1)
+i
++ e(2)
+c(2)
+i ,
+(2)
+where NN(·; e) returns the index of the nearest code. A decoder gφ maps zq,i to the mean and
+dispersion of a negative-binomial distribution per gene (Lopez et al., 2018), (µi, ri) = gφ(zq,i),
+with the mean scaled by the total count si of the cell:
+NB
+ xig | siµig, rig
+
+=
+Γ(xig + rig)
+Γ(rig) Γ(xig + 1)
+
+rig
+rig + siµig
+rig
+siµig
+rig + siµig
+xig
+.
+(3)
+The training loss is the negative log-likelihood summed over genes plus a commitment term with
+β = 1,
+Ltok(φ) = −
+G
+X
+g=1
+log NB
+ xig | siµig, rig
+
++ β
+zi −sg(zq,i)
+2
+2,
+(4)
+where sg is the stop-gradient. Codebooks track the exponential moving average of the latents as-
+signed to each code. The joint code is written ci = (c(1)
+i , c(2)
+i ). The distance used at each quantiza-
+tion level, network widths, moving-average decay and batch composition are in Appendix A.
+3.2
+SPATIAL DISCRETE DENOISING
+We now train the spatial transformer to recover arbitrary subsets of cellular states from the remain-
+ing spatial context. By varying the masking rate across neighborhoods, the model is exposed to
+conditional inference problems ranging from local cell-state recovery to reconstruction of largely
+missing multicellular configurations.
+Forward process.
+The forward process corrupts a neighborhood by masking part of its cells, and
+the spatial transformer is trained to reverse it. For each neighborhood Ni a masking rate t ∼U(ϵ, 1)
+is drawn independently, with ϵ = 0.001, so that the model learns to generate from any amount of
+visible context. Each cell is masked independently with probability t, and both levels of a masked
+cell’s code are replaced by the mask symbol [M]:
+mj ∼Bernoulli(t),
+M = { j ∈Ni : mj = 1 },
+V = Ni \ M.
+(5)
+Input.
+The input to the spatial transformer consists of gene expression information and spatial
+information. For gene expression, visible cells are fed the linear projection Wzk of their continuous
+tokenizer latent and masked cells a learned mask vector u, and together they form the layer-0 input
+h0
+j. For spatial information, coordinates are first divided by the measured median nearest-neighbor
+spacing ds of section s, ˆpj = pj/ds, to align physical scale across platforms. Then ˆp enters
+every attention layer through an axial rotary positional encoding, in which the head dimension D
+is split in half, the first half rotated by the x component of ˆp and the second by the y component,
+with frequency ωm = θ−2m/(D/2) for the m-th pair of dimensions and θ = 10. Writing R(ˆp) =
+diag(Rx(ˆpx), Ry(ˆpy)) for the rotation and qj, kk for the query of cell j and the key of cell k at a
+layer, the attention score is
+ajk =
+ R(ˆpj)qj
+⊤ R(ˆpk)kk
+
+= q⊤
+j R(ˆpk −ˆpj) kk,
+(6)
+5
+
+
+so the score depends only on the relative displacement of the two cells; we ablate the positional
+encoding in Table 5. Theoretically, this way of positional encoding is invariant to translation but
+not to rotation. But in practice, we show that rotating the coordinates has almost no impact on the
+model (Appendix C). Continuous input with discrete targets follows BEiT v2 (Peng et al., 2022).
+This keeps more information of the visible cells and asks the model to learn the conditional cell state
+distribution at missing positions (Table 5).
+Backbone and output.
+The backbone is a transformer with 10 layers, width 256 and 8 heads,
+and the final hidden state of cell j is hj. Two classification heads give the K-way distributions of
+the first- and second-level codes, pθ(c(ℓ)
+j
+| zV , pN) for ℓ= 1, 2, where pθ denotes the spatial trans-
+former, zV are the latents of the visible cells and pN the coordinates of all cells in the neighborhood.
+Within a single forward pass, the code levels and masked cells are factorized conditionally on the
+visible context; we explain this design choice in Appendix A.
+Loss.
+The cross-entropy of both code levels on the masked cells, weighted by 1/t:
+L(θ) = Et EM∼Bern(t)
+1
+t
+X
+j∈M
+2
+X
+ℓ=1
+−log pθ
+ c(ℓ)
+j
+ zV , pN
+
+.
+(7)
+With the 1/t weighting, Equation 7 is the variational bound of absorbing-state discrete diffusion on
+the codes of a neighborhood (Sahoo et al., 2024; Ou et al., 2025). Minimizing it therefore trains
+a generative model of the whole neighborhood. Predicting a distribution over codes, rather than
+regressing the latent of a masked cell, has two benefits. A distribution can be sampled while a
+point estimate cannot. Regression is optimized by the average cell state given the context, whereas
+the distribution also separates contexts that admit different cell states with the same average, so
+the representations of the visible cells must encode more about the context. Replacing it by re-
+gression lowers both representation and generation (Table 5, Appendix G). Note that visible cells
+enter through their continuous latents zV rather than through their codes, different from the canon-
+ical MDLM objective (Sahoo et al., 2024). We show in Appendix D that the bound is unchanged,
+since the latent determines the code, thus the generative modeling property is preserved. The 1/t
+weighting balances contributions from different masking levels, so the model learns conditional dis-
+tributions across nearly the full range of observed context, from almost complete neighborhoods
+to largely missing configurations. The objective factorizes over the masked subset and needs no
+traversal order.
+Pre-training corpus.
+We curate a high-quality pre-training corpus of 396 single-cell resolution
+whole-transcriptome tissue sections, 161 human and 235 mouse, from 12 organs and from both
+normal and tumor tissue, 49.1 million cells in all, filtered by per-cell and per-section quality control.
+The corpus composition, quality control and hyperparameters are in Appendix A.
+3.3
+INFERENCE UNDER PARTIAL AND FULL OBSERVATION
+Generation.
+Starting from the missing set fully masked, unmask in T parallel steps. At step s let
+Ms be the set still masked, with M1 = M. One forward pass gives the two-level distribution of
+every j ∈Ms. Each level’s code is drawn by the Gumbel-max trick from the distribution tempered
+by a temperature τ, and the confidence of a cell is the probability of its drawn codes,
+ˆc(ℓ)
+j
+= arg max
+k
+h
+1
+τ log pθ
+ c(ℓ)
+j
+= k
+ ·
+
++ gjk
+i
+,
+σj =
+2
+X
+ℓ=1
+log pθ
+ ˆc(ℓ)
+j
+ ·
+
+,
+(8)
+with gjk ∼Gumbel(0, 1) drawn independently. The ks cells with the highest σj are committed with
+their drawn codes. At the next step they enter the conditioning through their codebook reconstruction
+zq(ˆcj) = e(1)
+ˆc(1)
+j
++ e(2)
+ˆc(2)
+j , and the rest remain in Ms+1. The commit count is near-uniform with the
+remainder placed in the last steps, ks = ⌊|M|/T⌋plus one when s > T −(|M| mod T), so that the
+hardest cells are decided with the most context. At τ = 1 every committed code is a sample from
+pθ, and as τ →0 the draw becomes the argmax and decoding is greedy. Within a step the committed
+cells are drawn independently given the current context, while dependence between generated cells
+is carried across steps, since every committed cell conditions all later draws, so the T steps carry
+dependence across generated cells and approximate a sample of the joint distribution over M.
+6
+
+
+Representation.
+When performing representation tasks, the neighborhood is fully visible. The
+final hidden state hi of the center cell i is its representation in context, and the neighborhood repre-
+sentation is the mean of hidden states within it,
+¯hi =
+1
+|Ni|
+X
+k∈Ni
+hk.
+(9)
+The neighborhood radius r controls the spatial scale of the readout and can be varied to obtain
+representations at multiple levels of tissue organization.
+4
+EXPERIMENTS
+We evaluate SUDOKU on five benchmarks that cover the two regimes of Section 3.3. Under full
+observation, we evaluate SUDOKU’s representation quality with niche retrieval on the human em-
+bryo atlas HESTA (Pan et al., 2026) and the human cortex dataset DLPFC (Maynard et al., 2021),
+and multi-scale clustering on MERFISH mouse brain data (Cohen et al., 2025). Under partial ob-
+servation, we test SUDOKU’s spatial generation on in-house sections of human and mouse brain and
+mouse kidney. Furthermore, we test SUDOKU’s generative ability in modeling tumor microenviron-
+ment and predicting immune recruitment of tumor clones in SPAC-seq, a spatial CRISPR screen of
+mouse lung metastases (Zhang et al., 2026) (Section 4.3). All benchmark sections are held out of
+pre-training. More details of datasets and evaluation protocols are in Appendix E and Appendix F.
+We report results of SUDOKU without fine-tuning in Appendix J.
+4.1
+REPRESENTING TISSUE ORGANIZATION ACROSS SECTIONS AND SCALES
+Niche retrieval.
+We first test whether SUDOKU’s representations recognize the same niche, a spa-
+tially localized group of cells with certain features, across independent tissue sections. Given a niche
+of interest (NOI) in a query section, the task is to retrieve the matching niches from other sections
+by the similarity of their representations, an operation behind atlas query and label transfer. HESTA
+provides organ-level NOIs from human embryo Stereo-seq sections at single-cell resolution, scored
+by cross-section retrieval AUPRC. DLPFC provides finer NOIs at cortical-layer junctions from 12
+human cortex Visium sections at spot resolution, a platform absent from pre-training, scored by
+PCC against a matching score computed from the layer labels. The task, the metrics and intuitive
+visualizations are in Appendix E.
+On HESTA, SUDOKU achieves the highest AUPRC on seven of the eight organs, with GeST leading
+only on jaw and teeth. Notably, SUDOKU outperforms the specialized niche-retrieval method QueST
+(Chen et al., 2024) on all eight organs (Table 2). We report the chance level of each organ, chance-
+normalized scores and the standard deviations over three seeds in Appendix H. On DLPFC, SUDOKU
+achieves the highest PCC on five of the seven niche classes, ties QueST on one, and is second only
+to QueST on the remaining class. These results show that the representations of SUDOKU support
+niche retrieval at both the organ and the layer-junction level, on single-cell data and on spot-level
+data from a platform unseen in pre-training.
+Table 2: Niche retrieval on HESTA, AUPRC per organ, and DLPFC, PCC per NOI type (the junction
+of two or three cortical layers including L3, L4, L5, L6 and White Matter). Rows are grouped into
+task-specific methods, spatial pre-trained models and ours. Bold: best; underline: second best.
+HESTA, AUPRC per organ
+DLPFC, PCC per neighborhood class
+Method
+Brain Liver Spinal Cartilage Ganglion Muscle Heart
+Jaw
+L3L4 L4L5 L5L6 L6WM L3L4L5 L4L5L6 L5L6WM
+QueST
+0.490 0.797 0.430
+0.352
+0.147
+0.277
+0.710 0.126 0.566 0.673 0.762
+0.746
+0.628
+0.720
+0.696
+CellPLM
+0.323 0.731 0.303
+0.278
+0.129
+0.276
+0.471 0.148 0.344 0.285 0.238
+0.015
+0.424
+0.269
+0.126
+Novae
+0.423 0.333 0.396
+0.238
+0.073
+0.147
+0.101 0.162 0.508 0.603 0.511
+0.620
+0.580
+0.557
+0.479
+Nicheformer
+0.334 0.589 0.350
+0.268
+0.121
+0.166
+0.208 0.136 0.265 0.240 0.120
+0.009
+0.352
+0.213
+−0.005
+scGPT-spatial 0.328 0.624 0.302
+0.250
+0.111
+0.270
+0.391 0.149 0.312 0.212 0.123 −0.005
+0.368
+0.191
+0.013
+SToFM
+0.228 0.467 0.234
+0.214
+0.075
+0.121
+0.063 0.098 0.073 0.128 0.135
+0.123
+0.120
+0.124
+0.112
+CellWorld
+0.224 0.574 0.207
+0.159
+0.082
+0.135
+0.081 0.086 0.261 0.325 0.222 −0.094
+0.382
+0.305
+0.059
+TERRA
+0.387 0.532 0.381
+0.235
+0.154
+0.186
+0.190 0.155 0.326 0.282 0.214 −0.030
+0.409
+0.261
+0.096
+GeST
+0.446 0.847 0.395
+0.315
+0.251
+0.410
+0.657 0.253 0.465 0.629 0.680
+0.626
+0.539
+0.646
+0.606
+SUDOKU
+0.517 0.932 0.503
+0.359
+0.264
+0.427
+0.758 0.207 0.566 0.698 0.765
+0.751
+0.604
+0.723
+0.705
+7
+
+
+Table 3: Multi-scale clustering on mouse brain, median ARI and NMI at three levels: Region (Allen
+brain division), Band (laminar band) and Cell type. Rows: task-specific methods, pre-trained mod-
+els, ours. Bold: best; underline: second best.
+Region
+Band
+Cell type
+Method
+ARI
+NMI
+ARI
+NMI
+ARI
+NMI
+STAGATE
+0.312
+0.469
+0.420
+0.634
+0.154
+0.383
+BANKSY
+0.111
+0.190
+0.091
+0.186
+0.440
+0.630
+CellPLM
+0.113
+0.170
+0.115
+0.140
+0.438
+0.671
+Novae
+0.264
+0.440
+0.334
+0.535
+0.121
+0.345
+Nicheformer
+0.246
+0.294
+0.144
+0.180
+0.345
+0.567
+scGPT-spatial
+0.177
+0.235
+0.223
+0.253
+0.364
+0.605
+SToFM
+0.176
+0.237
+0.229
+0.357
+0.283
+0.494
+CellWorld
+0.232
+0.309
+0.026
+0.043
+0.267
+0.435
+TERRA
+0.207
+0.304
+0.212
+0.355
+0.154
+0.390
+SUDOKU
+0.342
+0.491
+0.493
+0.629
+0.520
+0.776
+Multi-scale clustering.
+We next ask whether the same backbone resolves tissue at multiple levels
+via representations at different spatial scales. We use six whole-transcriptome MERFISH sections
+of mouse brain annotated at three levels: cell type, cortical laminar band and Allen brain division
+(Wang et al., 2020). For SUDOKU, cell-type clustering uses the contextual cell representation within
+50 µm, while laminar and regional clustering use pooled neighborhood representations at 50 and
+100 µm, respectively. For the other methods, we read out one embedding per cell and pool it over
+the same radii. Clustering performance is evaluated by ARI and NMI.
+SUDOKU achieves the highest ARI at all three organizational levels and the highest NMI at the cell-
+type and regional levels, and nearly ties with STAGATE (Dong & Zhang, 2022) at the laminar level
+(Table 3). Existing methods mostly capture part of the hierarchy: STAGATE and Novae score well
+on region and band but poorly on cell type, whereas BANKSY (Singhal et al., 2024) and CellPLM
+show the opposite pattern. These results show that a single pre-trained backbone can support repre-
+sentations from local cell identity to higher-order tissue organization by simply changing the spatial
+scale of the readout.
+4.2
+SPATIAL GENERATION OF MISSING CELLULAR CONFIGURATIONS
+We next evaluate the generative capability of SUDOKU by asking it to recover missing cell states
+from partially observed neighborhoods. From 31 human and mouse, brain and kidney sections, we
+construct 972 questions, each masking part of a 500-cell window in one of four missing geome-
+tries (scattered points, interior block, shell, multiple blocks) at one of three missing fractions (0.2,
+0.4, 0.6). Questions are further split into easy, medium and hard tertiles by the cell-type compo-
+sition complexity of the window. Generated cells are mapped to cell types through a code-to-type
+table built outside the window, and the metric is the cell-type accuracy of the generated cells. Be-
+sides GeST, the only existing spatial generative model, we compare with baselines that assign each
+masked cell the majority type of its k nearest visible cells (k-NN, k = 1, 5). Details on benchmark
+construction, code-to-type mapping and intuitive visualization of the questions are in Appendix E.
+Though accuracy falls with composition difficulty for every method, SUDOKU achieves the highest
+accuracy in every geometry-by-difficulty setting and every tissue group (Table 4). GeST stays below
+the k-NN baselines in many settings. These results show that SUDOKU recovers missing cellular
+configurations across organs, species and geometries. We report more baselines and the standard
+deviations over three seeds in Appendix I.
+4.3
+PREDICTING IMMUNE RECRUITMENT AFTER SPATIAL PERTURBATION
+Finally, we ask whether the learned conditional distribution predicts the immune recruitment around
+perturbed tumor clones from the state of the clone alone. We focus on immune recruitment around
+perturbed tumor clones: whether a tumor draws immune cells into its surroundings separates hot
+tumors from cold ones and shapes the response to immunotherapy (Galon & Bruni, 2019; Tumeh
+et al., 2014). SPAC-seq profiles mouse lung metastases whose tumor clones each carry a CRISPR
+perturbation. For each of 125 clones, we mask cells around it and ask the model to generate them,
+8
+
+
+Table 4: Spatial generation, cell-type accuracy of the generated cells on the 972 questions, split by
+missing geometry and difficulty (left) and by tissue group (right). AD: Alzheimer’s disease; Ctrl:
+control; M1, M2: two mice; Inj.: injured. Bold: best; underline: second best.
+By missing geometry and difficulty
+By tissue group
+Scattered
+Interior block
+Shell
+Multiple blocks
+Human brain
+Mouse brain
+Mouse kidney
+Method
+Easy
+Med.
+Hard
+Easy
+Med.
+Hard
+Easy
+Med.
+Hard
+Easy
+Med.
+Hard
+AD
+Ctrl
+M1
+M2
+Inj.
+Ctrl
+1-NN
+0.450 0.339 0.215 0.433 0.307 0.198 0.434 0.323 0.202 0.448 0.315 0.199 0.439
+0.372
+0.249 0.297 0.269
+0.382
+5-NN
+0.474 0.346 0.251 0.502 0.368 0.232 0.488 0.324 0.253 0.504 0.330 0.246 0.514
+0.457
+0.266 0.314 0.296
+0.377
+GeST
+0.503 0.321 0.249 0.476 0.326 0.261 0.486 0.282 0.249 0.483 0.296 0.252 0.485
+0.444
+0.228 0.294 0.317
+0.396
+SUDOKU 0.508 0.378 0.267 0.534 0.390 0.263 0.498 0.376 0.282 0.521 0.373 0.278 0.563
+0.469
+0.290 0.344 0.320
+0.406
+a
+GeST
+SUDOKU
+Expression
+interpolation
+0.5
+Spearman correlation coefficient
+0
+1
+0.77
+0.49
+0.11
+b
+0.5
+Normalized rank error
+0
+1
+0.12
+0.20
+0.28
+c
+Ground truth
+Immune% = 65%
+GeST
+Immune% = 10%
+SUDOKU
+Immune% = 63%
+Immune
+Tumor
+Other (ﬁbro., endo., etc.) 
+Surrounding band
+Tumor clone
+Figure 2: Immune recruitment in SPAC-seq. (a) Spearman correlation between predicted and mea-
+sured recruitment, mean over the three sections, one dot per section. (b) Rank error of each clone;
+boxes span the quartiles, whiskers 1.5 times the interquartile range, medians written beside the
+boxes; dots beyond the whiskers are outlier clones, whose rank error exceeds the upper quartile by
+more than 1.5 times the interquartile range. (c) A Cd274 (PD-L1) knockout clone (pink) and its
+50-µm band, colored by measured type and by the types generated by SUDOKU and GeST, with the
+immune fraction of the band above each.
+without telling the model which perturbation the clone carries. The immune-cell fraction among
+the generated cells is the predicted recruitment of the clone. We report the Spearman correlation
+between predicted and measured recruitment across the clones of a section, one value for each of
+the three sections, and the rank error of each clone, the absolute difference between its predicted and
+measured rank divided by the number of clones in the section, one value per clone. GeST and a sim-
+ple expression-interpolation baseline are used for comparison. Details of benchmark construction,
+baseline settings and metrics are in Appendix E.
+Table 5: Ablations on niche retrieval (HESTA
+AUPRC, mean over all 84,977 scoreable
+pairs) and spatial generation (type accuracy,
+mean over all 972 questions); each variant
+changes only the item named.
+Variant
+Representation
+Generation
+w/o residual quantization
+one level, 256 codes
+0.467
+0.305
+one level, 65,536 codes
+0.441
+0.247
+w/o generative objective
+latent regression
+0.429
+0.368
+latent regression (Gaussian)
+0.378
+0.370
+fixed masking rate 0.15
+0.489
+0.379
+w/o continuous visible input
+visible cells as codes
+0.401
+0.323
+w/o positional encoding
+RoPE removed
+0.406
+0.317
+SUDOKU
+0.503
+0.405
+SUDOKU reaches a Spearman correlation of 0.77
+averaged over the three sections, compared with
+0.49 for GeST and 0.11 for expression interpola-
+tion (Figure 2a). It also ranks the clones by immune
+recruitment more accurately, with a median rank er-
+ror of 0.12, compared with 0.20 for GeST and 0.28
+for interpolation (Figure 2b). These results show
+that SUDOKU recovers immune recruitment varia-
+tion across perturbed clones from the clone state.
+We compare with a direct predictor of immune re-
+cruitment and score three spatial readouts of the
+generated cells in Appendix L. As a case study, Fig-
+ure 2c shows a Cd274 knockout clone. Cd274 en-
+codes PD-L1, through which tumor cells switch off
+PD-1-bearing T cells, and the PD-1/PD-L1 axis is
+the target of checkpoint blockade immunotherapy
+(Tumeh et al., 2014; Galon & Bruni, 2019), so a
+clone that has lost it is expected to be heavily infil-
+trated. The measured immune fraction in its band is 0.65. SUDOKU generates 0.63 with a spatial
+pattern close to the measured one, whereas GeST generates 0.10 and collapses much of the band
+onto one non-immune type.
+9
+
+
+4.4
+ABLATIONS
+We ablate SUDOKU along four axes (Table 5), all variants sharing the backbone, corpus and sched-
+ule: the two-level vocabulary is replaced by one level with 256 or 65,536 codes; the generative
+objective is replaced by two predictive controls, regressing the latent of a masked cell with a squared-
+error or a Gaussian head instead of predicting a distribution over its codes (Appendix G), or fixing
+the masking rate at 0.15; visible cells enter as their codes instead of their continuous latents; and the
+positional encoding is removed.
+Residual quantization matters most for generation, where one level of either size loses up to 0.16
+accuracy. Regressing the latent instead of predicting a distribution hurts both representation and
+generation, and a fixed masking rate mainly hurts generation. Feeding visible cells as codes costs
+0.10 niche retrieval AUPRC and 0.08 cell type generation accuracy. Relative to the variant without
+positional encoding, SUDOKU improves niche retrieval AUPRC by 23.9% (0.406 to 0.503) and gen-
+eration accuracy by 12.1% (0.372 to 0.417) when both take the most probable cell type (Appendix I),
+indicating that SUDOKU uses where each cell is, beyond the cell composition of its neighborhood.
+Part of the larger generation gap in Table 5 (0.317 to 0.405) comes from reading types through the
+most probable code. The hierarchical vocabulary, the generative objective over the whole masking-
+rate axis, the continuous visible input and the positional encoding thus each carry part of the perfor-
+mance of SUDOKU.
+5
+DISCUSSION
+We present SUDOKU, a spatial foundation model that learns tissue organization through spatial dis-
+crete denoising. Beyond a new pre-training objective, the results support the view of the introduc-
+tion: tissue organization can be learned as conditional cellular distributions under arbitrary partial
+observation. Varying how much of a neighborhood is hidden exposes a continuum of spatial depen-
+dencies, from local cellular constraints to collective multicellular organization, and representation
+and generation arise as two regimes of this one conditional model rather than as separate objec-
+tives. On representation, generation and perturbation-response benchmarks, SUDOKU outperforms
+existing pre-trained models, specialized methods and autoregressive generation.
+SUDOKU still has several limitations. The tokenizer is an MLP over the whole transcriptome and
+therefore requires an input of fixed dimension. A design that accepts partial gene panels should be
+explored. Applying SUDOKU to new sections still requires self-supervised fine-tuning, and a larger
+pre-training corpus covering more platforms and spatial resolutions may improve its zero-shot gen-
+eralization. The spatial generation benchmark scores each generated cell by its type and does not
+yet measure neighborhood-level structure. Future evaluation will compare multi-scale neighbor-
+hood composition and cell-type co-occurrence between generated and measured tissue, in disease-
+associated neighborhoods and under in silico spatial perturbation. Finally, SUDOKU learns tissue
+organization from static spatial transcriptomic profiles. Extending it to tissue dynamics and to mor-
+phology, histology and other modalities, toward a model of tissue as a whole, is an important future
+direction.
+REFERENCES
+Jacob Austin, Daniel D. Johnson, Jonathan Ho, Daniel Tarlow, and Rianne van den Berg. Struc-
+tured Denoising Diffusion Models in Discrete State-Spaces. In Advances in Neural Information
+Processing Systems 34 (NeurIPS 2021), 2021.
+Salil S Bhate, Graham L Barlow, Christian M Sch¨urch, and Garry P Nolan. Tissue schematics map
+the specialization of immune tissue motifs and their appropriation by tumors. Cell Systems, 13
+(2):109–130.e6, 2022. doi: 10.1016/j.cels.2021.09.012.
+Haiyang Bian, Yinxin Chen, Lei Wei, and Xuegong Zhang. uHAF: a unified hierarchical annotation
+framework for cell type standardization and harmonization. Bioinformatics, 41(4):btaf149, 2025.
+doi: 10.1093/bioinformatics/btaf149.
+Sebastian Birk, Mohammad Vali Sanian, Amirhossein Vahidi, Samuel Ogden, Daniyal Jafree,
+Adib Miraki Feriz, Carlo Leonardi, Arpit Merchant, Zichen He, Lloyd Steele, Adam Boxall,
+10
+
+
+Marta Rosa Sallese, Jonas Maaskola, Ciro Ramirez-Suastegui, Sevda Ogut, et al. Multi-scale
+modeling of human tissues from spatial transcriptomics with TERRA.
+bioRxiv, 2026.
+doi:
+10.64898/2026.07.29.741565. Preprint.
+Quentin Blampey, Hakim Benkirane, Nad`ege Bercovici, Kevin Mulder, Gr´egoire Gessain, Flo-
+rent Ginhoux, Fabrice Andr´e, and Paul-Henry Courn`ede.
+Novae: a graph-based foundation
+model for spatial transcriptomics data. Nature Methods, 22:2539–2550, 2025. doi: 10.1038/
+s41592-025-02899-6.
+Zixuan Cang, Yanxiang Zhao, Axel A Almet, Adam Stabell, Raul Ramos, Maksim V Plikus, Scott X
+Atwood, and Qing Nie. Screening cell–cell communication in spatial transcriptomics via collec-
+tive optimal transport. Nature Methods, 20:218–228, 2023. doi: 10.1038/s41592-022-01728-4.
+Huiwen Chang, Han Zhang, Lu Jiang, Ce Liu, and William T. Freeman. MaskGIT: Masked Gener-
+ative Image Transformer. In IEEE/CVF Conference on Computer Vision and Pattern Recognition
+(CVPR), pp. 11305–11315, 2022. doi: 10.1109/CVPR52688.2022.01103.
+Mark Chen, Alec Radford, Rewon Child, Jeffrey Wu, Heewoo Jun, David Luan, and Ilya Sutskever.
+Generative Pretraining From Pixels.
+In Proceedings of the 37th International Conference on
+Machine Learning (ICML), volume 119 of Proceedings of Machine Learning Research, pp. 1691–
+1703, 2020.
+Mo Chen, Minsheng Hao, Xinquan Liu, Lin Deng, Peng Liu, Chen Li, Dongfang Wang, Kui Hua,
+Liang Guo, Xuegong Zhang, and Lei Wei. Querying structural and functional niches on spatial
+transcriptomics data. arXiv preprint arXiv:2410.10652, 2024. doi: 10.48550/arXiv.2410.10652.
+Limor Cohen, Aaron Halpern, Timothy R. Blosser, Phil Che, Xingjie Pan, and Xiaowei Zhuang.
+Whole-transcriptome-scale and isoform-resolved spatial imaging of single cells in complex tis-
+sues. bioRxiv, 2025. doi: 10.1101/2025.08.27.672533.
+Jade Copet, Felix Kreuk, Itai Gat, Tal Remez, David Kant, Gabriel Synnaeve, Yossi Adi, and Alexan-
+dre D´efossez. Simple and Controllable Music Generation. In Advances in Neural Information
+Processing Systems 36 (NeurIPS 2023), 2023.
+Silvia Domcke and Jay Shendure. A reference cell tree will serve science better than a reference cell
+atlas. Cell, 186(6):1103–1114, 2023. doi: 10.1016/j.cell.2023.02.016.
+Kangning Dong and Shihua Zhang. Deciphering spatial domains from spatially resolved transcrip-
+tomics with an adaptive graph attention auto-encoder. Nature Communications, 13:1739, 2022.
+doi: 10.1038/s41467-022-29439-6.
+David S Fischer, Anna C Schaar, and Fabian J Theis. Modeling intercellular communication in
+tissues using spatial graphs of cells. Nature Biotechnology, 41:332–336, 2023. doi: 10.1038/
+s41587-022-01467-z.
+Valentin Gabeur, Shangbang Long, Songyou Peng, Paul Voigtlaender, Shuyang Sun, Yanan Bao,
+Karen Truong, Zhicheng Wang, Wenlei Zhou, Jonathan T. Barron, Kyle Genova, Nithish Kannen,
+Sherry Ben, Yandong Li, Mandy Guo, et al. Image Generators are Generalist Vision Learners.
+arXiv preprint arXiv:2604.20329, 2026. doi: 10.48550/arXiv.2604.20329.
+J´erˆome Galon and Daniela Bruni. Approaches to treat immune hot, altered and cold tumours with
+combination immunotherapies. Nature Reviews Drug Discovery, 18(3):197–218, 2019. doi: 10.
+1038/s41573-018-0007-y.
+V. P. Godambe. An Optimum Property of Regular Maximum Likelihood Estimation. The Annals of
+Mathematical Statistics, 31(4):1208–1211, 1960. doi: 10.1214/aoms/1177705693.
+Jing Gong, Minsheng Hao, Xingyi Cheng, Xin Zeng, Chiming Liu, Jianzhu Ma, Xuegong Zhang,
+Taifeng Wang, and Le Song. xTrimoGene: An Efficient and Scalable Representation Learner for
+Single-Cell RNA-Seq Data. In Advances in Neural Information Processing Systems 36 (NeurIPS
+2023), pp. 69391–69403, 2023. doi: 10.52202/075280-3039.
+11
+
+
+Christoph Hafemeister and Rahul Satija. Normalization and variance stabilization of single-cell
+RNA-seq data using regularized negative binomial regression. Genome Biology, 20:296, 2019.
+doi: 10.1186/s13059-019-1874-1.
+Minsheng Hao, Nan Yan, Haiyang Bian, Yixin Chen, Jin Gu, Lei Wei, and Xuegong Zhang. GeST:
+Towards Building A Generative Pretrained Transformer for Learning Cellular Spatial Context.
+bioRxiv, 2025. doi: 10.1101/2025.04.09.648072. Preprint.
+Austin Hartman and Rahul Satija. Comparative analysis of multiplexed in situ gene expression
+profiling technologies. eLife, 13:RP96949, 2024. doi: 10.7554/eLife.96949.1. Reviewed preprint.
+Kaiming He, Xinlei Chen, Saining Xie, Yanghao Li, Piotr Doll´ar, and Ross Girshick. Masked Au-
+toencoders Are Scalable Vision Learners. In 2022 IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pp. 15979–15988, 2022. doi: 10.1109/CVPR52688.2022.01553.
+Tianhong Li, Huiwen Chang, Shlok Kumar Mishra, Han Zhang, Dina Katabi, and Dilip Krishnan.
+MAGE: MAsked Generative Encoder to Unify Representation Learning and Image Synthesis.
+In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp. 2142–2152,
+2023a. doi: 10.1109/CVPR52729.2023.00213.
+Zhuoxuan Li, Tianjie Wang, Pentao Liu, and Yuanhua Huang. SpatialDM for rapid identification
+of spatially co-expressed ligand–receptor and revealing cell–cell communication patterns. Nature
+Communications, 14:3995, 2023b. doi: 10.1038/s41467-023-39608-w.
+Haiping Liu, Qian Zhao, Lijing Lin, Jingyuan Sun, and Hongpeng Zhou. CellWorld: From Gene-
+Level Reconstruction to Latent Cell Prediction in Spatial Transcriptomics Foundation Models.
+arXiv preprint arXiv:2608.06659, 2026. doi: 10.48550/arXiv.2608.06659.
+Romain Lopez, Jeffrey Regier, Michael B Cole, Michael I Jordan, and Nir Yosef. Deep generative
+modeling for single-cell transcriptomics. Nature Methods, 15(12):1053–1058, 2018. doi: 10.
+1038/s41592-018-0229-2.
+Kristen R Maynard, Leonardo Collado-Torres, Lukas M Weber, Cedric Uytingco, Brianna K
+Barry, Stephen R Williams, Joseph L Catallini, Matthew N Tran, Zachary Besich, Madhavi Tip-
+pani, Jennifer Chew, Yifeng Yin, Joel E Kleinman, Thomas M Hyde, Nikhil Rao, Stephanie C
+Hicks, Keri Martinowich, and Andrew E Jaffe.
+Transcriptome-scale spatial gene expression
+in the human dorsolateral prefrontal cortex.
+Nature Neuroscience, 24:425–436, 2021.
+doi:
+10.1038/s41593-020-00787-0.
+Shen Nie, Fengqi Zhu, Zebin You, Xiaolu Zhang, Jingyang Ou, Jun Hu, Jun Zhou, Yankai Lin,
+Ji-Rong Wen, and Chongxuan Li. Large Language Diffusion Models. In Advances in Neural
+Information Processing Systems 38 (NeurIPS 2025), pp. 56354–56392, 2025. doi: 10.52202/
+085713-1689.
+Jingyang Ou, Shen Nie, Kaiwen Xue, Fengqi Zhu, Jiacheng Sun, Zhenguo Li, and Chongxuan Li.
+Your Absorbing Discrete Diffusion Secretly Models the Conditional Distributions of Clean Data.
+In International Conference on Learning Representations (ICLR), 2025. arXiv:2406.03736.
+Jiexue Pan, Yuejiao Li, Zhongliang Lin, Qing Lan, et al.
+Spatiotemporal transcriptome at-
+las of human embryos after gastrulation.
+Nature, 654(8119):751–761, 2026.
+doi: 10.1038/
+s41586-026-10545-0.
+Zhiliang Peng, Li Dong, Hangbo Bao, Qixiang Ye, and Furu Wei. BEiT v2: Masked Image Mod-
+eling with Vector-Quantized Visual Tokenizers. arXiv preprint arXiv:2208.06366, 2022. doi:
+10.48550/arXiv.2208.06366.
+Alec Radford, Karthik Narasimhan, Tim Salimans, and Ilya Sutskever. Improving Language Under-
+standing by Generative Pre-Training. Technical report, OpenAI, 2018.
+Subham Sekhar Sahoo, Marianne Arriola, Yair Schiff, Aaron Gokaslan, Edgar Marroquin, Justin T.
+Chiu, Alexander M. Rush, and Volodymyr Kuleshov. Simple and Effective Masked Diffusion
+Language Models. In Advances in Neural Information Processing Systems 37 (NeurIPS 2024),
+pp. 130136–130184, 2024. doi: 10.52202/079017-4135.
+12
+
+
+Christian M Sch¨urch, Salil S Bhate, Graham L Barlow, et al. Coordinated cellular neighborhoods
+orchestrate antitumoral immunity at the colorectal cancer invasive front.
+Cell, 182(5):1341–
+1359.e19, 2020. doi: 10.1016/j.cell.2020.07.005.
+Xin Shao, Chengyu Li, Haihong Yang, Xiaoyan Lu, Jie Liao, Jingyang Qian, Kai Wang, Junyun
+Cheng, Penghui Yang, Huajun Chen, Xiao Xu, and Xiaohui Fan. Knowledge-graph-based cell–
+cell communication inference for spatially resolved transcriptomic data with SpaTalk. Nature
+Communications, 13:4429, 2022. doi: 10.1038/s41467-022-32111-8.
+Vipul Singhal, Nigel Chou, Joseph Lee, Yifei Yue, Jinyue Liu, Wan Kee Chock, Li Lin, Yun-Ching
+Chang, Erica Mei Ling Teo, Jonathan Aow, Hwee Kuan Lee, Kok Hao Chen, and Shyam Prab-
+hakar. BANKSY unifies cell typing and tissue domain segmentation for scalable spatial omics
+data analysis. Nature Genetics, 56:431–441, 2024. doi: 10.1038/s41588-024-01664-3.
+Valentine Svensson. Droplet scRNA-seq is not zero-inflated. Nature Biotechnology, 38:147–150,
+2020. doi: 10.1038/s41587-019-0379-5.
+Alejandro Tejada-Lapuerta, Anna C Schaar, Robert Gutgesell, Giovanni Palla, Lennard Halle,
+Mariia Minaeva, Larsen Vornholz, Leander Dony, Francesca Drummer, Till Richter, Mojtaba
+Bahrami, and Fabian J Theis. Nicheformer: a foundation model for single-cell and spatial omics.
+Nature Methods, 22:2525–2538, 2025. doi: 10.1038/s41592-025-02814-z.
+Paul C. Tumeh, Christina L. Harview, Jennifer H. Yearley, I. Peter Shintaku, Emma J. M. Taylor,
+Lidia Robert, Bartosz Chmielowski, Marko Spasic, Gina Henry, Voicu Ciobanu, Alisha N. West,
+Manuel Carmona, Christine Kivork, Elizabeth Seja, Grace Cherry, et al. PD-1 blockade induces
+responses by inhibiting adaptive immune resistance. Nature, 515(7528):568–571, 2014. doi:
+10.1038/nature13954.
+Chloe Wang, Haotian Cui, Andrew Zhang, Ronald Xie, Hani Goodarzi, and Bo Wang. scGPT-
+spatial: Continual Pretraining of Single-Cell Foundation Model for Spatial Transcriptomics.
+bioRxiv, 2025. doi: 10.1101/2025.02.05.636714. Preprint.
+Quanxin Wang, Song-Lin Ding, Yang Li, et al. The Allen Mouse Brain Common Coordinate Frame-
+work: A 3D Reference Atlas. Cell, 181(4):936–953.e20, 2020. doi: 10.1016/j.cell.2020.04.007.
+Colin Wei, Sang Michael Xie, and Tengyu Ma. Why Do Pretrained Language Models Help in
+Downstream Tasks? An Analysis of Head and Prompt Tuning. In Advances in Neural Information
+Processing Systems 34 (NeurIPS 2021), 2021.
+Hongzhi Wen, Wenzhuo Tang, Xinnan Dai, Jiayuan Ding, Wei Jin, Yuying Xie, and Jiliang Tang.
+CellPLM: Pre-training of Cell Language Model Beyond Single Cells. In International Conference
+on Learning Representations (ICLR), 2024. bioRxiv preprint 10.1101/2023.10.03.560734.
+Zizhen Yao, Cindy T J van Velthoven, Michael Kunst, Meng Zhang, Delissa McMillen, Changkyu
+Lee, Won Jung, Jeff Goldy, Aliya Abdelhak, Matthew Aitken, Katherine Baker, Pamela Baker,
+Eliza Barkan, Darren Bertagnolli, Ashwin Bhandiwad, et al. A high-resolution transcriptomic
+and spatial atlas of cell types in the whole mouse brain. Nature, 624:317–332, 2023. doi: 10.
+1038/s41586-023-06812-z.
+Hongkui Zeng. What is a cell type and how to define it?
+Cell, 185(15):2739–2755, 2022. doi:
+10.1016/j.cell.2022.06.031.
+Haorui Zhang, Zongxu Zhang, Peiyu Wang, Tian Xu, Xiaoyu Chen, Yanping Zhao, Siyu Lin, Wenjie
+Cai, Pengfei Ren, Ce Luo, Peng Zhang, Yunfeng Wang, Sen Hou, Yahui Zhao, Hu Zeng, et al.
+Uncovering spatially resolved functional genomics with CRISPR screen sequencing. Cell, 189:
+4594–4618.e48, 2026. doi: 10.1016/j.cell.2026.04.049.
+Suyuan Zhao, Yizhen Luo, Ganbo Yang, Yan Zhong, Hao Zhou, and Zaiqing Nie. SToFM: a Multi-
+scale Foundation Model for Spatial Transcriptomics. In Proceedings of the 42nd International
+Conference on Machine Learning (ICML), 2025. arXiv:2507.11588.
+13
+
+
+A
+PRE-TRAINING DETAILS
+Pre-training corpus.
+The corpus is 396 cell-segmented whole-transcriptome Stereo-seq sections,
+161 human and 235 mouse, covering 12 organs (brain, skin, intestine, eye, heart, liver, stomach,
+breast, nasopharynx, lung, bone and ovary), 356 normal and 40 tumor, 49.1 million cells. This
+corpus is what remains of about 80 million cells after the following quality control: a cell with fewer
+than 100 detected genes is dropped, and a section is dropped when this removes more than 20% of
+its cells. Genes are restricted to the 15,903 protein-coding genes with a one-to-one human–mouse
+ortholog, so one vocabulary serves both species. A cell is a neighborhood center in pre-training only
+when at least 10 cells lie within 150 µm of it.
+Hyperparameters.
+Table A.1 lists the tokenizer, the backbone and the pre-training schedule. The
+tokenizer uses cosine distance at the first level and Euclidean distance on the residual at the second,
+and each of its batches draws one cell from each of 1,024 sections with replacement, so that no
+section dominates the codebook statistics of a batch. The tokenizer trains for 1.8 hours and the
+backbone for 3.4 hours, each on one A100 80G GPU.
+Second-level head.
+The two classification heads of Section 3.2 predict the two code levels in-
+dependently, in one forward pass with one head per level. MusicGen (Copet et al., 2023) uses a
+similar design for residual-quantized audio tokens. A variant whose second-level head also takes
+the first-level code as input, trained with teacher forcing, gives little gain over the independent heads
+(Table A.2), so SUDOKU keeps the simpler design.
+Table A.1: Hyperparameters of the tokenizer, the backbone, pre-training and decoding.
+Tokenizer
+Encoder / decoder widths
+512, 256, 128 / 256, 512
+Latent dimension
+128
+Codebooks
+2 levels × 256 codes
+Distance per level
+cosine, Euclidean
+Codebook update
+exponential moving average, decay 0.99
+Commitment weight β
+1.0
+Normalization
+BatchNorm
+Batch
+1,024 sections × 1 cell
+Steps, learning rate
+90,000, 10−3
+Weight decay, gradient clipping
+0.01, 1.0
+Backbone
+Layers, width, heads, MLP width
+10, 256, 8, 1,024
+Positional encoding
+axial RoPE, θ = 10
+Neighborhood radius, minimum cells
+150 µm, 10
+Pre-training
+Masking rate
+t ∼U(0.001, 1)
+Batch
+768 neighborhoods × 2 accumulation steps
+Steps, learning rate
+32,500, 10−4 constant
+Optimizer
+β = (0.9, 0.95), weight decay 0.01, gradient clipping 1.0
+Decoding
+Steps T, temperature τ
+32, 0
+Table A.2: Second-level head, with everything else fixed; metrics as in Table 5.
+Second-level head
+Representation
+Generation
+Independent (SUDOKU)
+0.503
+0.405
+Conditioned on the first-level code
+0.501
+0.410
+14
+
+
+B
+CODEBOOK USAGE
+We count the codes of all 49.1 million cells of the pre-training corpus to check that the codebooks
+are not collapsed. Every code at both levels is in use, the least used one by 2,075 cells at level
+1 and 2,263 cells at level 2 (Figure A.1), and 39,718 of the 65,536 two-level code pairs are used
+(Table A.3).
+We measure the diversity of the codes by the cosine similarity of every pair of codes in a codebook
+(Table A.4). The most similar pair has a cosine similarity of 0.794 at level 1 and 0.809 at level 2,
+so no two codes are near duplicates. The median pairwise cosine similarity is close to zero at both
+levels, so the codes point in diverse directions instead of crowding together.
+103
+104
+105
+106
+Cells
+Level-1 codebook
+0
+32
+64
+96
+128
+160
+192
+224
+256
+Code index
+103
+104
+105
+106
+Cells
+Level-2 codebook
+Figure A.1: Number of pre-training cells on each code of the level-1 and level-2 codebooks, on a
+logarithmic axis.
+Table A.3: Codebook utilization over the 49.1
+million cells of the pre-training corpus.
+Used
+Total
+Utilization
+Level-1 codes
+256
+256
+100.0%
+Level-2 codes
+256
+256
+100.0%
+Code pairs
+39,718
+65,536
+60.6%
+Table A.4: Cosine similarity among the 32,640
+pairs of codes in each codebook.
+Level 1
+Level 2
+Median cosine similarity
+0.019
+0.003
+Largest cosine similarity
+0.794
+0.809
+15
+
+
+C
+ROTATION OF THE COORDINATES AT TEST TIME
+Theoretically, the 2D RoPE of Section 3.2 is not rotation-invariant, since the two halves of each
+head are rotated by the x and y components of the displacement separately. In practice, sections are
+placed on the slide at arbitrary orientations, so we test how much rotating the coordinates at test time
+affects the model performance. We keep the fine-tuned SUDOKU weights and rotate only the center-
+relative coordinates that enter the positional encoding, at degrees including 45, 90, 158, 180 and
+279 (158 and 279 degrees are drawn at random). The neighborhood graphs, the measured spacing
+and the tokenizer codes remain unchanged. The 0-degree setting thus refers to the original model.
+Table A.5 reports the results. The representation moves little at every stage of the readout. The
+cosine similarity between the rotated and the unrotated run is near 1 in all settings. As a comparison,
+we also randomly draw representations of different items without rotation, whose median cosine
+similarity is only 0.19, 0.30 and 0.07. In downstream performance metrics, HESTA AUPRC almost
+has no change as well. For the generation accuracy, it moves by at most 0.008. These results show
+that in practice, the model is robust to arbitrary rotations of the coordinates.
+Table A.5: Impact of test-time coordinate rotation on the model. Top: median cosine similarity
+between the rotated and the unrotated run of the same item at each stage of the HESTA readout;
+the last column is the median cosine between two different items at 0 degrees. Bottom: benchmark
+scores at each angle. –: not exported.
+Rotation angle (degrees)
+Different
+0
+45
+90
+158
+180
+279
+items
+Cosine similarity to the unrotated run, median
+Cell representation h
+1
+0.9976
+0.9953
+–
+0.9941
+–
+0.19
+Neighborhood representation ¯h
+1
+0.9999
+0.9998
+0.9997
+0.9997
+0.9998
+0.30
+Niche query vector
+1
+0.99999 0.99999 0.99998 0.99998 0.99999
+0.07
+Benchmark readings
+HESTA AUPRC
+0.503
+0.503
+0.503
+0.502
+0.502
+0.503
+Generation accuracy
+0.405
+0.401
+0.397
+0.397
+0.397
+0.399
+16
+
+
+D
+TRAINING OBJECTIVE AS A VARIATIONAL BOUND
+Section 3.2 feeds visible cells as continuous latents but predicts discrete codes, which differs from
+masked diffusion language models (Sahoo et al., 2024; Ou et al., 2025), where both the input and
+the target are codes. This appendix shows that Equation 7 is nevertheless the variational bound of an
+absorbing-state diffusion model over the neighborhood, so minimizing it trains a generative model.
+The argument has three steps: the token is defined as the pair of a latent and its code, so that a
+diffusion over tokens may condition on latents; the reverse process is factorized so that the network
+only predicts the code; and the extra term this introduces into the bound does not depend on the
+network.
+State space.
+Fix the neighborhood N and its coordinates pN; only cell states diffuse, and every
+distribution below is conditioned on pN. The token of cell j is the pair xj = (zj, cj) of its tokenizer
+latent and its two-level code cj = Q(zj), a deterministic function of the latent under the frozen
+tokenizer. The data distribution is the distribution q(xN) of these pairs over corpus neighborhoods.
+Forward and reverse process.
+The absorbing forward process replaces each token independently
+by the mask with probability t; it acts on whole tokens and does not depend on what a token contains.
+Writing Mt for the masked set and xt for the partially masked neighborhood, the reverse process
+of Sahoo et al. (2024) unmasks each masked cell independently and draws its token from a model
+pθ(xj | xt). We take
+pθ(xj | xt) = pθ(cj | xt) qtok(zj | cj),
+(10)
+where qtok(z | c) is the distribution of tokenizer latents within the cell of code c over the corpus, a
+fixed distribution that does not depend on θ. Since cV = Q(zV ), the partially masked neighborhood
+xt carries exactly the information of (zV , pN), so pθ(cj | xt) is the network of Section 3.2, read at
+the masked cells.
+The bound.
+For the absorbing process with the linear schedule, the negative evidence lower bound
+of Sahoo et al. (2024) and Ou et al. (2025) in continuous time is
+−log pθ(xN) ≤Et∼U(0,1) Ext
+1
+t
+X
+j∈Mt
+−log pθ(xj | xt).
+(11)
+Substituting Equation 10 splits the summand into −log pθ(cj | zV , pN) −log qtok(zj | cj). The
+second term does not depend on θ, so the right-hand side equals Equation 7 plus a constant, and
+minimizing Equation 7 minimizes the bound. The 1/t weighting is the schedule term of the bound.
+Equation 7 is therefore the negative evidence lower bound of a generative model over neighborhoods,
+up to a constant, which is the property used in Section 3.2.
+Relation to the sampler.
+The bound above concerns the model with the reverse process of Equa-
+tion 10, in which the unmasked cells are chosen at random and the latent of an unmasked cell is
+drawn from qtok(z | c). The sampler of Section 3.3 uses the same network but approximates this
+reverse process in three ways: a committed cell enters the conditioning through its codebook re-
+construction zq(ˆcj) rather than through a draw from qtok(z | c), cells are committed in order of
+confidence rather than at random, and the cells committed within one step, as well as the two code
+levels of a cell, are drawn independently given the current context. Pre-training also draws t from
+U(ϵ, 1) with ϵ = 0.001 rather than from U(0, 1).
+17
+
+
+E
+BENCHMARKS
+Table A.6 lists the data of the five benchmarks.
+Table A.6: The evaluation suite. Protocols are in Appendix E and Appendix F, SPAC-seq in three
+folds by section, and no benchmark section is in the pre-training corpus.
+Benchmark
+Species
+Tissue
+Platform
+Resolution
+Sections
+Cells
+Units
+HESTA
+human
+embryo
+Stereo-seq
+cell
+23
+9.7M
+5,650 NOIs
+DLPFC
+human
+cortex
+10x Visium
+spot
+12
+47,329 spots
+252 NOIs
+Multi-scale clustering
+mouse
+brain
+MERFISH
+cell
+6
+235,857
+3 label levels
+Spatial generation
+human, mouse
+brain, kidney
+Stereo-seq
+cell
+31
+1,938,543
+972 questions
+SPAC-seq
+mouse
+lung metastasis
+Visium HD
+cell
+3
+597,007
+125 clones
+Protocols.
+No benchmark section is in the pre-training corpus. SUDOKU is fine-tuned on the
+benchmark sections with its own objective and no benchmark label; how each baseline is run is
+stated in Appendix F. Benchmark sections enter SUDOKU through the pre-training vocabulary of
+15,903 genes: genes are matched by identifier or through the one-to-one ortholog table, and missing
+genes are set to zero. A Visium spot of DLPFC is treated as one cell. On HESTA, DLPFC and
+multi-scale clustering the sections fine-tuned on are the sections scored, all 23 of HESTA, all 12
+of DLPFC and the six MERFISH sections. On spatial generation the sections fine-tuned on are
+61 sections of the same three cohorts with no questions. On SPAC-seq each fold fine-tunes the
+model on its two training sections, builds its code-to-type table there, and generates on the held-out
+section. Fine-tuning has two steps (Table A.7). On every benchmark except spatial generation, the
+tokenizer is first fine-tuned on the benchmark sections with its own objective, with all its parameters
+and codebooks updated. All parameters of the spatial transformer are then fine-tuned with a learning
+rate of 5 × 10−5 and the same masking-rate distribution as pre-training, t ∼U(0.001, 1), with the
+codebooks fixed.
+Table A.7: Fine-tuning protocol of SUDOKU per benchmark. Step counts and times are rounded.
+Benchmark
+Tokenizer
+Spatial transformer
+Compute on one A100
+HESTA
+1,000 steps, learning rate 5 × 10−5
+38,000 steps
+1.5 h
+DLPFC
+3,000 steps, learning rate 5 × 10−5
+2,000 steps
+10 min
+Multi-scale clustering
+1,000 steps, learning rate 5 × 10−5
+10,000 steps
+20 min
+Spatial generation
+unchanged
+3,000 steps
+15 min
+Immune recruitment
+1,000 steps, learning rate 5 × 10−5
+75,000 steps
+4 h
+Niche retrieval, HESTA.
+HESTA is 23 Stereo-seq sections of human embryos at cell resolution,
+9.7 million cells with an organ label each, from the atlas of Pan et al. (2026). We define NOIs in
+spatially contiguous regions where all cells are purely labeled as the same organ. On each section
+and for each organ we take the cells of that organ, keep the largest connected component of their
+8-nearest-neighbor spatial graph, and split it by k-means on the coordinates into pieces of about
+1,000 cells, keeping the pieces of 300 to 3,000 cells. This gives 5,650 niches of interest over 47
+organs. The readout radius is the neighborhood radius of pre-training, 150 µm (Table A.1). An
+NOI of about 1,000 cells is about 0.5 mm across, a size that balances two needs of the benchmark.
+HESTA is annotated at the organ level, so an NOI should be a piece of tissue large enough to reflect
+the organization of an organ region rather than a few cells. It should also fit inside one organ, so that
+small organs still give several NOIs per section; at this size, ganglion and heart give about four NOIs
+per section. This scale is also close to that of the DLPFC NOIs released with QueST, 100 spots that
+each hold several cells. We show in Appendix H that our conclusion does not depend on the NOI
+size. For an NOI and a target section, every candidate niche on the target sections is scored by the
+cosine similarity of its representation to the query NOI representation. The cosine similarity then
+serves as a binary classification metric to identify regions with the correct organ label. The score of
+the pair (NOI, target section) is the AUPRC score of this binary classification problem. Figure A.2a
+walks through one pair for SUDOKU and CellPLM, a heart NOI queried against a section of an earlier
+stage. SUDOKU’s similarity is high on the heart of the target and low elsewhere, and CellPLM’s is
+high over most of the target. Among the top-ranked target cells, as many as there are heart cells, 94%
+are heart for SUDOKU and 67% for CellPLM, and the AUPRC of the pair is 0.99 and 0.61. Pairs
+18
+
+
+Heart NOI
+Query section
+Target, organs
+GT positives, heart
+SUDOKU similarity
+CellPLM similarity
+0.0
+0.5
+1.0
+Recall
+0.0
+0.5
+1.0
+Precision
+Precision-recall
+AUPRC
+SUDOKU 0.99
+CellPLM 0.61
+L4/L5 NOI
+Query, layers
+L1
+L2
+L3
+L4
+L5
+L6
+WM
+Target, layers
+GT matching score
+SUDOKU similarity
+CellPLM similarity
+−2.5
+0.0
+2.5
+Similarity (z-score)
+0.0
+0.5
+1.0
+Matching score
+Similarity vs. score
+PCC
+SUDOKU 0.87
+CellPLM 0.24
+a
+b
+Figure A.2: Niche retrieval, one worked example per scenario, SUDOKU next to CellPLM. (a)
+HESTA. A heart niche of interest (NOI) on one section is the query, and the target section is shown
+colored by organ. Every candidate niche of the target is scored by the cosine similarity of its rep-
+resentation to the query NOI representation, shown as a map per model. Candidate niches of the
+correct organ are the positives, and others are the negatives for the binary classification. (b) DLPFC.
+An NOI at the L4/L5 junction is the query, and the target section is shown with its cortex layer la-
+bels. Every candidate niche of the target is scored by cosine similarity to the query NOI, per model.
+The ground truth is the matching score between the NOI and each candidate niche, computed by a
+Weisfeiler-Lehman graph kernel on the layer labels. The score of the pair is the Pearson correlation
+between similarity and matching score over the candidate niches of the target. Similarity maps run
+from light to dark over the 1st to 99th percentile of each model’s values.
+whose target section has no cell of the query organ are dropped, leaving 84,977 scoreable pairs.
+Table 2 reports the mean AUPRC of the eight main organs, which hold 86% of the scoreable pairs.
+Niche retrieval, DLPFC.
+DLPFC is twelve 10x Visium sections of human dorsolateral prefrontal
+cortex from three donors with a cortical layer label per spot, 47,329 labeled spots in all (Maynard
+et al., 2021). We use the niche query benchmark released with QueST (Chen et al., 2024), whose
+NOIs are sets of 100 spots at the junction of two or three layers, seven classes in all (L3L4, L4L5,
+L5L6, L6WM, L3L4L5, L4L5L6, L5L6WM), with three replicates per class on every section. We
+also follow QueST for the readout radius, 318 µm, which covers about 37 spots. For an NOI and
+a target section, every candidate niche on the target section is scored by the cosine similarity of its
+representation to the query NOI representation. The ground truth is the matching score between
+the NOI and each candidate niche, computed by a Weisfeiler-Lehman graph kernel on the layer
+labels and released with the benchmark. The score of the pair (NOI, target section) is the Pearson
+correlation between similarity and matching score over the candidate niches of the target section.
+Figure A.2b walks through one pair for SUDOKU and CellPLM. The matching score on the target
+section is a band along the border of L4 and L5, with a mean of 0.62 in L4, 0.67 in L5, 0.13 in L6
+and near zero in the other layers. SUDOKU’s similarity forms the same band, with layer means of
+0.32 in L4, 0.42 in L5, 0.13 in L6 and below zero elsewhere, PCC 0.87. CellPLM’s similarity varies
+by less than 0.08 across the layers, PCC 0.24. Every NOI is paired with the other eleven sections,
+giving 2,772 pairs, and Table 2 reports the mean PCC over the pairs of each class.
+Multi-scale clustering.
+The data are six coronal sections of mouse brain from three mice mea-
+sured by whole-transcriptome MERFISH with 22,930 genes and 235,857 cells (Cohen et al., 2025).
+Every cell carries labels at three levels. Region is the Allen brain division of the cell’s registered
+position (isocortex, hippocampal formation, olfactory areas, striatum, pallidum, thalamus, hypotha-
+lamus, midbrain, pons, medulla and others), with all fiber tracts merged into one class and all ven-
+tricles into another, 12 to 13 classes per section. Band is a laminar band read from the tissue itself.
+The whole transcriptome of every cell is mapped to the Allen whole-mouse-brain taxonomy (Yao
+et al., 2023), and the neurons whose subclass belongs to one cortical layer (L2/3, L4/5, L5, L6, L6b)
+19
+
+
+Region (Allen division), 13 classes
+Region
+Isocortex
+OLF
+HPF
+CTXsp
+STR
+PAL
+TH
+HY
+MB
+P
+MY
+HB
+fiber tracts
+Undefined
+Band (laminar), 8 classes
+Band
+L2/3
+L4/5
+L5
+L6
+CA1
+CA2/IG
+CA3
+DG
+Undefined
+Cell type (provider label), 33 classes
+Cell type
+Oligodendrocytes
+Astrocytes
+Endothelial
+Thalamus
+Hypothalamus
+Midbrain
+Hippocampus DG
+Hippocampus CA2/CA3
+Microglia
+OPCs
+Cortex L2/3 IT
+Cortex L6 CT
+Hippocampus CA1
+Cortex subplate/amygdala
+Cortex L4/5 IT
+Pericytes
+Cortex olfactory areas
+VLMCs
+Inhibitory Pvalb
+Ependymal
+Inhibitory Sst
+Cortex L5 IT
+Inhibitory Vip
+Cortex L2/3 RSP
+SMCs
+Cortex L6 IT
+Inhibitory Lamp5
+Cortex L5 ET
+NFOLs
+Cortex 6b
+Cortex L5 NP
+Cortex L4 RSP
+Cholinergic STR/HY
+Undefined
+Figure A.3: The three label levels of the multi-scale clustering benchmark on one section. Region
+is the Allen brain division of the registered position, Band the laminar band read from the layer-
+specific neurons around each cell, and Cell type the clustering label of the data provider. Cells
+without a label at a level are grey.
+or one hippocampal subfield (CA1, CA2 and IG, CA3, DG) vote for the band of every cell within
+75 µm of them. A cell takes the winning band when at least five such neurons are within reach and
+the winner holds at least 60% of the votes, so glia and vessels carry the band of the layer they sit
+in, 6 to 8 classes per section. Cell type is the clustering label of the data provider, 30 to 36 classes
+per section. Figure A.3 shows the three levels on one section. At every level a class with fewer
+than 20 cells or 0.1% of the cells of a section is undefined there, and undefined cells take part in
+clustering but not in scoring. A method returns one vector per cell and scale. For each section and
+each representation we build a 15-nearest-neighbor graph in the representation space and cluster it
+with Leiden, searching the resolution by bisection so that the number of clusters among the defined
+cells equals the number of classes of the level being scored. ARI and NMI are computed on the
+defined cells and Table 3 reports the median over the six sections.
+Spatial generation.
+The benchmark has 31 sections in six groups: human Alzheimer brain (7),
+human control brain (7), two mouse brains (5 each), injured kidney (4), control kidney (3). Windows
+of 500 cells are cut per group, 81 in total; four missing geometries times three missing fractions give
+972 questions. Scattered points leave visible cells next to every masked cell, the interior block and
+the shell leave context on one side of the masked region only, and multiple blocks fall in between.
+Within each tissue group, windows are ranked by a composite heterogeneity score, mainly the en-
+tropy of the cell-type composition and the share of the most frequent type, together with the same
+statistics on the tokenizer codes, and split into easy, medium and hard tertiles. Figure A.4 shows the
+four geometries on an easy, a medium and a hard window at missing fraction 0.4, and one window
+per tissue group. The ground truth is the annotated type of the masked cells. SUDOKU decodes
+with temperature τ = 0 (Table A.1), so every committed code is the most probable one, decoding is
+greedy and no sampling is involved. GeST is decoded in the same way, by taking its most probable
+prediction for each masked cell. For SUDOKU and GeST, each generated cell is mapped to a single
+type through a code-to-type table built on the other sections of the same tissue group, so the argmax
+is taken over codes, not over types; Appendix I also reports the most probable type. All methods are
+scored in the same way: each masked cell is assigned a single type, and accuracy is the fraction of
+masked cells whose assigned type matches the annotated one.
+20
+
+
+Whole section
+Easy
+Medium
+Hard
+Medium window, 500 cells
+Astro
+Oligo
+Micro
+EX_DG
+EX_CA1
+EX_CA3-4
+OPC
+Endo
+Other
+Visible cell (b)
+Easy
+Scattered
+Interior block
+Shell
+Multiple blocks
+Medium
+Hard
+Human brain
+AD
+Astro
+Oligo
+Micro
+Fibroblast
+Endo
+Other
+Human brain
+control
+EX_CA3-4
+EX_CA2
+Astro
+Oligo
+Micro
+Other
+Mouse brain
+M1
+Telenceph.
+inhibitory neurons
+Oligodendrocytes
+Microglia
+Astrocytes
+Vascular and
+leptomeningeal
+Other
+Mouse brain
+M2
+Dentate gyrus
+granule neurons
+Telenceph.
+excitatory neurons
+Vascular and
+leptomeningeal
+Choroid plexus
+epithelium
+Telenceph.
+inhibitory neurons
+Other
+Mouse kidney
+injured
+CDPC
+cPTS1
+PTS3 new
+cDLH
+En
+Other
+Mouse kidney
+control
+cDLH
+mDLH
+CDPC
+cALH
+cDCT
+Other
+a
+b
+Difficulty
+c
+Figure A.4: Spatial generation questions. (a) A human control brain section with an easy, a medium
+and a hard window of 500 cells circled, the medium one magnified, all cells colored by true type.
+(b) The four missing geometries (columns, in the order of Table 4) at missing fraction 0.4 on the
+three windows (rows). Grey dots are the visible cells given to the model, colored dots the cells to
+be generated, colored by their true type. (c) One window per tissue group with all cells colored by
+type. The windows in (b) are the most type-diverse of their tier on one section, and those in (c) the
+most type-diverse of their group.
+21
+
+
+Immune-recruitment prediction.
+From the 345 single-perturbation clones of three sections we
+keep those whose perturbation has at least two clones with consistent measured recruitment, a co-
+efficient of variation across these clones of at most 0.35, so that the measured recruitment is repro-
+ducible enough to serve as ground truth, whose 50-µm band holds at least 20 immune cells, so that
+the immune fraction is estimable, and whose clone and band together hold at most 1,000 cells, the
+neighborhood capacity of the model, giving 125 questions. We mask all cells within a 50-µm band
+around the clone, give the model only the cells of the clone, generate the states of the cells in the
+band, and read out the fraction of immune cells among the generated non-tumor cells. The model
+input carries no perturbation identity and the prediction depends only on spatial context. The read-
+out goes through the codebook: on the fine-tuning sections we estimate the conditional distribution
+P(y | c) from each two-level code to annotated type; writing I for the set of immune types, ytum for
+the tumor type and B for the cells to be generated in the band, and pθ(cj | clone) for the distribution
+of cell j at the step it is committed, the predicted immune fraction of a question is the expectation
+ˆf =
+P
+j∈B
+P
+c pθ(cj = c | clone) P(y ∈I | c)
+P
+j∈B
+P
+c pθ(cj = c | clone) P(y̸ = ytum | c).
+(12)
+The metrics are the Spearman correlation between ˆf and the measured fraction over the clones of
+each section and the rank error of each clone, as defined in Section 4.3.
+22
+
+
+F
+BASELINES
+Baselines.
+Every external model is run from its pre-trained weights with its default settings and
+read out at the same neighborhood radius as SUDOKU. GeST, CellPLM, Nicheformer and Novae,
+whose training code is available, are further fine-tuned on the benchmark sections with their own
+self-supervised objectives and no benchmark label; scGPT-spatial, SToFM and CellWorld release
+inference code only, and the self-supervised adaptation of TERRA exceeds our compute budget, so
+these four are used as released. Where a metric needs a type, a model’s generated cells are typed
+through a table built on the same reference cells as our code-to-type table. Human sections are
+matched to each model’s vocabulary by Ensembl identifier or gene symbol, and the mouse sections
+of the multi-scale benchmark through the one-to-one ortholog table, with genes outside a vocabu-
+lary dropped. CellPLM (Wen et al., 2024) starts from the released 85M checkpoint, is fine-tuned
+with its own objective on the benchmark sections, and is read out through its 512-dimensional cell
+embedding. Nicheformer (Tejada-Lapuerta et al., 2025) uses the released weights and is read out
+as the mean of the last layer over the gene tokens; its output head is not released and is trained for
+one epoch of its masked gene modeling on the benchmark sections, and HESTA is given a reserved
+platform token since Stereo-seq is not among its platforms. scGPT-spatial (Wang et al., 2025) and
+SToFM (Zhao et al., 2025) use their released weights and cell embeddings; SToFM tiles each sec-
+tion into sub-slices of about 1,000 cells as in its own pipeline. CellWorld (Liu et al., 2026) uses
+the released base model on the 512 most expressed genes of each cell, with the organ token set to
+brain for the brain sections and to unknown for HESTA, and is read out at each cell’s own row of its
+context encoder. TERRA (Birk et al., 2026) uses the released 112M model on each cell with its ten
+nearest neighbors and is read out through its neighborhood embedding; on the multi-scale bench-
+mark the cell type level uses its cell embedding. Novae (Blampey et al., 2025) uses the released
+human weights on HESTA and the released mouse weights on the multi-scale benchmark, each
+fine-tuned with its own objective on the benchmark sections. GeST (Hao et al., 2025) starts from a
+checkpoint pre-trained on the same corpus as SUDOKU and is fine-tuned with its own objective on
+each benchmark. Downstream tasks use its default settings. QueST (Chen et al., 2024), STAGATE
+and BANKSY (Dong & Zhang, 2022; Singhal et al., 2024) are task-specific methods without pre-
+training, designed for niche retrieval and spatial domain detection on ST data. We use their default
+settings. The training-free baselines are k-NN on spatial generation, which assigns each masked
+cell the majority type of its k nearest visible cells, and expression interpolation on SPAC-seq, which
+interpolates the expression of each cell in the band from the visible cells and types it by the nearest
+type centroid. Table A.8 summarizes, for every method, its starting weights and its adaptation to the
+benchmark sections.
+Table A.8: Starting weights and adaptation of every method. All models are read out at the same
+neighborhood radius as SUDOKU.
+Methods
+Starting weights
+Adaptation to the benchmark sections
+SUDOKU, GeST
+pre-trained on our corpus
+fine-tuned with its own objective
+CellPLM, Nicheformer, Novae
+released weights
+fine-tuned with its own objective
+scGPT-spatial, SToFM, CellWorld
+released weights
+none, inference code only
+TERRA
+released weights
+none, beyond our compute budget
+QueST, STAGATE, BANKSY
+none, task-specific
+default settings
+k-NN, expression interpolation
+none, training-free
+none
+23
+
+
+G
+ABLATION DETAILS
+The latent-regression variant of Table 5 differs from SUDOKU only in its output head and loss. It
+replaces the two classification heads with one linear head that predicts, for each masked cell, its
+continuous, 128-dimensional tokenizer latent z, and its loss is the mean squared error weighted by
+1/t, where t is the masking rate drawn for each neighborhood, as in Equation 7. Since this variant
+cannot be sampled, for generation it predicts the latents of all masked cells in one forward pass,
+quantizes each prediction into a code pair, and reads cell types through the same code-to-type table
+as SUDOKU.
+The Gaussian-head variant outputs a mean and a per-dimension variance of z for each masked cell,
+and its loss is the Gaussian negative log-likelihood, weighted by 1/t in the same way. For generation,
+its predicted mean is quantized in the same way as in the latent-regression variant.
+Quantizing the predicted latent may not be fair to the regression variants, so we also read cell types
+directly from latents with k-NN classifiers, with k from 1 to 10,000 (Table A.9). The classifiers are
+built on the tokenizer latents of the reference cells, the annotated cells on which the code-to-type
+table is built. Each method gives the classifier one latent per masked cell. For the regression variants,
+this is the predicted latent. For SUDOKU, which predicts codes instead of latents, it is the sum of
+the codebook vectors of its generated code at the two levels. At every k, SUDOKU remains the most
+accurate, and the k-NN classifier brings little gain to either regression variant, so the gap between
+discrete denoising and regression does not come from the readout.
+Table A.9: Cell type accuracy of spatial generation when types are read from latents by k-NN
+classifiers. The code-to-type readout is in Table 5.
+Readout
+Latent regression
+Latent regression (Gaussian)
+SUDOKU
+k-NN, k = 1
+0.249
+0.243
+0.276
+k-NN, k = 10
+0.294
+0.290
+0.336
+k-NN, k = 50
+0.333
+0.333
+0.373
+k-NN, k = 200
+0.357
+0.356
+0.378
+k-NN, k = 1,000
+0.362
+0.357
+0.389
+k-NN, k = 5,000
+0.360
+0.368
+0.397
+k-NN, k = 10,000
+0.365
+0.371
+0.403
+The variant without positional encoding is pre-trained from scratch with the same recipe as SU-
+DOKU, fine-tuned in the same way, and evaluated on the same 972 questions.
+24
+
+
+H
+ADDITIONAL NICHE RETRIEVAL RESULTS
+Chance level.
+For a pair of an NOI and a target section, the chance level is the fraction of cells
+on the target section that carry the organ of the NOI, which is the AUPRC of a random ranking.
+Table A.10 gives the chance level c of each organ, averaged over its pairs, and the normalized score
+(AUPRC−c)/(1−c), computed from the AUPRC of Table 2 and the chance level of the organ. The
+chance level varies from 0.038 to 0.152 across organs, and after normalization SUDOKU remains the
+best method.
+Table A.10: Chance level and chance-normalized AUPRC on HESTA, per organ. Bold: best.
+Normalized AUPRC
+Organ
+Chance level
+SUDOKU
+QueST
+GeST
+Brain
+0.152
+0.430
+0.399
+0.347
+Liver
+0.076
+0.926
+0.780
+0.834
+Spinal
+0.135
+0.425
+0.341
+0.301
+Cartilage
+0.151
+0.245
+0.237
+0.193
+Ganglion
+0.043
+0.231
+0.109
+0.217
+Muscle
+0.070
+0.384
+0.223
+0.366
+Heart
+0.038
+0.748
+0.699
+0.643
+Jaw
+0.061
+0.155
+0.069
+0.204
+Query window size.
+For each NOI, we grow the query window from its center through the tissue
+of the same organ in steps of 250 cells, from 250 to 2,000 cells, and keep the NOIs whose organ
+holds at least 2,000 cells, 84,064 pairs in all. Table A.11 compares SUDOKU with the two strongest
+baselines of Table 2, GeST and QueST. SUDOKU performs best at every window size, and its margin
+over the best baseline widens gradually with the window size, from 4.8% at 250 cells to 8.9% at
+2,000 cells. The score of SUDOKU at 1,000 cells differs slightly from the 0.503 of Table 5, since
+each window here holds exactly 1,000 cells, while the benchmark NOIs have a median of about
+1,000 cells.
+Table A.11: Niche retrieval on HESTA with query windows of growing size, mean AUPRC over the
+84,064 pairs; gain: relative gain of SUDOKU over the best baseline.
+Query window (cells)
+250
+500
+750
+1,000
+1,250
+1,500
+1,750
+2,000
+SUDOKU
+0.501
+0.501
+0.504
+0.509
+0.510
+0.512
+0.513
+0.512
+GeST
+0.478
+0.479
+0.473
+0.479
+0.474
+0.471
+0.473
+0.470
+QueST
+0.447
+0.450
+0.449
+0.451
+0.452
+0.452
+0.449
+0.451
+Gain over the best baseline
++4.8%
++4.6%
++6.6%
++6.3%
++7.6%
++8.7%
++8.5%
++8.9%
+Variation across seeds.
+In Table 2, the values of SUDOKU and of the two strongest baselines,
+QueST and GeST, are means over three runs with seeds 42, 43 and 44; the other baselines were run
+once due to limited computational resources. Table A.12 gives the standard deviations for SUDOKU
+and the best baseline of each column. On HESTA, SUDOKU leads on seven of the eight organs,
+and on six of them the intervals of one standard deviation around the two means do not overlap.
+On DLPFC, SUDOKU leads on five of the seven classes and ties QueST on L3L4, but only the
+margins on L4L5 and L5L6WM exceed the variation across seeds, and small margins such as L5L6
+lie within it. Over the 15 columns of Table 2, SUDOKU leads on 12, and on 8 of them by more than
+the variation across seeds.
+25
+
+
+Table A.12: Mean ± standard deviation over seeds 42, 43 and 44 for SUDOKU and the best baseline
+of each column of Table 2.
+Column of Table 2
+SUDOKU
+Best baseline
+Baseline
+HESTA, AUPRC
+Brain
+0.517 ± 0.007
+0.490 ± 0.002
+QueST
+Liver
+0.932 ± 0.005
+0.847 ± 0.017
+GeST
+Spinal
+0.503 ± 0.001
+0.430 ± 0.010
+QueST
+Cartilage
+0.359 ± 0.009
+0.352 ± 0.004
+QueST
+Ganglion
+0.264 ± 0.005
+0.251 ± 0.006
+GeST
+Muscle
+0.427 ± 0.006
+0.410 ± 0.002
+GeST
+Heart
+0.758 ± 0.012
+0.710 ± 0.007
+QueST
+Jaw
+0.207 ± 0.009
+0.253 ± 0.012
+GeST
+DLPFC, PCC
+L3L4
+0.566 ± 0.002
+0.566 ± 0.004
+QueST
+L4L5
+0.698 ± 0.009
+0.673 ± 0.010
+QueST
+L5L6
+0.765 ± 0.005
+0.762 ± 0.003
+QueST
+L6WM
+0.751 ± 0.009
+0.746 ± 0.011
+QueST
+L3L4L5
+0.604 ± 0.006
+0.628 ± 0.001
+QueST
+L4L5L6
+0.723 ± 0.002
+0.720 ± 0.004
+QueST
+L5L6WM
+0.705 ± 0.005
+0.696 ± 0.002
+QueST
+26
+
+
+I
+ADDITIONAL SPATIAL GENERATION RESULTS
+More baselines.
+We add three baselines, scored with the same hard accuracy on the same
+972 questions, with the same windows and visible cells:
+k-NN as in Table 4 with k
+=
+1, 5, 50, 100, 200, 300 and 400, where larger k is not included because each window has 500 cells,
+of which at least 20% are masked, so at most 400 cells are visible; distance-weighted k-NN with
+inverse-distance weights and the same values of k; and the composition baseline, which assigns
+every masked cell the most frequent type among the visible cells of the window, the same as k-NN
+with all visible cells (k = 400). On the same questions SUDOKU reaches 0.401 and GeST 0.362
+(Table A.13), so SUDOKU remains more accurate than all the baselines.
+Table A.13: Spatial generation with k-NN baselines over a wide range of k, cell-type accuracy on
+the 972 questions. SUDOKU reaches 0.401 and GeST 0.362 on the same questions.
+k
+k-NN
+Distance-weighted k-NN
+1
+0.334
+0.334
+5
+0.373
+0.374
+50
+0.372
+0.376
+100
+0.369
+0.372
+200
+0.371
+0.380
+300
+0.384
+0.385
+400
+0.382
+0.379
+Difficulty tiers and variation across seeds.
+We repeat the fine-tuning of SUDOKU and GeST with
+three random seeds. Table A.14 gives the accuracy over all questions and in the medium and hard
+tiers, with the standard deviation across the three runs; the distance-weighted 300-NN, the strongest
+k-NN baseline of Table A.13, involves no training or sampling, so its results do not vary across runs.
+SUDOKU stays ahead of the baselines in the medium and hard tiers, which contain the windows with
+more mixed cell types.
+Table A.14: Spatial generation accuracy over all questions and in the medium and hard tiers; ±:
+standard deviation across three runs with different seeds.
+Method
+All
+Medium
+Hard
+SUDOKU
+0.401 ± 0.003
+0.379 ± 0.007
+0.273 ± 0.010
+GeST
+0.362 ± 0.009
+0.306 ± 0.011
+0.253 ± 0.008
+Distance-weighted 300-NN
+0.385
+0.333
+0.258
+Most probable type.
+In Table 4, SUDOKU and GeST assign each masked cell the type of its most
+probable code (Appendix E). Since each cell type is covered by many codes, this readout may favor
+a type concentrated on a few codes over a more frequent type spread across many. We therefore
+also take the most probable type: we sum the predicted probabilities of all codes of each type, in
+the distribution with which each cell is committed, and take the most probable type. Table A.15
+compares the two readouts. With the most probable type, the variant without positional encoding
+reaches 0.372, close to the k-NN baselines, and SUDOKU reaches 0.417. The readout changes
+SUDOKU much less than the variant without positional encoding (+0.016 vs. +0.055), as expected
+from its narrower predicted distribution. The perplexity of the predicted type distribution of each
+masked cell, which can be read as the effective number of cell types over which the prediction is
+spread, averages 3.4 for SUDOKU and 6.4 for the variant without positional encoding. We keep
+the most probable code in Table 4 because it evaluates what SUDOKU generates: each masked cell
+receives a concrete cell state, and its cell type is read from this state. The most probable type instead
+summarizes the predicted distribution for one particular set of labels and does not correspond to a
+generated cell.
+27
+
+
+Table A.15: Spatial generation accuracy with two readouts of the cell type. The most probable code
+is the readout of Table 4.
+Method
+Most probable code
+Most probable type
+k-NN, k = 400
+n/a
+0.382
+Distance-weighted k-NN, k = 300
+n/a
+0.385
+GeST
+0.362
+0.373
+SUDOKU without positional encoding
+0.317
+0.372
+SUDOKU
+0.401
+0.417
+28
+
+
+J
+ZERO-SHOT RESULTS
+Table A.16 compares SUDOKU without fine-tuning, with the pre-trained weights only, with the
+best zero-shot baseline, that is, the best baseline not fine-tuned on the benchmark sections, and
+with fine-tuned SUDOKU. Pre-training alone already makes SUDOKU the best model on HESTA
+and multi-scale clustering, and fine-tuning helps most where the target data differ from the pre-
+training corpus. On niche retrieval and multi-scale clustering, zero-shot SUDOKU is far above the
+best zero-shot baseline; on HESTA and multi-scale clustering it already outperforms every baseline
+on average, including the fine-tuned and task-specific ones (0.486 vs 0.447 for GeST on HESTA,
+0.408 vs 0.295 for STAGATE on clustering), and fine-tuning adds 0.010 and 0.044. Fine-tuning
+helps most on DLPFC (+0.197), the only benchmark measured at spot level, while the pre-training
+corpus is at single-cell resolution. On spatial generation, zero-shot SUDOKU (0.355) is below the
+best k-NN variant (0.385, distance-weighted 300-NN), but fine-tuning on unlabeled sections of the
+same cohorts brings it above all baselines (0.401).
+Table A.16: SUDOKU without fine-tuning, compared with the best zero-shot baseline and with fine-
+tuned SUDOKU. DW: distance-weighted.
+Task
+Metric
+SUDOKU
+zero-shot
+Best zero-shot
+baseline
+SUDOKU
+fine-tuned
+Niche retrieval, HESTA
+AUPRC, mean of 8 organs
+0.486
+0.303 (scGPT-spatial)
+0.496
+Niche retrieval, DLPFC
+PCC, mean of 7 classes
+0.490
+0.223 (TERRA)
+0.687
+Multi-scale clustering
+ARI, mean of 3 levels
+0.408
+0.255 (scGPT-spatial)
+0.452
+Spatial generation
+Type accuracy, all questions
+0.355
+0.385 (DW 300-NN)
+0.401
+29
+
+
+K
+NOTATION
+Table A.17 lists the symbols of the main text.
+Table A.17: Notation of the main text, grouped by the section where each symbol first appears. A
+letter used for two quantities is listed once for each.
+Symbol
+Meaning
+Section 1
+X, P
+cell states and coordinates of a set of spatially neighboring cells
+M, ¯
+M
+hidden subset of these cells and its complement
+Section 3
+S, n
+a tissue section and its number of cells
+i, j, k
+cell indices
+pi ∈R2
+physical coordinate of cell i
+xi ∈RG, G
+expression vector of cell i over G genes
+Ni, r
+neighborhood of cell i, the cells within radius r of it
+Section 3.1
+fφ, gφ
+encoder and decoder of the tokenizer, with parameters φ
+zi
+128-dimensional tokenizer latent of cell i
+e(1), e(2), K
+first- and second-level codebooks, each of K = 256 code vectors
+c(1)
+i
+, c(2)
+i
+, ci
+first- and second-level codes of cell i and the joint code ci = (c(1)
+i
+, c(2)
+i
+)
+NN(·; e)
+index of the nearest code vector in codebook e
+zq,i
+quantized latent of cell i, the sum of its two code vectors
+xig
+count of gene g in cell i
+µi, ri
+mean and dispersion of the negative-binomial distribution of each gene of cell i
+si
+total count of cell i
+NB
+negative-binomial likelihood
+Ltok, β, sg
+tokenizer loss, commitment weight and stop-gradient
+Section 3.2
+t, ϵ
+masking rate of a neighborhood, drawn from U(ϵ, 1) with ϵ = 0.001
+mj
+mask indicator of cell j
+M, V
+masked and visible cells of a neighborhood
+[M]
+mask symbol
+W, u
+linear projection of a visible latent and learned mask vector
+h0
+j, hj
+layer-0 input and final hidden state of cell j
+s, ds
+index of a section and its median nearest-neighbor spacing
+ˆpj
+coordinate of cell j divided by ds
+D
+head dimension of attention
+ωm, m
+rotary frequency of the m-th pair of dimensions
+θ
+base of the rotary frequencies, θ = 10
+R(ˆp), Rx, Ry
+rotary rotation and its blocks for the x and y components of ˆp
+qj, kk, ajk
+query of cell j, key of cell k and their attention score
+pθ
+spatial transformer, giving the distribution of the codes of a masked cell
+ℓ
+code level, 1 or 2
+zV , pN
+latents of the visible cells and coordinates of all cells in the neighborhood
+L(θ)
+pre-training loss of the spatial transformer
+Section 3.3
+T, s
+number of decoding steps and index of a step
+Ms
+cells still masked at step s
+τ
+sampling temperature
+ˆc(ℓ)
+j , ˆcj
+drawn level-ℓcode and drawn joint code of cell j
+gjk, k
+Gumbel noise for code k of cell j
+σj
+confidence of cell j
+ks
+number of cells committed at step s
+zq(ˆcj)
+codebook reconstruction of the drawn codes of cell j
+¯hi
+neighborhood representation of cell i
+Section 4
+k
+number of nearest visible cells in the k-NN baselines
+30
+
+
+L
+ADDITIONAL IMMUNE-RECRUITMENT RESULTS
+Direct prediction.
+We add a direct prediction baseline: a ridge regression model from the mean
+expression of a clone to its immune recruitment, fitted on the clones of the training sections and
+scored with the metrics of Section 4.3. Even on immune recruitment, the one quantity it is trained
+for, the direct prediction is clearly worse than SUDOKU (Table A.18).
+Table A.18: Immune-recruitment prediction by SUDOKU and by a direct predictor.
+Method
+Spearman, mean of three sections
+Median rank error
+SUDOKU
+0.77
+0.12
+Direct prediction
+0.62
+0.24
+Spatial readouts.
+Beyond recruitment, the generated band shows where the immune cells are and
+which cells sit next to the clone, as Figure 2c illustrates for one clone. We score three such quantities
+on all 125 clones, from the same generated cells as Figure 2 and with no retraining. For which side of
+the clone holds more immune cells, the band is cut into four sectors around the clone, and each sector
+takes its share of immune cells minus that of the whole band. For which cell types lie within 25 µm
+of the clone, each of 12 cell types takes the share of its cells within 25 µm of the clone. For which
+cell types sit next to each other, each of 67 pairs of cell types takes its count of neighboring cells
+relative to a random arrangement of the same cells. Table A.19 gives the agreement of each quantity
+with the measurement. SUDOKU agrees best on all three, and answers them from the generation it
+has already made, whereas a direct predictor would need its own target and its own model for each.
+Table A.19: Agreement of three spatial readouts of the generated band with the measurement, over
+the 125 clones.
+Question about the band around a
+clone
+Agreement with measurement
+SUDOKU
+GeST
+Expression
+interpolation
+Which side holds more immune
+cells
+Pearson over four sectors
+0.61
+0.52
+0.22
+Which cell types lie within 25 µm
+of the clone
+Spearman over 12 cell types
+0.81
+0.46
+0.32
+Which cell types sit next to each
+other
+Pearson over 67 type pairs,
+against shuffling
+0.74
+0.39
+0.29
+31
+
+
+M
+HOW THE TRAINING OBJECTIVE SHAPES THE REPRESENTATION
+Representations are read out under full observation (Section 3.3), whereas the loss of Equation 7 is
+computed on masked cells only. This appendix explains how the objective nevertheless determines
+the representation, and what the objective of Equation 7 contributes compared with a fixed masking
+rate. In brief, the representation has to reflect how the cells of a neighborhood are arranged, and
+it is read out under full observation, so its accuracy depends on how well the model predicts one
+masked cell from all the other cells. Learning this prediction needs two kinds of training context.
+In the first, most cells are visible, as at readout. In the second, the near cells are masked, which
+teaches the model to use distant cells. A high fixed masking rate rarely produces the first, a low
+rate rarely produces the second, and an intermediate rate produces each of them far less often than
+our objective, which trains every amount of visible context and covers both. We derive this in seven
+steps:
+1. What the representation must contain. The representation of a neighborhood is the average
+of the hidden states of its cells. For it to reflect more than which cells are present, the state
+of each cell must also encode which spatial domain the cell belongs to.
+2. Prediction and domains. Predicting a masked cell from the cells around it is inferring
+which domain occupies its position.
+3. From prediction to representation. Under full observation, the domain inferred for a cell
+combines the cell’s own state with this same inference from the other cells. The accuracy
+of the representation therefore depends on how well the model predicts one masked cell
+from all the others.
+4. Measurement on the trained model. That the network stores this inference in the state of a
+visible cell is an assumption. On the trained model, the state of a visible cell contains most
+of what the rest of the neighborhood predicts for it.
+5. Contexts trained by each objective. Our objective trains every amount of visible context
+with equal weight, while a fixed masking rate trains only one. At a high rate, a predicted cell
+rarely has most of its neighbors visible, although this is the context in which representations
+are read out. At a low rate, the near cells of a predicted cell are rarely all masked, so the
+model seldom has to learn from distant cells. At an intermediate rate, both contexts occur,
+but each far less often than under our objective.
+6. Statistical efficiency. With this equal weighting, our objective is also the likelihood of the
+whole neighborhood, so asymptotically it estimates the model at least as precisely as any
+fixed masking rate.
+7. Expected gain. Compared with a low fixed masking rate, we therefore expect about the
+same representation inside homogeneous tissue and a gain where the local evidence is
+ambiguous, in agreement with the small difference on organ-level retrieval in Table 5.
+Notation.
+Symbols of the main text keep the meaning listed in Table A.17, except n, cj, S, r, σ
+and ℓj, which this appendix redefines in the table below. The symbols below are used in more than
+one step, and all others are defined where they appear.
+Symbol
+Meaning
+N, n
+a neighborhood and its number of cells
+dj, S
+domain of cell j, one of S domains
+p(z | d)
+distribution of the latent z of a cell in domain d
+cj, E
+first-level code of cell j, and the K × S matrix whose column d is the distribution
+p(c | d) of this code in domain d
+π(N), ¯π
+domain composition of the neighborhood, and its posterior mean given all cells
+bj, bloo
+j
+posterior of the domain of cell j given all cells, and given all cells but j
+q, ˆq
+optimal prediction of a masked cell, and the prediction of the network; a hat marks a
+quantity of the network
+ηloo
+excess loss of the prediction when one cell is masked and all others are visible
+B, σ
+fixed linear map applied to hidden states, and smallest singular value of E
+ℓj(V )
+loss on cell j when the visible set is V
+t0
+a fixed masking rate
+k
+number of nearest cells of the predicted cell that are considered
+r
+largest overlap between the latent distributions of two domains
+32
+
+
+Setting.
+We describe where a cell sits by the composition of its immediate surroundings, and the
+arrangement of a neighborhood by these local compositions taken over all of its cells. Accordingly,
+we model tissue as a set of spatial domains, each a region defined by its cell state composition,
+that is, by its own distribution of cell states, such as tumor with T cells mixed in, tumor without
+T cells, or the stroma outside a tumor. Fix a neighborhood N of n cells with coordinates pN;
+every distribution below is conditioned on pN. Each cell j belongs to a domain dj ∈{1, . . . , S},
+and a neighborhood can span several domains. The domain of a cell gives the composition of its
+surroundings, and the domains of all cells of a neighborhood together give its arrangement. The joint
+distribution of the domains dN of the cells is arbitrary, so that it determines the contiguity, order and
+thickness of domains. Given dN, the cell states are independent, with zj ∼p(z | dj) and therefore
+cj = Q(zj) ∼p(c | dj), where Q is the quantization of the tokenizer. Two domains may share
+cell types and differ only in their proportions, and measurement noise is part of p(z | d). The labels
+used downstream, such as organ or layer, are functions of dN, and we take the domain composition
+π(N) = 1
+n
+P
+j∈N edj, with ed the d-th unit vector, as the quantity a neighborhood representation
+should reflect. Its posterior mean given all cells is ¯π = 1
+n
+P
+j bj, where bj = P(dj | zN) is the
+posterior of the domain of cell j.
+Step 1. What the representation must contain.
+Write hj = Φ(zj; Cj) for the final hidden state
+of cell j under full observation, where Cj collects the latents and relative positions of the other cells,
+and ¯h = 1
+n
+P
+j hj for the neighborhood representation. (a) If Φ ignores Cj, or if the network does
+not read the coordinates, ¯h is a function of the multiset {zk}k∈N alone, that is, of the composition
+of the neighborhood. (b) If the context enters additively, Φ(zj; Cj) = ψ(zj) + P
+k̸=j κ(pk −
+pj) φ(zk), exchanging the order of summation gives ¯h = 1
+n
+P
+k ψ(zk) + P
+k wk φ(zk) with wk =
+1
+n
+P
+j̸=k κ(pk −pj), which is still a composition, weighted by position. Which cells lie next to
+which can therefore enter the averaged representation only through an interaction between the state
+of a cell and its context. The posterior bj is such a quantity, and its average is ¯π. The variant without
+positional encoding in Table 5 is an instance of (a).
+Step 2. Prediction and domains.
+For any visible set V , any masked cell j /∈V and any cell i,
+q(cj | zV ) =
+X
+d
+p(cj | d) P(dj = d | zV ),
+P(di | zN) ∝p(zi | di) P(di | zN\i).
+(13)
+The first identity says that the optimal prediction of a masked cell is a mixture of the code distribu-
+tions of the domains, weighted by the posterior of the domain at its position. If the columns of E
+are linearly independent, with smallest singular value σ > 0, this posterior is a linear function of the
+prediction, P(dj | zV ) = E+q(· | zV ) with E+ the pseudo-inverse, as in the analysis of masked
+language models by Wei et al. (2021).
+Proof. Both identities follow from the independence of the cell states given the domains. Summing
+P(dN\j | dj) p(cj | dj) P(zV | dV ) over the domains of the other cells gives P(cj, zV | dj) =
+p(cj | dj) P(zV | dj), which yields the first identity by the law of total probability, and the same
+factorization with zi in place of cj and V = N \ i yields the second by Bayes’ rule.
+Step 3. From prediction to representation.
+The second identity of Equation 13 says that the
+posterior of the domain of a visible cell under full observation is the likelihood of its own state
+multiplied by the posterior inferred from the rest of the neighborhood, that is, by the inference made
+when this cell alone is masked. Let ˆq(· | zN\i) be the prediction of the network for cell i when only
+this cell is masked, and let
+ηloo = E 1
+n
+X
+i∈N
+KL
+ q(· | zN\i)
+ ˆq(· | zN\i)
+
+(14)
+be its excess loss in this context. We make two assumptions on the network. (R1) The prediction lies
+in the model family, ˆq(· | zN\i) = E ˆbloo
+i
+for a probability vector ˆbloo
+i
+. (R2) Under full observation
+the final hidden state encodes the fused posterior linearly: there is a fixed matrix B with Bhi = ˆbi,
+where ˆbi ∝p(zi | ·) ⊙ˆbloo
+i
+is normalized to sum to one. Then
+E
+B¯h −¯π
+
+1 ≤2
+√
+2S
+σ
+√ηloo.
+(15)
+33
+
+
+The constant of the bound grows with 1/σ.
+Proof. Write bloo
+i
+= P(di | zN\i). By (R1), the first identity of Equation 13 and Pinsker’s in-
+equality, ∥ˆbloo
+i
+−bloo
+i
+∥1 ≤
+√
+S ∥ˆbloo
+i
+−bloo
+i
+∥2 ≤
+√
+S
+σ ∥ˆq −q∥1 ≤
+√
+S
+σ
+p
+2 KL(q ∥ˆq). Next, let
+P(d, z) = bloo
+i,d p(z | d) and ˆP(d, z) = ˆbloo
+i,d p(z | d), whose conditionals given z = zi are bi
+and ˆbi by the second identity. Averaging over zi drawn from the marginal of P and using the
+triangle inequality, Ezi∥ˆbi −bi∥1 ≤∥P −ˆP∥1 + ∥Pz −ˆPz∥1 ≤2 ∥ˆbloo
+i
+−bloo
+i
+∥1. By (R2),
+∥B¯h −¯π∥1 ≤1
+n
+P
+i ∥ˆbi −bi∥1, and Jensen’s inequality moves the expectation inside the square
+root.
+Step 4. Measurement on the trained model.
+We test assumption (R2) on the SUDOKU model
+used for HESTA retrieval, and find that the final hidden state of a visible cell contains, in a linearly
+readable form, most of what the rest of the neighborhood predicts for it. Assumption (R2) does
+not follow from the training objective, since the loss is computed on masked cells only. Masked
+and visible cells are processed by the same network and differ only in their own input, and the
+states of visible cells at the input of every block receive gradient because masked cells attend to
+them, but the update of the last block at visible cells is read by no masked cell and receives none.
+The assumption is the same for our objective and for a fixed masking rate. From each of the 23
+HESTA sections we draw 100 neighborhoods and take the central cell and 9 other cells of each,
+23,000 cells in all. For each cell we record its hidden states under full observation and, from a
+second forward pass in which only this cell is masked, the final hidden state at its position, from
+which the two heads compute the prediction. A ridge regression then predicts this state, with 5-fold
+cross-validation across sections. The baseline uses the latent and the codes of the cell together with
+features computed from coordinates alone, namely the size of the neighborhood, the distance of the
+cell to its center, local cell counts and nearest-neighbor distances. Adding the final hidden state of
+the cell under full observation explains 73% of the variance that the baseline leaves unexplained,
+with a standard deviation of 0.7% across folds, and lowers the divergence between the distribution
+decoded from the regression and the actual prediction with the cell masked from 1.57 to 0.34 nats,
+summed over the two code levels. As a control, we place the latent of the same cell at a random
+position of another neighborhood and use its final hidden state there, which has the same input of the
+cell but an unrelated context. It explains 10% (Figure A.5). The input embedding, which contains
+no context, explains 0.1%. The share is 69% before the last block and 73% after it and the final
+normalization, so the update that receives no gradient does not remove this information.
+Emb.
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Final
+Block
+0.0
+0.2
+0.4
+0.6
+0.8
+Variance recovered
+0.73
+0.10
+Own neighborhood
+Unrelated neighborhood
+0.0
+0.5
+1.0
+1.5
+KL divergence (nats)
+Baseline
++ Unrelated
++ Own
+1.57
+1.39
+0.34
+a
+b
+Figure A.5: Test of assumption (R2) on the SUDOKU model used for HESTA retrieval. (a) Share of
+the variance of the final hidden state at a cell when it alone is masked, beyond what the baseline of
+the cell’s input and coordinate-only features explains, that a linear probe recovers from the state of
+the visible cell after each block, for the cell in its own neighborhood and for the same cell moved to
+an unrelated neighborhood. (b) Divergence between the distribution decoded from the probe and the
+actual prediction with the cell masked, for the baseline alone and with the final state of the visible
+cell added. Bands and error bars are the standard deviation over the 5 folds.
+Step 5. Contexts trained by each objective.
+Masks are drawn independently of the data, so every
+masking scheme has the same optimal predictor q, and the schemes differ in how the excess loss is
+weighted over contexts. For any network, let ℓj(V ) be the loss on cell j when the visible set is V .
+Cell j is masked with probability t independently of the other cells, so the weight 1/t cancels this
+34
+
+
+probability:
+EM∼Bern(t)
+1
+t
+X
+j∈M
+ℓj(N \ M) =
+X
+j∈N
+EV ∼t ℓj(V ),
+(16)
+where under V ∼t every cell other than j is visible independently with probability 1−t. Equation 7
+is thus a sum over cells in which every cell is predicted once, at a masking rate t that is uniform. A
+fixed masking rate t0 keeps a single value of t, and dropping the factor 1/t gives t the density 2t.
+Table A.20 lists the resulting probability of three contexts per predicted cell. The entries are Beta
+integrals, and the lower limit ϵ multiplies the first entry of the first row by (1 −ϵ)n−1.
+Table A.20: Probability of three contexts per predicted cell under each masking scheme, for a neigh-
+borhood of n cells and the k nearest cells of the predicted cell.
+Context of the predicted cell
+Equation 7
+Without the factor 1/t
+Fixed masking rate t0
+All other cells visible
+1/n
+2/(n(n + 1))
+(1 −t0)n−1
+The k nearest cells visible
+1/(k + 1)
+2/((k + 1)(k + 2))
+(1 −t0)k
+The k nearest cells masked
+1/(k + 1)
+2/(k + 2)
+t k
+0
+The context of the readout. A high fixed masking rate gives almost no weight to the context with
+one cell masked, on which the readout depends by step 3. Since the excess loss is an average of
+non-negative divergences, a model with excess loss δ under a scheme that gives the context with one
+cell masked probability γ satisfies ηloo ≤δ/γ, and a predictor that errs only in this context attains
+equality. With Equation 15, the readout error is controlled by nδ under Equation 7, by n(n+1)
+2
+δ
+without the factor 1/t, and by (1 −t0)−(n−1)δ at a fixed masking rate. For n = 100 the three
+probabilities are 10−2, 2 × 10−4 and 10−7 at t0 = 0.15, or 10−60 at t0 = 0.75. Both parts of
+Equation 7 matter for this context. Letting t reach zero includes it in the training distribution, and
+the factor 1/t keeps it from being diluted by neighborhoods with many masked cells. At the scale
+of the k nearest cells, a fixed masking rate of 0.15 gives the all-visible context at least the weight of
+Equation 7 up to k = 18 and exponentially less beyond, and a fixed masking rate of 0.75 gives it
+less from k = 1 on. The latter matches the drop of linear-probing accuracy, from 73.5% to 59.6%,
+that He et al. (2022) report when an encoder trained with mask tokens at a masking rate of 0.75 is
+applied to unmasked images.
+Distant cells. Masking many cells trains how the posterior depends on distant cells, which receive
+training signal only when the near cells are masked or inconclusive. Suppose the k nearest cells of
+cell j share its domain, and let r < 1 be the largest overlap
+R p
+p(z | d) p(z | d′) dz between two
+domains. If v of these k cells are visible, the reduction of the loss that the remaining visible cells
+can bring is at most I(cj; zfar | znear) ≤H(dj | znear) ≤(S −1) ln 2 · rv. Averaged over v, the
+factor rv becomes (t0 + (1 −t0)r)k at a fixed masking rate and
+1−rk+1
+(k+1)(1−r) under Equation 7; for
+pure domains, r = 0, these are the entries t k
+0 and 1/(k + 1) of Table A.20. For k ≥2 no fixed
+masking rate reaches the weight of Equation 7 in both the second and the third row of the table,
+since (1 −t0)k t k
+0 ≤4−k < (k + 1)−2.
+Proof. The first inequality holds because cj depends on the other cells only through dj. The
+second uses H(p) = P
+a pa ln
+ 1 + P
+b̸=a pb/pa
+
+≤P
+a<b(pa + pb) h
+ pa
+pa+pb
+
+, the bound
+h(x) ≤2 ln 2
+p
+x(1 −x) on the binary entropy h, the fact that the expectation of √papb over v
+independent observations is √νaνb times the v-th power of the overlap, where ν is the prior of dj,
+and P
+a<b
+√νaνb ≤S−1
+2 .
+Step 6. Statistical efficiency.
+Let {pθ} be a regular parametric family of distributions over the
+tokens of a neighborhood, and suppose that the conditionals computed by the network are those of
+pθ. With ϵ →0, Equation 16 makes the number of visible cells uniform on {0, . . . , n −1} for
+every predicted cell, so Equation 7 averaged over masks is the expectation, over a uniformly random
+order ρ of the cells, of P
+i −log pθ(cρi | zρ<i). For consistent conditionals every order gives
+the same value −log pθ(xN) + P
+j log qtok(zj | cj) by the chain rule, so minimizing Equation 7
+is maximum likelihood; for a general network it is the bound of Appendix D. A fixed masking
+rate instead minimizes a sum of conditional log-likelihoods of single cells, a composite likelihood,
+in which the predictions made within one neighborhood are correlated but enter as if they were
+35
+
+
+independent. Its gradient g is an unbiased estimating function. With s the score of pθ, I = E[ss⊤]
+and A = E[gs⊤], the asymptotic covariance of its minimizer satisfies A−1 E[gg⊤] A−⊤⪰I−1, the
+covariance of maximum likelihood (Godambe, 1960), with equality only if g is a linear function of s.
+Every parameter of the tissue model, and every quantity computed from the parameters, such as the
+prediction with one cell masked that the readout fuses, is thus estimated with an asymptotic variance
+no larger under Equation 7 than at any fixed masking rate. As an illustration, take two arrangements
+Y = ±1 of a neighborhood of 13 cells, a central cell that indicates Y correctly with probability
+0.75, and twelve flanking cells that, in half of the neighborhoods, each indicate Y correctly with
+probability 0.95 and are otherwise uninformative, and estimate the prior of Y . The asymptotic mean
+squared error of the probability that two neighborhoods share an arrangement, computed from their
+posteriors, is 4.96, 1.08 and 1.04 times the Cram´er–Rao bound at t0 = 0.15, at t0 = 0.75 and for
+uniform t without the factor 1/t, and it attains the bound for Equation 7. These comparisons take
+the average over masks. With a single mask per neighborhood the factor 1/t adds variance, and the
+order of the schemes can change in small examples.
+Step 7. Expected gain.
+The overlap r of step 5 bounds what distant cells can change in the
+readout. For a cell i whose k nearest cells share its domain,
+E
+P(di | zN) −P(di | zi, znear)
+
+1 ≤4 E
+
+1 −max
+d
+P(di = d | zi, znear)
+
+≤2(S −1) r k+1.
+(17)
+The gain of our objective over a low fixed masking rate is concentrated at borders, in domains one or
+two cells thick and between domains of similar composition, and should be small for neighborhoods
+inside one organ. This agrees with the small difference between SUDOKU and the fixed masking
+rate of 0.15 on organ-level retrieval in Table 5.
+Proof. Let b be the posterior from the cell and its near cells, a = 1 −maxd bd, fd the likelihood
+of the distant cells under domain d and m = P
+d bdfd. The expected change of the posterior is
+P
+d bd∥fd −m∥1. For the most probable domain ∥fd −m∥1 ≤2a, and the other domains have
+total mass a with ∥fd −m∥1 ≤2 each, which gives 4a. The second inequality follows from
+1 −maxd pd ≤P
+d<d′ √pdpd′ and the same expectation over k + 1 independent observations.
+Scope.
+Equations 13, 16 and 17 and Table A.20 need only the tissue model or hold for any network.
+Equation 15 additionally needs (R1) and (R2), of which (R2) is supported by the measurement of
+step 4. The statement on efficiency is asymptotic and assumes a well-specified model. We do not
+claim that our objective outperforms every fixed masking rate on every task, since any distribution
+of t with mass near zero trains the context of the readout, and a single well-chosen masking rate can
+match one scale. Our objective is the one weighting that covers every scale at once and coincides
+with the likelihood, so no masking rate needs to be tuned across tissues whose domains, overlaps
+and neighborhood sizes differ.
+36

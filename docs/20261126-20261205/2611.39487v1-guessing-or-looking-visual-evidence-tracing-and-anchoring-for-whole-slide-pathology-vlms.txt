@@ -1,0 +1,4443 @@
+Guessing or Looking? Visual Evidence Tracing and
+Anchoring for Whole-Slide Pathology VLMs
+Zhuo Chen1, Wenshuo Chen1, ∗, Shaofeng Liang1, Lei Wang2, Le Yang3, Zirui Wang1, Kaishen
+Yuan1, Songning Lai1, Jin-Hao Sheng4, Lujundong Li1, Yutao Yue1, †
+1The Hong Kong University of Science and Technology (Guangzhou)· 2Griffith University· 3Sun Yat-sen
+University· 4Nanjing University
+∗Project leader,
+†Corresponding author
+Whole-slide pathology questions often hinge on local tissue patterns, such as those distinguishing ductal
+from lobular breast carcinoma. Models compress gigapixel slides into a few visual tokens. Answer accuracy
+alone gives little indication of which tissue regions influenced a prediction. PathSleuth uses Visual Evidence
+Tracing for visual attribution across tissue patches, eight compressed slots and the language model. We
+trace each slot to its patches through routing weights and test their influence by gradient-guided deletion.
+Linear probes measure how well each slot encodes the queried attribute. Replacing one slot at a time with
+its counterpart from another patient measures its effect on the correct answer. We compare attention across
+heads and layers at question and pre-answer positions, then block visual connections at individual layers. In
+TC-SSA-8, attribute information correlates weakly with slot influence. PathSleuth combines report-attribute
+supervision with evidence-anchored instruction tuning on slide substitutions and regional feature exchanges
+that preserve or change the target. After training, slots that rank highly across attributes have greater
+influence on answers. Restoring the three highest-ranked slots after a full swap recovers 81% of the mean loss
+in correct-answer log probability. PathSleuth-8 leads the evaluated models on both SlideBench-Evidence
+measures, while its SlideChat-initialised variant leads on SlideBench-VR.
+# Contact: yutaoyue@hkust-gz.edu.cn
+1 Introduction
+Consider two patients with breast cancer, one duc-
+tal and one lobular. Both slides prompt the same
+subtype question.
+The organ narrows the plausi-
+ble answers for both patients, but the distinction
+requires evidence from each slide. In our SlideBench
+evaluation, SlideChat [14] answers 64.4% of questions
+correctly with the patient’s slide and 63.4% without
+it (figure 1a). Even a reader that changes its answer
+when the slides are exchanged can assign the wrong
+subtype to both patients. How can we tell which
+tissue evidence contributed to either answer?
+Compression can obscure patient evidence. Our eight-
+slot TC-SSA baseline [16] pools thousands of tissue
+patches before seeing the question, so the same slots
+must support a question about subtype and one about
+lymphovascular invasion. If pooling obscures a small
+focus of invasion, the reader has little evidence for
+that finding. A different failure is possible when the
+relevant information survives compression. A slot
+may distinguish ductal from lobular carcinoma across
+patients, even if changing that slot barely affects the
+reader’s subtype prediction. These two failures call
+for different changes to the model, depending on
+whether tissue aggregation has obscured the finding
+or the reader has overlooked it.
+The ductal case in figure 1c illustrates how to isolate
+one slot’s influence. We keep the question, options
+and seven slots fixed, then replace slot 4 with its
+counterpart from a lobular case. The probability
+of the ductal answer drops from 83.9% to 3.6% in
+PathSleuth, while the same substitution moves it
+from 55.0% to 54.9% in TC-SSA-8. We chose this
+position because it produced the largest drop for the
+ductal case in PathSleuth. An influential slot in this
+patient might carry several features that differ be-
+tween the two slides. To ask whether it consistently
+distinguishes the reported subtype, we need a second
+measurement across patients. Visual Evidence Trac-
+ing (VET) makes that comparison for each report
+attribute. A linear probe ranks the eight slots by how
+well each distinguishes the attribute’s labels in held-
+out patients. We independently rank the same slots
+1
+arXiv:2611.39487v1  [cs.CV]  29 Nov 2026
+
+
+TC-SSA-8
+55.0%
+54.9%
+PathSleuth-8
+83.9%
+3.6%
+(a) SlideChat accuracy
+With slide
+64.4%
+Without slide
+63.4%
+(b) Slot information and answer influence
+TC-SSA-8
+ρ = 0.23
+PathSleuth-8
+ρ = 0.53
+(c) Replacing slot 4 in a ductal case
+Ductal source
+Lobular donor
+Ductal-answer probability
+Original
+Slot 4 swapped
+Figure 1 | What reaches the answer? (a) SlideBench
+accuracy. (b) Mean rank correlation of probe AUC and
+slot effect across 13 attributes (780 questions). (c) Ductal-
+answer probability before and after replacing slot 4 with
+the lobular donor’s slot.
+by the magnitude of the change in correct-answer
+log probability when each is replaced. We test the
+probe ranking in reverse by starting with eight donor
+slots and restoring original slots in probe order or at
+random.
+The breast cases also pose a spatial question. An
+attention map might highlight tumour in both slides
+even if the reader uses the highlighted tissue only to
+recognise carcinoma. Routing weights tell us which
+patches enter each slot. Across the slide, we rank
+patches by how sensitive the predicted answer’s log
+probability is to their inclusion. We then remove
+the highest-ranked patches, recompute the slots, and
+compare the change in that prediction with random
+deletion. Inside the reader, we measure attention
+to the slots from the question and pre-answer po-
+sitions. Blocking those connections one layer at a
+time tests where the answer depends on the incoming
+visual information. In TC-SSA-8, the best-slot probe
+AUC averages 0.75 across 13 report attributes. The
+slot ranking by probe AUC correlates only weakly
+with the ranking by influence on the answer (mean
+Spearman ρ = 0.23, figure 1b).
+A reader trained on original questions alone gets
+credit for the correct subtype regardless of which
+slot supplied the evidence. For the breast cases, the
+missing supervision is what should happen when the
+reader sees another patient’s tissue under exactly the
+same question. The reports supply this distinction for
+training even when they do not identify the diagnostic
+patch. This observation motivates the two training
+signals in PathSleuth. Report labels supervise what
+the visual slots retain, while evidence-anchored in-
+struction tuning (EvA) uses paired slides to teach
+the reader when the same question should have a
+different answer. A second ductal case should retain
+the ductal target even though its tissue looks differ-
+ent, whereas a lobular case should change the target
+under the same question and options. For a local
+change, we exchange tumour-associated features be-
+tween slides, retain the recipient’s surrounding tissue
+and train against the donor label. At inference the
+reader receives only the patient’s slide and question.
+At evaluation, we return to the two original patients.
+A reader that always chooses the more common breast
+subtype can earn credit on individual slides. Requir-
+ing both diagnoses to be correct tests whether the
+reader can distinguish patients who share the same
+cancer type. In a separate test we keep the slide
+fixed and rotate the options. The diagnosis stays the
+same, but its letter changes with each rotation.
+• Patient-level evaluation. SlideBench-VR screens
+for text-only solvability and tests four option or-
+ders. SlideBench-Evidence measures how often
+the reader answers both patients’ original ques-
+tions correctly when their reports give different
+labels.
+• Visual attribution. After training, the slot rank-
+ing by report-attribute probe AUC agrees more
+closely with the ranking by answer influence (mean
+Spearman ρ = 0.53 for PathSleuth-8).
+• Evidence-anchored training. With the same
+data and one instruction epoch, training the vi-
+sual modules with attribute heads and whole-slide
+targets raises paired correctness from 19.7% to
+32.1%. The full two-epoch recipe reaches 33.3%.
+2 Related Work
+Whole-slide representations and supervision.
+Pathology encoders represent tissue at patch and
+slide scales [13, 17, 36, 47] for whole-slide question
+answering [14, 31]. BLIP-2 uses learned queries to
+bridge frozen encoders and language models [30].
+TC-SSA pools patches into fixed slots [16], while
+LoC-Path and PathSelect choose features for each
+question [8, 23]. Counterfactual approaches mask
+training inputs [10] or subtract the question’s direct
+effect at inference [39]. Pair-DPO learns preferences
+over counterfactual slide pairs [51]. EvA supervises
+eight slots under slide and region exchanges.
+2
+
+
+a
+From tissue to eight visual tokens
+Whole-slide image
+Patch
+encoder
+TC-SSA +
+projector
+8 visual tokens
+Attribute heads · training only
+Qwen2.5-7B-
+Instruct
+LoRA
+Histologic subtype?
+ductal / lobular / mixed
+D
+Answer: D
+b
+EvA · controlled tissue views
+Teal: original / preserved
+Orange: donor / changed
+Label preserved
+Label changed
+Preserve
+Keep
+Alter
+Transplant
+y
+y
+Subsample patches
+y
+y
+y
+yd
+Same-label slide
+Different-label slide
+Tumour-feature exchange
+s ← donor: yd
+donor ← s: y
+Same question and options; target follows the label relation.
+c
+Joint supervision
+Answer
+8 visual
+tokens
+Original LM
+Preserve KL + LM
+Relation CE
+Representation
+Mean
+Subtype
+Grade
+Original
+view only
+TC-SSA
+Routing regularization (Lenc)
+L = LLM + λ Lenc + γ Llab + Lpre + β Lrel
+d
+VET · which tokens actually change the answer?
+1
+Probe information
+2
+Replace one token
+3
+Measure answer change
+4
+Inspect the evidence
+Subtype
+Grade
+Held-out probe AUC
+1
+Original
+Donor
+Patched
+Question and other tokens fixed
+Original
+Patched
+LoRA
+Original
+Patched
+D
+D
+Δk = log poriginal(y) − log ppatched(y)
+Probe AUC
+Mean |Δk|
+Compare
+rankings
+Inspect routed tissue
+k
+LoRA
+L
+M
+2
+3
+4
+5
+6
+7
+8
+L
+M
+L
+M
+Figure 2 | PathSleuth training and evidence tracing. (a) Eight visual tokens connect the frozen patch encoder to
+the reader. (b) Preserve and Keep retain the label, while Alter and Transplant change it. (c) Answer and attribute
+losses supervise the reader and tokens. (d) VET probes each token for an attribute and replaces it with a donor token
+to measure its effect on the answer.
+Visual dependence and attribution.
+Paired
+images [20, 29, 44] and shifts in answer priors [3]
+test visual dependence. PathoArgus replaces or re-
+moves slides under fixed questions [33]. MIRAGE
+tests medical QA without images [5]. PathBind tests
+visual–semantic binding [49] and EviPathBench tests
+evidence acquisition [32]. Readers can overlook de-
+codable features [19, 45]. SCOPE relates slide predic-
+tions to tissue concepts [28]. We use probes [4] and
+activation patching [38, 50] to test whether attribute-
+encoding slots influence the corresponding answers.
+3 From Answer Accuracy to Evi-
+dence Use
+3.1 Controlled answer comparisons
+We vary option order and slide identity separately.
+The expanded SlideBench-VQA-TCGA release [14]
+contains 3,176 questions across 31 cancer types. We
+score each question in four cyclic option orders and
+report their mean accuracy and the fraction correct in
+all orders (CircularEval [34]). SlideBench-VR retains
+1,178 questions for which none of four fixed text-
+only judges succeeds in every order, after excluding
+answers contradicted by the report audit.
+SlideBench-Evidence contains 3,994 questions about
+report attributes on 1,425 slides. Each eligible slide is
+paired with a different patient of the same cancer type
+whose report gives a different value for the queried
+attribute. Both correct requires the reader to answer
+each slide’s original question correctly. Keep mea-
+sures accuracy after a same-label replacement. The
+pair tests whether the reader distinguishes the pa-
+tients, while Keep asks whether it recognises a finding
+they share. Filter sensitivity, question construction
+and text-only controls appear in sections A.1 and A.2
+and table A3.
+3.2 Visual Evidence Tracing
+Figure 2d shows how VET connects token informa-
+tion to answer influence. Attribute probes read in-
+dividual compressed slots and measure report-label
+3
+
+
+decodability by held-out AUC. Token substitutions
+then measure the reader’s response with the question
+fixed.
+For a question q about attribute a on slide s, we
+select another slide ¯s with a different report label
+for a, matching the cancer type whenever possible.
+Let Vs = (vs,1, . . . , vs,K) denote the original K visual
+tokens, with k indexing a token and vs,k its vector.
+Write V k←¯s
+s
+for the sequence after replacing token
+k with its counterpart from ¯s. Let πθ(y | q, V ) be
+the reader probability for answer y given question
+q and tokens V , with θ denoting model parameters.
+Following activation patching [38, 50], we measure
+the change in log-probability assigned to the original
+correct answer y:
+∆k(q, s) = log πθ
+ y | q, Vs
+
+−log πθ
+ y | q, V k←¯s
+s
+
+,
+(1)
+For each attribute, we rank the eight slots by probe
+AUC and by mean |∆k| across its questions, then
+compute Spearman’s ρ between these rankings. We
+average the correlations over the 13 attributes. A
+high value means that the slots that best distinguish
+an attribute’s labels also have the largest effects on
+answers about it.
+Ranking slots by the amount of tumour tissue they
+collect gives a different result. On 48 questions, block-
+ing reads to the two slots with the most tumour-patch
+mass lowers correct-answer log probability by 0.14
+nats for TC-SSA-8 and 0.03 for PathSleuth.
+Tu-
+mour content alone does not identify which aspect
+of a tumour the question asks about. We use the
+attribute-specific probe ranking for VET and report
+the tissue and attention controls separately (section D
+and table D2).
+4 Evidence-Anchored Instruction
+Tuning
+PathSleuth constructs related visual inputs with
+known targets, encodes them through a shared visual
+interface, and jointly supervises their token represen-
+tations and answers (figure 2).
+Preliminaries. Let s index a slide and Xs ∈RNs×D
+contain its Ns patch features of dimension D. A slide
+encoder E and projector g produce Vs = g(E(Xs)) =
+(vs,1, . . . , vs,K) ∈RK×H, where K is the visual-token
+budget and H is the reader’s embedding dimen-
+sion.
+Unsubscripted X, V denote any input view
+and its tokens. Given question q, the reader assigns
+probability πθ(y | q, V ) to answer y; θ denotes the
+trainable parameters. For a multiple-choice ques-
+tion, pV = πθ(· | q, V ) is normalised over its valid
+options, and ℓ(y, V ) = −log pV (y) is option-level
+cross-entropy. We use LLM(y | q, V ) for autoregres-
+sive cross-entropy averaged over supervised answer
+tokens. Table B1 summarises the notation.
+All views share E, g and the reader; the patch extrac-
+tor is fixed. In algorithm 1, ViewTarget constructs
+relation inputs X(r)
+i
+and targets y(r)
+i
+under fixed op-
+tions (section 4.1). The accumulation count m sets
+the scale of each micro-batch gradient; θ.grad stores
+their sum.
+4.1 Visual views and answer targets
+Let a index a report attribute, ys,a its label for slide
+s, and Ya the candidate labels. A shared question
+stem ta and an option permutation σ define
+qs,a =
+ ta, σ(Ya)
+
+,
+target ys,a.
+(2)
+Each label denotes its corresponding answer letter
+under σ. Within each pair we fix the stem and option
+order in equation (2), so changed targets cannot
+be explained by changed text. Report extraction
+supplies the labels; the following relations determine
+the supervision for each visual input (section A.2).
+Preserve retains each patch with probability ρ ∈
+(0, 1], keeping at least one valid patch, to form X′
+s
+and V ′
+s = g(E(X′
+s)). The original answer remains
+the target. We also match the full-slide option distri-
+bution:
+Lpre = KL
+ sg[pVs] ∥pV ′s
+
++ µ LLM(y | q, V ′
+s).
+(3)
+Here KL is Kullback-Leibler divergence, sg stops
+gradients through its argument, and µ ≥0 weights
+subsampled-answer supervision. Only the KL teacher
+is detached: original-answer supervision still trains
+the full-slide branch, and both views update shared
+parameters. Preserve applies to closed-form ques-
+tions, whereas the remaining relations require report-
+derived targets.
+Alter selects another patient’s slide ¯s with y¯s,a̸ = ys,a;
+Keep selects ˜s with y˜s,a = ys,a.
+Both prefer the
+same cancer type and require targets among the
+fixed options. Their losses are
+Lalt = ℓ(y¯s,a, V¯s),
+Lkeep = ℓ(ys,a, V˜s).
+(4)
+The queried labels determine whether replacement
+should change the answer: Alter changes the target,
+whereas Keep preserves it.
+4
+
+
+Table 1 | Answer consistency and paired correctness (%). VR accuracy averages four cyclic orders. All orders
+requires four correct answers. Both correct requires correct answers to both original questions of a contrastive pair.
+TC-SSA-8 and PathSleuth-8 each use eight visual tokens.
+SlideBench-VR
+SlideBench-Evidence
+Visual
+Method
+Accuracy
+All orders
+Accuracy
+Both correct
+tokens
+Text-only reader
+36.1↓5.5
+10.6↓8.1
+51.9↓8.0
+5.6↓14.1
+0
+Released checkpoints (original training data)
+SlideChat†
+39.9↓1.7
+8.5↓10.2
+40.6↓19.3
+13.7↓6.0
+15.9k
+SLICEChat†‡
+44.9↑3.3
+17.8↓0.9
+54.0↓5.9
+20.1↑0.4
+705
+HistoSelect†∥
+38.4↓3.2
+11.9↓6.8
+46.6↓13.3
+5.2↓14.5
+2.1k
+Common Dev+ data and base Qwen reader
+Mean pooling
+38.4↓3.2
+11.7↓7.0
+54.8↓5.1
+12.9↓6.8
+1
+TC-SSA-8
+41.6
+18.7
+59.9
+19.7
+8
+TCP-LLaVA∗§
+35.4↓6.2
+5.2↓13.5
+51.0↓8.9
+5.6↓14.1
+100
+LoC-Path∗
+40.2↓1.4
+13.2↓5.5
+57.0↓2.9
+20.8↑1.1
+96
+SparseLearn / PathSelect∗
+41.9↑0.3
+18.4↓0.3
+59.2↓0.7
+19.2↓0.5
+32
+LoC-Path + PathSleuth
+49.2↑7.6
+28.1↑9.4
+63.4↑3.5
+32.7↑13.0
+96
+PathSleuth-8
+49.6↑8.0
+31.0↑12.3
+64.7↑4.8
+33.3↑13.6
+8
+Additional SlideChat reader initialization, permutation and 25k replay
+PathSleuth-SC (E3)⋄
+54.0↑12.4
+42.0↑23.3
+63.6↑3.7
+30.1↑10.4
+8
+†Public weights; ∗visual-module re-implementations, with differences listed in section B.2; ‡CONCH-v1.5, 96–97% coverage;
+§10,000-patch cap; ∥question-dependent budget. ⋄Combined recipe, not an initialization ablation. PathSleuth-8 supplies the
+evidence tracing. Arrows show point differences from TC-SSA-8. Bold and underline mark first and second, including ties.
+On an Alter pair the question is identical and the
+two labels differ, so a reader using only text incurs
+a summed unweighted log loss of at least 2 log 2,
+attained by assigning each label probability one half.
+Transplant is Alter applied to a region rather than
+the whole slide.
+Let Ms be the set of patch in-
+dices selected by a tumour locator, and Xs[¬Ms]
+the unselected features. Draw b
+X¯s→s by sampling
+|Ms| features from X¯s[M¯s]. Set Xs←¯s[Ms] = b
+X¯s→s
+and Xs←¯s[¬Ms] = Xs[¬Ms]. Its representation is
+Vs←¯s = g(E(Xs←¯s)). Exchanging both directions
+gives
+Ltr = ℓ(y¯s,a, Vs←¯s)
++ ℓ(ys,a, V¯s←s) .
+(5)
+The recipient keeps its context and patch count.
+The donor supplies the synthetic target for tumour-
+associated attributes when both slides have eligible
+regions. Training and testing share a locator. Its
+tumour and necrosis fractions correlate positively
+with pathologists’ estimates on matched frozen sec-
+tions in 78% and 94% of cancer types, respectively
+(section F).
+4.2 Joint representation and answer su-
+pervision
+The answer objectives act through the reader, while
+attribute supervision directly constrains what the
+visual representation retains. Specifically, an aux-
+Algorithm 1 Evidence-anchored instruction tuning
+Input: Micro-batch B, parameters θ, accumulation count
+m
+1: Vs ←g(E(Xs)) for all s ∈B
+2: Lrel ←0
+3: for r ∈{alt, keep, tr→, tr←} do
+4:
+Ir ←{i ∈B : relation r is eligible}
+5:
+if |Ir| > 0 then
+6:
+(X(r)
+i
+, y(r)
+i
+)i∈Ir ←ViewTarget(Ir, r)
+7:
+V (r)
+i
+←g(E(X(r)
+i
+)) for all i ∈Ir
+8:
+Lrel ←Lrel +
+1
+|Ir|
+P
+i∈Ir ℓ(y(r)
+i
+, V (r)
+i
+)
+9: L ←Eq. (7)
+10: θ.grad ←θ.grad + ∇θL/m
+11: if accumulation boundary reached then
+12:
+θ ←OptimizerStep(θ); θ.grad ←0
+iliary head ha returns a distribution over Ya from
+the original-view mean ¯vs = K−1 PK
+k=1 vs,k. For a
+micro-batch B, let Ba index its original rows labelled
+for a, and AB = {a : |Ba| > 0}. With CE denoting
+categorical cross-entropy, attribute supervision is
+Llab =
+1
+|AB|
+X
+a∈AB
+1
+|Ba|
+X
+s∈Ba
+CE(ha(¯vs), ys,a) ,
+(6)
+with value zero if AB is empty. The head predicts
+the report label independently of question wording,
+while the reader selects the corresponding answer
+among the current options. Joint updates to E, g
+and the reader allow both objectives to shape the
+5
+
+
+0
+20
+40
+60
+80
+SlideChat
+40.0
+SLICEChat
+52.3
+TC-SSA-8
+58.9
+PathSleuth-8
+64.7
+PathSleuth-SC
+63.2
+0
+10
+20
+30
+40
+1.7
+6.9
+8.9
+32.0
+26.7
+0
+10
+20
+30
+40
+Not evaluated
+Not evaluated
+3.7
+8.7
+6.6
+31.4
+4.5
+25.8
+Tumour
+Non-tumour
+(a) Same-label replacement
+3,369 questions
+(b) Tumour exchange
+1,124 pairs
+(c) Donor-region control
+1,384 control pairs
+Accuracy (%)
+Joint donor accuracy (%)
+Joint donor accuracy (%)
+Figure 3 | Answers after slide replacement and regional exchange. (a) Accuracy after same-label replacement
+(3,369 questions). (b) Both views must follow the tumour donor (1,124 pairs). (c) Tumour versus non-tumour exchange
+on 1,384 control pairs. CONCH defines the exchanged regions.
+same visual tokens.
+Relation availability varies across rows.
+For r ∈
+{alt, keep, tr→, tr←}, let Ir ⊆B be its eligible rows,
+and (y(r)
+i
+, V (r)
+i
+) the target and visual representation
+of row i. Define ¯ℓr = |Ir|−1 P
+i∈Ir ℓ(y(r)
+i
+, V (r)
+i
+) for
+nonempty Ir, and zero otherwise. Then Lrel = P
+r ¯ℓr
+sums separate relation means, including both direc-
+tions of regional Alter. Combining the view losses in
+equations (3) to (5) gives
+L = LLM + λ Lenc + γ Llab
++ Lpre + β Lrel,
+(7)
+where Lenc is the base encoder’s regularisation loss
+and λ, γ, β ≥0 weight encoder, attribute and relation
+supervision. Here LLM uses original answers. In Lpre,
+KL averages eligible rows and the LM term averages
+supervised answer tokens separately. There is no
+additional division by the number of active relations.
+Algorithm 1 summarises the training step. The train-
+able parameters θ include E, g, the reader’s adapted
+parameters and {ha}; the frozen patch extractor
+supplies all views. At inference we discard the at-
+tribute heads and relation construction, using only
+Xs 7→Vs 7→πθ(· | q, Vs). Architecture choices and
+numerical coefficients are specified in sections B and 5.
+5 Experiments
+5.1 Counterfactual answer evaluation
+PathSleuth uses eight TC-SSA slots [16], CONCH
+features and Qwen2.5-7B-Instruct [41] with rank-64
+LoRA [22]. For PathSleuth-8 we train for 15 epochs
+on captions and two epochs on 130,837 instructions,
+including 89.3k closed-form SlideChat examples and
+questions drawn from TCGA reports [27]. Evaluation
+Table 2 | Evidence tracing. Slot swaps cover 780 ques-
+tions, attention 150, and tumour correlation ten at-
+tributes. Top three refers to probe AUC.
+TC-SSA-8
+PathSleuth-8
+Full-slide swap, mean drop (nats)
+0.293
+1.234
+Tumour fraction–effect ρ
+0.24
+0.52
+Attention–effect ρ
+0.07
+0.31
+Information–effect ρ
+0.23
+0.53
+Top-three / other effect
+1.12
+4.44
+Attributes with ratio > 1
+7/13
+13/13
+patients are excluded from training questions and
+report-label pools. Other encoders retain their native
+token budgets (sections B and B.2).
+Each pair in table 1 retains both original questions.
+At the same eight-slot budget, PathSleuth gains 8.0
+points in VR accuracy and 12.3 in all-orders accuracy
+over the final TC-SSA-8 model. At one instruction
+epoch on the same data, training the visual mod-
+ules with attribute heads and whole-slide supervision
+raises paired correctness from 19.7% to 32.1% (ta-
+ble E2). The two-epoch recipe reaches 33.3%. At
+96 tokens, LoC-Path improves from 20.8% to 32.7%
+under the same recipe. SLICEChat changes more
+answers after a same-cancer swap and answers fewer
+pairs correctly (table C1).
+Figure 3 tests whether answers follow exchanged
+tissue. We exchange CONCH-labelled tumour fea-
+tures [36] in 1,124 eligible pairs and score both donor
+labels. On the separate 1,384 control pairs, Path-
+Sleuth follows both donors in 31.4% of tumour ex-
+changes and 6.6% of non-tumour exchanges, a 4.8-fold
+difference with recipient context held fixed (table F1).
+5.2 Tracing evidence from patches to an-
+swers
+Reads through the language model.
+In case
+318 (figure 4), subtype gives slot 4 the largest mean at-
+6
+
+
+tention weight (figure S6). We recorded 532 attention-
+block interventions across both models and tested ev-
+ery layer on 11 held-out breast-subtype slides. Block-
+ing all visual reads lowers PathSleuth’s benchmark-
+answer log probability by 0.430 nats on average. Lay-
+ers 15–21 give the largest group means for PathSleuth
+and TC-SSA-8 (0.304 and 0.080 nats). Layer 16 gives
+the largest mean single-layer drop (0.175 and 0.038
+nats, figure S9c). Report attributes are decodable by
+layer 2.
+Slot information and answer influence.
+On
+780 questions from 530 source patients (table 2),
+the within-attribute correlation between slot probe
+AUC and substitution effect averages ρ = 0.53 for
+PathSleuth-8 and 0.23 for TC-SSA-8.
+The three
+highest-AUC slots have a larger mean effect than the
+other five for 13/13 attributes in PathSleuth-8 and
+7/13 in TC-SSA-8. Shuffling attribute names while
+keeping slot identities fixed gives 0.480 and 0.161,
+respectively. Much of the agreement in PathSleuth
+thus reflects slots that matter across attributes (fig-
+ure S8). Attention ranks correlate more weakly with
+substitution effects on 150 questions (0.31 and 0.07).
+Tissue behind the slots.
+Across 1,425 slides (ta-
+ble 3), tumour-labelled patches make up 28.9% of
+the input and receive 72.8% of slot 4’s routing weight.
+Slots 5 and 7 favour stroma. Tumour has the largest
+share in slot 6, but mucin shows the greatest enrich-
+ment relative to its prevalence on the slide. For pT,
+slot 1 leads on both probe AUC and substitution
+effect. For pN, slot 6 has the strongest probe and
+slot 4 the largest effect (figure S8).
+Gradient deletion (figure 5) tests which patches af-
+Table 3 | Tissue routed to each token on 1,425 slides.
+Share is the mean fraction of routing weight (%) by
+CONCH class. Enrichment subtracts same-slide patch
+prevalence. Both include uncertain patches.
+Token
+Largest tissue share
+Largest enrichment
+Tissue
+%
+Tissue
+pp
+1
+Tumour
+25.1
+Adipose
++6.5
+2
+Tumour
+23.1
+Muscle
++5.2
+3
+Tumour
+28.4
+Necrosis
++1.3
+4
+Tumour
+72.8
+Tumour
++43.9
+5
+Stroma
+24.3
+Stroma
++10.4
+6
+Tumour
+29.3
+Mucin
++4.6
+7
+Stroma
+19.2
+Stroma
++5.3
+8
+Muscle
+18.1
+Muscle
++8.3
+fect the answer. On the 11 indexed slides we rank
+150,950 patches by the gradient of the predicted an-
+swer’s log probability with respect to each patch’s
+inclusion weight. Deleting the top 10% per slide and
+recomputing all eight slots lowers that log probability
+by 0.513 nats on average for PathSleuth and 0.052
+for TC-SSA-8. Random deletion gives −0.004 nats
+for PathSleuth. High-gradient deletion beats ran-
+dom deletion on all 11 slides, including one initially
+misclassified by PathSleuth (table D3).
+Restoring the original evidence.
+In figure 6, all
+eight slots initially come from the donor. Restoring
+the highest-AUC slot recovers 0.60 nats of correct-
+answer log probability in PathSleuth-8. Restoring
+the next two adds 0.40 nats (patient-bootstrap 95%
+CI [0.31, 0.49]), bringing recovery to 1.00 of the 1.23
+nats lost on a full swap (81.0%). Three random slots
+recover 0.56 nats. TC-SSA-8 recovers 0.20 of 0.29
+nats with its top three. Starting from the original
+1
+14
+28
+1
+14
+28
+Layer
+0%
+96%
+1
+14
+28
+1
+14
+28
+Layer
+0%
+100%
+Max. 1.3 × 10−5
+1
+14
+28
+0.0
+0.1
+Log-p drop (nat)
+Visual
+Prefix
+1
+14
+28
+Head
+1
+14
+28
+Layer
+1
+14
+28
+Head
+1
+14
+28
+Layer
+Max. 2.3 × 10−5
+1
+14
+28
+Blocked layer
+0.0
+0.1
+Log-p drop (nat)
+0
+1
+(a) Question → vision
+(b) Readout → vision
+(c) Attention + routing
+(d) Block one layer
+TC-SSA-8
+Invasive ductal carcinoma · p=0.54
+PathSleuth
+Invasive ductal carcinoma · p=0.80
+Relative patch score
+Figure 4 | Visual reads in breast-subtype case 318. (a,b) Question and pre-answer attention to the eight slots
+by head and layer. (c) Routing-weighted attention is diffuse for TC-SSA-8 and more focal for PathSleuth on this
+slide. Each map uses its own maximum. (d) Drop in the original answer’s log probability after blocking visual or
+length-matched prefix reads in one layer.
+7
+
+
+1
+2
+1
+2
+−1
+0
+1
+0
+5
+10
+20
+Patches removed (%)
+0.0
+0.3
+0.6
+Log-p drop (nats)
+High
+TC-SSA-8
+Random
+Low
+(a) Tissue and top-ranked patches
+(b) Signed patch gradient
+(c) Deletion in 11 patients
+Relative gradient
+Figure 5 | Testing patch gradients by deletion. (a,b) Case 318, its two highest-ranked patches, and the signed
+PathSleuth gradient scaled by its absolute maximum. (c) Mean log-probability drop for each model’s original prediction
+on the same 11 patients. The dashed curve shows high-gradient deletion for TC-SSA-8. The other three show
+PathSleuth. Random deletion averages five masks per patient.
+0
+2
+4
+6
+8
+0.0
+0.4
+0.8
+1.2
+Change (nats)
+(a) Deletion
+0
+2
+4
+6
+8
+(b) Restoration
+PathSleuth-8
+TC-SSA-8
+Number of slots exchanged
+Top AUC first
+Random
+Low AUC first
+Figure 6 | How many slots carry the answer? Across
+780 questions, (a) gives the drop in correct-answer log
+probability as donor slots replace original slots; (b) gives
+the gain as original slots return. Both patients are held
+out when ranking slots.
+Table 4 | Supervision on the full instruction set. VR
+and all orders use SlideBench-VR. Pair scores intact pairs
+and Donor scores 1,124 regional exchanges (%). The last
+row extends both training stages. Arrows show point
+differences from that row.
+Training recipe
+VR All orders
+Pair
+Donor
+One instruction epoch
+Frozen visual modules
+41.6↓8.0
+18.7↓12.3 19.7↓13.6
+8.9↓23.1
+Trainable visual modules 42.5↓7.1
+20.4↓10.6 19.6↓13.7
+9.5↓22.5
++ attribute heads
+47.3↓2.3
+25.3↓5.7
+24.7↓8.6 10.7↓21.3
++ whole-slide targets
+44.1↓5.5
+17.9↓13.1
+28.7↓4.6 10.1↓21.9
++ heads and slide targets 48.6↓1.0
+26.8↓4.2
+32.1↓1.2 15.6↓16.4
+Two instruction epochs
+PathSleuth-8 (full recipe)
+49.6
+31.0
+33.3
+32.0
+slide, replacing the top three costs 0.90 nats in Path-
+Sleuth, compared with 0.11 for the bottom three.
+Probe training excludes both patients’ folds. The
+readers share donors and random slot orders.
+5.3 What changes when visual evidence
+guides training?
+With one instruction epoch (table 4), visual-module
+and attribute-head training gives 24.7% paired cor-
+rectness. Whole-slide targets give 28.7% with train-
+able visual modules and 32.1% when combined with
+the heads.
+The two-epoch PathSleuth-8 reaches
+33.3% on intact pairs and 32.0% on regional ex-
+changes, with test-set slot alignment ρ = 0.531. Un-
+freezing the visual modules alone barely changes
+paired correctness. The heads must distinguish a
+report attribute across patients. Each paired ques-
+tion ties that attribute to an answer choice. Using
+both gives the strongest one-epoch result on intact
+pairs. The larger gain on regional exchanges in the
+final row also includes longer training.
+A separate four-arm study holds training views and
+update counts fixed (table E1). Adding paired cross-
+entropy raises validation paired correctness by 8.44
+points (95% CI [4.90, 12.44]). This arm leads on
+1,599 same-question validation pairs (34.33%) and
+slot alignment (ρ = 0.526). The full-loss arm leads
+on joint donor following (22.48%, versus 10.54% with
+original-answer and attribute supervision). Best-slot
+AUC spans 0.762–0.766 across the four arms. On an
+intact pair, surrounding tissue may support the same
+diagnosis as the tumour. In a regional exchange, that
+tissue stays in place as the tumour donor changes.
+Scoring both exchange directions tests whether the
+prediction follows each donor in the other patient’s
+tissue context.
+Domain adaptation.
+PathSleuth-SC combines
+SlideChat reader weights, option permutations and
+25k replay examples. VR accuracy rises from 49.6%
+to 54.0% and zero-shot WSI-VQA* from 52.0% to
+62.7% (table 5). Intact-pair accuracy falls from 33.3%
+8
+
+
+Table 5 | Transfer and WSI-VQA fine-tuning. Mean
+and all-orders accuracy (%) on BCNB (7,274 questions)
+and WSI-VQA* (75/79 questions from 16/17 patients).
+BCNB
+WSI-VQA*
+Model
+Mean
+All
+Mean
+All
+Zero-shot transfer
+TC-SSA-32
+52.6
+42.9
+56.0
+34.7
+PathSleuth-8 (5/1 epochs) 58.4
+52.4
+52.0
+34.7
+LoC-Path + PathSleuth
+61.4
+57.1
+51.7
+30.7
+PathSleuth-SC
+59.6
+52.8
+62.7
+52.0
+WSI-VQA fine-tuning
+PathSleuth-8, before tuning (15/2 epochs) 48.0
+30.7
+PathSleuth-8, after tuning
+60.0
+46.7
+to 30.1% and donor following from 32.0% to 26.7%.
+The paired gap reaches 7.33 points in training cancers
+absent from SlideInstruct (table C5). Both readers
+use eight slots, so the difference persists at a fixed
+visual budget.
+Which errors change?
+Among 3,994 questions,
+TC-SSA-8 makes 73 errors where probes support the
+true label but a full swap changes its log probability
+by at most 0.10 nat. PathSleuth-8 corrects 47 and
+makes 18 errors of this kind. High-support errors
+with larger changes rise from 188 to 285. In 239 of
+its 1,408 errors, no probe gives the true label more
+than uniform probability (table D7). When a probe
+favours the report label, the swap can still move
+that label’s score even if another option wins. High-
+support, small-swap errors remain more frequent in
+TC-SSA-8 across all nine combinations of support
+and effect thresholds (section D.6).
+Transfer across datasets.
+LoC-Path + Path-
+Sleuth trails PathSleuth-8 by 0.6 points on intact
+pairs. On BCNB biopsies [46] it leads by 4.7 points in
+all-orders accuracy, and on the 109 questions missed
+by all text judges it leads by 3.9 (tables A2 and 5).
+Fine-tuning on WSI-VQA [12] raises PathSleuth-8 ac-
+curacy from 48.0% to 60.0% on 75 held-out questions.
+These rows use the 15/2-epoch starting model and
+the same patients. The zero-shot eight-slot row uses
+the 5/1 schedule. We select the fine-tuning epoch
+on separate validation patients. The share answered
+correctly in every option order rises from 30.7% to
+46.7% (table 5). The patient-bootstrap 95% inter-
+val for the all-orders gain is [6.4, 26.3] percentage
+points.
+6 Conclusion
+Eight question-independent slots retain report at-
+tributes that a reader can overlook. After evidence-
+anchored training, the correlation between slot probe
+rank and answer influence rises from 0.23 to 0.53.
+PathSleuth-8 also corrects 47 of 73 baseline errors
+where a probe supported the label but a slide swap
+barely affected its score. Patch deletion traces this
+dependence to tissue on 11 slides. The 96-token LoC-
+Path variant scores higher on BCNB and on questions
+missed by all text judges. Its selector and training
+schedule both differ from the eight-slot transfer model
+(tables A2 and 5).
+References
+[1] Samira Abnar and Willem Zuidema. Quantifying
+Attention Flow in Transformers.
+In ACL, pages
+4190–4197, 2020.
+[2] Julius Adebayo, Justin Gilmer, Michael Muelly, Ian
+Goodfellow, Moritz Hardt, and Been Kim. Sanity
+Checks for Saliency Maps. In NeurIPS, 2018.
+[3] Aishwarya Agrawal, Dhruv Batra, Devi Parikh, and
+Aniruddha Kembhavi. Don’t just assume; look and
+answer: Overcoming priors for visual question an-
+swering. In CVPR, pages 4971–4980, 2018.
+[4] Guillaume Alain and Yoshua Bengio. Understanding
+intermediate layers using linear classifier probes. In
+ICLR Workshop, 2017.
+[5] Mohammad Asadi, Jack W. O’Sullivan, Fang Cao,
+Tahoura Nedaee, Kamyar Rajabalifardi, Fei-Fei Li,
+Ehsan Adeli, and Euan Ashley.
+MIRAGE: The
+illusion of visual understanding.
+arXiv preprint
+arXiv:2603.21687, 2026.
+[6] Ali Kerem Bozkurt, Baris Cem Bakay, Ibrahim
+Kulac, Cigdem Gunduz-Demir, Erkut Erdem, and
+Aykut Erdem. SLICEChat: Progressive in-encoder
+token pruning for whole-slide pathology language
+models. arXiv preprint arXiv:2609.24894v2, 2026.
+Accepted at WACV 2027.
+[7] Remi Cadene, Corentin Dancette, Hedi Ben-younes,
+Matthieu Cord, and Devi Parikh. RUBi: Reducing
+Unimodal Biases for Visual Question Answering. In
+NeurIPS, 2019.
+[8] Jingzhi Chen, Landi He, Zehong Chen, Peihang
+Wu, and Lijian Xu. PathSelect: Sequential token
+selection for whole slide pathology. arXiv preprint
+arXiv:2607.23631, 2026.
+[9] Jingzhi Chen, Landi He, Zhuo Chen, Shawn Young,
+and Lijian Xu. Learnable token sparsification for
+efficient gigapixel whole slide image reasoning. arXiv
+preprint arXiv:2606.08641, 2026.
+[10] Long Chen, Xin Yan, Jun Xiao, Hanwang Zhang,
+Shiliang Pu, and Yueting Zhuang. Counterfactual
+samples synthesizing for robust visual question an-
+swering. In CVPR, pages 10800–10809, 2020.
+[11] Lin Chen, Jinsong Li, Xiaoyi Dong, Pan Zhang,
+9
+
+
+Yuhang Zang, Zehui Chen, Haodong Duan, Jiaqi
+Wang, Yu Qiao, Dahua Lin, and Feng Zhao. Are we
+on the right way for evaluating large vision-language
+models? In NeurIPS, pages 27056–27087, 2024.
+[12] Pingyi Chen, Chenglu Zhu, Sunyi Zheng, Honglin Li,
+and Lin Yang. WSI-VQA: Interpreting Whole Slide
+Images by Generative Visual Question Answering.
+In ECCV, pages 401–417, 2024.
+[13] Richard J Chen, Tong Ding, Ming Y Lu, Drew
+F K Williamson, Guillaume Jaume, Andrew H Song,
+Bowen Chen, Andrew Zhang, Daniel Shao, et al.
+Towards a general-purpose foundation model for
+computational pathology. Nature Medicine, 30(3):
+850–862, 2024.
+[14] Ying Chen, Guoan Wang, Yuanfeng Ji, Yanjun Li,
+Jin Ye, Tianbin Li, Ming Hu, Rongshan Yu, Yu
+Qiao, and Junjun He. SlideChat: A large vision-
+language assistant for whole-slide pathology image
+understanding. In CVPR, pages 5134–5143, 2025.
+[15] Zongyi Chen, Yu Liang, Jie Lin, and Liansheng
+Wang.
+PathView-Bench: Can Multimodal Large
+Language Models Achieve Fine-grained Multiscale
+Understanding of Pathology Images? arXiv preprint
+arXiv:2607.28318, 2026.
+[16] Zhuo Chen, Xiaoyu Yang, and Lijian Xu. TC-SSA:
+Token compression via semantic slot aggregation for
+gigapixel pathology reasoning. In Medical Image
+Computing and Computer Assisted Intervention –
+MICCAI 2026, pages 612–621, Cham, 2026. Springer
+Nature Switzerland.
+[17] Tong Ding, Sophia J. Wagner, Andrew H. Song,
+Richard J. Chen, Ming Y. Lu, Andrew Zhang,
+Anurag J. Vaidya, Guillaume Jaume, Muhammad
+Shaban, Ahrong Kim, Drew F. K. Williamson, Harry
+Robertson, et al. A multimodal whole-slide founda-
+tion model for pathology. Nature Medicine, 31(11):
+3749–3761, 2025.
+[18] Yanai Elazar, Shauli Ravfogel, Alon Jacovi, and
+Yoav Goldberg. Amnesic Probing: Behavioral Expla-
+nation with Amnesic Counterfactuals. Transactions
+of the Association for Computational Linguistics, 9:
+160–175, 2021.
+[19] Stephanie Fu, Tyler Bonnen, Devin Guillory, and
+Trevor Darrell. Hidden in plain sight: VLMs overlook
+their visual representations. In COLM, 2025.
+[20] Yash Goyal, Tejas Khot, Douglas Summers-Stay,
+Dhruv Batra, and Devi Parikh. Making the V in
+VQA matter: Elevating the role of image under-
+standing in visual question answering. In CVPR,
+pages 6904–6913, 2017.
+[21] John Hewitt and Percy Liang. Designing and In-
+terpreting Probes with Control Tasks. In EMNLP-
+IJCNLP, pages 2733–2743, 2019.
+[22] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan
+Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and
+Weizhu Chen. LoRA: Low-rank adaptation of large
+language models. In ICLR, 2022.
+[23] Qingqiao Hu, Weimin Lyu, Meilong Xu, Kehan
+Qi, Xiaoling Hu, Saumya Gupta, Jiawei Zhou, and
+Chao Chen. LoC-Path: Learning to compress for
+pathology multimodal large language models. arXiv
+preprint arXiv:2512.05391v3, 2026.
+[24] Wentao Huang, Weimin Lyu, Peiliang Lou, Qingqiao
+Hu, Xiaoling Hu, Shahira Abousamra, Wenchao
+Han, Ruifeng Guo, Jiawei Zhou, Chao Chen, and
+Chen Wang. Act like a pathologist: Tissue-aware
+whole slide image reasoning.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 6972–6981,
+2026.
+[25] Maximilian Ilse, Jakub Tomczak, and Max Welling.
+Attention-based deep multiple instance learning. In
+ICML, pages 2127–2136, 2018.
+[26] Sarthak Jain and Byron C. Wallace. Attention is
+not explanation. In NAACL, pages 3543–3556, 2019.
+[27] Jenna Kefeli and Nicholas Tatonetti.
+TCGA-
+Reports: A machine-readable pathology report re-
+source for benchmarking text-based AI models. Pat-
+terns, 5(3):100933, 2024.
+[28] Tristan Lazard, Kenza Bouzid, Julius Hense, Shruthi
+Bannur, Daniel Coelho de Castro, Daniel Shao, Ra-
+jesh Jena, Drew Williamson, and Stephanie Hyland.
+Sparse concept attribution for histomorphological
+hypothesis generation from whole-slide classifiers.
+arXiv preprint arXiv:2609.02985, 2026.
+[29] Baiqi Li, Zhiqiu Lin, Wenxuan Peng, Jean de Dieu
+Nyandwi, Daniel Jiang, Zixian Ma, Simran Khanuja,
+Ranjay Krishna, Graham Neubig, and Deva Ra-
+manan. NaturalBench: Evaluating Vision-Language
+Models on Natural Adversarial Samples. In NeurIPS,
+pages 17044–17068, 2024.
+[30] Junnan Li, Dongxu Li, Silvio Savarese, and Steven
+Hoi. BLIP-2: Bootstrapping Language-Image Pre-
+training with Frozen Image Encoders and Large
+Language Models. In ICML, pages 19730–19742,
+2023.
+[31] Yuci Liang, Xinheng Lyu, Wenting Chen, Meidan
+Ding, Jipeng Zhang, Xiangjian He, Song Wu, Xiao-
+han Xing, Sen Yang, Xiyue Wang, and Linlin Shen.
+WSI-LLaVA: A multimodal large language model
+for whole slide image. In ICCV, pages 22718–22727,
+2025.
+[32] Dankai Liao, Tianyi Zhang, Yufeng Wu, Xinyue
+Zhang, Qiaochu Xue, Zeyu Liu, Dachun Zhao, Ling-
+han Cai, and Yueming Jin. EviPathBench: Bench-
+marking Evidence Acquisition and Reasoning in
+Vision-Language Models for Whole-Slide Pathology.
+arXiv preprint arXiv:2607.19261, 2026.
+[33] Bowen Liu, Qixiang Zhang, and Xiaomeng Li.
+PathoArgus:
+Advancing evidence-grounded long-
+context visual reasoning across gigapixel whole-
+slide and multi-slide case contexts. arXiv preprint
+arXiv:2608.17607, 2026.
+[34] Yuan Liu, Haodong Duan, Yuanhan Zhang, Bo Li,
+Songyang Zhang, Wangbo Zhao, Yike Yuan, Jiaqi
+Wang, Conghui He, Ziwei Liu, Kai Chen, and Dahua
+10
+
+
+Lin. MMBench: Is your multi-modal model an all-
+around player? In ECCV, pages 216–233, 2024.
+[35] Ming Y. Lu, Drew F. K. Williamson, Tiffany Y.
+Chen, Richard J. Chen, Matteo Barbieri, and Faisal
+Mahmood.
+Data-efficient and weakly supervised
+computational pathology on whole-slide images. Na-
+ture Biomedical Engineering, 5(6):555–570, 2021.
+[36] Ming Y Lu, Bowen Chen, Drew F K Williamson,
+Richard J Chen, Ivy Liang, Tong Ding, Guillaume
+Jaume, Igor Odintsov, Long Phi Le, Georg Gerber,
+et al. A visual-language foundation model for compu-
+tational pathology. Nature Medicine, 30(3):863–874,
+2024.
+[37] Weimin Lyu, Qingqiao Hu, Kehan Qi, Zhan Shi,
+Wentao Huang, Saumya Gupta, and Chao Chen.
+Efficient whole slide pathology VQA via token com-
+pression. arXiv preprint arXiv:2507.14497, 2025.
+[38] Kevin Meng, David Bau, Alex Andonian, and
+Yonatan Belinkov. Locating and editing factual as-
+sociations in GPT. In NeurIPS, pages 17359–17372,
+2022.
+[39] Yulei Niu, Kaihua Tang, Hanwang Zhang, Zhiwu Lu,
+Xian-Sheng Hua, and Ji-Rong Wen. Counterfactual
+VQA: A cause-effect look at language bias. In CVPR,
+pages 12700–12710, 2021.
+[40] Vitali Petsiuk, Abir Das, and Kate Saenko. RISE:
+Randomized Input Sampling for Explanation of
+Black-box Models. In BMVC, 2018.
+[41] Qwen, An Yang, Baosong Yang, Beichen Zhang,
+Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan Li,
+Dayiheng Liu, Fei Huang, Haoran Wei, Huan Lin,
+Jian Yang, Jianhong Tu, Jianwei Zhang, Jianxin
+Yang, Jiaxi Yang, Jingren Zhou, Junyang Lin, Kai
+Dang, Keming Lu, Keqin Bao, Kexin Yang, Le Yu,
+Mei Li, Mingfeng Xue, Pei Zhang, Qin Zhu, Rui
+Men, Runji Lin, Tianhao Li, Tianyi Tang, Tingyu
+Xia, Xingzhang Ren, Xuancheng Ren, Yang Fan,
+Yang Su, Yichang Zhang, Yu Wan, Yuqiong Liu,
+Zeyu Cui, Zhenru Zhang, and Zihan Qiu. Qwen2.5
+technical report. arXiv preprint arXiv:2412.15115v2,
+2025.
+[42] Sofia Serrano and Noah A. Smith.
+Is Attention
+Interpretable? In ACL, pages 2931–2951, 2019.
+[43] Yuxuan Sun, Hao Wu, Chenglu Zhu, Sunyi Zheng,
+Qizi Chen, Kai Zhang, Yunlong Zhang, Dan Wan,
+Xiaoxiao Lan, Mengyue Zheng, Jingxiong Li, Xin-
+heng Lyu, et al. PathMMU: A Massive Multimodal
+Expert-Level Benchmark for Understanding and Rea-
+soning in Pathology. In ECCV, pages 56–73, 2024.
+[44] Shengbang Tong, Zhuang Liu, Yuexiang Zhai, Yi
+Ma, Yann LeCun, and Saining Xie. Eyes Wide Shut?
+Exploring the Visual Shortcomings of Multimodal
+LLMs. In CVPR, pages 9568–9578, 2024.
+[45] Janet Wang, Yunbei Zhang, Xiao Wang, and Jihun
+Hamm. How Medical VLMs Underutilize Their Vi-
+sion Encoders: A Dermatology Perspective. arXiv
+preprint arXiv:2609.36557, 2026.
+[46] Feng Xu, Chuang Zhu, Wenqi Tang, Ying Wang,
+Yu Zhang, Jie Li, Hongchuan Jiang, Zhongyue Shi,
+Jun Liu, and Mulan Jin. Predicting Axillary Lymph
+Node Metastasis in Early Breast Cancer Using Deep
+Learning on Primary Tumor Biopsy Slides. Frontiers
+in Oncology, 11, 2021.
+[47] Hanwen Xu, Naoto Usuyama, Jaspreet Bagga, Sheng
+Zhang, Rajesh Rao, Tristan Naumann, Cliff Wong,
+Zelalem Gero, Javier González, Yu Gu, Yanbo Xu,
+Mu Wei, et al. A whole-slide foundation model for
+digital pathology from real-world data. Nature, 630
+(8015):181–188, 2024.
+[48] Andrew Zhang, Guillaume Jaume, Anurag Vaidya,
+Tong Ding, and Faisal Mahmood.
+Accelerating
+data processing and benchmarking of AI models for
+pathology. arXiv preprint arXiv:2502.06750, 2025.
+[49] Chengyang Zhang, Wenchuan Zhang, Bo Li, Xinyu
+Liu, Jiaming Yang, Mengran Li, Chenxun Deng,
+Jie Chen, Yang Zhang, Wei Ju, Yuhao Yi, Hong
+Bu, and Jiancheng Lv.
+Do pathology vision-
+language models truly see pathology? arXiv preprint
+arXiv:2607.21065, 2026.
+[50] Fred Zhang and Neel Nanda. Towards Best Practices
+of Activation Patching in Language Models: Metrics
+and Methods. In ICLR, pages 1651–1678, 2024.
+[51] Wenhao Zhang, Zhongliang Zhou, Shiyuan Zhang,
+Yiqing Yang, Pinqiao Wang, Lehan Yang, Hanyin
+Wang, John Kang, and Sheng Li. Contamination,
+Prior, or Evidence? Decomposing and Training Evi-
+dence Use in Whole-Slide Vision-Language Models.
+arXiv preprint arXiv:2609.32185, 2026.
+[52] Zhi Zhang, Srishti Yadav, Fengze Han, and Eka-
+terina Shutova. Cross-modal Information Flow in
+Multimodal Large Language Models.
+In CVPR,
+pages 19781–19791, 2025.
+11
+
+
+Appendix
+Overview and Protocol Guaran-
+tees
+This supplement provides the dataset construction
+details, training controls, visual evidence tracing anal-
+yses, supervision ablations, and external transfer eval-
+uations supporting the main paper (sections A to G).
+Before the section-by-section analyses and tables, we
+summarise four protocol boundaries that govern all
+empirical comparisons.
+1. Non-circular benchmark filtering and patient-
+level split hygiene.
+None of the evaluated
+vision-language models participates in constructing
+SlideBench-VR or SlideBench-Evidence (sections A.1
+and A.2). Evaluation patients remain strictly ex-
+cluded from caption alignment, instruction tuning,
+WSI-VQA adaptation, probe folds, and donor pools.
+Alternative text-judge panels, blind-removal filters,
+cross-fitted text-only readers, and patient-level pair
+reweighting leave the main rankings unchanged (ta-
+bles A1, A3 and G1).
+2. Matched-budget training controls and infer-
+ence efficiency.
+Extending the frozen eight-slot
+TC-SSA-8 baseline to the full caption and instruc-
+tion schedule leaves its main-table metrics unchanged,
+whereas adding attribute heads and relational objec-
+tives on identical data drives the gains in paired
+correctness and donor following (section B and ta-
+ble E2). A strictly update-matched four-arm study
+isolates each supervision term under shared Stage-
+1 weights and forward views (table E1), while the
+eight-token interface cuts prefill compute by more
+than two orders of magnitude relative to full-slide
+reading (table B2).
+3. Non-circular regional exchange and locator-
+independent transfer. Regional Transplant fixes
+recipient context and exchanged patch count across
+tumour, non-tumour, and same-label controls on
+identical slides so that donor following cannot arise
+from patch-count shifts or locator artefacts (sec-
+tion F and table F1). Independent TCGA patholo-
+gist estimates validate the tumour and necrosis loca-
+tor across cancer types, while intact-pair accuracy,
+unseen-cancer generalisation, SLICEChat held-out
+parity, BCNB transfer, and WSI-VQA adaptation
+never invoke the locator at test time (tables C2, C5,
+5 and F4).
+4.
+Causal consistency from patches to slots
+to reader layers.
+Visual Evidence Tracing pairs
+Table A1 | Sensitivity to text-only filtering. Four-order
+accuracy and CircularEval under each filter. No-slide
+removal excludes items solved blind by SlideChat, TC-
+SSA-32 or the default reader.
+Subset definition
+n
+SlideChat
+PathSleuth LoC-Path + PathSleuth
+Default panel
+1,178
+39.9 / 8.5
+49.6 / 31.0
+49.2 / 28.1
+At least two judges solve
+1,715 46.0 / 14.2 53.9 / 34.4
+52.2 / 30.6
+Trained judges only
+1,587 43.7 / 11.9 51.7 / 32.1
+50.3 / 28.8
+General LLMs only
+1,727 53.0 / 23.9 60.3 / 43.0
+58.4 / 38.5
+Default + no-slide removal
+384
+22.3 / 1.3
+33.3 / 20.8
+37.6 / 21.9
+VR-HE
+642
+39.6 / 7.6
+55.0 / 37.7
+54.0 / 33.0
+VR-HE + no-slide removal
+203
+22.8 / 1.0
+40.6 / 28.1
+46.2 / 28.6
+patient-stratified linear probes with slot substitutions,
+exact tile-coordinate verification, patch-gradient dele-
+tion, and layerwise attention blocking (section D
+and tables D3, D5 and D6). Across attributes, probe-
+ranked slot restoration recovers most of the full-swap
+log-probability drop and substantially reduces errors
+where decodable visual evidence fails to move the
+baseline reader (figure S10 and table D7).
+A Benchmarks and Label Prove-
+nance
+This section documents the construction, label prove-
+nance, and shortcut controls of our evaluation
+suites.
+Section A.1 details the non-circular text-
+only filtering, report audit, and sensitivity checks be-
+hind SlideBench-VR, while section A.2 specifies the
+report-derived SlideBench-Evidence and SlideBench-
+EvidenceLLM cohorts and patient-disjoint text con-
+trols.
+A.1 SlideBench-VR
+A breast-subtype prompt can often be answered from
+wording priors even when the underlying diagnosis
+requires microscopic tissue inspection. Starting from
+the expanded 3,176-question SlideBench release with
+its published stems and options intact, we comple-
+ment pathology knowledge benchmarks such as Path-
+MMU [43] and multiscale reasoning suites such as
+PathView-Bench and EviPathBench [15, 32]. Follow-
+ing image-free solvability protocols in MMStar and
+MIRAGE [5, 11], we filter items solved consistently
+across cyclic option permutations by a fixed text-only
+panel, audit keys against TCGA reports, verify sta-
+bility across alternative filters, and extend evaluation
+to contrastive patient pairs.
+Text-only judges.
+Each judge evaluates every
+SlideBench question across all four cyclic option or-
+ders without visual tokens; a question is flagged as
+12
+
+
+Table A2 | Four-order accuracy with and without
+slides.
+VM retains 109 questions missed by all text
+judges in every order. ∆swap is the same-cancer replace-
+ment drop.
+Model
+4-ord. None ∆swap Pred. B VM VM none
+SlideChat
+64.4
+63.4
+0.2
+49
+18.8
+16.1
+SLICEChat
+65.3
+60.7
+3.6
+43
+21.3
+11.3
+HistoSelect
+65.1
+64.6
+0.0
+50
+7.1
+5.7
+LoC-Path + PathSleuth
+67.7
+63.0
+5.4
+43
+29.6
+11.9
+TC-SSA-8
+67.0
+61.1
+2.6
+45
+14.2
+3.7
+PathSleuth
+69.6
+63.2
+6.7
+43
+25.7
+5.3
+PathSleuth-SC
+74.2
+69.3
+5.0
+39
+27.1
+14.4
+text-solved if any judge answers all four rotations
+correctly.
+The panel combines four fixed models:
+Qwen2.5-7B with LoRA trained without visual in-
+puts on official SlideChat data, the same text-only
+architecture trained for three epochs on all Slide-
+Instruct questions, zero-shot Qwen2.5-7B-Instruct,
+and Gemini 3.1 Flash-Lite given only the stem and
+options. No evaluated VLM participates in question
+selection, keeping benchmark filtering independent
+of the compared visual models.
+Report audit and answer balance.
+An inde-
+pendent audit compares the full TCGA pathology
+report against each benchmark question and answer
+key to remove report-contradicted items. Excluding
+the union of text-solved and contradicted items pro-
+duces the SlideBench-VR benchmark and its single-
+section H&E-determinable subset (SlideBench-VR-
+HE), whose sample sizes appear in table A1. Because
+the published SlideBench answer key is skewed across
+option letters, scoring all four cyclic orders places
+every target equally across letters and removes letter-
+bias shortcuts.
+Filter sensitivity and visual-must subset.
+Ta-
+ble A1 tests alternative judge panels, majority-
+judge thresholds, MIRAGE-style removal of questions
+solved without a slide by SlideChat, TC-SSA-32, or
+the base reader, and the H&E-determinable subset.
+PathSleuth leads SlideChat in both four-order accu-
+racy and order-consistent CircularEval under every
+filtering criterion; the margin does not depend on
+any single panel definition. The strictest visual-must
+(VM) subset retains items missed in all four rota-
+tions by every text judge and verified by the report
+audit, all lying inside SlideBench-VR. Table A2 com-
+pares full-release four-order accuracy, no-slide accu-
+racy, same-cancer swap drop, option-B bias, and VM
+accuracy across models. For protocol transparency,
+tables A2 and 5 evaluate the saved step-2,000 transfer
+snapshot of LoC-Path + PathSleuth, whereas tables 1
+and C1 evaluate its final step-2,044 checkpoint.
+Table A3 | Text-only controls on report-derived ques-
+tions. Accuracy across 1,356 questions, 647 slides and
+13 finding families. Swap uses another slide of the same
+cancer type.
+Reader
+real
+swap
+none
+Uniform guess / majority label
+43.5 / 52.9
+Text-only: zero-shot Qwen2.5-7B
+–
+–
+46.5
+Text-only: SFT on SlideInstruct
+–
+–
+45.9
+Text-only: SFT on synthesised (cross-fit)
+–
+–
+49.3 / 43.1
+TC-SSA (K=32)
+49.6
+47.5
+47.9
+K=8 + rule-based evidence supervision
+54.7
+50.8
+48.7
++ report token labels
+57.0
+48.7
+47.9
+With report-derived instruction training
+LoC-Path + PathSleuth
+58.8
+46.2
+45.4
+From question filtering to patient pairs.
+Text
+filtering removes wording shortcuts on individual
+prompts, while SlideBench-Evidence tests whether
+answers track patient-specific tissue evidence. Each
+eligible slide is paired with a second patient of the
+same cancer type whose pathology report records a
+different value for the queried attribute. Both correct
+credits a pair only when both original questions are
+answered accurately, so cancer-level priors cannot
+satisfy both sides; Keep measures post-swap accuracy
+under same-label replacement (table C2).
+A.2 Report-Derived Questions
+To
+evaluate
+visual
+grounding
+beyond
+static
+SlideBench templates, we derive two complementary
+question cohorts directly from TCGA pathology re-
+ports. Below we detail the deterministic 13-attribute
+pipeline for SlideBench-Evidence, the quote-verified
+H&E morphology extraction across seen and unseen
+cancers, and the patient-disjoint text-only controls
+in table A3.
+Rule-based attributes (SlideBench-Evidence).
+Structured fields from TCGA pathology reports are
+mapped by deterministic, cancer-specific rules to
+canonical labels across the 13 attributes ordered in
+figure S8: histologic grade (1–3), glioma grade (2–4),
+binary grade (low versus high), breast and glioma
+histologic subtypes, pathologic T and N categories of
+the staged specimen, tumour necrosis, lymphovascu-
+lar invasion, perineural invasion, and assay-reported
+ER, PR, and HER2 status. During training we cap
+each attribute’s majority-to-minority ratio at 2:1 be-
+fore template sampling. At evaluation, natural co-
+hort prevalence is preserved under one shared stem
+per attribute with shuffled options, spanning 3,994
+questions across 1,425 slides (with 60 balanced sub-
+stitutions per attribute for tracing in figure S8).
+13
+
+
+H&E finding families and unseen cancers.
+A
+second extraction pass targets 13 H&E-assessable
+morphological families paired with verbatim report
+quotes, excluding stage, nodal status, margins, gross
+size, and immunohistochemistry so every item reflects
+visible tissue morphology. Nine families use closed
+vocabularies (differentiation, tumour necrosis, lym-
+phovascular invasion, perineural invasion, mitotic ac-
+tivity, nuclear pleomorphism, inflammatory infiltrate,
+in situ component, and tumour border), and four
+use open vocabularies (histologic subtype, growth
+pattern, depth of invasion, and organ-specific grade)
+whose synonyms are grouped within cancer type and
+retained when present on at least five training slides.
+Verbatim report substrings match 99.6% of bench-
+mark quotes. Applying both extraction pipelines
+to public TCGA reports [27] outside SlideInstruct,
+with all test patients strictly excluded, builds the
+expanded training set Dev+ alongside the SlideBench-
+EvidenceLLM seen-cancer and unseen-cancer evalua-
+tion cohorts (tables A3 and C5).
+Text-only controls.
+Whereas RUBi incorporates
+a question-only branch during training [7], table A3
+uses zero-shot, SlideInstruct-tuned, and cross-fitted
+text-only readers strictly as evaluation controls.
+Readers without slide access stay below the majority-
+label prior on held-out slides even when fine-tuned
+directly on synthesised training questions; shared
+stems remove template shortcuts. In contrast, slide-
+conditioned models trained with report supervision
+rise clearly above the prior on real slides and drop
+when evaluated on same-cancer swaps or without
+slides.
+B Training the Eight-Slot Model
+and Controls
+This section provides the notation (table B1), train-
+ing setup, and matched controls supporting our exper-
+iments. Section B.1 specifies the three-stage schedule,
+objective regularisation, and scoring rules; section B.2
+documents released checkpoints and re-implemented
+visual modules; and section B.3 details the prefill
+FLOPs, latency, and memory cost.
+B.1 Training and Evaluation Protocol
+Training proceeds in three stages using the notation
+in table B1. Stage 0 pretrains the MaskedSlotCom-
+pressor on SlideInstruct slides for tumour-type clas-
+sification with K = 8 slots, top-2 softmax routing,
+Gaussian gate noise σ = 0.1, and encoder regularisa-
+tion weight 0.1. Stage 1 aligns the slot encoder and
+a two-layer GELU MLP projector (dimensions 512,
+2,048, and 3,584) on 4,181 captions for 15 epochs at
+global batch size 288 (four workers, micro-batch 4, 18
+accumulation steps), with peak learning rates 10−4
+for the encoder and 10−3 for the projector, cosine
+decay after 10% warmup, and seed 42.
+Stage 2 fine-tunes on the instruction set Dev+ for two
+epochs (2,044 optimizer updates) at global batch size
+128 (four workers, micro-batch 2, 16 accumulation
+steps, seed 43). Qwen2.5-7B-Instruct uses rank-64
+LoRA (rLoRA = 64, αLoRA = 128) across attention
+and MLP projections at peak learning rate 2 × 10−4,
+while the encoder, projector, and LayerNorm-linear
+attribute heads {ha} use 10−4. Learning rates warm
+up linearly for 100 updates, hold constant through
+half the schedule, and decay by cosine to 10% of
+peak; incomplete trailing batches are dropped so
+every step uses an exact global batch. Extending
+the frozen TC-SSA-8 control from the shorter 5/1-
+epoch schedule to this full 15/2-epoch schedule leaves
+all main-table metrics unchanged (tables 1 and E2).
+Longer instruction tuning alone does not elicit visual
+readout when slots stay frozen.
+Objective coefficients and encoder regulari-
+sation.
+Encoder regularisation uses weight 0.2 in
+Stage 1 and λ = 0.1 in Stage 2, and attribute heads
+use γ = 1 in both stages. In equation (3), the Pre-
+serve mask retains the first valid patch to guarantee
+a nonempty view and samples each remaining valid
+patch independently with probability ρ = 0.5, using
+LM weight µ = 0.5 and unit KL weight on closed-
+form multiple-choice rows. Alter, Keep, and both
+Transplant directions each use β = 0.25 in equa-
+tion (7), shared across PathSleuth-8, PathSleuth-
+SC, and the ablations in section E. Donors are sam-
+pled once per epoch from distinct patients, prefer-
+ring matching cancer types; Transplant replaces all
+located tumour patches with an equal-count sam-
+ple from the donor tumour mask. Let Pk be the
+mean softmax gate probability of slot k over valid
+patches, fk the fraction whose top-2 slots include k,
+and zj ∈RK the gate logits on valid patch j. The
+gate entropy H(P) and encoder regulariser Lenc in
+equation (7) are defined as
+H(P) = −
+K
+X
+k=1
+Pk log Pk,
+Lenc = K
+K
+X
+k=1
+Pkfk + 1
+2
+
+1 −H(P)
+log K
+
++ 10−4
+ 
+meanj log
+K
+X
+k=1
+ezjk
+!2
+.
+14
+
+
+Table B1 | Notation used in the method, tracing analysis and training algorithm.
+Symbol
+Definition
+s, ¯s, ˜s
+Original slide, different-label donor, and same-label donor for the queried attribute.
+a, k, i, r
+Attribute, visual-token position, micro-batch row, and relation index, respectively.
+Xs, Ns, D
+Patch-feature matrix, number of patches in slide s, and patch-feature dimension.
+E, g, K, H
+Slide encoder, projector, token budget, and reader embedding dimension.
+Vs, vs,k, ¯vs
+Projected tokens, their kth vector, and their mean over K positions.
+θ, πθ(y | q, V )
+Trainable model parameters and reader probability of answer y given question q and tokens
+V .
+ys,a, Ya
+Report label for attribute a on slide s, and candidate labels for that attribute.
+ta, σ, qs,a
+Shared question stem, option permutation, and resulting multiple-choice question.
+pV , ℓ(y, V )
+Reader distribution over valid options under fixed q, and −log pV (y).
+X′
+s, V ′
+s, ρ
+Subsampled patch set, its projected tokens, and patch-retention probability.
+Ms, ¬Ms
+Locator-selected patch indices and their complement within {1, . . . , Ns}.
+b
+X¯s→s
+Donor-region feature rows sampled to match the recipient region’s patch count.
+Xs←¯s, Vs←¯s
+Regional-exchange input and its projected tokens; the left index is the recipient.
+V k←¯s
+s
+, ∆k(q, s)
+Single-token substitution and its signed drop in original-answer log probability.
+B, Ba, AB, ha
+Micro-batch, rows labelled for a, nonempty attribute set, and attribute head.
+Ir, y(r)
+i
+, V (r)
+i
+, ¯ℓr
+Eligible rows, target, tokens, and eligible-row mean option loss for relation r.
+LLM, Lenc
+Supervised-answer autoregressive loss and base encoder regularisation.
+Lpre, Lalt, Lkeep, Ltr
+Preserve, Alter, Keep, and Transplant, the regional form of Alter.
+Llab, Lrel, L
+Attribute loss, sum of eligible-row relation means, and total training objective.
+µ, λ, γ, β
+Weights for Preserve LM, encoder regularisation, attributes, and relations.
+sg, KL, CE
+Stop-gradient, Kullback-Leibler divergence, and categorical cross-entropy.
+p, u, v
+Slide-independent option distribution and target probabilities in the paired bound
+(section E).
+Dev+, rLoRA, αLoRA
+Common instruction-training dataset, LoRA adapter rank, and LoRA scaling parameter.
+Padding patches are excluded from routing and Lenc,
+and LLM supervises only assistant tokens after the
+prompt prefix.
+Loss
+reductions
+and
+evaluation
+scoring.
+Within each worker’s per-device micro-batch, each
+active relation r in the set of Alter, Keep, and bidirec-
+tional Transplant views averages option-level cross-
+entropy over its eligible rows Ir, and the relational
+objective sums the active relation means without
+dividing by the number of active relations:
+ℓr =
+(
+|Ir|−1 P
+i∈Ir ℓ
+
+y(r)
+i
+, V (r)
+i
+
+,
+|Ir| > 0,
+0,
+|Ir| = 0,
+Lrel =
+X
+r∈{alt, keep, tr→, tr←}
+ℓr.
+Preserve KL averages eligible multiple-choice rows
+with only the teacher distribution detached, Original
+and Preserve LM terms each average supervised an-
+swer tokens, and Llab averages labelled original rows
+per attribute before averaging nonempty attributes
+(equation (6)). Gradients are scaled by m = 16 local
+accumulation steps, averaged across four workers,
+and clipped to global ℓ2 norm 1.0. At evaluation,
+multiple-choice answers are scored from fp32 log-
+softmax option-letter probabilities at the final prompt
+position, verified against deterministic greedy decod-
+ing with SlideChat’s prompt. Same-cancer swaps
+assign a fixed random slide from another patient
+in the same TCGA project; paired bootstrap inter-
+vals use 1,000 resamples for broad comparisons and
+10,000 resamples for focused eight-slot, microscopy,
+and matched-supervision contrasts.
+B.2 Compared Methods
+Released pathology VLMs use their published weights
+and prompt formats, while re-implemented visual
+compressors share CONCH v1 features, Qwen2.5-7B-
+Instruct with rank-64 LoRA, and Dev+ data (five
+caption epochs and one instruction epoch at native
+token budgets).
+Released checkpoints.
+SlideChat [14] applies
+its stage-2 LongNet encoder, projector, and Qwen
+reader to up to 38,400 CONCH patches per slide.
+SLICEChat [6] runs its SlideInstruct checkpoint
+on 20× 512-px CONCH-v1.5 features from TRI-
+DENT [48], pruning slide patches down to a few hun-
+dred tokens on covered questions; greedy decoding
+matches option-letter scoring on checked items and
+reproduces published benchmark accuracy closely.
+HistoSelect [24] attaches its released LongNet, pro-
+jector, tissue-prompt selectors, and LoRA adapters
+15
+
+
+(rLoRA = 64, αLoRA = 16) to Qwen2.5-7B-Instruct,
+scoring up to 10,000 subsampled CONCH features via
+its 13-class prompt ensemble and matching published
+accuracy under logit scoring.
+Re-implemented visual modules.
+Because pub-
+lic
+weights
+were
+unavailable
+for
+TCP-LLaVA,
+LoC-Path,
+and SparseLearn/PathSelect,
+we re-
+implemented their visual interfaces on the shared
+backbone. TCP-LLaVA [37] compresses up to 10,000
+patches and question tokens into 100 tokens through
+two reader-initialised cross-attention layers trained at
+learning rate 2 × 10−5 with LoRA reader adaptation.
+LoC-Path [23] merges four raster-adjacent patches,
+applies a two-layer Perceiver with 256 latents, and
+gates the top 96 question-scored latents into the pre-
+fix interface. SparseLearn/PathSelect [8, 9] selects
+32 CONCH patches via sequential straight-through
+Gumbel-Softmax (τ = 0.1) during training and hard
+top-K at test time before a residual MLP. Mean
+pooling projects a single mean patch vector, and TC-
+SSA [16] uses Stage-0 slot pretraining and caption
+alignment with frozen visual slots during instruction
+tuning.
+B.3 Computational Cost Accounting
+Table B2 compares visual token budgets, total LLM
+sequence lengths, prefill TFLOPs (covering visual
+compression, all 28 Qwen2.5-7B layers with four KV
+heads, and the option-letter head), cached-feature
+latency, and peak VRAM on one RTX 4090 over 57
+benchmark slides after three warm-up passes. Bench-
+mark slides average roughly sixteen thousand 224-px
+CONCH patches (and roughly three and a half thou-
+sand 512-px patches for SLICEChat, whose upper-
+bound FLOPs include unpruned encoder passes;
+HistoSelect excludes external tile-to-tissue encoding).
+Collapsing an entire slide into eight visual tokens
+shifts inference cost away from long-sequence LLM
+prefill, cutting prefill compute by more than two
+orders of magnitude relative to SlideChat at low
+single-GPU memory even under profiling.
+C Counterfactual Answer Evalua-
+tion
+Table C1 extends the main benchmark table with
+same-cancer slide-swap drops (∆swap), within-cancer
+ROC-AUC (wAUC), and full four-order SlideBench
+TCGA accuracy alongside the compute profiles in
+table B2. Across all eight-token and re-implemented
+visual baselines, PathSleuth-8 delivers the largest
+accuracy drop under same-cancer slide replacement,
+Table B2 | Cost per question on 1,292 SlideBench
+slides.
+Latency runs from patch features to answer
+scores on one RTX 4090 without cache reuse. Memory is
+peak allocation.
+Method
+tokens LLM length TFLOPs latency (s) memory (GB)
+SlideChat†
+15.9k
+15,964
+279
+2.073
+18.8
+SLICEChat†
+705
+799
+≈11.1
+0.146
+16.2
+HistoSelect†
+2.1k
+2,194
+31.5
+0.274
+17.8
+Mean pooling
+1
+85
+1.1
+–
+–
+TC-SSA
+32
+116
+1.5
+0.090
+16.2
+TCP-LLaVA∗
+100
+184
+2.8
+–
+–
+LoC-Path∗
+96
+180
+2.4
+–
+–
+SparseLearn / PathSelect∗
+32
+116
+1.5
+–
+–
+LoC-Path + PathSleuth
+96
+180
+2.4
+0.074
+16.2
+PathSleuth
+8
+92
+1.2
+0.090
+16.0
+the highest paired correctness, and the strongest
+within-cancer discrimination. This pattern shows
+that evidence-anchored training strengthens patient-
+specific visual sensitivity even at an eight-token bot-
+tleneck, whereas combining EvA with a pathology-
+pretrained reader in PathSleuth-SC achieves the high-
+est SlideBench-VR accuracy, CircularEval consis-
+tency, and overall TCGA accuracy.
+Parity on slides held out from SLICEChat
+pretraining.
+SLICEChat’s visual backbone was
+self-supervised on unlabeled TCGA slides after ex-
+cluding the initial SlideBench v1 release and WSI-
+Bench test cohorts, leaving partial slide overlap with
+the expanded release. To remove that confound, ta-
+ble C2 restricts evaluation strictly to slides excluded
+from SLICEChat pretraining across both SlideBench-
+VR and SlideBench-Evidence. Even with two orders
+of magnitude fewer visual tokens than SLICEChat,
+PathSleuth-8 matches its four-order VR accuracy
+and establishes clear margins in order-consistent Cir-
+cularEval and contrastive paired correctness. Train-
+ing PathSleuth-8 on CONCH-v1.5 features over the
+matching subset raises paired correctness and within-
+cancer discrimination further; the advantage persists
+under a matched visual encoder.
+C.1 Microscopy
+and
+Report-Derived
+Morphology
+Tables C3 and C4 break down the SlideBench-VR
+microscopy questions to separate visual recognition
+from domain-language priors. At eight visual tokens,
+PathSleuth-8 improves clearly over frozen TC-SSA-8
+on overall microscopy accuracy and histopathological
+changes, and leads all compared models on tumour
+characteristics. Incorporating pathology-pretrained
+reader weights in PathSleuth-SC lifts microscopy and
+histopathological-change accuracy further, accompa-
+nied by higher no-slide accuracy that reflects stronger
+domain-adapted language priors (section E.1).
+16
+
+
+Table C1 | Extended answer and evidence diagnostics. Accuracy averages four cyclic orders; All orders requires
+four correct rotations; ∆swap is same-cancer replacement drop; Both correct scores intact pairs; wAUC is within-cancer
+AUC (bold best, underline second).
+SlideBench-VR
+SlideBench-Evidence
+TCGA
+Method
+Accuracy
+All orders
+∆swap
+Both correct
+Accuracy
+wAUC
+Accuracy
+Text-only reader
+36.1
+10.6
+–
+5.6
+51.9
+–
+63.8
+SlideChat†
+39.9
+8.5
+0.2
+13.7
+40.6
+.543
+64.4
+SLICEChat†‡
+44.9
+17.8
+6.7
+20.1
+54.0
+.646
+65.3
+HistoSelect†∥
+38.4
+11.9
+−0.1
+5.2
+46.6
+.510
+65.1
+Mean pooling
+38.4
+11.7
+2.8
+12.9
+54.8
+.611
+64.9
+TC-SSA-32
+41.6
+14.2
+3.3
+15.0
+60.2
+.602
+66.4
+TC-SSA-8
+41.6
+18.7
+4.2
+19.7
+59.9
+.649
+67.0
+TCP-LLaVA∗§
+35.4
+5.2
+0.1
+5.6
+51.0
+.513
+62.9
+LoC-Path∗
+40.2
+13.2
+4.8
+20.8
+57.0
+.631
+66.1
+SparseLearn / PathSelect∗
+41.9
+18.4
+4.9
+19.2
+59.2
+.623
+67.4
+LoC-Path + PathSleuth
+49.2
+28.1
+–
+32.7
+63.4
+.686
+67.1
+PathSleuth
+49.6
+31.0
+10.0
+33.3
+64.7
+.696
+69.6
+PathSleuth-SC (E3)⋄
+54.0
+42.0
+7.5
+30.1
+63.6
+.669
+74.2
+†Released weights and original training data; ∗visual-module re-implementations.
+‡CONCH-v1.5, 512-px features, 96–97%
+coverage (table C2). §At most 10,000 input patches; ∥mean question-dependent budget. ⋄E3: released reader, permutation and
+25k replay (section E.1). Other trained rows share Dev+ and CONCH features; training schedules differ. PathSleuth: 2,004
+patches per token. Protocols and costs: sections B.2 and B.3.
+Table C2 | Evaluation on slides held out from
+SLICEChat pretraining. All rows cover 1,483 SlideBench
+questions (513 VR) and 1,982 Evidence questions (1,466
+pairs).
+SB
+SlideBench-VR
+VR
+Evid.
+Evidence
+Method
+tokens 4-ord. 4-ord.
+Circ.
+∆swap
+Pair
+acc. wAUC
+SlideChat†
+15.9k
+64.4
+37.9
+5.8
+0.2
+14.9
+42.1
+.554
+SLICEChat†
+705
+73.5
+55.0
+28.7
+12.1
+24.7
+58.8
+.647
+TC-SSA
+32
+71.7
+48.3
+21.6
+4.6
+17.6
+64.5
+.620
+PathSleuth
+8
+72.8
+54.9
+41.3
+12.9
+35.3
+65.5
+.710
+LoC-Path + PathSleuth
+96
+69.3
+52.4
+36.8
+–
+31.0
+64.3
+.690
+TC-SSA, CONCH-v1.5
+8
+71.9
+48.1
+25.7
+3.7
+18.8
+63.3
+.640
+PathSleuth, CONCH-v1.5
+8
+73.9
+54.8
+36.5
+12.1
+37.0
+64.2
+.745
+Table C3 | Four-order accuracy on 227 VR microscopy
+questions. Swap uses another slide of the same cancer
+type. None removes the slide. Historical variants use
+different training schedules.
+VR microscopy
+Histopath. changes
+Model
+own swap none own
+swap
+SlideChat†
+50.2
+50.3
+47.6
+57.0
+57.0
+SLICEChat†‡
+43.2
+41.6
+39.7
+50.0
+47.8
+HistoSelect†
+39.1
+39.3
+38.5
+48.4
+48.4
+LoC-Path + PathSleuth
+43.8
+41.9
+38.4
+48.8
+43.0
+LoC-Path∗
+40.1
+39.2
+34.5
+49.2
+48.8
+SparseLearn / PathSelect∗38.9
+40.1
+37.0
+38.1
+41.0
+TC-SSA-8
+38.1
+36.7
+32.8
+40.2
+38.9
+PathSleuth-8
+45.9
+42.4
+38.2
+47.5
+47.5
+PathSleuth-SC (E3)
+51.4 51.7
+47.4
+59.4
+63.1
+Slide dependence on morphology and unseen
+cancers.
+Two additional analyses test whether pre-
+dictions rely on patient-specific morphology when
+prompt wording is fixed or cancer types are unfa-
+miliar. First, on the ten-family fixed-stem morphol-
+ogy subset drawn from the 13-family SlideBench-
+Table C4 | Microscopy accuracy by question category.
+Each score averages four cyclic orders on the original slide
+(N questions).
+Category
+N TC-SSA-8 PathSleuth PathSleuth-SC LoC-Path + PathSleuth
+Cytomorphology
+23
+51.1
+46.7
+58.7
+45.7
+Histopathological changes 61
+40.2
+47.5
+59.4
+48.8
+Tissue architecture
+95
+36.3
+46.8
+51.6
+42.4
+Tumour characteristics
+48
+32.8
+41.7
+37.5
+39.6
+Table C5 | Cancers absent from SlideInstruct. These
+cancers occur in Dev+. Pair scores joint original correct-
+ness (N pairs).
+Set Model
+Real Swap Blind Pair
+N
+U
+PathSleuth
+61.5
+48.1
+44.2 35.6 1105
+U
+Earlier reference
+59.9
+48.2
+45.5 27.6 1105
+U
+Permutation only
+59.7
+47.3
+44.7 31.0 1105
+U
+Replay only
+58.8
+47.0
+44.6 27.6 1105
+U
+PathSleuth-SC
+58.0
+46.5
+46.6 28.2 1105
+U
+LoC-Path + PathSleuth
+59.6
+49.2
+45.8 31.0 1105
+U
+TC-SSA-8
+55.8
+48.2
+47.6 19.3 1105
+EvidenceLLM cohort (whose text-only controls ap-
+pear in table A3), PathSleuth-8 shows a much steeper
+accuracy drop under same-cancer slide replacement
+than either TC-SSA-8 or SlideChat because its pre-
+dictions track patient-specific tissue features. Second,
+on contrastive pairs drawn from cancer types absent
+from SlideInstruct (table C5), PathSleuth-8 achieves
+the highest real-slide accuracy and paired correctness,
+ahead of both frozen TC-SSA-8 and PathSleuth-SC.
+Because domain-specific language priors transfer less
+readily to unfamiliar malignancies, the wider paired-
+correctness margin on unseen cancers traces directly
+to patient-specific visual grounding.
+17
+
+
+Table D1 | Token attribution on 780 Evidence ques-
+tions. ∆is the drop in correct-answer log probability
+(nats). Attention and gradient correlations use 150 ques-
+tions.
+TC-SSA-8
+PathSleuth-8
+Training data
+Dev+
+Dev+
+Visual attention (uniform)
+4.4% (13.6%) 7.3% (13.6%)
+Slide swap: median / mean
+0.078 / 0.293 0.722 / 1.234
+Slide swap: answer flips
+34.7%
+59.2%
+Effective tokens (of K)
+3.8 / 8
+3.3 / 8
+Information–effect correlation
+0.23
+0.53
+Top-three / other (count)
+1.12 (7/13)
+4.44 (13/13)
+Tumour–effect correlation∗
+0.24
+0.52
+Attention vs. effect (ρ)
+0.07
+0.31
+Grad.×input vs. effect (ρ)
+0.50
+0.48
+D Visual Evidence Tracing
+This section traces how slide evidence moves from in-
+put patches through compressed visual slots to reader
+predictions. We pair cohort-wide probing, routing
+verification, and text-to-vision edge blocking (sec-
+tion D.1) with single-slide substitutions (section D.2),
+patch-gradient deletion (section D.3), layerwise at-
+tention knockouts (section D.4), and per-attribute
+depth and error analyses (sections D.5 and D.6).
+D.1 Slot Decodability and Answer Influ-
+ence
+Whereas single-case substitution (figure 1c) isolates
+one slot on an individual patient, table D1 tests across
+cohorts whether slots that linearly encode a report
+attribute also control the reader’s answers for that
+attribute. For each of the 13 attributes, we fit stan-
+dardised PCA and ℓ2-regularised logistic regression
+probes (C = 0.1) inside patient-stratified five-fold
+cross-validation on mean patch features, compressed
+slots, projected tokens, and every second reader layer
+at visual and readout positions, scoring binary and
+one-vs-rest macro ROC-AUC. Fixing a linear probe
+family prevents confounding representation content
+with probe expressivity [21], while single-slot counter-
+factual substitution (equation (1)) complements am-
+nesic feature removal [18] by inserting a real different-
+label donor vector on matching SlideBench-Evidence
+questions.
+Tile coordinate verification and routed tis-
+sue.
+To confirm spatial alignment between stored
+CONCH feature rows and diagnostic WSI coordi-
+nates, re-encoding 20× 224-px tiles across audited
+diagnostic slides retrieves the exact stored feature
+vector on every checked tile. For table 3, we pass
+all unique SlideBench-Evidence slides through the
+frozen PathSleuth-8 top-2 router, normalise softmax
+Table D2 | Visual attention and edge blocking on 48
+questions. Flip rates give the percentage of answers
+changed. Tumour and Context block the two slots with
+highest and lowest tumour mass.
+Model
+K Q→vis Ref. Above Vis. flip Prefix flip Tumour ∆Tumour flip Context flip
+PathSleuth
+8
+14.3
+12.0 45/48
+54.2
+14.6
+0.03
+27.1
+0.0
+TC-SSA-8
+8
+12.3
+12.0 25/48
+39.6
+31.2
+0.14
+29.2
+12.5
+PathSleuth-SC
+8
+8.3
+12.0
+0/48
+43.8
+16.7
+0.01
+31.2
+14.6
+PathSelect
+32
+9.6
+35.1
+0/48
+33.3
+12.5
+-0.01
+6.2
+0.0
+LoC-Path
+96
+7.1
+61.8
+0/48
+35.4
+12.5
+0.00
+4.2
+2.1
+LoC-Path + PathSleuth 96
+11.6
+61.8
+0/48
+45.8
+4.2
+0.01
+0.0
+0.0
+Mean
+1
+6.1
+1.7
+48/48
+31.2
+4.2
+–
+–
+–
+weights within each slot as in forward inference, and
+assign patch tissue labels via the calibrated nine-
+class CONCH locator (section F; leading adjusted
+log-probability margin above 1.0, otherwise uncer-
+tain). Subtracting slide-wide class prevalence from
+each slot’s routing-weighted share isolates tissue spe-
+cialisation across slots.
+Text-to-vision edge blocking and intervention
+statistics.
+Table D2 adapts prompt-wide atten-
+tion and edge-knockout diagnostics [52] to 48 Evi-
+dence questions, comparing question-to-slot attention
+against uniform token share and testing answer sen-
+sitivity when zeroing attention to all visual slots, an
+equal-length text prefix, or the two slots carrying
+the highest or lowest tumour mass. On PathSleuth-
+8, blocking visual reads flips answers far more of-
+ten than prefix blocking, whereas blocking the two
+most tumour-heavy slots produces only a minor log-
+probability drop; attribute-specific slot content drives
+answer support beyond raw tumour volume. Across
+the 780 single-slot substitutions (60 per attribute),
+the intervention effect in equation (1) is evaluated in
+fp32 valid-option log-softmax space as
+∆k = log
+πθ(y | q, Vs)
+πθ(y | q, V k←¯s
+s
+).
+In table D1, PathSleuth-8 raises both slide-swap sen-
+sitivity and the within-attribute correlation between
+slot probe AUC and |∆k| while concentrating causal
+influence on fewer effective tokens than TC-SSA-8;
+permuting attribute labels lowers this correlation on
+both models, separating shared high-utility slots from
+attribute-specific routing. Attention and gradient-
+by-input correlations use the initial 150-question sub-
+set, and tumour–effect correlation covers the ten
+non-glioma tumour-associated attributes. Finally,
+a nonlinear gated-attention MIL probe [25] on pro-
+jected tokens provides an empirical reference across
+token budgets: whereas 32-token TC-SSA trails its
+token-probe reference in answer wAUC, eight-token
+TC-SSA-8 matches its own token-probe reference,
+while PathSleuth-8 lifts both the token-probe refer-
+ence and final answer wAUC above its probe point
+18
+
+
+1
+2
+0
+0.5
+1
+1
+2
+1
+2
+3
+4
+5
+6
+7
+8
+Replaced token
+0.0
+0.2
+Δk (nats)
+0.19
+0.06
+TC-SSA-8
+PathSleuth
+Original
+Token 4 replaced
+All 8 replaced
+0
+50
+100
+pV(ductal) (%)
+69.4
+57.7
+60.5
+90.5
+85.6
+87.9
+H&E
+Token 4 routing
+Relative routing weight
+Top-weight patches
+(a) Tissue and token routing
+(b) Single-token intervention
+(c) Answer probability
+Figure S1 | Token substitution on breast-subtype case 530. Replacing token 4 lowers the ductal-answer probability
+from 90.5% to 85.6%. Replacing all eight leaves it at 87.9%. Patch selection follows figure S2.
+1
+2
+0
+0.5
+1
+1
+2
+1
+2
+3
+4
+5
+6
+7
+8
+Replaced token
+0
+2
+Δk (nats)
+3.14
+TC-SSA-8
+PathSleuth
+Original
+Token 4 replaced
+All 8 replaced
+0
+50
+100
+pV(ductal) (%)
+55.0
+54.9
+55.6
+83.9
+3.6
+5.2
+H&E
+Token 4 routing
+Relative routing weight
+Top-weight patches
+(a) Tissue and token routing
+(b) Single-token intervention
+(c) Answer probability
+Figure S2 | Tracing a ductal-subtype answer to token 4. (a) Source slide, routing weights and two highest-weight
+patches. (b) Answer effects of single-token substitutions. (c) Replacing token 4 with its lobular-slide counterpart
+reduces ductal probability from 83.9% to 3.6%.
+estimate (with a positive patient-paired interval over
+TC-SSA-8).
+D.2 Real-Slide Illustrations of Token
+Substitution
+Cases 318 and 530 are the lowest-numbered locally
+indexed breast-subtype slides originally answered cor-
+rectly by both eight-slot readers on which PathSleuth-
+8 flips to the lobular donor (figure S2) or retains
+its ductal diagnosis (figure S1). Substituting each
+donor slot individually and projecting within-slide
+normalised routing weights onto the SlideChat tile
+grid pairs spatial visualisation [35] with interventional
+verification [2]. In case 318, replacing slot 4 alone
+collapses ductal support in PathSleuth-8 while leav-
+ing TC-SSA-8 nearly unchanged, showing targeted
+slot reliance. In case 530, ductal probability stays
+high in PathSleuth-8 even after slot-4 and full-slide
+swaps; prompt priors outweigh slide cues.
+D.3 Patch-Gradient Attribution and Dele-
+tion
+Across all 11 locally geometry-indexed breast-subtype
+slides (retaining original option orders and initial
+predictions), we multiply patch i’s routing weight
+(or the four-patch merger input in 96-token LoC-
+Path) by an inclusion scalar ai evaluated at a = 1
+19
+
+
+1
+2
+1
+2
+−1
+0
+1
+0
+5
+10
+20
+Patches removed (%)
+0
+50
+100
+P(original answer) (%)
+PathSleuth: high
+PathSleuth: random
+PathSleuth: low
+TC-SSA-8: high
+Q: Breast carcinoma subtype?     Original answer: ductal     Case 318
+(a) Real tissue
+Top positive-gradient patches
+(b) Gradients captured during inference
+TC-SSA-8
+max |gradient| = 2.0e-05
+PathSleuth
+max |gradient| = 9.3e-04
+Signed gradient / max |gradient|
+Answer → reader → projector → patch weight
+(c) Controlled patch deletion
+Figure S3 | Patch gradients and deletion effects. (a) Source slide and the two highest-gradient patches. (b) Signed
+inclusion gradients for the original predicted answer, scaled by each map’s absolute maximum. (c) Answer support
+after deleting high- or low-gradient patches. Shading spans five random deletions of the same size.
+Table D3 | Deleting 10% of patches on 11 cases. Drop in original-answer log probability (nats) for high or low
+signed gradients and five random masks (mean). † marks an incorrect original prediction.
+TC-SSA-8
+PathSleuth
+LoC-Path + PathSleuth
+QID
+High
+Rnd
+Low
+High
+Rnd
+Low
+High
+Rnd
+Low
+318
+0.011
+0.002
+-0.004
+0.460
+-0.006
+-0.144
+1.032
+-0.011
+-0.110
+325
+0.027†
+-0.006
+-0.024
+1.431
+-0.002
+-0.153
+0.397
+-0.004
+-0.067
+339
+0.022
+0.003
+-0.094
+0.087
+0.001
+-0.023
+0.675
+-0.023
+-0.179
+510
+0.023
+0.001
+-0.021
+0.046
+-0.004
+-0.110
+0.763†
+-0.002
+-0.346
+516
+0.013
+-0.004
+-0.025
+0.065
+0.001
+-0.024
+0.145
+0.003
+-0.037
+530
+0.106
+0.002
+-0.005
+0.018
+0.001
+-0.023
+1.287
+-0.004
+-0.063
+883
+0.036
+0.002
+-0.059
+0.494
+-0.002
+-0.093
+0.244
+-0.007
+-0.127
+963
+0.017†
+-0.003
+-0.014
+1.777
+-0.019
+-0.485
+1.605†
+0.030
+-0.413
+1012
+0.043
+-0.007
+-0.021
+0.952†
+-0.012
+-0.279
+0.372
+0.044
+-0.066
+1110
+0.114
+0.001
+-0.004
+0.037
+0.002
+-0.024
+2.964†
+-0.065
+-0.429
+1128
+0.155
+-0.004
+-0.100
+0.276
+-0.001
+-0.090
+1.050
+-0.006
+-0.078
+Mean
+0.052
+-0.001
+-0.034
+0.513
+-0.004
+-0.132
+0.958
+-0.004
+-0.174
+and compute the predicted-option log-probability
+gradient across the full visual-to-reader path:
+gi = ∂log pV (ˆy | q, a)
+∂ai
+
+a=1
+.
+Nominal probabilities match standard inference on
+every run. Following region-deletion saliency proto-
+cols [2, 40], we zero validity masks for the top 5%,
+10%, or 20% positively ranked patches, bottom nega-
+tively ranked patches, and five seeded random masks
+of matched size per slide without rerunning CONCH
+(figures S3 and S4).
+In table D3, removing high-
+gradient patches produces a stronger support drop
+than random deletion on every slide for every model,
+and PathSleuth-8 shows an order-of-magnitude larger
+mean drop than TC-SSA-8, separating focal visual
+reliance in case 318 from diffuse insensitivity in case
+530.
+D.4 Recorded Attention and Layer Block-
+ing
+On the same 11 breast-subtype slides, eager-attention
+forward passes record full layer-by-head attention
+tensors, pre-RoPE query and key projections, value
+vectors, visual slots, and routing weights (table D4
+and figures S5 to S7). In the tokenised prompt, vi-
+sual slots occupy a contiguous prefix before question
+tokens, option text, and the final pre-answer read-
+out position; eager and FlashAttention predictions
+agree across nearly all model-case runs. Suppress-
+ing causal query-to-key edges via pre-softmax hooks
+(verified to zero masked attention exactly and re-
+cover nominal probabilities when removed) pairs raw
+attention maps with causal edge tests [1, 26, 42].
+Although TC-SSA-8 and PathSleuth-8 allocate com-
+parable raw attention to the visual slots, blocking
+20
+
+
+1
+2
+1
+2
+−1
+0
+1
+0
+5
+10
+20
+Patches removed (%)
+0
+50
+100
+P(original answer) (%)
+PathSleuth: high
+PathSleuth: random
+PathSleuth: low
+TC-SSA-8: high
+Q: Breast carcinoma subtype?     Original answer: ductal     Case 530
+(a) Real tissue
+Top positive-gradient patches
+(b) Gradients captured during inference
+TC-SSA-8
+max |gradient| = 8.4e-05
+PathSleuth
+max |gradient| = 1.4e-04
+Signed gradient / max |gradient|
+Answer → reader → projector → patch weight
+(c) Controlled patch deletion
+Figure S4 | Patch gradients and deletion effects on case 530. Each deletion uses the original predicted answer as
+its target. Gradient colours are scaled by each map’s absolute maximum, as in figure S3.
+Table D4 | Visual attention on 11 cases. Q is question-to-slot attention (%). V and P give original-answer log-
+probability drops (nats) after visual and prefix blocks. † marks an incorrect prediction.
+TC-SSA-8
+PathSleuth
+LoC-Path + PathSleuth
+QID
+Q
+V
+P
+Q
+V
+P
+Q
+V
+318
+11.5
+-0.052
+0.129
+11.6
+0.344
+0.084
+7.9
+0.202
+325
+10.9†
+-0.278
+-0.207
+12.0
+0.918
+-0.229
+10.9
+1.270
+339
+12.1
+-0.029
+0.159
+11.5
+0.441
+0.117
+13.6
+0.166
+510
+11.7
+-0.033
+0.212
+9.9
+0.475
+0.108
+8.9†
+0.819
+516
+11.7
+-0.020
+-0.204
+11.9
+0.562
+0.064
+10.5
+0.327
+530
+11.5
+0.146
+-0.214
+11.7
+0.444
+0.032
+10.9
+0.326
+883
+11.2
+0.003
+0.002
+12.2
+0.381
+0.205
+9.2
+0.205
+963
+11.8†
+-0.039
+0.149
+13.1
+0.601
+-0.097
+8.2†
+-0.299
+1012
+11.5
+0.121
+0.048
+12.4
+-0.301
+0.228
+8.3
+0.251
+1110
+11.6
+0.072
+0.046
+11.8
+0.463
+0.043
+8.0†
+1.792
+1128
+11.7
+0.046
+-0.289
+11.8
+0.402
+0.048
+8.7
+0.315
+Mean
+11.6
+-0.006
+-0.016
+11.8
+0.430
+0.055
+9.6
+0.489
+all text-to-visual edges causes a sharp answer drop
+only in PathSleuth-8, far above an equal-length pre-
+fix control across almost every slide. Blocking only
+question queries or only the final readout token has a
+much smaller effect because visual features propagate
+through intermediate option tokens, while blocking
+the two highest-attended slots outweighs the bottom
+two on all 11 slides.
+Bootstrap contrasts across layers.
+Jointly re-
+sampling the 11 patients 100,000 times (tables D5
+and D6) confirms positive visual dependence in
+PathSleuth-8 over both TC-SSA-8 and the prefix
+control, whether evaluated on each model’s native
+prediction or on shared ground-truth targets. Par-
+titioning the 28 reader layers into four seven-layer
+blocks isolates visual readout sharply in middle-to-
+late layers 15–21, whose knockout effect is larger than
+every earlier and later block with paired intervals ex-
+cluding zero.
+D.5 Slot Specificity and Readout Depth
+Figure S8 compares held-out slot probe AUC
+against single-slot |∆k| across all 13 attributes. In
+PathSleuth-8, encoding and causal impact align
+closely by biological structure: tumour-enriched slot 4
+anchors histologic grade and subtypes, slot 1 leads
+both decodability and answer impact for pT cate-
+gory, and slot 6 and slot 4 split peak decodability and
+causal influence on pN category. Across reader depth
+(figure S9), attribute information becomes linearly ac-
+cessible at the pre-answer token in the earliest layers,
+whereas single-layer visual blocking peaks later in the
+middle-to-late stack around layer 16 with minimal
+prefix-control shift. Middle-to-late layers therefore
+integrate visual evidence into answer formation well
+after visual attributes first appear linearly in the
+residual stream. In cumulative m-slot exchanges on
+the 780 tracing pairs (figure 6), slots are ranked by
+nested inner-fold probe AUC excluding both source
+21
+
+
+1
+14
+28
+1
+14
+28
+Layer
+0%
+96%
+1
+14
+28
+1
+14
+28
+Layer
+0%
+100%
+Max. 1.7 × 10−5
+1
+14
+28
+−0.2
+−0.1
+0.0
+0.1
+Log-p drop (nat)
+Visual
+Prefix
+1
+14
+28
+Head
+1
+14
+28
+Layer
+1
+14
+28
+Head
+1
+14
+28
+Layer
+Max. 1.9 × 10−5
+1
+14
+28
+Blocked layer
+−0.2
+−0.1
+0.0
+0.1
+Log-p drop (nat)
+0
+1
+(a) Question → vision
+(b) Readout → vision
+(c) Attention + routing
+(d) Block one layer
+TC-SSA-8
+Invasive ductal carcinoma · p=0.64
+PathSleuth
+Invasive ductal carcinoma · p=0.89
+Relative patch score
+Figure S5 | Attention and layer blocking on case 530. Head-level reads, routing maps and original-answer effects
+use the protocol of figure 4.
+Original H&E
+Attention recorded at
+all 28 layers × 28 heads.
+Question reads precede
+the answer options.
+Readout is the final
+prompt token, before
+the answer is emitted.
+Routing projection is a
+derived spatial association.
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+What
+is
+the
+hist
+ologic
+subtype
+of
+this
+breast
+carcinoma
+based
+on
+the
+whole
+slide
+image
+?↵
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+1
+14
+28
+Layer
+Pre-answer readout (mean heads)
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+What
+is
+the
+hist
+ologic
+subtype
+of
+this
+breast
+carcinoma
+based
+on
+the
+whole
+slide
+image
+?↵
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+1
+14
+28
+Layer
+Pre-answer readout (mean heads)
+0
+1
+2
+3
+4
+5
+6
+Question attention (%) · mean layers/heads
+0
+2
+4
+6
+8
+Readout attention (%)
+Case 318: actual token-level reads
+What is the histologic subtype of this breast carcinoma based on the whole slide image?
+TC-SSA-8
+PathSleuth
+Figure S6 | Question and pre-answer attention on case 318. Top panels average each question token’s attention to
+each slot over heads and layers. Bottom panels show the final prompt token’s attention by layer, averaged over heads.
+and donor outer folds, and cumulative restoration
+from a full donor swap D back toward the original
+slide O is measured by
+ρrestore(m) =
+P
+i
+
+Li(Rm) −Li(D)
+
+P
+i
+
+Li(O) −Li(D)
+ .
+Deleting the top three probe-ranked slots removes far
+more answer support than random or bottom-ranked
+deletions, and restoring the top three slots recovers
+81.0% of the full-swap loss in PathSleuth-8, clearly
+ahead of frozen TC-SSA-8 across patient resamples.
+22
+
+
+Original H&E
+Attention recorded at
+all 28 layers × 28 heads.
+Question reads precede
+the answer options.
+Readout is the final
+prompt token, before
+the answer is emitted.
+Routing projection is a
+derived spatial association.
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+What
+is
+the
+hist
+ologic
+subtype
+of
+this
+breast
+carcinoma
+based
+on
+the
+whole
+slide
+image
+?↵
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+1
+14
+28
+Layer
+Pre-answer readout (mean heads)
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+What
+is
+the
+hist
+ologic
+subtype
+of
+this
+breast
+carcinoma
+based
+on
+the
+whole
+slide
+image
+?↵
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+1
+14
+28
+Layer
+Pre-answer readout (mean heads)
+0
+1
+2
+3
+4
+5
+6
+Question attention (%) · mean layers/heads
+0
+2
+4
+6
+8
+Readout attention (%)
+Case 530: actual token-level reads
+What is the histologic subtype of this breast carcinoma based on the whole slide image?
+TC-SSA-8
+PathSleuth
+Figure S7 | Token-level attention on case 530. Panels use the measurements and averaging conventions of figure S6.
+Table D5 | Blocking visual reads on 11 breast-subtype
+cases. Entries are mean drops in benchmark-answer log
+probability (nats). Each layer group is blocked jointly.
+Intervals appear in table D6.
+Blocked reads
+TC-SSA-8 PathSleuth-8
+LoC-Path +
+PathSleuth
+All text
+positions
+0.047
+0.430
+0.169
+Question
+positions only
+-0.017
+0.009
+-0.033
+Answer readout
+only
+-0.003
+0.041
+-0.019
+Visual minus
+prefix
+0.051
+0.375
+–
+Layers 1–7
+0.003
+0.009
+-0.003
+Layers 8–14
+-0.044
+0.061
+0.042
+Layers 15–21
+0.080
+0.304
+0.146
+Layers 22–28
+-0.015
+0.003
+-0.005
+D.6 Probe Support on Incorrect An-
+swers
+To separate visual compression loss from reader
+under-use among all incorrect original answers on
+SlideBench-Evidence, we pair each error with a
+different-label donor and evaluate outer-fold-excluded
+probes over the J supported labels at uniform chance
+u = 1/J (table D7). Errors are partitioned into all
+probes low (every slot assigns true-label probability
+at or below u) and high support (the top-ranked slot
+reaches at least halfway from u to certainty), subdi-
+vided by whether a full donor swap shifts true-option
+log probability by at most 0.10 nat (small swap). In
+table D7, PathSleuth-8 cuts high-support, small-swap
+errors (cases where decodable slot evidence fails to
+move the reader) more than fourfold relative to TC-
+SSA-8, converting most of those baseline failures into
+correct predictions; the same reduction holds across
+support and swap thresholds and on the balanced
+subset.
+E Supervision Signals and Do-
+main Reader
+This section isolates the supervision objectives and
+reader-initialisation choices behind PathSleuth. We
+first analyse a strictly update-matched four-arm
+study (table E1) together with the full-recipe ab-
+lation progression and paired cross-entropy bound
+(table E2), then examine the pathology-pretrained
+23
+
+
+Table D6 | Visual dependence and its layer distribution. Mean log-probability contrasts (nats) with exploratory
+pointwise paired-patient percentile 95% intervals from 100,000 resamples of the 11 fixed cases. Native target is each
+model's original predicted answer; GT fixes the same benchmark answer across models. Layer contrasts concern
+PathSleuth.
+Contrast
+Native target
+Common GT
+PathSleuth: visual block
+0.430 [0.251, 0.578]
+0.430 [0.251, 0.578]
+TC-SSA-8: visual block
+-0.006 [-0.074, 0.052]
+0.047 [-0.000, 0.102]
+LoC-Path + PathSleuth: visual block
+0.489 [0.189, 0.846]
+0.169 [-0.130, 0.461]
+PathSleuth minus TC-SSA-8
+0.436 [0.215, 0.646]
+0.383 [0.197, 0.515]
+PathSleuth: visual minus prefix
+0.375 [0.141, 0.595]
+0.375 [0.141, 0.595]
+Difference after prefix control
+0.365 [0.091, 0.631]
+0.325 [0.069, 0.573]
+Layers 15–21 minus 1–7
+0.295 [0.103, 0.511]
+0.295 [0.103, 0.511]
+Layers 15–21 minus 8–14
+0.243 [0.043, 0.458]
+0.243 [0.043, 0.458]
+Layers 15–21 minus 22–28
+0.301 [0.102, 0.525]
+0.301 [0.102, 0.525]
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+Histologic grade
+Glioma grade
+Binary grade
+Breast subtype
+Glioma subtype
+pT category
+pN category
+Necrosis
+Lymphovascular invasion
+Perineural invasion
+ER status
+PR status
+HER2 status
+TC-SSA-8 Held-out probe AUC
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+Mean absolute slot effect
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+Histologic grade
+Glioma grade
+Binary grade
+Breast subtype
+Glioma subtype
+pT category
+pN category
+Necrosis
+Lymphovascular invasion
+Perineural invasion
+ER status
+PR status
+HER2 status
+PathSleuth-8
+1
+2
+3
+4
+5
+6
+7
+8
+Visual slot
+0.5
+0.6
+0.7
+0.8
+0.9
+ROC-AUC
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Absolute log-probability change (nats)
+Figure S8 | Slot-level encoding and causal answer effect across 13 report attributes. Left: five-fold held-out linear
+probe ROC-AUC per slot. Right: mean absolute log-probability shift |∆k| (nats) under single-slot substitution across
+60 questions per attribute (721/780 same-cancer donors). Bold boxes mark row maxima on shared cross-model scales.
+reader variant PathSleuth-SC and its component ab-
+lations in section E.1.
+Matched four-arm supervision study.
+To iso-
+late each objective term without schedule or compute
+confounds, the four arms in table E1 share Stage-1
+weights, attribute heads, Qwen2.5-7B initialisation,
+24
+
+
+0.5
+0.6
+0.7
+Macro ROC-AUC
+(a) Probe across 13 attributes
+0.6
+0.8
+1.0
+ROC-AUC
+(b) Subtype probe on 11 patients
+0
+7
+14
+21
+28
+Reader layer
+0.00
+0.05
+0.10
+0.15
+Drop (nats)
+(c) Block one layer
+0
+7
+14
+21
+28
+Reader layer
+0.0
+0.2
+0.4
+Drop (nats)
+(d) Block seven layers jointly
+TC-SSA-8
+PathSleuth-8
+Figure S9 | Attribute decodability versus layerwise visual readout. (a) Five-fold macro probe AUC across 13
+attributes at the pre-answer token every two layers. (b) Held-out breast-subtype probe AUC (trained on 157 external
+patients, scored on the 11 captured slides). (c,d) Benchmark-answer log-probability drop under single-layer or seven-
+layer visual blocking (95% bootstrap CIs; shading marks layers 15–21).
+Table D7 | Probe support on incorrect answers.
+Counts among each model’s errors on all 3,994 original
+questions. Small denotes an absolute full-swap change of
+at most 0.10 nat on the true option.
+TC-SSA-8 PathSleuth-8 PathSleuth-SC
+All probes low
+340
+239
+286
+High, small
+swap
+73
+18
+24
+High, larger
+swap
+188
+285
+256
+Intermediate
+1,000
+864
+886
+Unsupported
+label
+2
+2
+2
+All errors
+1,603
+1,408
+1,454
+seed 43, and 968 Stage-2 optimizer updates across
+two GPUs (micro-batch 2, accumulation 32), running
+identical forward views per step while zeroing inac-
+tive loss weights. Evaluation spans held-out Stage-2
+validation patients (real questions, same-question
+pairs, regional pairs, and knowledge items) alongside
+the disjoint 780-question test tracing cohort. Be-
+cause every arm retains Llab, best-slot linear probe
+AUC stays tightly matched across all four arms, so
+the observed differences come from how the reader
+uses visual tokens with encoder capacity held fixed.
+Adding Alter cross-entropy (Arm B versus Arm A)
+raises paired correctness and slot–answer alignment,
+whereas adding Preserve, Keep, and Transplant views
+(Arms C and D) roughly doubles joint regional donor
+following while keeping knowledge retention stable.
+Full-recipe progression and paired loss bound.
+Table E2 tracks one-epoch component additions
+on Dev+ alongside the full two-epoch PathSleuth-8
+schedule. Unfreezing visual slots alone leaves paired
+correctness near the frozen baseline; standard autore-
+gressive instruction tuning does not compel the reader
+to use compressed visual tokens. Combining attribute
+heads with Preserve and Alter delivers most of the
+gain in paired correctness within a single epoch, and
+adding Keep and Transplant under the full schedule
+produces the main jump in regional donor follow-
+ing, matching a dedicated transplant-only control on
+tumour versus non-tumour specificity. The paired
+objective also imposes a direct lower bound on slide-
+agnostic guessing. On any Alter pair sharing question
+and option order with distinct target labels, a slide-
+independent distribution assigning probabilities u
+and v to the two targets satisfies
+u + v ≤1 =⇒uv ≤1
+4,
+−log(uv) ≥2 log 2,
+25
+
+
+Table E1 | Matched one-epoch supervision arms. Validation covers 2,081 real questions, 1,599 same-question pairs,
+645 regional pairs and 4,218 knowledge questions (%). Best-slot AUC averages 13 attributes. Alignment (ρ) uses 780
+test questions.
+Recipe
+Real
+Paired correct
+Donor following
+Knowledge
+Best-slot AUC
+ρ
+A: base
+65.64
+25.89
+10.54
+88.35
+0.763
+0.498
+B: A + paired CE
+63.00
+34.33
+12.87
+88.13
+0.762
+0.526
+C: B + relation views
+64.10
+31.21
+21.09
+88.19
+0.766
+0.510
+D: C + preserve KL
+63.38
+28.96
+22.48
+88.18
+0.765
+0.454
+Table E2 | Supervision recipes at K=8 on Dev+.
+E2E: trainable visual modules; Lab: attribute heads; Anc:
+preserve/alter; Evd: keep/transplant. The first five rows compare one-epoch supervision variants; the final row reports
+the full two-epoch PathSleuth-8 schedule (section E). Tr.: unconditional donor following on common pairs.
+E2E
+Lab
+Anc
+Evd
+SB
+VR
+VR Circ.
+∆swap
+Pair
+wAUC
+Tr.
+67.0
+41.6
+18.7
+4.2
+19.7
+.649
+8.9
+✓
+67.4
+42.5
+20.4
+5.3
+19.6
+.656
+9.5
+✓
+✓
+69.3
+47.3
+25.3
+8.4
+24.7
+.702
+10.7
+✓
+✓
+67.5
+44.1
+17.9
+7.0
+28.7
+.658
+10.1
+✓
+✓
+✓
+69.8
+48.6
+26.8
+10.2
+32.1
+.692
+15.6
+✓
+✓
+✓
+✓
+69.6
+49.6
+31.0
+10.0
+33.3
+.696
+32.0
+Table E3 | Permutation and replay (K=8). The last three rows share the two-GPU setup; replay adds 25k examples
+and updates. †Historical one-GPU reference. Same-question Pair fixes the question and option order on 3,811 pairs;
+unconditional transplant uses 1,349 eligible pairs.
+Variant
+Perm.
+Replay
+SB 4-ord.
+VR 4-ord.
+VR Circ.
+Evidence
+wAUC
+Same-question Pair
+Transplant
+Earlier reference†
+No
+No
+68.5
+48.3
+19.5
+62.7
+0.671
+30.4
+32.4
+Permutation only
+Yes
+No
+73.5
+53.2
+41.3
+63.8
+0.673
+31.7
+30.8
+Replay only
+No
+Yes
+69.6
+49.5
+22.6
+64.5
+0.691
+31.7
+31.5
+PathSleuth-SC
+Yes
+Yes
+74.2
+54.0
+42.0
+63.6
+0.669
+28.9
+26.4
+attained at u = v = 1/2. Lowering summed paired
+cross-entropy below log 2 per item therefore requires
+conditioning on slide-specific visual evidence.
+E.1 Released-Reader
+Variant
+(PathSleuth-SC)
+PathSleuth-SC initialises the reader from SlideChat’s
+pathology-tuned checkpoint [14], aligns an eight-slot
+TC-SSA and projector interface, and trains for one in-
+struction epoch at batch size 128 (two workers, micro-
+batch 2, accumulation 32) with option-permutation
+supervision (content-aligned KL and permuted op-
+tion cross-entropy) and 25,000 open-ended SlideIn-
+struct replay examples. Removing each component
+under identical two-GPU settings (table E3) clarifies
+their distinct roles: option-permutation supervision
+drives order-consistent CircularEval, open-ended re-
+play maximises single-slide Evidence accuracy and
+within-cancer discrimination, and combining both
+achieves the highest SlideBench-VR accuracy and
+CircularEval while moderating contrastive pair and
+regional donor sensitivity.
+F Regional Controls and Dataset
+Transfer
+This section evaluates spatial tumour selectivity and
+external cohort transfer.
+Section F.1 details the
+matched regional feature-exchange controls and inde-
+pendent pathologist validation of the CONCH tissue
+locator, while section F.2 evaluates zero-shot and
+adapted transfer to BCNB core biopsies and WSI-
+VQA without invoking the locator at inference.
+F.1 Regional
+Feature-Exchange
+Con-
+trols
+Regional Transplant holds recipient surrounding tis-
+sue and exchanged patch count fixed while swapping
+tumour-associated patch features between contrastive
+patients.
+Figure 3b evaluates the common pairs
+shared across all compared models, whereas table F1
+evaluates control pairs supporting matched tumour,
+non-tumour, and same-label exchanges on identical
+slides.
+Across tables F2 and F3, Keep measures
+post-swap accuracy under same-label replacement,
+Selectivity subtracts the same-label flip rate from the
+different-label flip rate, Don. and Ctx. require both
+exchange directions to follow the donor or recipient
+26
+
+
+Table F1 | Feature-exchange controls for the main models. Both views must follow the donor (tumour or non-
+tumour exchange). Same corr./unch. measure joint correctness or unchanged predictions after same-label exchange.
+∆logp compares tumour and non-tumour donors.
+Model
+Tumour
+Same corr.
+Same unch.
+Non-tumour
+∆logp
+PathSleuth
+31.4
+56.6
+56.4
+6.6
+0.47
+PathSleuth-SC
+25.8
+49.8
+43.3
+4.5
+2.85
+LoC-Path + PathSleuth
+28.7
+54.0
+56.1
+9.0
+0.30
+TC-SSA-8
+8.7
+64.7
+78.2
+3.7
+0.08
+Table F2 | Responses to visual interventions. Keep
+measures same-label accuracy. Don./Ctx. require both
+views to follow the donor. All rows share coverage within
+each intervention.
+Transplant
+Del.
+Method
+Keep Sel. Don. Ctx. tum. ctx.
+SlideChat†
+40.0
+1.5
+1.7
+3.4
+4.2
+1.2
+SLICEChat†
+52.3
+6.4
+6.9
+7.9
+14.6
+8.5
+HistoSelect†
+46.7
+0.4
+2.1
+1.1
+1.8
+1.8
+Mean pooling
+53.0
+1.6
+4.9
+8.5
+5.8
+2.8
+TCP-LLaVA∗
+49.2
+-0.3
+0.0
+0.0
+0.7
+0.5
+LoC-Path∗
+54.2
+7.2
+7.2
+14.5
+12.4
+4.8
+LoC-Path + PathSleuth
+61.5
+10.6 29.4
+9.1
+22.1
+5.7
+PathSelect∗
+57.9
+5.5
+12.3
+6.4
+17.6
+2.0
+TC-SSA-32
+58.5
+3.5
+8.0
+11.9
+9.2
+4.3
+TC-SSA-8
+58.9
+5.7
+8.9
+9.9
+12.0
+3.9
+PathSleuth, slide relations 60.2
+9.8
+15.6
+7.7
+19.5
+5.4
+PathSleuth
+64.7 13.0 32.0
+7.6
+22.6
+2.9
+PathSleuth-SC (E3)
+63.2
+8.8
+26.7
+6.1
+19.0
+4.1
+Table F3 | Transplant coverage by model. Cond. mea-
+sures donor following on the n pairs with both original
+answers correct. Dashes mark n < 10. Figure 3 uses
+common pairs.
+Method
+Full N Don. Ctx.
+n/N Cond.
+SlideChat†
+1349
+1.4
+2.9
+57/1349
+5.3
+SLICEChat†
+1124
+6.9
+7.9 296/1124
+12.5
+HistoSelect†
+1349
+2.2
+1.1
+20/1349
+10.0
+Mean pooling
+1349
+4.5
+8.5 191/1349
+2.1
+TCP-LLaVA∗
+1349
+0.0
+0.1
+2/1349
+–
+LoC-Path∗
+1349
+7.0 14.6 345/1349
+9.3
+LoC-Path + PathSleuth
+1349
+29.6
+8.7 541/1349
+39.9
+PathSelect∗
+1349
+11.7
+6.4 319/1349
+32.6
+TC-SSA-32
+1349
+7.5 12.2 287/1349
+10.1
+TC-SSA-8
+1349
+8.6 10.5 355/1349
+15.2
+PathSleuth, slide relations
+1349
+14.8
+9.3 576/1349
+23.6
+PathSleuth
+1349 32.2
+7.3 535/1349
+58.5
+PathSleuth-SC (E3)
+1349
+26.4
+6.4 555/1349
+50.5
+label, and Deletion measures flips after removing
+tumour or context patches.
+Locator calibration, pathologist validation,
+and donor specificity.
+Each patch is scored by
+CONCH [36] against nine five-template prompt en-
+sembles (tumour histology, organ epithelium, stroma,
+necrosis, lymphocytes, adipose, muscle, blood, and
+mucin) calibrated over 400 reference slides.
+A
+patch is assigned to tumour when its calibrated
+log-probability margin over the runner-up is above
+1.0 nat, requiring at least 64 tumour and 64 non-
+tumour patches per slide (excluding glioma, sarcoma,
+clear-cell renal carcinoma, and lymphoma; determin-
+istic test masks transfer to SLICEChat’s grid where
+available). Against independent TCGA pathologist
+frozen-section estimates, within-cancer Spearman cor-
+relations are positive across 25 of 32 cancer types
+for tumour fraction and 29 of 31 for necrosis. These
+correlations validate locator fidelity outside our train-
+ing pipeline. On matched control pairs (tables F1
+and F3), PathSleuth-8 follows donor labels far more
+often under tumour exchange than under non-tumour
+exchange at identical patch counts, preserves high
+joint consistency under same-label tumour replace-
+ment, and leads conditional donor following on cor-
+rect pairs.
+F.2 External Transfer to BCNB and WSI-
+VQA
+Table F4 | Which WSI-VQA* answers become consis-
+tent? Each question counts once; Pass requires all four
+cyclic orders correct.
+Before adaptation
+After adaptation
+Fail
+Pass
+Fail
+39
+13
+Pass
+1
+22
+Zero-shot transfer in table 5 evaluates BCNB core
+biopsies [14, 46] (averaged over cyclic orders across
+two-, three-, and four-option items) and WSI-
+VQA* [12] (closed-form four-option items with
+CONCH features), excluding all test patients from
+every training pool.
+Starting from the table 1
+PathSleuth-8 checkpoint, two-epoch adaptation on
+disjoint WSI-VQA training patients with replayed
+Evidence items (selecting epoch 2 on a held-out val-
+idation split) converts a large group of previously
+failing WSI-VQA* questions into all-orders passes
+while losing only one prior pass (table F4), produc-
+ing clear gains in both mean and all-orders accuracy
+(table 5) without invoking the locator at inference.
+27
+
+
+G Patient Weighting and Slot
+Restoration
+This section reports two sensitivity disaggregations
+that test whether aggregate gains hold across individ-
+ual patients and diagnostic attributes. Section G.1
+checks SlideBench-Evidence paired correctness un-
+der patient-level reweighting (table G1), while sec-
+tion G.2 disaggregates pooled three-slot restoration
+across all 13 target attributes (figure S10).
+G.1 Patient-Level Pair Reweighting
+In table 1, each SlideBench-Evidence question se-
+lects at most one same-cancer, different-label part-
+ner slide while retaining both original prompts and
+slides.
+Because distinct attributes can query the
+same slide, uniform pair averaging can weight multi-
+attribute patients more heavily.
+Table G1 com-
+pares uniform directed-pair weighting against macro-
+averaging equally across unique source patients or
+unique donor patients. All three aggregations agree
+closely, shifting paired correctness by under one per-
+centage point, and within PathSleuth-8, single-sided
+outcomes remain the largest non-paired bucket while
+only jointly correct pairs earn credit.
+Table G1 | PathSleuth-8 paired correctness under
+patient reweighting.
+All three aggregations evaluate
+the same 3,811 directed contrastive question pairs on
+SlideBench-Evidence.
+Equal weight
+assigned per
+Distinct units
+Both correct (%)
+Directed
+question pair
+3,811
+33.3
+Source patient
+1,393
+32.5
+Donor patient
+1,095
+32.7
+G.2 Attribute-Wise Slot Restoration
+To disaggregate the pooled three-slot restoration
+curve in figure 6, figure S10 compares restoring the
+three highest inner-fold probe-AUC original slots
+into a full donor representation against restoring
+three randomly ordered slots across all 13 attributes
+(60 paired interventions per attribute sharing donor
+slides, option orders, and labels).
+Probe-ranked
+restoration outperforms random order on most at-
+tributes in PathSleuth-8, with the clearest gains on
+ER and PR status, breast histologic subtype, and
+glioma grade and subtype, while matching random
+order within sampling noise on necrosis, pT cate-
+gory, and perineural invasion. Across receptor, grad-
+ing, and subtype tasks, these recoveries show that
+EvA aligns reader sensitivity with compressed slots
+carrying H&E-assessable correlates of each report
+label, complementing the patch-deletion tests in sec-
+tion D.3.
+0.0
+0.5
+1.0
+Ranked minus random restoration (nats)
+Perineural invasion
+pT category
+Necrosis
+pN category
+HER2 status
+Lymphovascular invasion
+Binary grade
+Histologic grade
+PR status
+Glioma subtype
+Glioma grade
+Breast subtype
+ER status
+PathSleuth-8
+TC-SSA-8
+Figure S10 | Per-attribute gain from probe-ranked
+three-slot restoration. Mean paired log-probability re-
+covery (probe-ranked minus random three slots, in nats)
+over 60 questions per attribute.
+28

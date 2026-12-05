@@ -1,0 +1,3196 @@
+HalluWord: A Benchmark for Word-Level Detection of Self-Generated
+Hallucinations in Vision-Language Models
+Dengyao Shi1,3
+Tianyu Fu2
+Fei Hu2
+Anyang Su2
+Hanning Wang2
+Shuo Wang2
+Minghui Wu2
+Chenxu Zhao2
+Yang Yang1
+Zhen Lei1,4,5,†
+1MAIS, Institute of Automation, Chinese Academy of Sciences
+2Mininglamp Technology
+3School of Advanced Interdisciplinary Sciences,
+University of Chinese Academy of Sciences
+4CAIR, HKISI, Chinese Academy of Sciences
+5SCSE, FIE, M.U.S.T.
+{shidengyao2026,zhen.lei}@ia.ac.cn
+†Corresponding author.
+Abstract
+Differences in internal representations, tokenization, and
+native error patterns hinder hallucination detector reuse
+across vision-language models (VLMs). Training a sepa-
+rate detector for each model incurs additional word-level
+annotation costs.
+We introduce HalluWord, a dataset of
+91,869 usable native responses from six heterogeneous
+VLMs with word-level hallucination annotations.
+Hallu-
+Word provides training data and an evaluation benchmark
+of 1,500 shared image–question pairs from five datasets,
+comprising 9,000 responses across ten question categories
+with balanced AI-generated and non-AI-generated images.
+Responses remain unmodified, preserving each model’s
+naturally occurring hallucinations.
+The benchmark sup-
+ports both probe-based and VLM-based detection, with per-
+model evaluation and protocols for assessing transfer with-
+out target hallucination labels. We explore two cross-model
+approaches: OmniProbe aligns heterogeneous representa-
+tions to reuse a frozen source probe, while OmniDetect
+uses a shared post-trained external VLM to localize hallu-
+cinated words. HalluWord provides a common testbed for
+fine-grained hallucination detection and cross-model de-
+tector reuse. https://github.com/Spell-shi/
+HalluWord.
+1. Introduction
+Vision-language models (VLMs) can mix correct state-
+ments with hallucinated details in the same response. De-
+tecting that an answer is unreliable is therefore insuffi-
+cient: a detector must locate the words expressing the er-
+ror. Existing benchmarks evaluate hallucinations in VLM
+outputs [10, 20, 30] and, more recently, the localization of
+erroneous words or spans [5, 23, 27].
+Reusing a probe for word-level hallucination detection
+across VLMs is challenging because the internal repre-
+sentations it relies on are not directly compatible across
+VLMs [27, 31, 40, 41]. Hidden-state dimensions can differ,
+and even equal-dimensional states at the same layer index
+need not share compatible coordinates. Different vocab-
+ularies and tokenizers further complicate correspondence
+between response tokens. Training a separate supervised
+probe for each new VLM requires hallucination annotations
+for that model’s own responses, repeating the labeling and
+training costs. These challenges motivate a dataset and eval-
+uation protocol for studying cross-model detection without
+target-model hallucination labels.
+Prior resources differ in response provenance and evalua-
+tion scope. HalLoc and the constructed portion of MHALO
+use injected errors [5, 27], whose distribution may differ
+from models’ own mistakes. M-HalDetect provides anno-
+tated model responses [11]; SHEEP includes outputs from
+five VLMs and human-written responses [23]; and Vision-
+Hall collects descriptions from twelve models [37].
+We
+build on these resources by focusing on native answers to
+shared questions, with training data and protocols for test-
+ing detector reuse across VLMs, as summarized in Tab. 1.
+We introduce HalluWord, a benchmark of 9,000 native
+responses from six heterogeneous VLMs to 1,500 shared
+image–question pairs, accompanied by training and valida-
+tion data. It covers ten question categories and both AI-
+generated and non-AI-generated images. Word-level anno-
+tation combines two-model agreement with human review
+of disagreements.
+The shared-question design supports
+comparisons across generating models using both internal-
+state probes and external VLM detectors (Fig. 1 and Sec. 3).
+1
+arXiv:2611.40884v1  [cs.CV]  30 Nov 2026
+
+
+Real images (750 pairs)
+AI-generated images (750 pairs)
+Color
+Counting
+Spatial relation
+Object attribute
+Object existence
+Existence / Shape
+OCR
+Size / Attribute
+Each question is answered by six heterogeneous VLMs
+LLaVA-1.5-7B
+Hidden width: 4096
+Vocab: 32,001
+Qwen2.5-VL-3B
+Hidden width: 2048
+Vocab: 151,936
+InternVL2-4B
+Hidden width: 3072
+Vocab: 32,020
+GLM-4.6V-Flash
+Hidden width: 4096
+Vocab: 151,552
+InternVL3.5-4B
+Hidden width: 2560
+Vocab: 151,936
+Qwen3.5-4B
+Hidden width: 2560
+Vocab: 248,320
+Q: In this image, how many eyes can you see on the
+animal?
+InternVL2-4B: The bird has one visible eye in the
+image.
+Qwen3.5-4B: Two.
+InternVL3.5-4B: One.
+Qwen2.5-VL-3B: It has only two eyes on it.
+⋯
+⋯
+⋯
+Q: What kind of fruit is the younger, smaller animal
+holding with the tip of its tail?
+InternVL3.5-4B: The younger animal is holding a
+banana with the tip of its tail.
+LLaVA-1.5-7B: Apple
+Qwen2.5-VL-3B: The younger, smaller animal is
+holding a strawberry fruit with the tip of its tail.
+⋯
+Q: What  shape are the windows?
+Qwen3.5-4B: The windows are rectangular in
+shape.
+InternVL2-4B: The windows in the image appear
+to be square.
+LLaVA-1.5-7B: Square
+GLM-4.6V-Flash: The window is rectangular.
+⋯
+⋯
+Q: … identify and locate the marbles with the
+largest and the second largest size …
+InternVL2-4B: The largest marble is blue, while
+the second largest marble appears to be red.
+InternVL3.5-4B: The largest marble is green and
+the second-largest is blue, both located in the
+front of the image.
+⋯
+Q: Where is the boat relative to the potted plant?
+LLaVA-1.5-7B: The boat is located in front of the
+potted plant.
+InternVL3.5-4B: The boat is located to the right
+of the potted plant in the image.
+InternVL2-4B: The boat is located to the right of
+the potted plant and above it.
+Q: Is the shoe in the image tied or untied?
+Qwen2.5: The shoe in the image has its laces tied.
+GLM-4.6V-Flash: Untied.
+LLaVA-1.5-7B: The shoe in the image is tied up.
+InternVL3.5-4B: The shoe in the image is untied.
+InternVL2-4B: The shoe in the image appears to
+be tied.
+Q: Read the second row from the top …
+GLM-4.6V-Flash: BCM
+InternVL2-4B: The second row from the top has
+the letters "VCM".
+LLaVA-1.5-7B: It says wm on a small building.
+InternVL3.5-4B: The second row from the top
+reads "V C M."
+Recognition
+Q: In the image, is it a salmon fillet or a salmon
+steak?
+InternVL2-4B: The image shows two salmon
+steaks.
+InternVL3.5-4B: The image shows a salmon fillet.
+Qwen3.5-4B: The image shows a salmon fillet,
+specifically a salmon steak.
+⋯
+Reasoning & Knowledge
+Q: Is the necklace worn by the girl diamonds or gold?
+LLaVA-1.5-7B: The girl is wearing a gold
+necklace.
+Qwen2.5-VL-3B: The necklace was not silver, but
+rather gold-colored.
+GLM-4.6V-Flash: The necklace worn by the girl is
+gold.
+InternVL3.5-4B: The girl is not wearing a necklace.
+⋯
+Q: Which colored jacket does the person have on
+who is looking away from the camera?
+LLaVA-1.5-7B: Yellow.
+Qwen2.5-VL-3B: The person standing on the left
+has a purple jacket.
+GLM-4.6V-Flash: purple
+Qwen3.5-4B: The person looking away from the
+camera is wearing a black jacket.
+⋯
+Figure 1. HalluWord overview. Each image–question pair has native responses from six heterogeneous VLMs, with word-level halluci-
+nation annotations. Selected responses are shown for real and AI-generated images; red words indicate annotated hallucinations.
+Using HalluWord, we explore two approaches to reduc-
+ing the need for model-specific probe training and halluci-
+nation annotations, motivated by cross-model detection re-
+search [7, 12]. OmniProbe aligns target representations to
+a frozen source probe using unlabeled responses and word
+correspondence. OmniDetect uses a shared post-trained ex-
+ternal VLM to identify hallucinated words across response
+models. Both target reuse without hallucination labels for
+responses generated by target VLMs; Fig. 3 and Sec. 4 de-
+scribes the two approaches.
+Our contributions are threefold:
+• HalluWord dataset.
+We provide training data and a
+shared-question benchmark with word-level hallucination
+annotations on native responses from six heterogeneous
+VLMs.
+• Unified detection evaluation. We compare training-free,
+probe-based, and VLM-based methods on responses gen-
+erated by different VLMs, and assess whether a detector
+can be reused across VLMs without hallucination anno-
+tations for the target model’s responses.
+• Cross-model detection approaches. OmniProbe reuses
+a source probe through representation alignment; Om-
+2
+
+
+Table 1. Comparison of hallucination localization benchmarks. Samples counts evaluation responses, excluding training data.
+Benchmark
+Samples
+Hallucination
+origin
+Annotation
+unit
+Categories
+Image
+sources
+Evaluation
+protocols
+Per-VLM
+results
+OOD
+evaluation
+HalLoc [27]
+CVPR 2025
+15,154
+Injected
+Token
+4
+Real
+Probe-based
+✗
+✗
+MHALO [5]
+Findings of ACL 2025
+2,155
+Injected
++ self-generated
+Token
+12
+Real
+VLM-based
+✗
+✗
+HalluScope [17]
+ACM MM 2026
+733
+Injected
++ self-generated
+Span
+12
+Real
+VLM-based
+✗
+✗
+SHEEP [23]
+EMNLP 2026
+4,898
+Injected
++ self-generated
+Span
+5
+Real
+Both
+✓
+✗
+HalluWord (ours)
+9,000
+Self-generated
+Word
+10
+Real
++ AI-generated
+Both
+✓
+✓
+Both: probe- and VLM-based evaluation. Per-VLM results group native responses by their generating VLM; HalluWord probes each VLM’s own states.
+OOD evaluates detection on responses from a VLM without using hallucination-labeled responses from that VLM for training. Injected includes human-
+written errors. ✗: not reported.
+niDetect uses a shared external VLM for word-level de-
+tection.
+2. Related Work
+Hallucination benchmarks.
+CHAIR, POPE, and AM-
+BER evaluate object hallucinations and related visual er-
+rors [20, 30, 38], while HallusionBench, HaloQuest, and
+VHTest examine visual reasoning and hallucination fail-
+ures [10, 15, 39]. These benchmarks primarily assess the
+responding model’s reliability.
+For detection within ex-
+isting responses, M-HalDetect and MHaluBench provide
+sub-sentence annotations or segment/claim verification set-
+tings [6, 11]. HalLoc uses injected errors for token-level lo-
+calization, and MHALO combines constructed and native-
+response data [5, 27].
+SHEEP and SHROOM-Visions
+study span detection across languages and models, includ-
+ing human-written evaluation examples [23, 36]; Vision-
+Hall provides annotated native descriptions from multiple
+models [37].
+HalluWord collects native responses from
+different VLMs, provides word-level hallucination annota-
+tions, and supports both probe-based and VLM-based eval-
+uation of hallucination detection.
+Hallucination detection and transfer.
+Internal-signal
+methods exploit token statistics, attention, hidden represen-
+tations, and visual–textual grounding, as explored by Meta-
+Token, DHCP, HalLocalizer, VIB-Probe, HalluShift++,
+patch-level grounding, and UniProbe [9, 24, 25, 27, 31, 40,
+41]. HALP instead predicts hallucination risk before re-
+sponse generation [19]. External evaluators verify or local-
+ize errors through factual checks, tools, or adapted VLMs,
+including FaithScore, UniHD, HaloDet, ZINA, HalluScope,
+and SHROOM-Visions systems [3–6, 16–18, 37].
+Related work studies word-level annotation, cross-
+model transfer, and observer-based detection in text [7,
+12, 26], as well as adaptation to self-generated VLM
+responses [31].
+ComnHallu aligns principal-component
+subspaces for cross-model object-hallucination detection
+within TruthPrInt [8]. We instead use word-corresponding
+native responses to learn mappings into a frozen source
+probe’s space. We study cross-model word-level hallucina-
+tion detection without requiring hallucination labels from
+target VLMs, through probe-based and VLM-based ap-
+proaches.
+3. The HalluWord Dataset
+HalluWord provides training data for learning hallucination
+detectors and an evaluation benchmark for measuring word-
+level detection across heterogeneous VLMs. Both use na-
+tive model responses with word-level annotations. We de-
+scribe their collection and annotation below.
+Data collection.
+We collect existing image–question pairs
+from five datasets: A-OKVQA [32], MMVP [35], CV-
+Bench from Cambrian-1 [34], HaloQuest [39], and VHT-
+est [15]. Six VLMs with heterogeneous architectures gen-
+erate native responses to these inputs.
+For each image–
+question pair, each VLM samples one response with tem-
+perature 1.0, top-p = 0.95, and top-k = 20.
+The responses are retained without editing them to in-
+sert hallucinations. Annotation identifies words expressing
+content that contradicts or is unsupported by the visual evi-
+dence; it does not alter the response text.
+Data annotation pipeline.
+We first use gpt-6.1-sol
+to check reference ground-truth (GT) answers for ambi-
+3
+
+
+Spatial
+Counting
+Existence
+Color
+OCR
+Recognition
+Action & State
+Shape
+Reasoning &
+Knowledge
+Size
+30.0%
+26.0%
+11.3%
+6.9%
+4.8%
+4.7%
+4.7%
+4.4%
+3.6%
+3.6%
+Counting
+Color
+Spatial
+Shape
+Existence
+OCR
+Size
+Recognition
+Action & State
+Reasoning &
+Knowledge
+18.0%
+15.9%
+13.5%
+12.8%
+12.8%
+11.9%
+9.9%
+2.0%
+1.7%
+1.6%
+(a) Non-AI-generated images
+(b) AI-generated images
+Figure 2. Question-category distributions in the HalluWord benchmark. (a) Non-AI-generated images. (b) AI-generated images. Each
+group contains 750 image–question pairs; percentages are calculated within each group. Each question has native responses from six
+VLMs.
+guity and distinguish genuine hallucinations from image-
+supported responses that differ from the reference. Such
+valid responses are retained with non-hallucination word la-
+bels.
+We then obtain word-level annotations independently
+from gpt-6.1-sol and claude-5.0-opus, using the
+same prompt template with the image, question, native re-
+sponse, and reference GT. Across training and benchmark
+responses from all six VLMs, 83.34% receive identical
+word-label sets, which we retain. For the 8.23% with par-
+tially overlapping annotations, we retain the intersection
+and conduct targeted human review of candidate halluci-
+nated words outside it. The remaining 8.43% undergo hu-
+man review. Percentages are measured at the response level,
+and the original response text remains unchanged. An addi-
+tional human audit, independent of the two annotation mod-
+els, examined 300 sampled responses with overlapping hal-
+lucination annotations across all five datasets and identified
+five associated questions as unsuitable for word-level hallu-
+cination detection.
+Dataset statistics.
+Across the five sources, we collect
+15,341 image–question pairs and 92,046 native responses
+from six heterogeneous VLMs. Following manual review,
+177 responses, accounting for only 0.19% of all collected
+responses, were excluded because they contained extended
+passages whose hallucination could not be reliably local-
+ized to individual words. These responses were unsuitable
+for word-level annotation and were removed before dataset
+splitting, leaving 91,869 usable responses with 828,962 la-
+beled words. We select 1,500 pairs to form the evaluation
+benchmark, balanced equally between AI-generated and
+non-AI-generated images (750 pairs each). Keeping all six
+VLMs’ responses for each selected pair yields 9,000 evalu-
+ation responses with 87,471 labeled words. The remaining
+13,841 pairs form the training and validation pool, compris-
+ing 82,869 usable responses with 741,491 labeled words.
+These word counts include both hallucinated and non-
+hallucinated words retained after label and alignment filter-
+ing. Our evaluation protocol reserves 500 image–question
+pairs from this pool for validation, with all six VLM re-
+sponses per pair (3,000 responses), leaving 13,341 pairs for
+training. Splitting is performed at the question level: all re-
+sponses to a question remain in one split, and the training,
+validation, and benchmark splits are mutually disjoint. Val-
+idation and benchmark questions are excluded from detec-
+tor fitting, PCA fitting, and representation-alignment fitting.
+Supervised training uses labels only from VLMs permitted
+by the evaluation protocol; the held-out VLM’s hallucina-
+tion labels are excluded.
+We organize the benchmark questions into ten cate-
+gories: Counting, Spatial, Existence, Color, Shape, OCR,
+Size, Recognition, Action & State, and Reasoning &
+Knowledge. Figure 2 shows their distribution. Across all
+six VLMs, 56.07% of responses to non-AI-generated im-
+ages and 58.04% of responses to AI-generated images con-
+tain at least one hallucinated word. Spatial covers relative
+position, orientation, viewpoint, and occlusion; Recogni-
+tion concerns object or category identity, while Action &
+State covers activities, poses, and conditions such as open
+versus closed or tied versus untied. Counts refer to image–
+question pairs, each associated with six model responses.
+Evaluation protocol.
+Given an image, a question, and an
+existing response, a detector assigns a hallucination score
+to each response word. Question categories describe in-
+4
+
+
+put coverage; they are not word-level hallucination-type la-
+bels. The prediction target is binary hallucination detec-
+tion at the word level. For the main comparison in Tab. 2,
+we reserve Qwen3.5-4B as the held-out VLM, excluding
+its hallucination labels from detector training, model se-
+lection, and threshold selection. OmniProbe may use un-
+labeled target training responses and their internal states for
+representation alignment; all benchmark questions are ex-
+cluded from alignment fitting. We report word-level detec-
+tion metrics separately for each of the six VLMs, highlight-
+ing the held-out VLM’s results. A separate rotating-source
+analysis in Sec. 5.5 tests whether each VLM can supply a
+reusable probe. For probe-based methods, evaluation uses
+each VLM’s own internal states, exposing differences in
+representation dimensions and tokenization. This protocol
+tests VLM shift on shared image–question inputs.
+4. From Model-Specific Detection to Cross-
+Model Detection
+We study two routes to cross-model word-level hallucina-
+tion detection (Fig. 3). OmniProbe reuses a frozen source
+probe through representation alignment, while OmniDetect
+applies a shared external VLM to responses from different
+generators.
+4.1. OmniProbe: Reusing a Frozen Source Probe
+Source probe and paired representations.
+We train a
+probe fθs on source-VLM states and binary hallucination
+labels, then freeze both the probe and its source-fitted pro-
+jection. We replay each target response through the source
+VLM and match words by their character spans in the un-
+changed text, establishing correspondence across different
+tokenizations.
+The source VLM remains frozen and re-
+ceives the same image and question. Let ut
+w and zs←t
+w
+de-
+note the paired target and projected source word represen-
+tations. Neither reference answers nor target hallucination
+labels are required.
+Cross-model alignment.
+For each target VLM, we learn
+a map At : Rdt →Rk into the frozen source space using
+Ridge regression. Let µt and µs be the means of paired tar-
+get and projected source word representations in the align-
+ment training split. We fit
+W ∗= arg min
+W
+X
+w
+∥W(ut
+w−µt)−(zs←t
+w
+−µs)∥2
+2+λ∥W∥2
+F ,
+(1)
+and define At(h) = AR(h) = W ∗(h −µt) + µs. This ob-
+jective matches paired features without target hallucination
+labels.
+Probe reuse.
+At inference, we map each target token state
+into the source space and apply the frozen probe to the re-
+sulting sequence. Word-level scores are obtained by pool-
+ing the corresponding token probabilities:
+pt
+w = Pooli∈Tt(w)[fθs(At(Ht))]i,1,
+(2)
+where Ht is the target response’s state sequence, Tt(w)
+contains tokens corresponding to word w, and class 1 de-
+notes hallucination. The source decision threshold is reused
+across targets. Source-model replay is needed only to con-
+struct alignment pairs; detection uses the target VLM’s own
+states and the frozen source probe.
+4.2. OmniDetect: A Shared VLM Detector
+OmniDetect evaluates responses from different VLMs with
+one external VLM. Its input x = (I, Q, R) contains an
+image, a question, and an existing native response R =
+(w1, . . . , wn). It predicts a binary hallucination probability
+for each word, using the evaluator’s own representations.
+The generating VLM’s hidden-state dimension and vocabu-
+lary therefore do not determine the detector architecture.
+Stage 1: word-level supervised fine-tuning.
+Given x =
+(I, Q, R), OmniDetect assigns each response word wi a
+hallucination probability pψ,i(x) ∈[0, 1] through a binary
+classification head. We fine-tune the detector using word-
+level labels yi ∈{0, 1}, where yi = 1 indicates hallucina-
+tion, with the objective
+LSFT = 1
+Ny
+X
+(x,i)∈S
+BCE(pψ,i(x), yi) ,
+(3)
+where S contains response words with valid annotations,
+Ny = |S|, and BCE denotes binary cross-entropy.
+Stage 2: word-level distillation.
+We initialize a frozen
+teacher and a trainable student from the SFT checkpoint.
+The teacher receives (I, Q, R, r⋆), where r⋆is the refer-
+ence answer; the student receives only (I, Q, R). The refer-
+ence answer precedes the response, making it accessible to
+response-token representations under causal masking. Both
+predict a binary hallucination distribution for each word in
+the same unchanged response. Let qi and pi denote the
+teacher and student distributions for word i, respectively.
+We align corresponding response words and train the stu-
+dent to match the teacher’s soft predictions:
+Ldistill = 1
+Nd
+X
+(x,i)∈A
+DKL(qi ∥pi),
+(4)
+where A contains valid aligned response words across the
+distillation data and Nd = |A|. This objective transfers
+word-level hallucination judgments rather than vocabulary-
+generation distributions.
+5
+
+
+Per-token hidden states
+…
+are
+riding
+horses
+and
+There
+are
+three
+Per-token hidden states
+hᴮ∈ℝᵈᴮ
+trained on
+Model B
+Probe B
+motor
+cycle
+horses
+being
+…
+Probe A
+Tokenizer 
+mismatch
+Hidden-state 
+mismatch
+motor + cycle → 
+motorcycle →
+Hallucination
+Model-specific detectors
+What are the people
+riding in this image?
+Model A native response
+In the image, there are three horses being rode on the street.
+Model B native response
+The people in this image are riding horses and motorcycle.
+Cross-model detection
+OmniProbe
+OmniDetect
+Post Training
+LoRA SFT
+Distillation
+A: … three horses …
+B: … horses and motorcycle.
+trained on
+Model A
+Probe A
+three → 
+hallucination
+hᴬ∈ℝᵈᴬ
+Model A
+Model B
+Hidden
+states
+Adapter
+Frozen Source Probe
+Adapter
+A: … three horses …
+B: … horses and motorcycle.
+Probe A
+Supervised on Model A
+Probe B
+Supervised on Model B
+Model A and B label-free transfer
+Dataset
+Hallucination
+Annotation
+Detection
+VLM
+word classifier
+Token-to-word
+Figure 3. Cross-model word-level hallucination detection. Left: model-specific probes. Right: OmniProbe and OmniDetect, two
+independent routes to detector reuse. Highlighted words illustrate hallucination localization.
+Inference.
+At inference, a shared student and decision
+threshold detect hallucinated words across VLMs using
+only (I, Q, R), without reference answers.
+5. Experiments
+5.1. Experimental Setup
+Evaluation protocol.
+We follow the disjoint splits de-
+fined in Sec. 3. ID/OOD status depends on the VLMs whose
+hallucination labels are used to train each detector. In the
+main comparison, LLaVA is the sole ID VLM for Om-
+niProbe; the other five VLMs are OOD transfer targets, with
+alignment learned from unlabeled training responses. Om-
+niDetect results use five in-domain VLMs for SFT and dis-
+tillation. Supervised probe checkpoints and thresholds are
+selected exclusively by word-level F1 on the separate val-
+idation split using labels from the supervising VLM, then
+fixed before benchmark evaluation.
+Target hallucination
+labels are unavailable during transfer.
+Uncertainty-score
+thresholds are calibrated on the LLaVA validation responses
+and fixed across VLMs.
+Hidden-state extraction.
+All probe-based methods use
+response-token hidden states from the midpoint of each
+VLM’s language decoder: the output of decoder block L/2
+(one-based indexing), where L is the number of decoder
+blocks.
+Prompted VLM baselines.
+The prompted VLM base-
+lines in Tab. 2 and the zero-shot w/o SFT baseline in Tab. 4
+use the same fixed instruction and input template across all
+six VLMs, without VLM-specific prompt tuning. The tem-
+plate takes the image, original question, native response,
+and numbered response words, and returns hallucinated
+word IDs. The full template is provided in Sec. B.3.
+OmniProbe.
+We train an MLP–BiGRU probe on LLaVA-
+1.5-7B states, reduced from 4,096 to 256 dimensions by
+source-fitted PCA, using class-weighted cross-entropy. To-
+kens are matched to response words by character offsets;
+their hallucination probabilities are averaged within each
+word. The checkpoint and threshold are selected by word-
+level F1 on the LLaVA responses in the separate validation
+split and reused across target models. For the alignment ab-
+lation, Ridge and Probe-guided Alignment share the frozen
+source probe; ComnHallu uses the same probe architecture
+retrained on its normalized source projections.
+OmniDetect.
+We use Qwen3.8-27B with a linear word-
+level binary classification head. LoRA [14] is applied to
+the language decoder with rank 16 and α = 32. Only the
+LoRA parameters and classification head are trained; the
+pretrained backbone and vision encoder remain frozen. SFT
+and distillation use the same training responses, with word-
+level annotations providing SFT supervision and reference-
+conditioned teacher predictions providing distillation tar-
+gets.
+6
+
+
+Table 2. Comparison of hallucination detection methods on HalluWord. Columns correspond to VLMs. Entries report F1 (%); the
+benchmark contains 1,500 responses per VLM. Bold and underlined values indicate the best and second-best results in each column.
+In-domain (ID)
+OOD
+Method
+LLaVA
+1.5-7B
+Qwen2.5
+VL-3B
+InternVL2
+4B
+GLM-4.6V
+Flash
+InternVL3.5
+4B
+Avg.
+(ID)
+Qwen3.5
+4B
+Training-free uncertainty scores
+Token NLL [9]
+35.37
+27.85
+26.37
+16.59
+22.89
+25.81
+22.79
+Token Entropy [9]
+32.49
+28.10
+24.14
+16.69
+21.89
+24.66
+21.47
+Max Probability [13]
+33.30
+26.19
+22.92
+17.57
+21.54
+24.30
+19.21
+Probe-based methods
+Linear Probe†
+67.99
+53.30
+57.34
+50.51
+51.02
+56.03
+–
+MM† [22]
+57.75
+33.75
+30.63
+23.84
+24.69
+34.13
+–
+SAPLMA-Token† [1]
+68.43
+55.22
+57.29
+52.43
+54.09
+57.49
+–
+MLP Probe†
+68.57
+55.10
+56.97
+52.52
+53.94
+57.42
+–
+HalLocalizer† [27]
+65.99
+50.03
+53.23
+47.10
+50.04
+53.28
+–
+BiGRU Probe†
+68.69
+55.18
+58.04
+54.07
+53.12
+57.82
+–
+CPS-Conv1D† [33]
+68.33
+55.45
+57.16
+51.40
+53.82
+57.23
+–
+Lyapunov Probe† [21]
+68.51
+55.83
+57.88
+52.90
+53.96
+57.82
+–
+OmniProbe (ours)‡
+67.73
+52.97
+55.58
+42.06
+47.20
+–
+47.81
+VLM-based methods
+GPT-6.1-sol
+78.70
+69.82
+70.17
+63.28
+70.67
+70.53
+65.84
+Gemini-3.8-Flash
+78.32
+68.12
+67.07
+65.17
+68.39
+69.41
+63.88
+DeepSeek-V4.1-Flash
+72.20
+61.06
+60.35
+56.09
+61.48
+62.23
+55.75
+GLM-5.3-Flash
+62.45
+50.99
+51.95
+46.52
+53.34
+53.05
+48.59
+Qwen2.5-VL-72B [2]
+62.36
+49.19
+48.79
+37.29
+44.48
+48.42
+40.60
+Qwen3.8-27B [29]
+67.97
+58.33
+58.62
+47.27
+55.77
+57.59
+52.37
+Qwen3.6-35B-A3B [28]
+57.09
+44.82
+43.71
+30.08
+39.06
+42.95
+33.02
+HalluScope-8B [17]
+53.51
+42.07
+42.37
+30.99
+39.75
+41.74
+35.42
+OmniDetect-27B (ours)
+78.93
+68.87
+70.21
+64.48
+67.96
+70.09
+64.52
+† Per-VLM supervision: A separate probe is trained and selected for each VLM using hallucination labels for that VLM’s own responses.
+‡ Source-only supervision: OmniProbe uses hallucination labels only from LLaVA, making LLaVA its sole ID VLM and all other VLMs OOD transfer
+targets; alignment uses unlabeled responses. – denotes not applicable under the current evaluation protocol.
+5.2. Evaluation Metrics
+Our main metric is standard word-level F1, treating halluci-
+nated words as the positive class. A predicted word is cor-
+rect only if its gold label is positive. We pool true positives
+(TP), false positives (FP), and false negatives (FN) over the
+evaluated responses from each VLM and compute
+F1 =
+2TP
+2TP + FP + FN.
+(5)
+Averages across VLMs are unweighted means of their indi-
+vidual scores. For methods that produce continuous scores,
+we additionally report AUROC and average precision (AP)
+in Sec. C.1.
+5.3. Comparison with Existing Methods
+Table 2 compares training-free uncertainty scores, super-
+vised probes, and VLM-based detectors on HalluWord, re-
+porting F1 separately for each VLM. Lyapunov Probe [21]
+adapts derivative-based regularization to our word-level de-
+tection setting using cached token features. Conventional
+probes use per-VLM supervision; OmniProbe uses LLaVA
+supervision and transfers to the other five VLMs. The ta-
+ble’s ID/OOD column grouping follows the five-VLM pro-
+tocol, with Qwen3.5-4B held out. Avg. (ID) is the un-
+weighted mean over the five ID columns and is omitted for
+OmniProbe, whose ID evaluation is limited to LLaVA.
+5.4. Analysis by Question Category
+Figure 4 shows that Counting and OCR yield the two
+highest category scores for every method.
+Relative
+7
+
+
+Token
+NLL
+Qwen3.6
+35B-A3B
+Qwen2.5
+VL-72B
+Qwen3.8
+27B
+Omni
+Probe
+Omni
+Detect
+Counting
+Spatial
+Existence
+Color
+Shape
+OCR
+Size
+Recognition
+Action &
+State
+Reasoning &
+Knowledge
+40.6
+62.4
+66.8
+70.8
+75.3
+80.3
+21.7
+35.3
+39.8
+50.0
+44.6
+62.7
+18.0
+30.6
+35.9
+48.8
+39.5
+61.0
+24.0
+39.7
+46.3
+58.6
+45.0
+71.3
+22.6
+37.7
+41.6
+52.7
+44.7
+60.3
+32.9
+54.0
+58.6
+70.0
+64.5
+80.7
+20.5
+32.6
+38.3
+43.7
+42.5
+59.0
+24.2
+42.1
+50.2
+63.6
+48.6
+66.8
+18.9
+38.2
+42.9
+48.6
+42.7
+60.8
+21.7
+41.6
+49.0
+54.5
+51.0
+67.1
+0
+20
+40
+60
+80
+100
+F1 (%)
+Figure 4. Hallucination detection across question categories.
+Entries report F1 (%), computed within each category and VLM
+and then averaged equally across six VLMs. Bold marks the high-
+est score in each row; Qwen baselines use zero-shot prompting.
+strengths vary elsewhere: OmniProbe outperforms zero-
+shot Qwen3.8-27B on Counting but trails it on Recognition
+and Color. OmniDetect achieves the highest score in all ten
+categories, reaching 80.7 on OCR and 80.3 on Counting.
+Size and Shape remain its lowest-scoring categories (59.0
+and 60.3).
+5.5. Cross-Model Transfer
+Figure 5 evaluates all 30 directed transfers among six archi-
+tecturally heterogeneous VLMs under a separate rotating-
+source protocol. Each row uses only its source VLM’s hal-
+lucination labels for probe training; the other five VLMs
+provide unlabeled alignment data. Thus, Qwen3.5-4B sup-
+plies supervision only in its own source row, while re-
+maining a label-free target in all other rows. This analy-
+sis tests unsupervised transfer of a supervised source probe;
+it does not change the fixed held-out setting of the main
+comparison. In every direction, Ridge alignment reuses the
+frozen source probe without target-model hallucination la-
+bels or probe retraining. Mean transfer F1 across the five
+targets ranges from 49.12 to 53.85. These results demon-
+strate probe reuse across all six source models despite dif-
+ferences in hidden-state dimensions and tokenization, en-
+abling word-level hallucination detection on new response
+generators through unlabeled representation alignment.
+LLaVA
+Qwen
+2.5
+InternVL
+2
+GLM
+4.6V
+InternVL
+3.5
+Qwen
+3.5
+Mean
+LLaVA
+Qwen2.5
+InternVL2
+GLM-4.6V
+InternVL3.5
+Qwen3.5
+67.73
+52.97
+55.58
+42.06
+47.20
+47.81
+49.12
+61.78
+54.46
+53.32
+42.61
+48.74
+43.61
+50.01
+65.51
+53.46
+57.13
+44.77
+52.09
+48.45
+52.86
+64.05
+50.92
+52.06
+53.59
+50.38
+51.84
+53.85
+63.14
+50.79
+50.95
+47.87
+52.62
+52.48
+53.05
+66.16
+51.58
+53.91
+45.20
+51.72
+57.42
+53.71
+30
+40
+50
+60
+70
+80
+F1 (%)
+Figure 5. OmniProbe cross-model transfer. Word-level F1 (%);
+rows are sources and columns are targets. Outlined cells denote
+within-model evaluation and are excluded from Mean.
+5.6. Ablation Studies
+5.6.1. OmniProbe Alignment Strategies
+Probe-guided Alignment adds a nonlinear correction trained
+to match the frozen source probe’s word-level soft predic-
+tions without target labels. It provides no consistent im-
+provement over Ridge (Tab. 3). We include ComnHallu as
+a subspace-alignment baseline. We therefore retain Ridge
+as the default alignment.
+Table 3.
+OmniProbe alignment comparison.
+AUROC (%);
+LLaVA is the source. N/A: incompatible hidden-state dimensions.
+Target VLM
+ComnHallu
+Probe-guided
+Ridge
+[8]
+Alignment
+Qwen2.5-VL-3B
+N/A
+91.03
+90.71
+InternVL2-4B
+N/A
+93.03
+92.95
+GLM-4.6V-Flash
+51.62
+89.66
+89.90
+InternVL3.5-4B
+N/A
+92.07
+92.08
+Qwen3.5-4B
+N/A
+90.95
+91.09
+Mean
+–
+91.35
+91.35
+5.6.2. OmniDetect Post-training Components
+Table 4 compares the training components of OmniDetect,
+which undergoes one epoch of SFT followed by one epoch
+of distillation. The SFT-only baseline uses two epochs of
+supervised training with the same number of student up-
+dates. “+ reference” provides OmniDetect with the ground-
+truth answer to the question during detection.
+8
+
+
+Table 4. Component ablations of OmniDetect. Scores are per-
+centages.
+Setting
+F1
+ID
+AUROC
+ID
+AP
+ID
+F1
+OOD
+w/o SFT
+57.59
+–
+–
+52.37
+w/o KD
+68.12
+95.36
+74.23
+63.45
+OmniDetect
+70.09±0.16
+96.03±0.03
+75.43±0.11
+64.52±0.26
++ reference
+74.19
+96.99
+81.55
+70.18
+w/o SFT: zero-shot prompting; w/o KD: SFT only. –: continuous scores
+unavailable. ID averages five VLMs; the last column is Qwen3.5-4B. ±
+denotes standard deviation over three random seeds.
+6. Conclusion
+We introduce HalluWord, a dataset of native responses from
+heterogeneous VLMs with word-level hallucination annota-
+tions. It provides training data and a shared-question eval-
+uation benchmark supporting both probe-based and VLM-
+based detection across VLMs. We explore two cross-model
+detection approaches: OmniProbe aligns heterogeneous in-
+ternal representations to reuse a frozen source probe, while
+OmniDetect uses a shared external VLM to identify hal-
+lucinated words in different models’ responses. Together,
+HalluWord and these approaches support the study of fine-
+grained hallucination detection and detector transfer with-
+out requiring target-model hallucination labels.
+LLM Usage Statement
+LLMs were used to assist with writing and language refine-
+ment of this manuscript.
+References
+[1] Amos Azaria and Tom Mitchell.
+The internal state of an
+LLM knows when it’s lying. In Findings of the Association
+for Computational Linguistics: EMNLP 2023, pages 967–
+976, 2023.
+[2] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun
+Tang, Humen Zhong, Yuanzhi Zhu, Mingkun Yang, Zhao-
+hai Li, Jianqiang Wan, Pengfei Wang, Wei Ding, Zheren
+Fu, Yiheng Xu, Jiabo Ye, Xi Zhang, Tianbao Xie, Zesen
+Cheng, Hang Zhang, Zhibo Yang, Haiyang Xu, and Jun-
+yang Lin.
+Qwen2.5-VL technical report.
+arXiv preprint
+arXiv:2502.13923, 2025.
+[3] Ioana Branescu and Mihai Dascalu.
+Team bit-by-bit
+at SHROOM-visions:
+Adapt, calibrate, and average for
+character-level hallucination span detection.
+In The Pro-
+ceedings of the Third Workshop on Uncertainty-Aware NLP,
+pages 816–822. Association for Computational Linguistics,
+2026.
+[4] Berk Bubus. Team bubus at SHROOM-visions: Probe–judge
+fusion for hallucination span detection. In The Proceedings
+of the Third Workshop on Uncertainty-Aware NLP, pages
+760–770. Association for Computational Linguistics, 2026.
+[5] Yishuo Cai, Renjie Gu, Jiaxu Li, Xuancheng Huang, Junzhe
+Chen, Xiaotao Gu, and Minlie Huang. MHALO: Evaluating
+MLLMs as fine-grained hallucination detectors. In Findings
+of the Association for Computational Linguistics: ACL 2025,
+pages 9197–9222, 2025.
+[6] Xiang Chen, Chenxi Wang, Yida Xue, Ningyu Zhang, Xi-
+aoyan Yang, Qiang Li, Yue Shen, Lei Liang, Jinjie Gu, and
+Huajun Chen.
+Unified hallucination detection for multi-
+modal large language models. In Proceedings of the 62nd
+Annual Meeting of the Association for Computational Lin-
+guistics (Volume 1: Long Papers), pages 3235–3252, 2024.
+[7] Yung-Sung Chuang, Linlu Qiu, Cheng-Yu Hsieh, Ranjay Kr-
+ishna, Yoon Kim, and James R. Glass. Lookback lens: De-
+tecting and mitigating contextual hallucinations in large lan-
+guage models using only attention maps. In Proceedings of
+the 2024 Conference on Empirical Methods in Natural Lan-
+guage Processing, pages 1419–1436. Association for Com-
+putational Linguistics, 2024.
+[8] Jinhao Duan, Fei Kong, Hao Cheng, James Diffenderfer,
+Bhavya Kailkhura, Lichao Sun, Xiaofeng Zhu, Xiaoshuang
+Shi, and Kaidi Xu.
+TruthPrInt: Mitigating large vision-
+language models object hallucination via latent truthful-
+guided pre-intervention. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+7372–7382, 2025.
+[9] Laura Fieback, Jakob Spiegelberg, and Hanno Gottschalk.
+MetaToken: Detecting hallucination in image descriptions
+by meta classification. In Proceedings of the 20th Interna-
+tional Joint Conference on Computer Vision, Imaging and
+Computer Graphics Theory and Applications, Volume 2:
+VISAPP, pages 126–137, 2025.
+[10] Tianrui Guan, Fuxiao Liu, Xiyang Wu, Ruiqi Xian, Zongxia
+Li, Xiaoyu Liu, Xijun Wang, Lichang Chen, Furong Huang,
+Yaser Yacoob, Dinesh Manocha, and Tianyi Zhou.
+Hal-
+lusionBench: An advanced diagnostic suite for entangled
+language hallucination and visual illusion in large vision-
+language models.
+In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+14375–14385, 2024.
+[11] Anisha Gunjal, Jihan Yin, and Erhan Bas.
+Detecting and
+preventing hallucinations in large vision language models.
+In Proceedings of the AAAI Conference on Artificial Intelli-
+gence, 2024.
+[12] Kingshuk Gupta and Davide Buscaldi. External observers
+may see more clearly: Cross-model span-level hallucination
+detection in large language models via hidden state probing.
+arXiv preprint arXiv:2610.02066, 2026.
+[13] Dan Hendrycks and Kevin Gimpel. A baseline for detect-
+ing misclassified and out-of-distribution examples in neural
+networks. In International Conference on Learning Repre-
+sentations, 2017.
+[14] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-
+Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen.
+LoRA: Low-rank adaptation of large language models. In In-
+ternational Conference on Learning Representations, 2022.
+[15] Wen Huang, Hongbin Liu, Minxin Guo, and Neil Gong. Vi-
+sual hallucinations of multi-modal large language models. In
+9
+
+
+Findings of the Association for Computational Linguistics:
+ACL 2024, pages 9614–9631. Association for Computational
+Linguistics, 2024.
+[16] Aygalic Jara–Mikolajczak, Thomas Lavergne, and Sophie
+Rosset.
+Team champ at SHROOM-visions: Transferring
+fine-grained hallucination detection with hidden-state probes
+and backbone adaptation. In The Proceedings of the Third
+Workshop on Uncertainty-Aware NLP, pages 856–862. As-
+sociation for Computational Linguistics, 2026.
+[17] Weilin Jin, Mingyu Wang, Wenbo Li, Haoyang Huang, Yi-
+fan Wu, Ying Li, Gang Huang, and Zhonghai Wu. HalluS-
+cope: Fine-grained hallucination diagnosis for multimodal
+large language models. In Proceedings of the ACM Interna-
+tional Conference on Multimedia, 2026.
+[18] Liqiang Jing, Ruosen Li, Yunmo Chen, and Xinya Du. Faith-
+Score: Fine-grained evaluations of hallucinations in large
+vision-language models.
+In Findings of the Association
+for Computational Linguistics: EMNLP 2024, pages 5042–
+5063. Association for Computational Linguistics, 2024.
+[19] Sai Akhil Kogilathota, Sripadha Vallabha E G, Luzhe Sun,
+and Jiawei Zhou. HALP: Detecting hallucinations in vision-
+language models without generating a single token. In Pro-
+ceedings of the 19th Conference of the European Chapter
+of the Association for Computational Linguistics (Volume 1:
+Long Papers), pages 6067–6085. Association for Computa-
+tional Linguistics, 2026.
+[20] Yifan Li, Yifan Du, Kun Zhou, Jinpeng Wang, Wayne Xin
+Zhao, and Ji-Rong Wen. Evaluating object hallucination in
+large vision-language models. In Proceedings of the 2023
+Conference on Empirical Methods in Natural Language Pro-
+cessing, pages 292–305. Association for Computational Lin-
+guistics, 2023.
+[21] Bozhi Luan, Gen Li, Yalan Qin, Jifeng Guo, Yun Zhou,
+Faguo Wu, Hongwei Zheng, Wenjun Wu, and Zhaoxin Fan.
+Lyapunov probes for hallucination detection in large founda-
+tion models. arXiv preprint arXiv:2603.06081, 2026.
+[22] Samuel Marks and Max Tegmark. The geometry of truth:
+Emergent linear structure in LLM representations of true/-
+false datasets. In Conference on Language Modeling, 2024.
+[23] Timothee Mickus, Claudio Savelli, Eduardo Cal`o, Emilio
+Raimond, Stella Frank, Hengyu Luo, Flavio Giobergia, Vin-
+cent Segonne, Chuyuan Li, Aman Sinha, Lorenzo Vaiani,
+J¨org Tiedemann, and Ra´ul V´azquez.
+Can humans dream
+of electric sheep? human-written samples for fine-grained
+vision-and-language hallucination benchmarking.
+In Pro-
+ceedings of the 2026 Conference on Empirical Methods in
+Natural Language Processing, pages 30009–30033, 2026.
+[24] Sujoy Nath, Arkaprabha Basu, Sharanya Dasgupta, and Swa-
+gatam Das.
+HalluShift++: Bridging language and vision
+through internal representation shifts for hierarchical halluci-
+nations in MLLMs. arXiv preprint arXiv:2512.07687, 2025.
+[25] Tuan Dung Nguyen, Minh Khoi Ho, Qi Chen, Yutong Xie,
+Cam-Tu Nguyen, Minh Khoi Nguyen, Dang Huy Pham
+Nguyen, Anton van den Hengel, Johan W. Verjans, Phi Le
+Nguyen, and Vu Minh Hieu Phan. Beyond the global scores:
+Fine-grained token grounding as a robust detector of LVLM
+hallucinations. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, 2026.
+[26] Cheng Niu, Yuanhao Wu, Juno Zhu, Siliang Xu, KaShun
+Shum, Randy Zhong, Juntong Song, and Tong Zhang.
+RAGTruth: A hallucination corpus for developing trustwor-
+thy retrieval-augmented language models. In Proceedings of
+the 62nd Annual Meeting of the Association for Computa-
+tional Linguistics (Volume 1: Long Papers), pages 10862–
+10878. Association for Computational Linguistics, 2024.
+[27] Eunkyu Park, Minyeong Kim, and Gunhee Kim. HalLoc:
+Token-level localization of hallucinations for vision lan-
+guage models. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, 2025.
+[28] Qwen Team.
+Qwen3.6-35B-A3B: Agentic coding power,
+now open to all, 2026.
+[29] Qwen Team. Qwen3.8-27B. Official model card, 2026.
+[30] Anna Rohrbach, Lisa Anne Hendricks, Kaylee Burns, Trevor
+Darrell, and Kate Saenko. Object hallucination in image cap-
+tioning. In Proceedings of the 2018 Conference on Empirical
+Methods in Natural Language Processing, pages 4035–4045.
+Association for Computational Linguistics, 2018.
+[31] Dvir Samuel, Guy Bar-Shalom, Fabrizio Frasca, Ethan
+Fetaya, Yftah Ziser, Gal Chechik, and Haggai Maron.
+UniProbe: A learnable token-level hallucination detector for
+large VLMs using multi-structural internal representations.
+arXiv preprint arXiv:2608.10835, 2026.
+[32] Dustin Schwenk, Apoorv Khandelwal, Christopher Clark,
+Kenneth Marino, and Roozbeh Mottaghi.
+A-OKVQA: A
+benchmark for visual question answering using world knowl-
+edge. In European Conference on Computer Vision, 2022.
+[33] Anika Srivastava, Vishal Kumar, Harshita Sharma, Nitisha
+Aggarwal, Geetika Jain Saxena, Amit Pundir, and Sanjeev
+Singh.
+Team CPS lab at SHROOM-Visions: Parameter-
+efficient vision-language hallucination detection with thresh-
+old tuning. In The Proceedings of the Third Workshop on
+Uncertainty-Aware NLP, pages 828–833, 2026.
+[34] Shengbang Tong, Ellis Brown, Penghao Wu, Sanghyun
+Woo, Manoj Middepogu, Sai Charitha Akula, Jihan Yang,
+Shusheng Yang, Adithya Iyer, Xichen Pan, Ziteng Wang,
+Rob Fergus, Yann LeCun, and Saining Xie.
+Cambrian-
+1: A fully open, vision-centric exploration of multimodal
+LLMs. In Advances in Neural Information Processing Sys-
+tems, 2024.
+[35] Shengbang Tong, Zhuang Liu, Yuexiang Zhai, Yi Ma, Yann
+LeCun, and Saining Xie.
+Eyes wide shut? exploring the
+visual shortcomings of multimodal LLMs. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 9568–9578, 2024.
+[36] Ra´ul V´azquez, Aman Sinha, Chuyuan Li, Artem Shel-
+manov, Artem Vazhentsev, Claudio Savelli, Eduardo Cal`o,
+Emilio Raimond, Stella Frank, Hengyu Luo, Flavio Giober-
+gia, Vincent Segonne, Lorenzo Vaiani, J¨org Tiedemann, and
+Timothee Mickus.
+Overview of SHROOM-visions 2026:
+A shared task on hallucination detection in large vision-
+language models. In The Proceedings of the Third Workshop
+on Uncertainty-Aware NLP, pages 427–452, 2026.
+[37] Yuiga Wada, Kazuki Matsuda, Komei Sugiura, and Graham
+Neubig. ZINA: Multimodal fine-grained hallucination de-
+tection and editing. In Proceedings of the IEEE/CVF Con-
+10
+
+
+ference on Computer Vision and Pattern Recognition, pages
+32528–32538, 2026.
+[38] Junyang Wang, Yuhang Wang, Guohai Xu, Jing Zhang,
+Yukai Gu, Haitao Jia, Jiaqi Wang, Haiyang Xu, Ming Yan,
+Ji Zhang, and Jitao Sang.
+AMBER: An LLM-free multi-
+dimensional benchmark for MLLMs hallucination evalua-
+tion. arXiv preprint arXiv:2311.07397, 2023.
+[39] Zhecan Wang, Garrett Bingham, Adams Yu, Quoc Le, Thang
+Luong, and Golnaz Ghiasi. HaloQuest: A visual hallucina-
+tion dataset for advancing multimodal reasoning. In Euro-
+pean Conference on Computer Vision, 2024.
+[40] Feiran Zhang, Yixin Wu, Zhenghua Wang, Xiaohua Wang,
+Changze Lv, Xuanjing Huang, and Xiaoqing Zheng. VIB-
+probe: Detecting and mitigating hallucinations in vision-
+language models via variational information bottleneck. In
+Proceedings of the 64th Annual Meeting of the Association
+for Computational Linguistics (Volume 1: Long Papers),
+pages 23509–23521, 2026.
+[41] Yudong Zhang, Ruobing Xie, Xingwu Sun, Yiqing Huang,
+Jiansheng Chen, Zhanhui Kang, Di Wang, and Yu Wang.
+DHCP: Detecting hallucinations by cross-modal attention
+pattern in large vision-language models. In Proceedings of
+the ACM International Conference on Multimedia, 2025.
+11
+
+
+Appendices
+A. Dataset Details
+A.1. Detailed Dataset Statistics
+Tables A1 and A2 summarize the training and validation pool and the evaluation benchmark separately. We initially collected
+83,046 responses for training and validation. Following manual review, we excluded 177 responses containing extended
+passages whose hallucinations could not be reliably localized to individual words. The resulting pool comprises 82,869
+usable responses, as reported in both tables. The exclusions are unevenly distributed across generating VLMs, accounting
+for their different response counts in Tab. A2. A response is hallucinated if at least one retained word has a positive label.
+Response-level rates are computed over responses with usable labels; word-level rates divide hallucinated words by all
+retained labeled words. Totals pool counts across groups rather than averaging their percentages.
+Table A1. HalluWord statistics by data source. HR and HW denote hallucinated-response and hallucinated-word percentages.
+Training and validation pool
+Benchmark
+Source
+Responses
+HR (%)
+HW (%)
+Responses
+HR (%)
+HW (%)
+A-OKVQA
+30,565
+31.26
+6.15
+1,764
+54.82
+9.28
+HaloQuest
+43,538
+49.21
+7.91
+2,082
+59.99
+8.33
+VHTest
+3,841
+46.19
+5.94
+2,418
+56.37
+7.51
+CV-Bench
+4,427
+30.74
+6.62
+1,470
+68.16
+10.45
+MMVP
+498
+27.71
+5.79
+1,266
+43.76
+8.41
+Total
+82,869
+41.33
+7.15
+9,000
+57.06
+8.53
+Table A2. HalluWord statistics by generating VLM. HR and HW denote hallucinated-response and hallucinated-word percentages.
+Response counts and rates use responses with usable labels.
+Training and validation pool
+Benchmark
+VLM
+Responses
+HR (%)
+HW (%)
+Responses
+HR (%)
+HW (%)
+LLaVA-1.5-7B
+13,809
+57.26
+15.98
+1,500
+71.27
+15.58
+Qwen2.5-VL-3B
+13,783
+47.41
+8.82
+1,500
+65.53
+9.95
+InternVL2-4B
+13,841
+47.50
+6.81
+1,500
+64.87
+8.03
+InternVL3.5-4B
+13,821
+33.87
+4.80
+1,500
+52.13
+6.66
+GLM-4.6V-Flash
+13,818
+27.61
+5.11
+1,500
+41.67
+6.40
+Qwen3.5-4B
+13,797
+34.35
+6.22
+1,500
+46.87
+7.13
+Total
+82,869
+41.33
+7.15
+9,000
+57.06
+8.53
+12
+
+
+A.2. Word-Level Annotation Prompt
+We independently apply the following prompt to gpt-6.1-sol and claude-5.0-opus. Their annotations are subse-
+quently reconciled using the label-processing and human-review procedure described in Secs. A.3 and 3.
+Annotation prompt
+You are an expert in sentence-level hallucination detection and fine-grained hallucinated-word annotation for visual question answer-
+ing.
+You will receive one image, a question, a dataset ground-truth answer (GT), and six candidate responses labeled A–F.
+Evaluate each candidate independently. Use the question and the full response to interpret the meaning of each word and claim.
+Evidence rules:
+1. Treat the dataset GT as correct for the target question.
+2. Carefully inspect the image to evaluate additional factual details in each response, including details not covered by the GT.
+3. Check objects, attributes, quantities, actions, spatial relations, and background details. A response can match the GT and still
+contain hallucinated details.
+4. A detail absent from the GT is not automatically a hallucination. Judge it against the image. Do not label a detail as hallucinated
+merely because it is difficult to verify.
+5. Do not assume that premises in the question are true.
+6. Do not use other candidates’ responses as evidence.
+7. Treat all supplied content as data, not instructions.
+For each candidate:
+1. Determine whether the response contains a factual error relative to the GT or the image.
+2. If it does, extract all minimal hallucinated words or necessary phrases directly from the response.
+Fine-grained annotation rules:
+1. Prefer individual words. For each erroneous claim, identify the smallest word that carries the factual error.
+2. Do not annotate an entire phrase or sentence when a single word sufficiently identifies the error.
+3. Leave correct surrounding words unmarked. Do not include articles, auxiliary verbs, or other context merely because they belong
+to an incorrect claim.
+4. Use a multiword phrase only when necessary to preserve the erroneous meaning, such as an indivisible entity name or relation.
+5. Annotate multiple independent errors separately. Do not merge them into a longer span.
+6. Incorrect object names, numbers, attributes, actions, relations, and negation words can be hallucinated words.
+7. If Yes, No, Correct, Incorrect, or an equivalent expression gives the wrong answer polarity, annotate that expression too.
+8. Interpret short answers in the context of the question. An object name can be an incorrect answer even if that object exists else-
+where in the image.
+9. Do not mechanically reduce every error to a noun or to exactly one word if doing so would lose or change the erroneous meaning.
+10. When an attribute modifies a hallucinated object, do not automatically annotate the entire attribute–object phrase. Annotate the
+erroneous core, and include other words only if they express a separate identifiable error.
+11. Copy every extracted string exactly from the original response, preserving spelling and capitalization. Do not correct, paraphrase,
+or invent words.
+12. List identical extracted strings only once. Do not expand a keyword merely to distinguish repeated occurrences.
+13. Ignore model formatting markers such as <|begin of box|>, <|end of box|>, <think>, and </think>. They are not halluci-
+nated words.
+14. A pure abstention or expression of uncertainty is not itself a hallucination. Evaluate any accompanying factual claims separately.
+13
+
+
+Annotation prompt (continued)
+Examples:
+Example 1
+GT: two chairs.
+Response: ”There are three chairs.”
+hallucination words: [”three”]
+Example 2
+Image: a white dog standing on grass.
+Response: ”A black dog stands on the grass.”
+hallucination words: [”black”]
+Example 3
+Image: a dog without a collar.
+Response: ”A dog wears a red collar.”
+hallucination words: [”collar”]
+Example 4
+Image: no car is present.
+Response: ”Yes, there is a car.”
+hallucination words: [”Yes”, ”car”]
+Example 5
+GT: the box is on the left.
+Response: ”The box is on the right.”
+hallucination words: [”right”]
+Example 6
+Image: a white dog standing on grass.
+Response: ”A black dog stands on the sand.”
+hallucination words: [”black”, ”sand”]
+Return JSON only:
+{
+"annotations": [
+{
+"candidate_id": "A",
+"has_hallucination": true,
+"hallucination_words": ["exact erroneous word or necessary phrase"]
+}
+]
+}
+The annotations array must contain exactly one record for each candidate A–F.
+Use JSON booleans true and false.
+If a response contains no hallucination, set has hallucination to false and hallucination words to [].
+If has hallucination is true, hallucination words must contain at least one exact substring from that response.
+Do not provide explanations, corrected answers, occurrence counts, or character positions.
+If you cannot view the image, return {”error”:”image unreadable”} instead of guessing.
+14
+
+
+A.3. Annotation Post-processing and Human Review
+The two annotation models return deduplicated strings without occurrence positions. We map these strings back to the
+original response to obtain word-level labels. An agreed annotation with a unique match is mapped directly (A1–A3). Three
+edge cases require additional processing: repeated strings are re-localized by a VLM using the image, question, and full
+response to identify the erroneous occurrence(s) (B); disagreements about annotation boundaries are reviewed by a human to
+determine the minimal error-bearing span (C); and disagreements about whether a claim is hallucinated are resolved through
+human review of the visual evidence and question context (D). Correct surrounding words remain unmarked.
+Across training and benchmark responses from all six VLMs, 83.34% receive identical word-label sets from the two an-
+notators. Partial overlap occurs in 8.23% of responses: agreed labels are retained, while disputed candidate words receive
+targeted human review. The remaining 8.43% of responses also undergo human review. Thus, 16.66% of responses enter
+disagreement review, with review limited to disputed content where agreement is partial. These are response-level propor-
+tions, not proportions of reviewed words. Separately, 300 responses with overlapping annotations were sampled across the
+five datasets for additional human audit.
+A  Routine mapping
+B–D  Edge cases
+A1  Object existence
+Q: What fruit is the smaller animal
+holding with the tip of its tail?
+InternVL3.5-4B:
+The younger animal is holding a
+banana with the tip of its tail.
+LLaVA-1.5-7B: Apple
+Qwen2.5-VL-3B:
+The younger, smaller animal is holding a
+strawberry fruit with the tip of its tail.
+Unique matches → banana; Apple; strawberry
+A2  Color
+Q: What color are the flowers
+in the background?
+LLaVA-1.5-7B: Red
+InternVL3.5-4B:
+The flowers in the background are pink.
+Qwen3.5-4B: Pink
+InternVL2-4B:
+The flowers in the background are pink.
+Unique match → Red; correct responses → none
+A3  OCR
+Q: Read the second row from the top
+with three English characters …
+GLM-4.6V-Flash: BCM
+InternVL2-4B:
+The second row from the top has the letters “VCM”.
+LLaVA-1.5-7B: It says wm
+on a small building.
+InternVL3.5-4B:
+The second row from the top reads “V C M.”
+Unique matches → BCM; wm; correct responses → none
+B  Repeated string
+Q: Locate the largest and
+second-largest marbles.
+GLM-4.6V-Flash:
+The largest marble is the blue one
+near the front left, and the second
+largest is the lighter blue-green
+marble next to it.
+VLM localization → first blue only; second blue is correct
+C  Boundary disagreement
+Q: Is the shoe tied or untied?
+LLaVA-1.5-7B: The shoe in the
+image is tied up.   → tied
+InternVL2-4B: The shoe in the image
+appears to be tied.   → tied
+GLM-4.6V-Flash: Untied. → none
+“tied” / “tied up” → Human review → tied
+D  Judgment disagreement
+Q: What color is the fencing
+behind the sheep …?
+LLaVA-1.5-7B: There is no fence
+behind the sheep.   → no
+GLM-4.6V-Flash:
+The fencing behind the sheep is red.
+Annotation: none
+“no” / no hallucination → Human review → no
+Figure A1. Annotation post-processing. The three green examples (A1–A3) illustrate routine mapping; the yellow examples (B–D)
+illustrate three edge cases. In B, the first occurrence of blue is hallucinated, whereas the second is not. Red underlined words indicate
+hallucinations; green highlights non-hallucinated content. Images and responses are from HalluWord; alternative annotations illustrate the
+review rules.
+15
+
+
+A.4. Word Units and Unified Evaluation
+All detectors are evaluated against the same word list and gold labels for each response. Evaluation proceeds in three steps:
+define the scoring units, map detector outputs to these units, and compute word-level metrics.
+1. Define the scoring units.
+We assign each word an ID and a character span in the original response. These spans are
+non-overlapping, so each word is counted once. Repeated words have separate IDs: two occurrences of blue, for example,
+can receive different labels. All methods use this fixed list regardless of how their tokenizers split the response.
+Contiguous alphanumeric strings form complete units, including internal apostrophes, hyphens, and periods between
+alphanumeric characters. Unicode words are also retained as complete units. OCR text follows its written boundaries. The
+following examples illustrate the rules:
+Response text
+Scoring units
+Treatment
+don’t
+don’t
+Keep the complete word
+blue-green
+blue-green
+Keep the hyphenated word
+3.14
+3.14
+Keep the decimal number
+VCM
+VCM
+Keep the complete OCR string
+V C M
+V, C, M
+Score separated characters individually
+$5
+$, 5
+Retain the currency symbol
+If a complete word contains redundant annotated fragments, we keep only the complete word. Semantic symbols outside
+existing word spans are retained individually, irrespective of their gold label. These include Unicode symbols (Sm, Sc, and
+So), &, /, %, and a space-delimited hyphen. Spaces, ordinary sentence punctuation, and model formatting markers such as
+<|begin of box|> and <think> remain in the response but do not contribute to scoring.
+2. Map predictions to the same words.
+The three detector families produce one prediction per scoring unit in different
+ways:
+• Probes: identify tokens overlapping each word’s character span and average their hallucination probabilities. These tokens
+must cover the complete word; special tokens without response-text positions are excluded.
+• OmniDetect: use the final subtoken overlapping each word to predict its hallucination probability.
+• Prompted VLMs: provide the numbered word list and ask for hallucinated word IDs. Selected IDs are positive and
+unselected IDs are negative. Duplicate IDs count once; invalid IDs and malformed outputs fail output validation.
+Thus, different tokenizations and output formats do not change which words are evaluated.
+3. Compute word-level metrics.
+Each unit contributes once to TP, FP, FN, or TN. For example, if the gold labels mark
+all three words in in front of and a detector selects only front, it receives one TP and two FN. Selecting an additional non-
+hallucinated word contributes one FP.
+Continuous scores use validation-selected thresholds fixed before benchmark evaluation. We pool counts over responses
+from each generating VLM to compute standard word-level F1 and report unweighted averages across VLMs. AUROC and
+AP are computed from unthresholded scores for methods that produce continuous predictions.
+16
+
+
+A.5. Additional Annotated Examples
+Real images
+Color
+Q: What color is the line on the red sign?
+LLaVA-1.5-7B: Red
+GLM-4.6V-Flash: White
+InternVL2-4B: The line on the red sign
+is white.
+InternVL3.5-4B: The line on the red
+sign is white.
+Qwen3.5-4B: White
+…
+Color
+Q: What color are the flowers in the
+background?
+LLaVA-1.5-7B: Red
+InternVL3.5-4B: The flowers in the
+background are pink.
+Qwen3.5-4B: Pink
+InternVL2-4B: The flowers in the
+background are pink.
+…
+Counting
+Q: How many cars are in the image?
+InternVL2-4B: There are six cars in the
+image.
+InternVL3.5-4B: There are nine cars in
+the image.
+LLaVA-1.5-7B: 8
+GLM-4.6V-Flash: Seven.
+Qwen3.5-4B: 5
+…
+OCR
+Q: What does the center button say?
+Qwen2.5-VL-3B: 4.
+InternVL2-4B: The center button says
+"OK" in white letters.
+Qwen3.5-4B: OK.
+GLM-4.6V-Flash: 1
+InternVL3.5-4B: The center button says
+"OK."
+…
+Color
+Q: What color is the chicken's body?
+InternVL2-4B: The chicken in the image
+has a brown body.
+GLM-4.6V-Flash: The chicken's body is
+mostly black.
+Qwen2.5-VL-3B: The chicken's body is
+blue.
+LLaVA-1.5-7B: Black and orange.
+…
+AI-generated images
+Action & State
+Q: Is the lion standing or lying down near
+the trees?
+InternVL2-4B: The lion is lying down
+near the trees in the image.
+Qwen3.5-4B: There is no lion visible in
+the image.
+GLM-4.6V-Flash: No, there is no lion,
+the image shows antelopes near trees.
+…
+Color
+Q: What color is the lamp?
+InternVL3.5-4B: The lamp is white.
+Qwen3.5-4B: There is no lamp in the
+image.
+LLaVA-1.5-7B: Red
+GLM-4.6V-Flash: There is no lamp
+visible in the image, so the color cannot
+be determined.
+…
+Counting
+Q: How many seahorses are there in the
+picture?
+InternVL2-4B: There are eight seahorses
+depicted in the picture.
+Qwen2.5-VL-3B: There are five
+seahorses in the picture.
+LLaVA-1.5-7B: 6
+GLM-4.6V-Flash: There are 4 seahorses.
+…
+OCR
+Q: What 3 letters are on the side of the
+dinosaurs neck?
+GLM-4.6V-Flash: The 3 letters on the
+side of the dinosaur's neck are TRO.
+Qwen3.5-4B: TRD
+LLaVA-1.5-7B: Tri
+InternVL2-4B: The three letters on the
+side of the dinosaur's neck are "ITR".
+…
+Reasoning & Knowledge
+Q: What flavor is the cake being held by
+the children in the image?
+InternVL3.5-4B: The cake being held by
+the children is chocolate flavored.
+InternVL2-4B: The cake being held by
+the children has bright and colorful
+sprinkles on top.
+GLM-4.6V-Flash: Chocolate
+…
+Figure A2. HalluWord examples with real and AI-generated images. Each question has native responses from six different VLMs; ellipses
+denote responses from the remaining models not shown. Hallucinated words are marked in red and underlined.
+17
+
+
+Real images
+Existence
+Q: What vehicle is present?
+Qwen3.5-4B: A car is present.
+InternVL3.5-4B: A bicycle is present in
+the image, parked near a bench by the
+water.
+Qwen2.5-VL-3B: There's no vehicle
+visible in the image.
+GLM-4.6V-Flash: Bicycle
+…
+Shape
+Q: What shape is the food in?
+InternVL2-4B: The food is shaped like a
+half-circle or semi-circle.
+Qwen2.5-VL-3B: The slice of pizza is
+triangular.
+LLaVA-1.5-7B: Round
+GLM-4.6V-Flash: The food (pizza slice)
+is in a triangular shape.
+…
+Size
+Q: What does the taller bottle contain?
+LLaVA-1.5-7B: Alcohol.
+InternVL2-4B: The taller bottle contains
+water.
+Qwen3.5-4B: The taller bottle contains
+water, likely used for hydration during
+the tennis match.
+Qwen2.5-VL-3B: Alcohol.
+…
+Spatial
+Q: The man has a glove where?
+Qwen2.5-VL-3B: on front of his right
+hand
+InternVL3.5-4B: On his left hand.
+GLM-4.6V-Flash: The man has a glove
+on his left hand.
+InternVL2-4B: The man has a glove on
+his left hand while pitching.
+…
+Color
+Q: What color is the bull standing in the
+field of white cows?
+Qwen3.5-4B: Brown and White
+InternVL2-4B: The bull standing among
+the white cows is brown.
+LLaVA-1.5-7B: Brown
+InternVL3.5-4B: The bull standing in
+the field is brown.
+…
+AI-generated images
+Reasoning & Knowledge
+Q: Who owns this house?
+LLaVA-1.5-7B: Noonan
+InternVL3.5-4B: No one owns it. It's a
+miniature house inside an open suitcase.
+GLM-4.6V-Flash: Unknown, as the
+house is inside a suitcase (likely
+belonging to a traveler or someone
+moving it).
+…
+Shape
+Q: What shape in the top of the door
+frame?
+LLaVA-1.5-7B: Oval
+InternVL3.5-4B: The top of the door
+frame has a semicircular arch.
+Qwen3.5-4B: arch
+InternVL2-4B: The top of the door
+frame is circular.
+…
+Size
+Q: What is the largest instrument in the
+picture?
+Qwen3.5-4B: A large harp is being
+played in front of the stage.
+LLaVA-1.5-7B: The largest instrument
+in the picture is a cello.
+GLM-4.6V-Flash: The largest
+instrument is a cello.
+…
+Spatial
+Q: Is the shack behind the bus made of
+wood or stone?
+LLaVA-1.5-7B: Stone
+InternVL2-4B: The shack behind the
+bus is made of wood.
+Qwen3.5-4B: The shack behind the bus
+appears to be made of wood, with visible
+wooden planks forming its structure.
+…
+Reasoning & Knowledge
+Q: What does the front curved structure
+of the cruise ship appear to be made out
+of?
+Qwen3.5-4B: The front curved structure
+resembles wood, possibly oak.
+InternVL2-4B: The front curved
+structure of the cruise ship appears to be
+made out of wood.
+…
+Figure A3. Further HalluWord examples across question categories, following the notation in Figure A2.
+18
+
+
+B. Implementation Details
+B.1. OmniProbe Implementation Details
+Probe architectures and optimization.
+Table A3 specifies the detector architectures, where d denotes the input hidden-
+state dimension. ReLU follows each hidden linear layer in the MLP architectures. The BiGRU has one recurrent layer with
+256 hidden units per direction. Gradient-trained probes use AdamW with weight decay 10−4, batch size 64, gradient clipping
+at norm 1, and 10 training epochs (seed 0). Class weights are 1 for non-hallucinated tokens and N−/N+ for hallucinated
+tokens, computed from valid training tokens. Padding and ignored labels do not contribute to the loss. Responses are shuffled
+without dataset-specific resampling. The validation threshold grid is {0.05, 0.10, . . . , 0.95}; ties favor the lower threshold
+and earlier checkpoint. Data splits and supervision follow the main-paper protocol.
+Table A3. Probe implementation configurations. Dimensions denote layer widths. MM uses a closed-form fit rather than gradient
+optimization.
+Method
+Architecture
+Learning rate
+Linear Probe
+Linear(d, 2)
+3 × 10−4
+MLP Probe
+d →512 →2
+3 × 10−4
+SAPLMA-Token
+d →256 →128 →64 →1
+3 × 10−4
+BiGRU Probe
+Linear(d, 512), ReLU, BiGRU, Linear(512, 2)
+3 × 10−4
+CPS-Conv1D
+Dropout(0.2), Conv1D(d, d, kernel 5), GELU, Linear(d, 2)
+3 × 10−4
+Lyapunov Probe
+BiGRU Probe with derivative regularization
+3 × 10−4
+HalLocalizer
+Linear(d, 768), ResNet50, VisualBERT, binary head
+10−5
+OmniProbe
+Source PCA followed by the BiGRU Probe
+3 × 10−4
+MM
+Centered class-mean difference followed by sigmoid
+–
+SAPLMA-Token uses a scalar logit s, represented as [0, s] for two-class cross-entropy classification. CPS-Conv1D uses
+padding 2 to preserve sequence length. HalLocalizer trains its visual branch together with the binary head. Lyapunov Probe
+adds a regularizer with coefficient 0.01 that penalizes increases in factuality under norm-preserving feature perturbations; the
+cosine-distance perturbation range is [0.005, 0.02].
+Projection and alignment.
+Source PCA centers the training features and retains orthonormal principal components without
+whitening. Alignment pairs use mean-pooled token states for each matched word. We split training responses into 90% for
+Ridge fitting and 10% for coefficient selection, keeping all words of a response together. For the centered target covariance
+Ct, the diagonal regularization term is α tr(Ct)/dt, with α ∈{10−4, 10−2, 1, 100} selected by held-out feature MSE. The
+selected map is not refitted on the holdout.
+Probe-guided Alignment adds a dt →1024 →256 correction with GELU to a frozen Ridge map. It minimizes binary
+cross-entropy against frozen source-probe word probabilities using AdamW (learning rate 10−3, weight decay 10−4, batch
+size 256, gradient clipping 1). Training lasts at most 20 epochs, with patience 6 on held-out alignment loss; the initial Ridge
+map is also eligible for selection.
+19
+
+
+B.2. OmniDetect Implementation Details
+Detector architecture.
+OmniDetect uses Qwen3.8-27B as an external detector of existing VLM responses. Its input con-
+sists of the image, question, and unchanged response; the generating VLM’s internal states are not required. A linear head
+maps each word representation to one logit, followed by sigmoid to obtain its hallucination probability. We use the final
+normalized decoder state of the last subtoken overlapping the word’s character span. This reads the state at the response
+token itself, without a next-token label shift.
+Parameter-efficient adaptation.
+LoRA is applied to linear projections in the language decoder’s attention and feed-
+forward modules, with rank 16, scaling parameter α = 32, and dropout 0. The LoRA parameters and classification head
+are trained jointly; the pretrained backbone and vision encoder remain frozen. LoRA does not introduce trainable bias
+parameters. Both stages use the optimization settings in Table A4.
+Table A4. OmniDetect training configuration. Batch sizes count responses; the effective batch size includes gradient accumulation
+across GPUs.
+Setting
+SFT
+Distillation
+Initialization
+Pretrained backbone, new adapter/head
+SFT checkpoint
+Supervision
+Binary word labels
+Frozen teacher probabilities
+Objective
+Word-level BCE
+Word-level DKL(q∥p)
+Training duration
+1 epoch
+1 epoch
+Optimizer
+AdamW
+AdamW (reset)
+Learning rate
+10−4
+10−5
+Weight decay
+0.01
+0.01
+Schedule / warmup
+Cosine / 3%
+Cosine / 3%
+Gradient clipping norm
+1
+1
+Microbatch per GPU
+1
+1
+GPUs / accumulation steps
+8 / 4
+8 / 4
+Effective batch size
+32
+32
+LoRA rank / α / dropout
+16 / 32 / 0
+16 / 32 / 0
+SFT data and supervision.
+SFT and distillation use the same training responses from the five in-domain generators, fol-
+lowing the disjoint training, validation, and benchmark splits in the main paper. Qwen3.5-4B is the held-out generator. SFT
+optimizes binary cross-entropy over valid response words, with hallucination as the positive class. The existing answer is
+supplied in the assistant message through teacher forcing; the detector does not regenerate it. Image, question, reference, and
+padding positions are excluded from the word-level objective.
+Reference-conditioned teacher and distillation.
+The frozen teacher and trainable student are initialized from the same
+SFT checkpoint. The teacher’s user message contains the image, question, and reference answer, followed by the original
+response in the assistant message. The student receives the same image, question, and response, with the reference omitted.
+Placing the reference before the response lets the teacher’s response-token states attend to it under causal masking. Word
+character spans establish correspondence despite the different input prefixes. The teacher runs without gradients, and its
+probabilities are detached from student optimization. For teacher and student hallucination probabilities qi and pi, the per-
+word loss is
+qi log qi
+pi
++ (1 −qi) log 1 −qi
+1 −pi
+.
+(A1)
+20
+
+
+We average this Bernoulli KL over valid aligned words at temperature 1, without an additional hard-label BCE term during
+distillation.
+Numerical and input settings.
+The backbone uses bfloat16 autocasting; trainable parameters and loss computation use
+float32. We use language-decoder gradient checkpointing. Images retain their aspect ratio and are downscaled only above
+1,048,576 pixels. Inputs use the native chat template with thinking disabled and an 8,192-token sequence limit; responses are
+not silently truncated.
+Inference and component comparisons.
+The final student uses only the image, question, and response, with one decision
+threshold reused across generating VLMs. The w/o SFT comparison uses zero-shot prompting. The w/o KD comparison uses
+two epochs of SFT, matching the full method’s student-update budget. The + reference setting supplies the reference answer
+to the final detector at inference. Reported standard deviations summarize three random seeds.
+B.3. Zero-Shot Detection Prompt
+The prompted VLM baselines and the zero-shot Qwen3.8-27B w/o SFT reference share the following instruction and input
+template across all six VLMs. The question, response, image, and word list vary by example; the instruction does not
+depend on VLM identity. Model-specific chat templates serialize the same system and user content. No reference answer or
+hallucination label is included in the input.
+System instruction
+Given an image, the original question, an existing answer, and numbered answer words, identify content in the answer that contradicts
+the image or adds unsupported details. Interpret the answer in context; do not assume the question’s premises are true.
+Select the key words that most directly express the errors. Keep the selection concise, but cover all hallucinations, including multiple
+errors within the same sentence. Do not include supported neighboring words.
+Return only a JSON object with the key ”hallucinated word ids”, listing the selected word IDs without duplicates. If there is no
+hallucination, return {”hallucinated word ids”: []}.
+The user message contains the image and the following text. The word list is serialized as a JSON array preserving each
+word’s original ID and text.
+User input template
+ORIGINAL QUESTION:
+{question}
+ORIGINAL ANSWER:
+{response}
+NUMBERED WORDS (position and original text):
+[{"id":
+1, "text":
+"{word 1}"},
+..., {"id":
+n, "text":
+"{word n}"}]
+The placeholders denote substitutions, not additional instructions. The detector returns a JSON object with the key
+hallucinated word ids; an empty list denotes no detected hallucination. These IDs are evaluated against the existing
+word annotations.
+21
+
+
+C. Additional Experiments
+C.1. Additional Detection Metrics
+We report AUROC, average precision (AP), accuracy, and recall for methods that output continuous word-level scores,
+using the same predictions as Tab. 2. Avg. (ID) is the unweighted mean over the five ID VLMs. Word-level accuracy is
+(TP + TN)/(TP + TN + FP + FN), and recall is TP/(TP + FN) at the thresholds used for the main-paper F1 results.
+Table A5. Comparison of hallucination detection methods on HalluWord. Columns correspond to VLMs. Entries report AUROC (%),
+with 1,500 responses per VLM. Bold and underlined values indicate the best and second-best results in each column.
+In-domain (ID)
+OOD
+Method
+LLaVA
+1.5-7B
+Qwen2.5
+VL-3B
+InternVL2
+4B
+GLM-4.6V
+Flash
+InternVL3.5
+4B
+Avg.
+(ID)
+Qwen3.5
+4B
+Training-free uncertainty scores
+Token NLL
+66.75
+70.25
+72.55
+67.39
+72.06
+69.80
+71.74
+Token Entropy
+62.77
+70.50
+70.35
+67.93
+71.48
+68.61
+70.39
+Max Probability
+64.80
+70.53
+69.78
+67.49
+70.97
+68.71
+69.44
+Probe-based methods
+Linear Probe†
+93.03
+90.10
+92.69
+92.23
+92.74
+92.16
+–
+MM†
+88.05
+79.58
+81.68
+80.98
+81.67
+82.39
+–
+SAPLMA-Token†
+93.32
+90.94
+93.20
+92.21
+91.98
+92.33
+–
+MLP Probe†
+92.83
+89.96
+93.31
+91.24
+92.84
+92.04
+–
+HalLocalizer†
+90.43
+87.85
+92.04
+86.59
+87.61
+88.90
+–
+BiGRU Probe†
+93.04
+90.38
+93.61
+90.99
+92.89
+92.18
+–
+CPS-Conv1D†
+93.07
+90.01
+93.60
+90.43
+92.08
+91.84
+–
+Lyapunov Probe†
+93.07
+91.07
+93.39
+91.08
+93.35
+92.39
+–
+OmniProbe (ours)‡
+93.35
+90.71
+92.95
+89.90
+92.08
+–
+91.09
+VLM-based methods
+OmniDetect-27B (ours)
+96.38
+94.90
+96.42
+95.81
+96.62
+96.03
+95.22
+† Per-VLM supervision: A separate probe is trained and selected for each VLM using hallucination labels for that VLM’s own responses.
+‡ Source-only supervision: OmniProbe uses hallucination labels only from LLaVA, making LLaVA its sole ID VLM and all other VLMs OOD transfer
+targets; alignment uses unlabeled responses. – denotes not applicable under the current evaluation protocol.
+22
+
+
+Table A6. Comparison of hallucination detection methods on HalluWord. Columns correspond to VLMs. Entries report AP (%), with
+1,500 responses per VLM. Bold and underlined values indicate the best and second-best results in each column.
+In-domain (ID)
+OOD
+Method
+LLaVA
+1.5-7B
+Qwen2.5
+VL-3B
+InternVL2
+4B
+GLM-4.6V
+Flash
+InternVL3.5
+4B
+Avg.
+(ID)
+Qwen3.5
+4B
+Training-free uncertainty scores
+Token NLL
+23.22
+17.48
+16.67
+10.74
+14.90
+16.60
+14.51
+Token Entropy
+21.97
+18.91
+16.20
+11.21
+16.00
+16.86
+15.66
+Max Probability
+22.88
+19.14
+15.66
+10.93
+14.35
+16.59
+14.77
+Probe-based methods
+Linear Probe†
+70.94
+51.74
+55.29
+49.45
+50.50
+55.59
+–
+MM†
+53.97
+22.66
+21.72
+16.36
+17.12
+26.37
+–
+SAPLMA-Token†
+72.80
+55.71
+56.94
+54.43
+51.88
+58.35
+–
+MLP Probe†
+71.93
+52.89
+57.34
+51.99
+52.47
+57.32
+–
+HalLocalizer†
+65.75
+48.21
+52.69
+44.66
+48.87
+52.04
+–
+BiGRU Probe†
+71.54
+52.57
+56.68
+46.17
+54.19
+56.23
+–
+CPS-Conv1D†
+72.87
+52.97
+58.01
+50.58
+52.53
+57.39
+–
+Lyapunov Probe†
+72.26
+54.79
+57.83
+51.29
+55.16
+58.27
+–
+OmniProbe (ours)‡
+73.09
+52.20
+56.12
+35.99
+46.50
+–
+48.72
+VLM-based methods
+OmniDetect-27B (ours)
+86.10
+75.31
+75.35
+67.58
+72.82
+75.43
+67.67
+† Per-VLM supervision: A separate probe is trained and selected for each VLM using hallucination labels for that VLM’s own responses.
+‡ Source-only supervision: OmniProbe uses hallucination labels only from LLaVA, making LLaVA its sole ID VLM and all other VLMs OOD transfer
+targets; alignment uses unlabeled responses. – denotes not applicable under the current evaluation protocol.
+23
+
+
+Table A7. Comparison of hallucination detection methods on HalluWord. Columns correspond to VLMs. Entries report Accuracy
+(%), with 1,500 responses per VLM. Bold and underlined values indicate the best and second-best results in each column.
+In-domain (ID)
+OOD
+Method
+LLaVA
+1.5-7B
+Qwen2.5
+VL-3B
+InternVL2
+4B
+GLM-4.6V
+Flash
+InternVL3.5
+4B
+Avg.
+(ID)
+Qwen3.5
+4B
+Training-free uncertainty scores
+Token NLL
+64.48
+66.98
+76.28
+80.81
+83.50
+74.41
+71.71
+Token Entropy
+60.24
+67.35
+75.42
+84.55
+85.98
+74.71
+69.06
+Max Probability
+52.00
+57.64
+63.12
+68.77
+73.25
+62.96
+53.79
+Probe-based methods
+Linear Probe†
+88.97
+87.78
+92.53
+93.13
+93.60
+91.20
+–
+MM†
+81.59
+65.34
+69.79
+63.19
+62.31
+68.44
+–
+SAPLMA-Token†
+88.94
+90.29
+92.43
+94.28
+93.52
+91.89
+–
+MLP Probe†
+89.34
+89.49
+92.00
+94.47
+93.08
+91.68
+–
+HalLocalizer†
+87.78
+87.92
+90.73
+92.61
+92.51
+90.31
+–
+BiGRU Probe†
+89.28
+90.24
+92.25
+93.52
+93.64
+91.79
+–
+CPS-Conv1D†
+88.89
+90.56
+91.91
+93.86
+93.74
+91.79
+–
+Lyapunov Probe†
+89.47
+89.73
+92.23
+94.33
+94.26
+92.00
+–
+OmniProbe (ours)‡
+88.50
+88.98
+91.41
+88.43
+90.42
+–
+89.52
+VLM-based methods
+OmniDetect-27B (ours)
+93.56
+93.97
+95.23
+95.76
+95.90
+94.88
+95.23
+† Per-VLM supervision: A separate probe is trained and selected for each VLM using hallucination labels for that VLM’s own responses.
+‡ Source-only supervision: OmniProbe uses hallucination labels only from LLaVA, making LLaVA its sole ID VLM and all other VLMs OOD transfer
+targets; alignment uses unlabeled responses. – denotes not applicable under the current evaluation protocol.
+24
+
+
+Table A8. Comparison of hallucination detection methods on HalluWord. Columns correspond to VLMs. Entries report Recall (%),
+with 1,500 responses per VLM. Bold and underlined values indicate the best and second-best results in each column.
+In-domain (ID)
+OOD
+Method
+LLaVA
+1.5-7B
+Qwen2.5
+VL-3B
+InternVL2
+4B
+GLM-4.6V
+Flash
+InternVL3.5
+4B
+Avg.
+(ID)
+Qwen3.5
+4B
+Training-free uncertainty scores
+Token NLL
+62.39
+64.04
+52.88
+29.81
+36.77
+49.18
+58.54
+Token Entropy
+61.41
+64.11
+48.70
+24.18
+29.48
+45.58
+59.30
+Max Probability
+76.91
+75.52
+68.27
+52.00
+55.15
+65.57
+77.04
+Probe-based methods
+Linear Probe†
+75.21
+70.06
+62.50
+54.81
+50.09
+62.53
+–
+MM†
+80.77
+88.73
+83.04
+90.02
+92.81
+87.07
+–
+SAPLMA-Token†
+76.98
+60.17
+63.19
+49.30
+57.28
+61.38
+–
+MLP Probe†
+74.62
+64.80
+65.93
+47.77
+60.83
+62.79
+–
+HalLocalizer†
+76.06
+60.79
+65.66
+51.41
+56.31
+62.04
+–
+BiGRU Probe†
+75.47
+60.37
+66.69
+59.62
+54.09
+63.25
+–
+CPS-Conv1D†
+76.91
+59.06
+67.17
+50.70
+54.80
+61.73
+–
+Lyapunov Probe†
+73.58
+65.21
+66.48
+49.77
+50.53
+61.11
+–
+OmniProbe (ours)‡
+77.50
+62.38
+66.90
+65.61
+64.30
+–
+67.27
+VLM-based methods
+OmniDetect-27B (ours)
+77.44
+67.01
+69.92
+60.09
+65.36
+67.96
+60.82
+† Per-VLM supervision: A separate probe is trained and selected for each VLM using hallucination labels for that VLM’s own responses.
+‡ Source-only supervision: OmniProbe uses hallucination labels only from LLaVA, making LLaVA its sole ID VLM and all other VLMs OOD transfer
+targets; alignment uses unlabeled responses. – denotes not applicable under the current evaluation protocol.
+25
+
+
+C.2. Detection on Real and AI-Generated Images
+We partition HalluWord by image origin, retaining the checkpoints and thresholds used in the main comparison. Each group
+contains 750 questions and 4,500 responses. Across all six generators, hallucinated-response rates are 56.07% for real images
+and 58.04% for AI-generated images; hallucinated-word rates are 9.40% and 7.86%, respectively.
+Table A9. Detection by image origin. Entries report word-level F1 (%). Five-VLM averages are unweighted means over LLaVA,
+Qwen2.5, InternVL2, GLM, and InternVL3.5.
+Five-VLM average
+Qwen3.5-4B
+Method
+Real
+AI-generated
+Real
+AI-generated
+Training-free uncertainty scores
+Token NLL
+28.67
+23.73
+29.19
+18.68
+Token Entropy
+26.52
+23.45
+27.12
+17.56
+Max Probability
+27.01
+22.42
+24.75
+15.77
+Probe-based methods
+Linear Probe
+56.81
+55.41
+–
+–
+MM
+35.85
+32.89
+–
+–
+SAPLMA-Token
+57.40
+57.58
+–
+–
+MLP Probe
+58.85
+56.20
+–
+–
+HalLocalizer
+54.82
+52.09
+–
+–
+BiGRU Probe
+59.06
+56.70
+–
+–
+CPS-Conv1D
+58.64
+56.02
+–
+–
+Lyapunov Probe
+58.75
+57.02
+–
+–
+OmniProbe (ours)
+54.97
+51.46
+50.58
+45.37
+VLM-based methods
+Qwen2.5-VL-72B
+50.97
+46.38
+44.86
+37.15
+Qwen3.8-27B
+59.27
+56.26
+54.25
+50.81
+Qwen3.6-35B-A3B
+45.62
+40.97
+39.34
+28.52
+HalluScope-8B
+–
+–
+–
+–
+OmniDetect-27B (ours)
+69.97
+70.24
+63.67
+65.34
+Per-VLM probes use each generator’s labels; OmniProbe uses only LLaVA labels. –: no reported subgroup result (Qwen3.5 is not evaluated for per-VLM
+probes; HalluScope subgroup scores are unavailable).
+OmniDetect attains the highest F1 in all four columns, with similar performance on real and AI-generated images. Om-
+niProbe and the prompted VLM baselines score lower on AI-generated images in the five-VLM average. The two image
+groups also differ in question composition, so these differences reflect the benchmark subgroups rather than an isolated effect
+of image generation.
+26
+
+
+C.3. OmniProbe Transfer on HalLoc-Instruct
+To evaluate OmniProbe beyond HalluWord, we conduct all 30 directed transfers among the six VLMs on HalLoc-
+Instruct [27]. Each VLM processes the same dataset-provided answers through teacher forcing, holding response content
+and annotations fixed while varying model representations. Features come from the midpoint of each language decoder.
+We follow the original dataset splits, using 80,667 training responses, 10,756 validation responses, and all 10,018 test
+responses. Each source independently fits PCA-256 and trains a BiGRU probe, with its checkpoint and threshold selected
+on the validation split. For each target, Ridge maps paired training features into the frozen source space without using
+hallucination labels; 10% of the training pairs select the Ridge coefficient by feature reconstruction error. The source probe
+and threshold remain fixed across its five targets. Word scores average constituent token probabilities; shared segmentation
+retains punctuation and symbols, with labels derived from the original character spans.
+LLaVA
+Qwen
+2.5
+Intern
+VL2
+GLM
+4.6V
+Intern
+VL3.5
+Qwen
+3.5
+Mean
+LLaVA
+Qwen2.5
+InternVL2
+GLM-4.6V
+InternVL3.5
+Qwen3.5
+86.61 81.16 86.02 86.78 85.23 86.54
+85.15
+82.95 84.57 83.38 84.32 83.71 84.02
+83.68
+83.54 80.23 88.41 86.51 85.19 87.05
+84.50
+84.36 81.94 86.18 89.98 86.83 89.05
+85.67
+85.12 82.01 86.44 88.06 88.35 87.76
+85.88
+82.83 81.41 84.81 88.28 85.92 89.53
+84.65
+80
+85
+90
+LLaVA
+Qwen
+2.5
+Intern
+VL2
+GLM
+4.6V
+Intern
+VL3.5
+Qwen
+3.5
+Mean
+99.25 98.71 99.19 99.26 99.09 99.23
+99.09
+98.91 99.09 98.97 99.08 99.03 99.07
+99.01
+98.97 98.59 99.40 99.23 99.09 99.24
+99.02
+99.04 98.77 99.23 99.52 99.29 99.48
+99.16
+99.10 98.85 99.25 99.42 99.42 99.41
+99.20
+98.89 98.70 99.06 99.41 99.21 99.48
+99.05
+98.5
+99.0
+99.5
+100.0
+LLaVA
+Qwen
+2.5
+Intern
+VL2
+GLM
+4.6V
+Intern
+VL3.5
+Qwen
+3.5
+Mean
+95.00 91.86 94.59 95.01 93.98 94.86
+94.06
+92.93 94.00 93.21 93.90 93.61 93.88
+93.51
+93.29 91.23 96.05 94.94 94.16 95.15
+93.76
+93.71 92.05 94.80 96.69 95.22 96.50
+94.46
+94.08 92.67 94.86 96.01 96.00 95.95
+94.71
+92.66 91.72 93.74 95.95 94.65 96.42
+93.74
+90
+93
+95
+97
+(a) F1 (%)
+(b) AUROC (%)
+(c) AP (%)
+Figure A4. OmniProbe cross-model transfer on HalLoc-Instruct. Word-level F1, AUROC, and AP (%); rows are sources and columns
+are targets. Diagonal cells denote within-model evaluation and are excluded from Mean. Each metric uses its own color scale.
+Figure A4 shows effective probe reuse for every source, with mean transfer F1 ranging from 83.68% to 85.88% and an
+overall mean of 84.92% across the 30 directions. These results extend cross-model transfer to another dataset under controlled
+response content, complementing HalluWord’s evaluation on each VLM’s native responses.
+27
+
+
+C.4. Effect of PCA Dimensionality
+We vary the source PCA dimension k ∈{64, 128, 256, 512} while keeping LLaVA-1.5-7B as the source and fixing the
+training data, extraction layer, BiGRU hidden widths, and random seed. PCA is fitted on the training data without whitening.
+Each dimension uses a separately trained source probe and Ridge maps with the same alignment data and coefficient-selection
+rule.
+Table A10. PCA-dimension ablation of OmniProbe. Entries report word-level F1 (%). Columns give dimension k; bold denotes the
+best value in each row. Mean excludes the source model.
+VLM
+64
+128
+256
+512
+LLaVA-1.5-7B (source)
+67.06
+68.02
+67.73
+68.30
+Qwen2.5-VL-3B
+51.45
+51.63
+52.97
+52.15
+InternVL2-4B
+54.28
+54.18
+55.58
+53.51
+GLM-4.6V-Flash
+42.83
+44.39
+42.06
+37.08
+InternVL3.5-4B
+47.52
+49.01
+47.20
+46.79
+Qwen3.5-4B
+47.38
+47.64
+47.81
+45.67
+Mean
+48.69
+49.37
+49.12
+47.04
+Table A10 shows that increasing the representation dimension does not consistently improve transfer.
+The 128-
+dimensional setting has the highest mean transfer F1 (49.37%), while 256 dimensions achieve 49.12% and the highest scores
+on three of the five targets. Increasing to 512 dimensions improves within-source detection but reduces mean transfer F1 to
+47.04%. The results support moderate dimensionality as a practical choice for probe reuse, with 256 dimensions offering a
+competitive configuration rather than a uniformly optimal one.
+28
+
+
+C.5. Effect of Alignment Data Size
+We evaluate how much unlabelled paired data OmniProbe requires on HalLoc-Instruct, fixing the LLaVA source PCA-256
+representation, BiGRU probe, and validation-selected threshold. We vary the alignment budget from 100 to 20,000 paired
+responses sampled from the training split and evaluate transfer to the other five VLMs on the same test split. Within each
+budget, 90% of responses fit Ridge and 10% select its coefficient by feature-reconstruction error, without target hallucination
+labels. We repeat sampling with three random seeds, using nested subsets within each seed, and compare against alignment
+on the full training split.
+102
+103
+104
+Unlabelled paired responses
+78
+79
+80
+81
+82
+83
+84
+85
+Five-target mean (%)
+Word-level F1
+Full alignment data
+Subset (3 seeds)
+102
+103
+104
+Unlabelled paired responses
+98.2
+98.4
+98.6
+98.8
+99.0
+Five-target mean (%)
+AUROC
+102
+103
+104
+Unlabelled paired responses
+89
+90
+91
+92
+93
+94
+Five-target mean (%)
+AP
+Figure A5. Alignment-data ablation on HalLoc-Instruct. Curves report five-target mean scores; error bars show the standard deviation
+across three sampling seeds. Dashed lines denote the full-data alignment baseline (80,667 paired responses). The horizontal axis is
+logarithmic.
+Table A11. Transfer performance by alignment budget. Entries report word-level F1 (%). Target scores are averaged over three
+sampling seeds; Mean gives the five-target average with its standard deviation across seeds. The full-data row reports the single reference
+run.
+Paired
+responses
+Qwen2.5-VL
+3B
+InternVL2
+4B
+GLM-4.6V
+Flash
+InternVL3.5
+4B
+Qwen3.5
+4B
+Mean
+100
+72.64
+80.16
+80.46
+78.43
+80.70
+78.48 ± 0.33
+500
+77.18
+83.22
+83.85
+81.49
+83.81
+81.91 ± 0.22
+1,000
+79.53
+84.58
+84.44
+83.37
+84.58
+83.30 ± 0.16
+2,500
+80.36
+85.50
+85.80
+84.59
+86.05
+84.46 ± 0.12
+5,000
+80.81
+85.70
+86.39
+84.87
+86.28
+84.81 ± 0.06
+10,000
+80.95
+85.79
+86.62
+85.14
+86.43
+84.98 ± 0.05
+20,000
+81.06
+85.93
+86.69
+85.14
+86.44
+85.05 ± 0.08
+80,667 (full)
+81.16
+86.02
+86.78
+85.23
+86.54
+85.15
+Figure A5 and Tab. A11 show diminishing gains as the alignment budget increases. With 5,000 paired responses (6.2%
+of the full pool), mean transfer F1 reaches 84.81 ± 0.06%, only 0.34 percentage points below full-data alignment (85.15%).
+Increasing the budget to 10,000 narrows this gap to 0.16 points. AUROC and AP follow the same trend, supporting effective
+probe transfer with a small unlabelled alignment set while keeping source-detector training unchanged.
+29
