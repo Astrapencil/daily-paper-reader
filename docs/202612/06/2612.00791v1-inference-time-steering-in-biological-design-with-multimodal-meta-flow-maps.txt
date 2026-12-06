@@ -1,0 +1,1931 @@
+Title: Inference-time Steering in Biological Design with Multimodal Meta Flow Maps
+
+URL Source: https://arxiv.org/pdf/2612.00791v1
+
+Published Time: Wed, 02 Dec 2026 02:20:32 GMT
+
+Number of Pages: 52
+
+Markdown Content:
+# Inference-time Steering in Biological Design with Multimodal Meta Flow Maps 
+
+## Ulrik Unneberg 1, ∗, Shiyi Wang 1,3,4, ∗, Dinko Franceschi 1, Ziyu Xiong 2,Boris Kozinsky 1, Ellen D. Zhong 2, Michael S. Albergo 1,3,4 
+
+> 1
+
+Harvard University 2Princeton University 3Kempner Institute 4IAIFI 
+
+Abstract. Biological design problems naturally have continuous (e.g. molecular structures), discrete (e.g. DNA residue types) and often both modalities (e.g. protein structure-sequence co-design). Diffusion and CTMC-based methods have been developed for multimodal generation, and, for cross-modal tasks, the two are typically combined. However, it remains challenging to adapt these methods at inference-time to fulfill design constraints. Recent developments of one-shot samplers such as Meta Flow Maps (MFM) have demonstrated high controllability for image generation, showcasing the power of inference-time steering with accurately estimated reward gradients. Here, we adapt Meta Flow Maps to biological domains, and develop an MFM framework both in discrete (dMFM) and multimodal settings (multiMFM). We demonstrate dMFM by designing DNA sequences with a target mechanical property. MultiMFM trained on the molecular datasets QM9 and GEOM-Drugs are applied to design molecules of a given physical property. Once distilled, a single sampler can steer its base generator toward new design objectives without retraining. On QM9, the same multiMFM sampler achieves lower mean absolute error than the published TFG-Flow reference on all six properties, counting all generated molecules. On a four-motif design task with 400-base-pair DNA sequences, dMFM meets the same accuracy, diversity, and uniqueness thresholds as Feynman–Kac steering in about one-third of the sampling time. 
+
+ Project Page 
+
+Figure 1 Steering molecules toward a target fingerprint. Each column shows a curated GEOM-DRUGS example. The top row shows the target, and the next two rows show unguided and guided outputs. The scores give FP2 Tanimoto similarity to the target fingerprint, with 1 indicating identical fingerprints. The expression p1(x)erc(x) denotes the unnormalized ideal target for steering. Figure 6 shows the similarity distributions over all outputs. 
+
+# 1 Introduction 
+
+De novo design of chemical and biological objects increasingly relies on generative models that can represent complex molecular structures (Ingraham et al., 2023; Watson et al., 2023; Didi et al., 2026; Pacesa et al., 2025). In small-molecule design, this requires modeling discrete atom and bond types together with continuous three-dimensional geometry (Dunn and Koes, 2026). In DNA sequence design, the object is discrete, but the design objectives often depend on biological or biophysical properties that are difficult to specify directly from sequence  
+
+> ∗
+
+Equal Contribution. Correspondence: ulrikunneberg@g.harvard.edu ; fwang@math.harvard.edu 
+
+1arXiv:2612.00791v1 [q-bio.QM] 1 Dec 2026 alone (Nisonoff et al., 2025; Brookes et al., 2019; Zrimec et al., 2022). Across these settings, the central challenge is not only to generate valid samples, but to steer generation toward task-specific objectives. The need for flexible steering at inference-time is a key motivation for controllable generative modeling. Molecular and sequence design tasks often require optimizing different combinations of objectives, such as validity, stability, binding affinity, activity, or constraint satisfaction. Recent work has therefore developed guidance and reward-driven sampling methods for discrete biological sequences and 3D molecular generation, including predictor-guided discrete diffusion and flow models, test-time reward refinement, multi-objective sequence guidance, and property-guided structure-based drug design (Nisonoff et al., 2025; Uehara et al., 2025; Tang et al., 2025; Chen et al., 2025; Kadan et al., 2025; Hu et al., 2025; Stark et al., 2024; Jian et al., 2026; Dhariwal and Nichol, 2021). Training or fine-tuning a separate generative model for every new reward specification limits the rate of experimentation. Instead, we seek to keep a base generator fixed and steer it through reward-guided inference, so that different objective combinations can be explored without retraining the generator from scratch. 
+
+## 1.1 Related Work 
+
+Consistency models and one-step samplers. A separate line of work accelerates diffusion and flow-based sampling by learning maps that approximate the solution operator of the generative dynamics. Progressive distillation and consistency models learn fast one-step or few-step samplers for diffusion models (Salimans and Ho, 2022; Song et al., 2023b; Boffi et al., 2025; Zhou et al., 2025; Geng et al., 2025; Kim et al., 2024), while flow-map methods formulate this as learning the solution map associated with a probability-flow ODE. Discrete Flow Maps extend to categorical generative models (Potaptchik et al., 2026b). Meta Flow Maps extend flow-maps to stochastic posterior sampling: conditioned on an intermediate state xt, an MFM draws samples from p1|t(· | xt), enabling Monte Carlo estimates of value functions and reward gradients (Potaptchik et al., 2026a). Diamond Maps and GLASS Flows are closely related stochastic sampling and reward-alignment methods for flow and diffusion models (Holderrieth et al., 2026a,b). Our contribution is to adapt this posterior-sampling view by deriving a discrete and multimodal analogue for DNA sequence generation and molecular design. GILC corrects discrete diffusion logits using reward information (Dou et al., 2026); Riemannian MeanFlow develops flow maps on manifolds (Woo et al., 2026). Additional biological background and related work are in Appendix A. In this paper, we adapt Meta Flow Maps (Potaptchik et al., 2026a) to biological design, developing inference-time steering frameworks for multimodal molecular generation (multiMFM), discrete sequence generation (dMFM). We instantiate these methods for small-molecule and DNA sequence design using domain-specific base generators. Our main contributions are: • We construct multiMFM for small-molecule generation. MultiMFM steers towards desired chemical-property targets at high accuracy, using a single distilled MFM that can be reused across property objectives; • We formulate discrete GLASS posterior sampling and derive discrete MFM; • We combine continuous and discrete MFMs into the multiMFM framework for mixed discrete–continuous steering; • dMFM enables inference-time optimization of generated DNA sequences toward prescribed predicted cyclizability values. 
+
+# 2 Methods 
+
+We review the mathematical framework and inference-time steering with reward gradient in the context of flow matching. Then we discuss an efficient estimator of the reward gradient ∇Vt(x) enabled by the recent development of Meta Flow Maps (Potaptchik et al., 2026a). We develop the discrete and multimodal analogy of Meta Flow Maps (dMFM and multiMFM) which are applied for multimodal inference-time steering. 2Inference-time Steering. Let a flow matching model bt(xt) sample a distribution p1(x1). In practice for a given reward function r(x1), we may need to sample the reward tilted distribution ∝ p1(x1)er(x1). For the Gaussian-source linear interpolant (19), exact drift, score, and posterior value function give the following ODE or 
+
+SDE sampler: ODE Sampler: dX t = ( bt(Xt) + σ2
+
+> t
+
+2 ∇Vt(Xt)) dt ; (1) SDE Sampler: dX t = ( bt(Xt) + σ2
+
+> t
+
+2 ∇ log pt(Xt) + σ2 
+
+> t
+
+∇Vt(Xt)) dt + σt dB t. (2) The matching schedule is σ2 
+
+> t
+
+= 2(1 − t)/t for 0 < t < 1. The exact-law statement concerns the ideal dynamics; learned posterior maps, finite Monte Carlo budgets, numerical integration, and practical guidance modifications introduce approximation error. The value function Vt(xt) is defined as Vt(xt) = log EX1∼p(·| xt)[er(X1) | Xt = xt]. Various methods have been proposed to estimate Vt(xt). One estimator of Vt(xt) uses Meta Flow Maps Φ( · ; t, x t) (Potaptchik et al., 2026a). Diamond Maps provide a related posterior-sampling construction (Holderri-eth et al., 2026a). Meta Flow Maps is an efficient one-step sampler that sends Gaussian noise ϵ to Φ( ϵ; t, x t) a sample of the posterior distribution p1(·| xt). Drawing N noises ϵi and evaluate the meta flow map on ϵi for i from 1 to N gives us N samples of p1(· | xt). We can form a Monte Carlo estimator of the gradient of the value function: 
+
+d∇V rt (xt) = ∇x log 1
+
+N
+
+> N
+
+∑
+
+> i=1
+
+exp( r(Φ( ϵi ; t, x t))) 
+
+!
+
+(3) for reward r(·) differentiable in its arguments, provided differentiation and expectation can be interchanged. This finite-N log-mean estimator is generally biased. For discrete outputs, differentiating through simplex-valued predictions estimates a relaxed surrogate; it does not by itself justify pathwise differentiation through exact categorical samples. A gradient-free alternative is 
+
+σ2
+
+> t
+
+2 d∇V rt (xt) = 
+
+Å
+
+˙βt − ˙αt
+
+αt
+
+βt
+
+ã N∑
+
+> i=1
+
+softmax i(r(Φ( ϵi; t, x t))) · Φ( ϵi; t, x t) + ˙αt
+
+αt
+
+xt − bt(xt). (4) Here Xt = αtX0 + βtX1, with αt = 1 − t and βt = t for the linear interpolant. For categorical posterior draws, Eq. (4) evaluates rewards on hard tokens without reward or sampler derivatives. Self-normalized weights are biased at finite N and reward-independent at N = 1. We test N ≥ 2 in the additional DNA controls; the molecular experiments use Eq. (3). The exact discrete check and implementation details are in Appendix H. Meta flow maps is distilled from the base model bt(xt). We illustrate inference-time steering with Meta Flow Map in Figure 2: 
+
+Discrete Meta Flow Maps. Here we develop the general framework adapting Meta Flow Maps to the discrete domain. We follow the notation of (Potaptchik et al., 2026b) and work with K discrete tokens. In dMFM for DNA, we have K = 4. Let V = {e1, . . . , e K } ⊂ RK be the K vertices of ∆ K−1, the probability simplex in RK . A vertex corresponds to a token. Discrete flow matching learns a denoiser ψ(xt) = E[X1|Xt = xt] as the expected endpoint when the flow passes through xt instead of the velocity bt(xt). Since X1 is supported on V, we have ψt(xt) ∈ ∆K−1. If the interpolant between noise and data is linear as in equation (19), then the velocity bt(xt) is analytic in ψ(xt) : 
+
+bt(x) = ψt(x) − x
+
+1 − t . (5) 
+
+bt(xt) transports from Gaussian noise p0(x0) to a categorical distribution p1(x1) supported on vertices V. Given 
+
+bt(xt) and intermediate state xt, we extend the framework of GLASS (Holderrieth et al., 2026b) to sample from 
+
+p(x1|Xt = xt) by an inner flow matching process. The velocity field ¯bs(¯ xs ; t, x t) of the inner flow matching process is analytic in bt as follows ¯bs(¯ xs; t, x t) = w1 ¯xs + w2 ψt∗ (S(¯ xs, x t)) + w3 xt, (6) 3𝑝 !(𝑦 !)𝑝 "(𝑦 ") 𝑝 "(𝑎 ")𝑤 #
+
+# 𝑤 "
+
+# 𝑤 $
+
+# 𝑝 !(𝑎 !)𝑟(𝑥 ")
+
+𝑥 ! = (𝑦 !, 𝑎 !)(𝑡, 𝑎 !)(𝑡, 𝑦 !)
+
+Untilted trajectory Post. samples Tilted trajectory 
+
+∇"𝑉 !(𝑥 !) ∇#𝑉 !(𝑥 !)𝑡 = 1 𝑡 = 0 Figure 2 inference-time steering using multimodal Meta Flow Map. Unguided trajectory is in dotted black. Conditional on current state (t, y t, a t), multiMFM X0,1(ϵy , ϵ a ; t, y t, a t) obtains look-aheads from the joint posterior p1|t(y1, a 1 | yt, a t),as shown in light gray. Reward r(x1) evaluates the look-aheads, sending gradient signal back to guide path (t, y t, a t).
+
+where w1, w 2, w 3 are GLASS weights, and t∗ is a reparametrization of t and s. The sufficient statistic S(¯ xs, x t) is an analytic function linear in ¯ xs and xt. Drawing ¯ x0 ∼ N (0 , I) and solve for ¯ xs from the ODE: 
+
+dds ¯xs = ¯bs(¯ xs; t, x t) (7) from s = 0 to s = 1 yields a sample of p(x1|Xt = xt). The inner velocity field ¯bs(¯ xs; t, x t) can be distilled into a Discrete Meta Flow Map (dMFM) X0,1(ε ; t, x t) to draw a sample from V according to p(x1|Xt = xt) in one shot. 
+
+Definition 1. A Discrete Meta Flow Map Xs,u (· ; t, x t) : RK → RK is the solution operator for the ODE 
+
+(7) . For each t < 1, state xt, and pair of times 0 ≤ s ≤ u < 1, it satisfies 
+
+Xs,u (¯ xs ; t, x t) = ¯ xu, (8) 
+
+for ¯xs following the ODE (7) . The terminal map at u = 1 is understood as an almost-sure endpoint limit. 
+
+We can reparameterize dMFM in terms of the mean meta denoiser Ψs,u :
+
+Xs,u (¯ xs ; t, x t) = 1 − u
+
+1 − s ¯xs + u − s
+
+1 − s Ψs,u (¯ xs ; t, x t), (9) The meta denoiser Ψs,u is the endpoint of the secant line between ¯ x and Xs,u (¯ xs ; t, x t) on the simplex ∆ K−1. In training, we ensure Ψs,u to lie on ∆ K−1 by parameterizing it with logits ˆ zs,u :
+
+ˆΨs,u (¯ xs ; t, x t) = softmax   ˆzs,u (¯ xs ; t, x t) ∈ ∆K−1. (10) The neural network represents ˆzs,u (¯ xs ; t, x t). The meta denoiser ˆΨs,u is related to the meta velocity ˆvs,u analogous to equation (5): 
+
+ˆvs,u (¯ xs; t, x t) = ˆΨs,u (¯ xs ; t, x t) − ¯xs
+
+1 − s . (11) 
+
+Training dMFM. To train dMFM, we first notice the following fact: 4Proposition 1 (Diagonal Meta Denoiser). For the linear interpolant (19) , the meta denoiser satisfies 
+
+Ψs,s (¯ xs ; t, x t) = ψt∗ (S(¯ xs, x t)) , (12) 
+
+where ψ is the denoiser of the base discrete flow matching model. The base denoiser is evaluated at t∗ which is the GLASS reparameterization of t and s. S(¯ xs, x t) is the GLASS sufficient statistics. 
+
+See Appendix C.2 for a proof and analytic formulae of t∗ and S(¯ xs, x t). To enforce Proposition 1, we introduce the diagonal loss as a KL divergence (equivalent to cross entropy up to the fixed teacher entropy) between ˆΨs,s 
+
+and ψt∗ :
+
+Ldiag ( ˆΨ) = E
+
+ï
+
+DKL 
+
+Å
+
+ψt∗ (S(¯ xs, x t)) ˆΨs,s (¯ xs ; t, x t)
+
+ã ò 
+
+. (13) With the outer condition fixed, let Ds = ∂s + ¯bs · ∇ ¯x. The Eulerian identity DsXs,u = 0 and Eq. (9) give 
+
+Ψs,u = Ψs,s + (u − s)(1 − s)1 − u DsΨs,u , s < u < 1.
+
+For KL training, the neural target is made simplex-valued in logit space (Appendix C.2). The solution operator also satisfies consistency identities; the Eulerian, progressive, and Lagrangian formulations are given in Appendix C.2. Each of the three losses LESD LPSD , and LLSD is called a consistency loss Lcon . The overall training loss of ˆΨ is the sum of the diagonal loss (13) with any of the consistency loss 
+
+L( ˆΨ) = Ldiag ( ˆΨ) + Lcon ( ˆΨ). (14) We use ESD for consistency training; PSD and LSD are theoretical alternatives. 
+
+Multimodal Steering. Suppose state xt has a continuous modality yt and discrete modality at, i.e. xt = ( yt, a t)as in Figure 2. A multimodal Meta Flow Map (multiMFM) samples the joint x1 = ( y1, a 1) from the posterior 
+
+p1|t(y1, a 1 | yt, a t) and has continuous and discrete output components: 
+
+Xs,u (¯ ys, ¯as ; t, y t, a t) = (Φ cs,u , Xds,u )(¯ ys, ¯as ; t, y t, a t) (15) where Φ c is the continuous MFM as in (Potaptchik et al., 2026a) and Xd is the dMFM introduced before. Both components depend on the joint inner and outer states; no independence between modalities is assumed. The value function V (xt) = V (yt, a t) can depend on both modalities. At inference-time, the paths of yt and at are steered with partial gradients of V (yt, a t) against yt and at respectively. 
+
+(
+
+dY t = ( byt (Yt, A t) + σ2 
+
+> y,t
+> 2
+
+∂y Vt(Yt, A t)) dt dA t = ( bat (Yt, A t) + σ2 
+
+> a,t
+> 2
+
+∂aVt(Yt, A t)) dt, (16) where byt is the velocity field of modality y and bat is discrete flow matching velocity in the sense of equation (5). For the common linear schedule, σ2 
+
+> y,t
+
+= σ2 
+
+> a,t
+
+= 2(1 − t)/t . These ideal ODEs follow from (1) by setting 
+
+Xt = ( Yt, A t) and split the gradient into ∇ = ( ∂y , ∂ a). The coefficient used in practice. In all our experiments we replace the coefficient σ2 
+
+> t
+
+/2 by a tuned guidance strength γ, and we exponentiate a scaled reward: 
+
+® dY t =  byt (Yt, A t) + γ ‘∂y V t(Yt, A t) dt dA t =  bat (Yt, A t) + γ ‘∂aV t(Yt, A t) dt. (17) We found this more stable than the exact schedule, which diverges as t → 0 and vanishes as t → 1 while the finite-N estimate of ∇V varies in magnitude across samplers and problem sizes. γ and the reward scale are practical hyperparameters and form no part of the ideal dynamics in Section 2. We report their values for each experiment. On DNA the gradient is additionally rescaled to a fixed norm before the step. The partial gradients are estimated as in equation (3), with the same relaxation caveat for categorical outputs. Independent modality schedules require a matching joint posterior; merely changing the two guidance coefficients does not preserve the above exact-law argument. In practice we also apply guidance windows and gradient caps, and use direction normalization in the stated DNA controls. None of these modifications preserves the exact-law guarantee; settings are reported in Appendices H and F.8. 53 Experiments 
+
+We evaluate the dMFM in DNA property guidance, and multimodal MFM on a molecule system containing discrete (atom types) and continuous (coordinates) modalities. In Section 3.1, we train an unconditional DNA sequence generator and distill it into a dMFM. At inference time, we use reward guidance to generate DNA sequences with predicted cyclizability scores close to specified targets. In Section 3.2, we perform property guidance on QM9 (Ramakrishnan et al., 2014) and GEOM-DRUGS (Axelrod and Gómez-Bombarelli, 2022). We further compare dMFM against common inference-time steering frameworks and examine posterior diversity and Monte Carlo error across sequence lengths. In Figure 3 we give a synthetic multimodal illustration of multiMFM. We steer colored particles in R2 into a Norway flag or a smiley (Figure 3). For the flag, we steer only color, preserving the square spatial distribution. For the smiley, we steer position and color together. Details are in Appendix F.7. y1
+
+> y2
+
+# p0(x)
+
+# y1
+
+# p1(x)
+
+# y1
+
+# p1(x) erNorway (x)
+
+# y1
+
+# p1(x) erSmiley (x)                    
+
+> Figure 3 Examples of posterior guidance using a multimodal Meta Flow Map. p0(x)is the noise distribution, and p1(x)
+> is the base model distribution. The Norway example steers only color coordinates, while the Smiley example steers both position and color. Both are steered with the one-step multiMFM: the Norway panel uses 100 outer steps with N= 8
+> posterior samples and guidance over t∈[0 .80 ,0.95] , the Smiley panel 200 outer steps with N= 16 , position guidance over
+> t∈[0 ,0.999] and color guidance over t∈[0 .80 ,0.98] .
+
+## 3.1 Mechanical Property-Guided DNA Design 
+
+We train a dMFM DNA sequence model and evaluate reward-guided sampling. First, we train a base discrete flow model in the ambient sequence space ( R4)L, with each nucleotide represented by a vertex of ∆ 3 ⊂ R4. The model architecture is similar to that of (Potaptchik et al., 2026b). After training the base model, we distill it into a dMFM using the Eulerian self-distillation (ESD) loss. As done in (Potaptchik et al., 2026a), we condition the dMFM network on the outer time and state ( t, x ). We use a one-step student for the primary cyclizability experiment and vary the number of posterior draws in the controlled comparison. Architectural details are given in Appendix E.1. Sequence-encoded DNA mechanics can carry regulatory information beyond transcription-factor motif content. Loop-seq measurements showed that intrinsic cyclizability is sequence dependent and that promoter-proximal yeast nucleosome-depleted regions contain unusually low-cyclizability DNA (Basu et al., 2021). Subsequent work used sequence-based cyclizability prediction to study mechanical selection across eukaryotic genomes (Park et al., 2024), while related studies linked local nucleosomal DNA mechanics to transcription-factor binding (Mariani et al., 2025). We evaluate dMFM for DNA design guided by predicted cyclizability. Given a target score, a pretrained guide predictor defines a terminal reward favoring 50-bp sequences whose predicted scores are close to the target. Reward-guided sampling generates candidate sequences whose mechanical properties and any regulatory effects require experimental validation. 6Table 1 Independent cyclizability evaluation, 1,000 noise-paired guided/unguided sequences per target, one dMFM step and 32 posterior draws. The guide and oracle use disjoint parent sequences. Brackets are 95% percentile bootstrap intervals over pairs (2,000 resamples). Guidance reduces oracle target error in 98.3% ( +1 ) and 97.2% ( −1) of pairs. 
+
+Target Mean oracle score Unguided MAE Guided MAE Paired improvement 
+
+y⋆ Unguided Guided mean [95% CI] +1 −0.171 0.920 1.174 [1 .149 , 1.200] 0.153 [0 .146 , 0.161] 1.020 [0 .994 , 1.048] 
+
+−1 −0.171 −0.964 0.833 [0 .806 , 0.857] 0.117 [0 .111 , 0.123] 0.715 [0 .688 , 0.742] 
+
+Figure 4 Schematic of cyclizability-guided DNA design. The displayed target illustrates the procedure. The experiment uses targets −1 and +1 and the scaled reward in Eq. (18) . A guide predictor fguide evaluates the terminal reward and supplies gradients for sampling. Generated sequences are evaluated using a parent-disjoint oracle predictor foracle , which is not shown above and is not used during guidance. On the 58 held-out test parents (8,294 windows), the guide obtains Pearson r = 0 .88 with MAE 0.159 and the oracle r = 0 .87 with MAE 0.162 . Their independence is in training data (disjoint parents, different seeds), not architecture. 
+
+We evaluate cyclizability-guided DNA design for target scores y⋆ ∈ {− 1, +1 }. To separate guidance from evaluation, we train two cyclizability regressors, a guide fguide and an oracle foracle , on disjoint sets of parent sequences. Only fguide is differentiated during sampling, using the terminal reward 
+
+rguide (x1; y⋆) = −κ (fguide (x1) − y⋆)2 , κ = 0.52(0 .15) 2 ≃ 11 .1. (18) The oracle is for evaluation and never used for guidance. For each target, we generate 1,000 guided–unguided pairs of 50-bp sequences, using identical initial noise within each pair, one dMFM step, and 32 posterior draws. We report oracle-evaluated target error in Table 1. This protocol tests whether target attainment transfers to a predictor trained on parent-disjoint data, rather than measuring success only with the model being optimized. Target attainment transfers strongly to the parent-disjoint oracle. Guidance reduces oracle MAE from 1 .174 to 0.153 for y⋆ = +1 and from 0 .833 to 0 .117 for y⋆ = −1. This does not establish experimental biological validity, because the oracle remains a learned predictor, but it shows that the observed gains are not solely an artifact of evaluating with the regressor used for guidance. The guided errors of 0.153 and 0.117 are comparable to the oracle’s own MAE of 0.16 against measured C0 on the held-out parents. Actual cyclizability on the generated sequences remains unmeasured. To test steering without any learned reward evaluator, we additionally use two exactly computable sequence rewards: a smooth occurrence score for the motif TTTTTC , and a conjunction requiring both TTTTTC and AAAATT .7Across lengths L ∈ { 50 , 100 , 200 , 400 }, guidance improves around 95% of matched guided–unguided pairs, with all guidance hyperparameters fixed, and preserves both sample uniqueness and Evo2 likelihood in every setting (Appendix F.1). Each 100-bp loop-seq record contains a central 50-bp yeast sequence flanked by fixed 25-bp adapters and has a measured C0 value. Consecutive yeast windows overlap by 43 bp, allowing us to reconstruct 576 contiguous 1,044-bp parent sequences. Parents are split once into disjoint sets before window extraction. Details are in Appendix F.1. The separate diversity analysis shows complete sample uniqueness, with pairwise diversity at 99.7% and 99.1% of held-out diversity for positive and negative targets (Appendix B). Additional quantitative results for this DNA design task, including predicted cyclizability score distributions for each target value, are reported in Appendix F.4. 
+
+What does distillation add? We fix the generator, reward, guidance rule, and budget of 16 inner calls. One-step dMFM reaches oracle MAE 0 .1705 ± 0.0037, compared with 0 .1973 ± 0.0028 for the best tested direct-GLASS allocation (SEM, three seeds). In separate batched timings, hard-token dMFM takes 5.96 ms/output, direct GLASS takes 9.17, and pathwise dMFM takes 11.74. Hard-token and pathwise dMFM reach comparable accuracy when tuned separately. Appendix H gives the allocations, reward calls, and exact discrete-law check. Table 30 compares the tuned method with deterministic endpoint guidance and search. 
+
+## 3.2 Multimodal Molecular Property Guidance 
+
+3.2.1 QM9 
+
+We model heavy atoms by their discrete types and continuous 3D coordinates. Our base generator adapts TABASCO (Vonessen et al., 2026) by replacing its categorical CTMC with a flow from a Gaussian prior to the simplex. We distill one multiMFM posterior sampler and reuse it across all property objectives. On QM9, the two distillation stages take a total of 2.50 hours on one H100 (Appendix H.3). For QM9 we use TFG-Flow’s heavy-atom setup and report its published baselines, including the reference and conditional-model rows from Bao et al. (2023) and training-free diffusion rows from Ye et al. (2024). Table 2 reports our MAE over all generated outputs, matching the population used for the published TFG-Flow MAE. The generators differ. Table 28 also gives PoseBusters (PB) validity and errors on PB-valid outputs. Our QM9 configuration checks chemical validity, connectivity, bond lengths and angles, planarity, and internal clashes. The internal-energy test is disabled. TFG-Flow separates training-based from training-free methods; multiMFM is distilled once and then accepts any reward, and the distillation buys sampling efficiency rather than controllability, since the same steering can be run training-free with multimodal GLASS at higher inference cost. MultiMFM has lower all-output MAE than the published TFG-Flow reference on all six properties. Endpoint PB validity ranges from 90 .0% to 92 .4%. Steer-search (multiMFM-SS) stores late base-model endpoint predictions along the same guided trajectory. It returns the PB-valid candidate with the lowest guide-predicted error, falling back to the integration endpoint if none qualifies. This increases PB validity to 95 .6–98 .6%. The outer integration step already computes the prediction needed for each candidate, so SS can reuse it. Our implementation recomputed it at each selected step (Algorithm 3). Both methods use the same cross-entropy/ESD student with four off-diagonal jumps and 32 posterior samples per outer step. We fixed configurations using oracle MAE within a tuning-run endpoint PB-validity band of [0 .90 , 0.93]; the oracle is therefore involved in hyperparameter selection, though never in guidance. Table 2 reports three confirmation seeds (7, 99 and 2024) at these settings, with 1,024 molecules per seed, and the only steer-search setting is the earliest time from which a candidate may be selected (Appendix F.9). In a separate low-budget comparison using the same base generator, multiMFM reaches polarizability MAE 1.667 Bohr 3 at 470 generator forward equivalents, versus 2.477 at 473 for DPS. These counts measure generator work. The multiMFM runs also recorded trajectory time, while a separate timing audit evaluated DPS at other budgets (Appendix H.3). 8Table 2 Mean absolute error (MAE) for molecular property guidance. Published reference values, including the QM9 adaptation of Cond-Flow, are from the TFG-Flow benchmark (Lin et al., 2025). Energy-related properties are reported in meV. Our rows include every output and report mean ± SD over three seeds with 1,024 molecules per seed. TFG-Flow also reports all-output MAE. Published references use different generators. Table 28 gives PB validity and PB-subset errors. Lower is better. 
+
+Method Cv μ α ∆ε εHOMO εLUMO 
+
+Upper bound 6.87 1.61 8.98 1464 645 1457 #Atoms 1.97 1.05 3.86 886 426 813 Lower bound 0.040 0.043 0.09 65 39 36 Cond-EDM (Hoogeboom et al., 2022) 1.065 1.123 2.78 671 371 601 EEGSDE (Bao et al., 2023) 0.941 0.777 2.50 487 302 447 UniGEM (Feng et al., 2025) 0.873 0.805 2.22 511 233 592 Cond-Flow (Campbell et al., 2024) 1.52 0.962 3.10 805 435 693 DPS (Chung et al., 2023) 5.26 63.2 51169 1380 744 NA LGD (Song et al., 2023a) 3.77 1.51 7.15 1190 664 1200 FreeDoM (Yu et al., 2023) 2.84 1.35 5.92 1170 623 1160 MPGD (He et al., 2024) 2.86 1.51 4.26 1070 554 1060 UGD (Bansal et al., 2024) 3.02 1.56 5.45 1150 582 1270 TFG (Ye et al., 2024) 2.77 1.33 3.90 893 568 984 TFG-Flow (Lin et al., 2025) 1.75 0.817 2.32 804 364 941 multiMFM (Ours) 0.445 ± 0.010 0.592 ± 0.011 1.103 ± 0.091 494 ± 11 246 ± 2 322 ± 15 multiMFM-SS (Ours) 0.431 ± 0.010 0.575 ± 0.015 1.020 ± 0.054 470 ± 7 243 ± 7 278 ± 14 
+
+Table 3 Joint property steering on QM9. MAE over all 1,024 outputs per seed and PoseBusters validity (PB, % of outputs), reported as mean ± SD over three seeds. Units: Cv in cal/(mol K), ∆ε in meV, α in Bohr 3, μ in D. Lower MAE and higher PB are better; the best value in each column is in bold.                                                                        
+
+> Cvand μ∆εand μαand μ
+> Method CvμPB ∆εμPB αμPB TFG-Flow 1.956 ±0.015 1.030 ±0.034 83.1 ±1.3 980.7 ±29.6 1.046 ±0.055 85.2 ±1.2 2.609 ±0.238 1.169 ±0.034 85.8 ±1.2
+> multiMFM 0.668 ±0.012 0.682 ±0.016 91.0 ±0.5 525.3 ±11.2 0.706 ±0.021 89.2 ±0.9 1.380 ±0.002 0.723 ±0.022 88.7 ±1.1
+> multiMFM-SS 0.625 ±0.010 0.655 ±0.010 95 .5±0.5 484 .5±8.2 0.670 ±0.019 95 .1±0.1 1.352 ±0.034 0.689 ±0.016 95 .4±0.8
+
+Steering two properties at once. Because the multiMFM sampler does not depend on the reward, the same distilled model can be steered toward two properties at once. We follow the paired-target benchmark of TFG-Flow (Lin et al., 2025), where the log-reward is the negative weighted sum of the two squared property errors. Each pair includes the dipole moment μ. We reran TFG-Flow using the same target-sampling protocol. In all three pairs, multiMFM has lower error than TFG-Flow on both properties and also returns more PoseBusters-valid molecules (Table 3). On the gap and dipole pair, for example, the gap MAE drops from 981 to 525 meV and the dipole MAE from 1.05 to 0.71 D. Steer-search lowers the errors further and raises validity to about 95%. Reward weights and the selection protocol are in Appendix H.6. 960 80 100 120 
+
+## Target α (Bohr 3)
+
+60 80 100 120 
+
+> Computed  α (Bohr 3)
+
+Target MAE 1.47 Shuffled MAE 8.97 
+
+# QM9 DFT 
+
+60 80 100 120 
+
+## Target α (Bohr 3)
+
+Target MAE 4.04 Shuffled MAE 10.77 
+
+# Calibrated xTB Figure 5 Independent polarizability checks. Requested targets against QM9 DFT labels for generated molecules found in QM9 (left), and against calibrated D4 dispersion-model estimates from GFN2-xTB after hydrogen addition and relaxation for the remaining molecules (right). The diagonal marks exact agreement. The shuffled control reassigns targets among the molecules in each panel. 
+
+Independent polarizability checks. The reported property errors come from a learned oracle, so we also check polarizability outside any learned evaluator. For 117 generated structures matching QM9, existing DFT labels give MAE 1.47 against their requested targets versus 8.97 after target shuffling. For 180 unmatched structures, calibrated D4 estimates from GFN2-xTB give 4.04 versus 10.77. Figure 5 shows the spread across structures. These checks support polarizability targeting while revealing larger errors than the learned oracle. Appendix H.5 gives the matching and calibration protocols. 
+
+3.2.2 GEOM-DRUGS 
+
+On GEOM-DRUGS we steer toward structural fingerprints drawn from target pools capped at 71 or 30 heavy atoms. Generated molecules average about 25 heavy atoms in both settings. For a target fingerprint c, the guide 
+
+E predicts bit probabilities from a molecule G. We use the reward rc(G) = 20 Tsoft (E(G), c ) in Eq. (3), where 
+
+Tsoft is the differentiable Tanimoto similarity. We train the guide using TFG-Flow’s architecture and evaluate similarity by counting FP2 fingerprints directly on the generated molecules. With the 71-atom target cap, guidance raises mean Tanimoto similarity from 0.229 to 0.276 and PB validity from 87 .5% to 89 .5% (Table 4). Figure 1 shows individual examples. Across all outputs, the fraction reaching a similarity of at least 0.4 rises from 4 .44% to 13 .09% with this cap and from 4 .08% to 7 .77% with the 30-atom cap (Figure 6). Under TFG-Flow’s 30-heavy-atom cap and all-output scoring convention, mean similarity rises from 0.226 to 0.249 for our generator and from 0.170 to 0.208 for their published generator (Lin et al., 2025). The random-pair reference at this cap is 0.210. The 30-atom experiment uses a smaller guidance budget than our 71-atom experiment. Appendix H.7 gives the settings. 10 Table 4 GEOM-DRUGS structural fingerprint guidance. We report mean counted FP2 Tanimoto similarity to the target and the percentage of outputs passing PoseBusters. The floor is a random-pair reference from real molecules, and the margin is the mean minus this reference. For the 71-atom cap, the reference pairs a 20–30-heavy-atom molecule with a target of up to 71 heavy atoms. For the 30-atom cap, both molecules have at most 30 heavy atoms. Our uncertainties are SEM across three replicates of 4,096 outputs, each pooling four independent generation seeds. All our outputs converted successfully. TFG-Flow counts conversion failures as zero. 
+
+Method Tanimoto similarity ↑ margin over floor ↑ PB-valid (%) 
+
+Molecules up to 71 heavy atoms 
+
+Random pair of real molecules (floor) 0.2195 — —Our base generator (unguided) 0.2288 ± 0.0006 +0 .009 87 .5 ± 0.2multiMFM 0.2760 ± 0.0016 +0.057 89 .5 ± 0.3
+
+Capped at 30 heavy atoms, TFG-Flow’s protocol 
+
+Random pair of real molecules (floor) 0.2099 — —TFG-Flow unconditional 0.170 ± 0.001 −0.040 —TFG-Flow (Lin et al., 2025) 0.208 ± 0.002 −0.002 —Our base generator (unguided) 0.2259 ± 0.0004 +0 .016 87 .5 ± 0.2multiMFM 0.2488 ± 0.0005 +0.039 89 .0 ± 0.50.0 0.2 0.4 0.6 0.8 1.0
+
+Tanimoto threshold 
+
+> 025 50 75 100
+> Outputs at or above (%)
+
+Targets ≤ 71 heavy atoms      
+
+> 0.00.20.40.60.81.0
+
+Tanimoto threshold 
+
+Targets ≤ 30 heavy atoms 
+
+> Unguided multiMFM
+
+Figure 6 How often do generated molecules reach a given fingerprint similarity? Each curve gives the percentage of all 12,288 outputs per arm with FP2 Tanimoto similarity at or above the threshold on the horizontal axis. At a given threshold, a higher curve means more molecules reach it. The dots mark the 0.4 threshold discussed in the text. Guided and unguided trajectories share targets and initial noise. 
+
+## 3.3 Scaling and Robustness Study 
+
+Posterior pairwise Hamming distances remain close to the GLASS reference from 50 to 400 bp (Appendix F.5). We compare dMFM and multiMFM against inference-time methods that share our base generator, our guide and our held-out oracle: best-of-N , which draws N samples and keeps the best; Feynman–Kac (FK) steering, which carries a population of particles and periodically resamples it by look-ahead reward; DPS, which steers a single trajectory using the reward at the model’s one-step denoiser; and a deterministic endpoint flow-map (FMAP) control, the look-ahead rule associated with Riemannian MeanFlow (Woo et al., 2026), evaluated by integrating the teacher flow to the endpoint so that no learned flow-map error is incurred. Appendix H.3 gives generator and reward calls and measured sampling times. Table 30 compares DNA endpoint guidance, DPS, FK and search. When the tuned FK temperature goes to zero, FK becomes best-of-N . Search is not uniformly weaker: on the GEOM fingerprint task best-of-N is competitive with guidance at matched cost (Appendix H.7). 11 Scale-free Monte Carlo convergence. We compare dMFM estimates of the value gradient in Eq. (3) with a numerical GLASS reference for a quadratic GC-content target, a smooth motif-occurrence score, and a smooth two-motif conjunction (Appendix F.2). Raw per-coordinate error relative to the GLASS reference depends on the scale of the reward gradient. When a sequence-level gradient is distributed over more coordinates, both its per-coordinate magnitude and the absolute error can decrease. We therefore report pooled relative ℓ1 error and mean cosine similarity. At each length, we evaluate 32 conditioning states obtained by integrating the base flow to 
+
+t = 0 .5, with eight independent noise pools per state. Increasing the reference sample count reduces Monte Carlo noise. The reference still depends on the numerical solver and the relaxation used to differentiate categorical predictions. 246
+
+> relative  `1 error
+
+GC target 
+
+> 50 bp 100 bp 200 bp 400 bp
+> 246
+
+Motif 
+
+> 246
+
+Conjunction    
+
+> 21232527
+
+posterior samples N   
+
+> 0.00.20.40.60.81.0
+> cosine similarity
+> 21232527
+
+posterior samples N   
+
+> 0.00.20.40.60.81.0
+> 21232527
+
+posterior samples N      
+
+> 0.00.20.40.60.81.0
+> Figure 7 Finite-sample dMFM gradient estimation from 50 to 400 bp. We compare against an independent GLASS reference using 2,048 posterior samples. The top row shows pooled relative ℓ1error and the bottom row shows mean cosine similarity. Conditioning states come from the base flow at t= 0 .5. Each dMFM posterior draw uses one network evaluation.
+
+Both relative ℓ1 error and cosine similarity improve as the number of posterior samples increases. Crucially, neither relative error nor directional agreement deteriorates systematically between 50 and 400 bp. This is not a claim that a fixed budget suffices for arbitrary sequence lengths. At N = 8, relative errors are 1 .09–2 .18 and cosine similarities are 0 .18–0 .38: agreement with the reference is weak at this budget and generally improves with more draws (Appendix F.3). The following fixed-quality study tests whether these diagnostics translate into design accuracy and runtime. 12 50 200 400 
+
+## Length (bp) 
+
+0100 200 
+
+> Time (ms/output)
+
+# Target +3 σ
+
+dMFM FK 
+
+50 200 400 
+
+## Length (bp) 
+
+0.00.51.01.5
+
+> Normalized MAE
+
+# Target +5 σFigure 8 DNA steering at fixed quality. Left: sampling time for the +3 σ target, with each method at its fastest setting that meets all three criteria. Right: normalized MAE for the +5 σ target. FK meets the criteria at none of the tested budgets there, so we show dMFM at its fastest passing setting and FK at its lowest error. The dotted line marks the MAE cutoff. Points and bars give the mean and SD over three seeds. 
+
+Sampling time at fixed quality. We measure how long it takes to meet a design objective that rewards four motifs at once, with the target set 3 σ or 5 σ above the unguided mean. A setting counts as successful if its normalized target MAE is at most 0.5, its pairwise diversity is at least 90% of the unguided reference, and at least 95% of its sequences are unique. We compare the fastest tested dMFM and Feynman–Kac (FK) settings that meet these criteria (Figure 8). For the +3 σ target at 400 bp, dMFM needs 66.8 ms per sequence and FK needs 194.5 ms, so dMFM is nearly three times faster. For the +5 σ target, dMFM succeeds at every tested length from 50 to 400 bp with 16 posterior samples, while FK does not reach the accuracy threshold at any budget we tried. Timings include reward evaluation and were measured on one H200 with batch size 25. Appendix H.2 gives the settings and per-seed variability. 
+
+# 4 Discussion 
+
+We have extended the framework of meta flow maps to the discrete and multimodal domains and presented dMFM and multiMFM. The same posterior sampler steers individual QM9 properties and pairs of properties by changing the reward at inference time: all-output MAE is below the published TFG-Flow reference on all six single-property targets (Table 2), and in all three paired tasks both property errors fall relative to our TFG-Flow rerun with higher endpoint validity (Table 3). The conditional baselines train one generator per property, where multiMFM reuses a single reward-independent backbone distilled once in 2.50 GPU-hours. On top of multiMFM, steer-search uses the same guided trajectories and improves both all-output accuracy and the fraction of returned molecules that pass PoseBusters. On GEOM-DRUGS the approach carries to drug-sized molecules, where the Tanimoto similarity with the target fingerprint exceeds both the floor given by randomly paired molecules and TFG-Flow’s published value. We showcased the potential of dMFM in scientific domains by designing DNA with a target cyclizability and with prescribed motifs. On DNA, the controlled comparison against direct GLASS isolates the benefit of distillation at a fixed inner budget, and the fixed-quality experiment measures how much sampling time is needed as sequences grow from 50 to 400 bp. These benefits depend on the target and on how quality is measured, and four limits are worth stating plainly. Search is competitive for mild geometric targets on GEOM, where best-of-N matches guidance at equal cost (Appendix H.7). Independent polarizability checks give larger target errors than the learned oracle. Steer-search scores candidates with the guide fguide rather than the oracle, and configurations were selected using oracle 13 MAE inside a validity band, so the reported numbers are not free of oracle involvement in tuning. Finally, the finite-sample value gradient is a heuristic at the low budgets we use end to end. Our work opens avenues for applying dMFM and multiMFM steering to base models with higher intrinsic validity, and to larger-scale protein and DNA structure–sequence co-design. 
+
+# Impact Statement 
+
+This paper presents work whose goal is to advance the field of Machine Learning. There are many potential societal consequences of our work, none which we feel must be specifically highlighted here. We used published yeast and molecular datasets and evaluated all generated designs computationally. Experimental measurements would be needed to confirm the cyclizability of a generated DNA sequence or to establish the biological activity or safety of a generated molecule. Appendix G identifies the data sources and the available licensing information. 
+
+# Reproducibility Statement 
+
+Appendix C gives the assumptions and derivations for posterior steering, and Appendix D gives pseudocode for sampling and candidate selection. For the DNA experiments, Appendix E.1 describes the model and training settings, and Table 10 reports the number of parent sequences and extracted windows in each split. For QM9 and GEOM-Drugs, Appendix F.8 gives the generator, distillation, and guidance settings. Appendix H specifies how configurations were selected, which outputs were scored, how variability across seeds was calculated, and how sampling time was measured. 
+
+# Acknowledgments 
+
+UU and SW contributed equally and agreed their name may be exchanged. UU and BK acknowledges support from the NSF through the Harvard University Materials Research Science and Engineering Center Grant No. DMR-2011754 and by the NSF Harnessing the Data Revolution Big Idea under Grant No. 2118201. UU is supported by Aker Scholarship, SW is supported by Kempner Graduate Fellowship. MSA and SW are also supported by the National Science Foundation under Cooperative Agreement PHY-2525568 (The NSF AI Institute for Artificial Intelligence and Fundamental Interactions, http://iaifi.org/). ZX and EDZ acknowledge support from the National Institutes of Health under grant number DP2GM164606. This work has been made possible in part by a gift from the Chan Zuckerberg Initiative Foundation to establish the Kempner Institute for the Study of Natural and Artificial Intelligence. We wish to thank the discussions with Peter Potaptchik, Peter Holderrieth, Adhi Saravanan, Keith Matanachai and Donghae Lee who have all been very helpful for this work. 
+
+# References                               
+
+> Simon Axelrod and Rafael Gómez-Bombarelli. GEOM, energy-annotated molecular conformations for property prediction and molecular generation. Scientific Data , 9(1):185, 2022. doi: 10.1038/s41597-022-01288-4. Christoph Bannwarth, Sebastian Ehlert, and Stefan Grimme. GFN2-xTB—an accurate and broadly parametrized self-consistent tight-binding quantum chemical method with multipole electrostatics and density-dependent dispersion contributions. Journal of Chemical Theory and Computation , 15(3):1652–1671, 2019. doi: 10.1021/acs.jctc.8b01176. Arpit Bansal, Hong-Min Chu, Avi Schwarzschild, Roni Sengupta, Micah Goldblum, Jonas Geiping, and Tom Goldstein. Universal guidance for diffusion models. In International Conference on Learn-ing Representations (ICLR) ,2024. URL https://proceedings.iclr.cc/paper_files/paper/2024/hash/ dfbb3d1807b21dadee735eb75069ada4-Abstract-Conference.html .
+
+14 Fan Bao, Min Zhao, Zhongkai Hao, Peiyao Li, Chongxuan Li, and Jun Zhu. Equivariant energy-guided SDE for inverse molecular design. In International Conference on Learning Representations (ICLR 2023) , 2023. URL https: //openreview.net/forum?id=r0otLtOwYW .Aakash Basu, Dmitriy G. Bobrovnikov, Zan Qureshi, Tunc Kayikcioglu, Thuy T. M. Ngo, Anand Ranjan, Sebastian Eustermann, Basilio Cieza, Michael T. Morgan, Miroslav Hejna, H. Tomas Rube, Karl-Peter Hopfner, Cynthia Wolberger, Jun S. Song, and Taekjip Ha. Measuring DNA mechanics on the genome scale. Nature , 589(7842):462–467, 2021. doi: 10.1038/s41586-020-03052-3. Aakash Basu, Dmitriy G Bobrovnikov, Basilio Cieza, Juan Pablo Arcon, Zan Qureshi, Modesto Orozco, and Taekjip Ha. Deciphering the mechanical code of the genome and epigenome. Nature Structural & Molecular Biology , 29(12): 1178–1187, 2022. doi: 10.1038/s41594-022-00877-6. Nicholas M. Boffi, Michael S. Albergo, and Eric Vanden-Eijnden. How to Build a Consistency Model: Learning Flow Maps via Self-Distillation. In Advances in Neural Information Processing Systems (NeurIPS) , volume 38, pages 37559– 37595, 2025. doi: 10.52202/085713-1121. URL https://proceedings.neurips.cc/paper_files/paper/2025/hash/ 2ff3605c9e442d55156d99fe4f5f228d-Abstract-Conference.html .Garyk Brixi, Matthew G. Durrant, Jerome Ku, Mohsen Naghipourfar, Michael Poli, Gwanggyu Sun, Greg Brockman, Daniel Chang, Alison Fanton, Gabriel A. Gonzalez, Samuel H. King, David B. Li, Aditi T. Merchant, Eric Nguyen, Chiara Ricci-Tam, David W. Romero, Jonathan C. Schmok, Ali Taghibakhshi, Anton Vorontsov, Brandon Yang, Myra Deng, Liv Gorton, Nam Nguyen, Nicholas K. Wang, Michael T. Pearce, Elana Simon, Etowah Adams, Zachary J. Amador, Euan A. Ashley, Stephen A. Baccus, Haoyu Dai, Steven Dillmann, Stefano Ermon, Daniel Guo, Michael H. Herschl, Rajesh Ilango, Ken Janik, Amy X. Lu, Reshma Mehta, Mohammad R. K. Mofrad, Madelena Y. Ng, Jaspreet Pannu, Christopher Ré, John St. John, Jeremy Sullivan, Joseph Tey, Ben Viggiano, Kevin Zhu, Greg Zynda, Daniel Balsam, Patrick Collison, Anthony B. Costa, Tina Hernandez-Boussard, Eric Ho, Ming-Yu Liu, Thomas McGrath, Kimberly Powell, Sudarshan Pinglay, Dave P. Burke, Hani Goodarzi, Patrick D. Hsu, and Brian L. Hie. Genome modelling and design across all domains of life with Evo 2. Nature , 652(8112):1349–1361, 2026. doi: 10.1038/s41586-026-10176-5. David H. Brookes, Hahnbeom Park, and Jennifer Listgarten. Conditioning by adaptive sampling for robust design. In 
+
+Proceedings of the 36th International Conference on Machine Learning , volume 97 of Proceedings of Machine Learning Research , pages 773–782. PMLR, 2019. URL https://proceedings.mlr.press/v97/brookes19a.html .Martin Buttenschoen, Garrett M. Morris, and Charlotte M. Deane. PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences. Chemical Science , 15(9):3130–3139, 2024. doi: 10.1039/D3SC04185A. Andrew Campbell, Jason Yim, Regina Barzilay, Tom Rainforth, and Tommi Jaakkola. Generative flows on discrete state-spaces: Enabling multimodal flows with applications to protein co-design. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 5453–5512. PMLR, 2024. URL https://proceedings.mlr.press/v235/campbell24a.html .Tong Chen, Yinuo Zhang, Sophia Tang, and Pranam Chatterjee. Multi-objective-guided discrete flow matching for controllable biological sequence design, 2025. URL https://arxiv.org/abs/2505.07086 .Yan Chen, Xueru Wang, Xiaobin Deng, Yilun Liu, Xi Chen, Yunwei Zhang, Lei Wang, and Hang Xiao. MatterGPT: A generative transformer for multi-property inverse design of solid-state materials, 2024. URL https://arxiv.org/abs/ 2408.07608 .Hyungjin Chung, Jeongsol Kim, Michael T. McCann, Marc L. Klasky, and Jong Chul Ye. Diffusion posterior sampling for general noisy inverse problems. In International Conference on Learning Representations (ICLR) , 2023. URL 
+
+https://arxiv.org/abs/2209.14687 .Lucas Ferreira DaSilva, Simon Senan, Judith F. Kribelbauer-Swietek, Zain Munir Patel, Lithin Karmel Louis, Aniketh Ja-nardhan Reddy, Sameer Gabbita, Jonathan D. Rosen, Zach Nussbaum, César Miguel Valdez Córdova, Aaron Wenteler, Noah Weber, Tin M. Tunjic, Martino Mansoldo, Talha Ahmad Khan, Gue-Ho Hwang, Vincent Gardeux, David T. Humphreys, Cameron Smith, Matei Bejan, Peter Bromley, Will Connell, Bart Deplancke, Michael I. Love, Emily S. Wong, Wouter Meuleman, and Luca Pinello. Designing synthetic regulatory elements using the generative AI framework DNA-Diffusion. Nature Genetics , 58(1):180–194, 2026. doi: 10.1038/s41588-025-02441-6. Prafulla Dhariwal and Alex Nichol. Diffusion models beat GANs on image synthesis. In Advances in Neural Information Processing Systems , volume 34, pages 8780–8794, 2021. URL https://proceedings.neurips.cc/paper/2021/hash/ 49ad23d1ec9fa4bd8d77d02681df5cfa-Abstract.html .
+
+15 Kieran Didi, Zuobai Zhang, Guoqing Zhou, Danny Reidenbach, Zhonglin Cao, Sooyoung Cha, Tomas Geffner, Christian Dallago, Jian Tang, Michael M. Bronstein, Martin Steinegger, Emine Kucukbenli, Arash Vahdat, and Karsten Kreis. Scaling atomistic protein binder design with generative pretraining and test-time compute. In International Conference on Learning Representations (ICLR) , 2026. URL https://openreview.net/forum?id=qmCpJtFZra . Oral. Hongkun Dou, Zike Chen, Fengji Li, Hongjue Li, and Yue Deng. Plug-and-play guidance for discrete diffusion models via gradient-informed logit correction. arXiv preprint arXiv:2606.06303 , 2026. URL https://arxiv.org/abs/2606.06303 .Qixiu Du, May Nee Poon, Xiaocheng Zeng, Pengcheng Zhang, Zheng Wei, Haochen Wang, Ye Wang, Lei Wei, and Xiaowo Wang. Synthetic promoter design in Escherichia coli based on multinomial diffusion model. iScience , 27(11):111207, 2024. doi: 10.1016/j.isci.2024.111207. Ian Dunn and David R. Koes. FlowMol3: Flow matching for 3D de novo small-molecule generation. Digital Discovery , 5 (5):2052–2066, 2026. doi: 10.1039/D5DD00363F. Shikun Feng, Yuyan Ni, Yan Lu, Zhi-Ming Ma, Wei-Ying Ma, and Yanyan Lan. UniGEM: A uni-fied approach to generation and property prediction for molecules. In International Conference on Learning Representations (ICLR) , 2025. URL https://proceedings.iclr.cc/paper_files/paper/2025/hash/ 223935759d7743c85318639b560882a1-Abstract-Conference.html .Jenna C Fromer, David E Graff, and Connor W Coley. Pareto optimization to accelerate multi-objective virtual screening. 
+
+Digital Discovery , 3(3):467–481, 2024. doi: 10.1039/D3DD00227F. Zhengyang Geng, Mingyang Deng, Xingjian Bai, J. Zico Kolter, and Kaiming He. Mean flows for one-step generative modeling. In Advances in Neural Information Processing Systems , volume 38, pages 84032– 84054, 2025. doi: 10.52202/085713-2534. URL https://papers.neurips.cc/paper_files/paper/2025/hash/ 6d13e085b79d454da5910e4ca82a3d9d-Abstract-Conference.html .Erik Hartman, Jonas Wallin, Johan Malmström, and Jimmy Olsson. Controllable protein design with particle-based Feynman-Kac steering, 2025. URL https://arxiv.org/abs/2511.09216 .Yutong He, Naoki Murata, Chieh-Hsin Lai, Yuhta Takida, Toshimitsu Uesaka, Dongjun Kim, Wei-Hsiang Liao, Yuki Mitsufuji, J. Zico Kolter, Ruslan Salakhutdinov, and Stefano Ermon. Manifold preserving guided diffusion. In 
+
+International Conference on Learning Representations (ICLR) , 2024. URL https://proceedings.iclr.cc/paper_ files/paper/2024/hash/c355566ce402de341c3320cf69a10750-Abstract-Conference.html .Jonathan Ho and Tim Salimans. Classifier-free diffusion guidance. arXiv preprint arXiv:2207.12598 , 2022. doi: 10.48550/ arXiv.2207.12598. URL https://arxiv.org/abs/2207.12598 .Peter Holderrieth, Douglas Chen, Luca Eyring, Ishin Shah, Giri Anantharaman, Yutong He, Zeynep Akata, Tommi Jaakkola, Nicholas M. Boffi, and Max Simchowitz. Diamond maps: Efficient reward alignment via stochastic flow maps. In Proceedings of the 43rd International Conference on Machine Learning , 2026a. URL https://openreview.net/ forum?id=tAtpSwjsCB .Peter Holderrieth, Uriel Singer, Tommi Jaakkola, Ricky T. Q. Chen, Yaron Lipman, and Brian Karrer. GLASS flows: Efficient inference for reward alignment of flow and diffusion models. In International Conference on Learning Rep-resentations (ICLR) , pages 106232–106266, 2026b. URL https://proceedings.iclr.cc/paper_files/paper/2026/ hash/ad6ac52e02e14e0f2ddc0d4587ab47f1-Abstract-Conference.html . Oral. Preprint circulated as “GLASS Flows: Transition Sampling for Alignment of Flow and Diffusion Models”. Emiel Hoogeboom, Víctor Garcia Satorras, Clément Vignac, and Max Welling. Equivariant diffusion for molecule generation in 3D. In International Conference on Machine Learning (ICML 2022) , volume 162 of Proceedings of Machine Learning Research , pages 8867–8887. PMLR, 2022. URL https://proceedings.mlr.press/v162/hoogeboom22a.html .Qiaoyu Hu, Changzhi Sun, Huan He, Jiazheng Xu, Danlin Liu, Wenqing Zhang, Sumeng Shi, Kai Zhang, and Honglin Li. Target-aware 3D molecular generation based on guided equivariant diffusion. Nature Communications , 16(1):7928, 2025. doi: 10.1038/s41467-025-63245-0. Han Huang, Leilei Sun, Bowen Du, and Weifeng Lv. Learning joint 2-D and 3-D graph diffusion models for complete molecule generation. IEEE Transactions on Neural Networks and Learning Systems , 35(9):11857–11871, 2024. doi: 10.1109/TNNLS.2024.3416328. 
+
+16 John B. Ingraham, Max Baranov, Zak Costello, Karl W. Barber, Wujie Wang, Ahmed Ismail, Vincent Frappier, Dana M. Lord, Christopher Ng-Thow-Hing, Erik R. Van Vlack, Shan Tie, Vincent Xue, Sarah C. Cowles, Alan Leung, João V. Rodrigues, Claudio L. Morales-Perez, Alex M. Ayoub, Robin Green, Katherine Puentes, Frank Oplinger, Nishant V. Pan-war, Fritz Obermeyer, Adam R. Root, Andrew L. Beam, Frank J. Poelwijk, and Gevorg Grigoryan. Illuminating protein space with a programmable generative model. Nature , 623(7989):1070–1078, 2023. doi: 10.1038/s41586-023-06728-8. Ross Irwin, Alessandro Tibo, Jon Paul Janet, and Simon Olsson. SemlaFlow – efficient 3D molecular generation with latent attention and equivariant flow matching. In Proceedings of the 28th International Conference on Artificial Intelligence and Statistics (AISTATS) , volume 258 of Proceedings of Machine Learning Research , pages 3772–3780. PMLR, 2025. URL https://proceedings.mlr.press/v258/irwin25a.html .Yue Jian, Curtis Wu, Danny Reidenbach, and Aditi S. Krishnapriyan. General binding affinity guidance for diffusion models in structure-based drug design. Journal of Chemical Information and Modeling , 66(3):1342–1352, 2026. doi: 10.1021/acs.jcim.5c01166. Wen-Jie Jiang, Congcong Hu, Futing Lai, Weixiong Pang, Xinyao Yi, Qianyi Xu, Haojie Wang, Jialu Zhou, Hanwen Zhu, Chunge Zhong, Zeyu Kuang, Ruiqi Fan, Jing Shen, Xiaorui Zhou, Yu-Juan Wang, Catherine C. L. Wong, Xiaoqi Zheng, and Hua-Jun Wu. Assessing base-resolution DNA mechanics on the genome scale. Nucleic Acids Research , 51(18): 9552–9566, 2023. doi: 10.1093/nar/gkad720. Chaitanya K Joshi, Xiang Fu, Yi-Lun Liao, Vahe Gharakhanyan, Benjamin Kurt Miller, Anuroop Sriram, and Zachary W Ulissi. All-atom diffusion transformers: Unified generative modelling of molecules and materials. In Proceedings of the 42nd International Conference on Machine Learning (ICML) , volume 267 of Proceedings of Machine Learning Research ,pages 28393–28417. PMLR, 2025. URL https://proceedings.mlr.press/v267/joshi25a.html .Amit Kadan, Kevin Ryczko, Erika Lloyd, Adrian Roitberg, and Takeshi Yamazaki. Guided multi-objective generative AI to enhance structure-based drug design. Chemical Science , 16(29):13196–13210, 2025. doi: 10.1039/D5SC01778E. Dongjun Kim, Chieh-Hsin Lai, Wei-Hsiang Liao, Naoki Murata, Yuhta Takida, Toshimitsu Uesaka, Yutong He, Yuki Mitsufuji, and Stefano Ermon. Consistency trajectory models: Learning probability flow ODE trajectory of diffusion. In International Conference on Learning Representations (ICLR) , 2024. URL https://proceedings.iclr.cc/paper_ files/paper/2024/hash/c204d12afa0175285e5aac65188808b4-Abstract-Conference.html .Haowei Lin, Shanda Li, Haotian Ye, Yiming Yang, Stefano Ermon, Yitao Liang, and Jianzhu Ma. TFG-Flow: Training-free guidance in multimodal generative flow. In International Conference on Learning Rep-resentations , pages 69043–69078, 2025. URL https://proceedings.iclr.cc/paper_files/paper/2025/hash/ aca042ae71283d25b3d063fc011db9e8-Abstract-Conference.html .Luca Mariani, Xiao Liu, Kwangwoon Lee, Stephen S Gisselbrecht, Philip A Cole, and Martha L Bulyk. DNA bendability regulates transcription factor binding to nucleosomes. Nature Structural & Molecular Biology , 32(11):2185–2195, 2025. doi: 10.1038/s41594-025-01633-2. Alex Morehead and Jianlin Cheng. Geometry-complete diffusion for 3D molecule generation and optimization. Communi-cations Chemistry , 7(1):150, 2024. doi: 10.1038/s42004-024-01233-z. Eric Nguyen, Michael Poli, Matthew G. Durrant, Brian Kang, Dhruva Katrekar, David B. Li, Liam J. Bartie, Armin W. Thomas, Samuel H. King, Garyk Brixi, Jeremy Sullivan, Madelena Y. Ng, Ashley Lewis, Aaron Lou, Stefano Ermon, Stephen A. Baccus, Tina Hernandez-Boussard, Christopher Ré, Patrick D. Hsu, and Brian L. Hie. Sequence modeling and design from molecular to genome scale with Evo. Science , 386(6723):eado9336, 2024. doi: 10.1126/science.ado9336. Hunter Nisonoff, Junhao Xiong, Stephan Allenspach, and Jennifer Listgarten. Unlocking guidance for discrete state-space diffusion and flow models. In The Thirteenth International Conference on Learning Representations , 2025. URL 
+
+https://openreview.net/forum?id=XsgHl54yO7 .Martin Pacesa, Lennart Nickel, Christian Schellhaas, Joseph Schmidt, Ekaterina Pyatova, Lucas Kissling, Patrick Barendse, Jagrity Choudhury, Srajan Kapoor, Ana Alcaraz-Serna, Yehlin Cho, Kourosh H. Ghamary, Laura Vinué, Brahm J. Yachnin, Andrew M. Wollacott, Stephen Buckley, Adrie H. Westphal, Simon Lindhoud, Sandrine Georgeon, Casper A. Goverde, Georgios N. Hatzopoulos, Pierre Gönczy, Yannick D. Muller, Gerald Schwank, Daan C. Swarts, Alex J. Vecchio, Bernard L. Schneider, Sergey Ovchinnikov, and Bruno E. Correia. One-shot design of functional protein binders with BindCraft. Nature , 646(8084):483–492, 2025. doi: 10.1038/s41586-025-09429-6. 
+
+17 Jonghan Park, Galina Prokopchuk, Andrew R. Popchock, Jingzhou Hao, Ting-Wei Liao, Sophia Yan, Dylan J. Hedman, Joshua D. Larson, Brandon K. Walther, Nicole A. Becker, Aakash Basu, L. James Maher, III, Richard J. Wheeler, Charles L. Asbury, Sue Biggins, Julius Lukeš, and Taekjip Ha. Probing mechanical selection in diverse eukaryotic genomes through accurate prediction of 3D DNA mechanics. bioRxiv , 2024. doi: 10.1101/2024.12.22.629997. Peter Potaptchik, Adhi Saravanan, Abbas Mammadov, Alvaro Prat, Michael S. Albergo, and Yee Whye Teh. Meta flow maps enable scalable reward alignment. In Proceedings of the 43rd International Conference on Machine Learning , 2026a. URL https://openreview.net/forum?id=K5gV8Yptne .Peter Potaptchik, Jason Yim, Adhi Saravanan, Peter Holderrieth, Eric Vanden-Eijnden, and Michael S. Albergo. Discrete flow maps, 2026b. URL https://arxiv.org/abs/2604.09784 .Raghunathan Ramakrishnan, Pavlo O. Dral, Matthias Rupp, and O. Anatole von Lilienfeld. Quantum chemistry structures and properties of 134 kilo molecules. Scientific Data , 1:140022, 2014. doi: 10.1038/sdata.2014.22. Amirmojtaba Sabour, Michael S. Albergo, Carles Domingo-Enrich, Nicholas M. Boffi, Sanja Fidler, Karsten Kreis, and Eric Vanden-Eijnden. Test-time scaling of diffusions with flow maps, 2025. URL https://arxiv.org/abs/2511.22688 .Tim Salimans and Jonathan Ho. Progressive distillation for fast sampling of diffusion models. In International Conference on Learning Representations (ICLR 2022) , 2022. URL https://arxiv.org/abs/2202.00512 .Anirban Sarkar, Alejandra Duran, Yiyang Yu, Da-Wei Lin, Yijie Kang, Nirali Somia, Pablo Mantilla, Jessica Zhou, Masayuki Nagai, Ziqi Tang, Kaarina Hanington, Kenneth Chang, and Peter K. Koo. Designing DNA with tunable regulatory activity using discrete diffusion. bioRxiv , 2026. doi: 10.1101/2024.05.23.595630. URL https://www.biorxiv. org/content/10.1101/2024.05.23.595630v3 . Preprint v3, 27 April 2026. Jiaming Song, Qinsheng Zhang, Hongxu Yin, Morteza Mardani, Ming-Yu Liu, Jan Kautz, Yongxin Chen, and Arash Vahdat. Loss-guided diffusion models for plug-and-play controllable generation. In Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pages 32483–32498. PMLR, 2023a. URL https://proceedings.mlr.press/v202/song23k.html .Yang Song, Prafulla Dhariwal, Mark Chen, and Ilya Sutskever. Consistency models. In International Conference on Machine Learning (ICML 2023) , volume 202 of Proceedings of Machine Learning Research , pages 32211–32252. PMLR, 2023b. URL https://proceedings.mlr.press/v202/song23a.html .Yuxuan Song, Jingjing Gong, Minkai Xu, Ziyao Cao, Yanyan Lan, Stefano Ermon, Hao Zhou, and Wei-Ying Ma. Equivariant flow matching with hybrid probability transport for 3D molecule generation. In Advances in Neural Information Processing Systems (NeurIPS) , volume 36, pages 549–568, 2023c. doi: 10.52202/075280-0026. URL https://proceedings.neurips. cc/paper_files/paper/2023/hash/01d64478381c33e29ed611f1719f5a37-Abstract-Conference.html .Hannes Stark, Bowen Jing, Chenyu Wang, Gabriele Corso, Bonnie Berger, Regina Barzilay, and Tommi Jaakkola. Dirichlet flow matching with applications to DNA sequence design. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 46495–46513. PMLR, 2024. URL 
+
+https://proceedings.mlr.press/v235/stark24b.html .Sophia Tang, Yinuo Zhang, Alexander Tong, and Pranam Chatterjee. Gumbel-Softmax flow matching with straight-through guidance for controllable biological sequence generation, 2025. URL https://arxiv.org/abs/2503.17361 .Masatoshi Uehara, Xingyu Su, Yulai Zhao, Xiner Li, Aviv Regev, Shuiwang Ji, Sergey Levine, and Tommaso Biancalani. Reward-guided iterative refinement in diffusion models at test-time with applications to protein and DNA design. In 
+
+Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 60515–60529. PMLR, 2025. URL https://proceedings.mlr.press/v267/uehara25a.html .Carlos Vonessen, Charles Harris, Miruna Cretu, and Pietro Liò. TABASCO: A fast, simplified model for molecular generation with improved physical quality. Transactions on Machine Learning Research , 2026. URL https://openreview.net/ forum?id=Kg6CSrbXl4 .Joseph L. Watson, David Juergens, Nathaniel R. Bennett, Brian L. Trippe, Jason Yim, Helen E. Eisenach, Woody Ahern, Andrew J. Borst, Robert J. Ragotte, Lukas F. Milles, Basile I. M. Wicky, Nikita Hanikel, Samuel J. Pellock, Alexis Courbet, William Sheffler, Jue Wang, Preetham Venkatesh, Isaac Sappington, Susana Vázquez Torres, Anna Lauko, Valentin De Bortoli, Emile Mathieu, Sergey Ovchinnikov, Regina Barzilay, Tommi S. Jaakkola, Frank DiMaio, Minkyung Baek, and David Baker. De novo design of protein structure and function with RFdiffusion. Nature , 620(7976):1089–1100, 2023. doi: 10.1038/s41586-023-06415-8. 
+
+18 Dongyeop Woo, Marta Skreta, Seonghyun Park, Kirill Neklyudov, and Sungsoo Ahn. Riemannian meanflow. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research ,pages 135423–135467, 2026. URL https://proceedings.mlr.press/v306/woo26a.html .Minkai Xu, Alexander S. Powers, Ron O. Dror, Stefano Ermon, and Jure Leskovec. Geometric latent diffusion models for 3D molecule generation. In International Conference on Machine Learning (ICML 2023) , volume 202 of Proceedings of Machine Learning Research , pages 38592–38610. PMLR, 2023. URL https://proceedings.mlr.press/v202/xu23n. html .Haotian Ye, Haowei Lin, Jiaqi Han, Minkai Xu, Sheng Liu, Yitao Liang, Jianzhu Ma, James Zou, and Stefano Ermon. TFG: Unified training-free guidance for diffusion models. In Advances in Neural Information Processing Systems (NeurIPS) ,volume 37, pages 22370–22417, 2024. doi: 10.52202/079017-0704. URL https://papers.neurips.cc/paper_files/ paper/2024/hash/2818054fc6de6dacdda0f142a3475933-Abstract-Conference.html .Venkata Rajesh Yella, Devesh Bhimsaria, Debostuti Ghoshdastidar, José A Rodríguez-Martínez, Aseem Z Ansari, and Manju Bansal. Flexibility and structure of flanking DNA impact transcription factor affinity for its core motif. Nucleic Acids Research , 46(22):11883–11897, 2018. doi: 10.1093/nar/gky1057. Jiwen Yu, Yinhuai Wang, Chen Zhao, Bernard Ghanem, and Jian Zhang. FreeDoM: Training-free energy-guided conditional diffusion model. In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV) , pages 23117–23127, 2023. doi: 10.1109/ICCV51070.2023.02118. URL https://ieeexplore.ieee.org/document/10377605/ .Cheng Zeng, Jirui Jin, Connor Ambrose, George Karypis, Mark Transtrum, Ellad B. Tadmor, Richard G. Hennig, Adrian Roitberg, Stefano Martiniani, and Mingjie Liu. PropMolFlow: property-guided molecule generation with geometry-complete flow matching. Nature Computational Science , 6(3):233–242, 2026. doi: 10.1038/s43588-025-00946-y. Claudio Zeni, Robert Pinsler, Daniel Zügner, Andrew Fowler, Matthew Horton, Xiang Fu, Zilong Wang, Aliaksandra Shysheya, Jonathan Crabbé, Shoko Ueda, Roberto Sordillo, Lixin Sun, Jake Smith, Bichlien Nguyen, Hannes Schulz, Sarah Lewis, Chin-Wei Huang, Ziheng Lu, Yichi Zhou, Han Yang, Hongxia Hao, Jielan Li, Chunlei Yang, Wenjie Li, Ryota Tomioka, and Tian Xie. A generative model for inorganic materials design. Nature , 639(8055):624–632, 2025. doi: 10.1038/s41586-025-08628-5. Pengcheng Zhang, Haochen Wang, Hanwen Xu, Lei Wei, Liyang Liu, Zhirui Hu, and Xiaowo Wang. Deep flanking sequence engineering for efficient promoter design using DeepSEED. Nature Communications , 14(1):6309, 2023. doi: 10.1038/s41467-023-41899-y. Jia Zheng, Hai-Cheng Yi, and Zhu-Hong You. Equivariant 3D-conditional diffusion model for de novo drug design. IEEE Journal of Biomedical and Health Informatics , 29(3):1805–1816, 2025. doi: 10.1109/JBHI.2024.3491318. Linqi Zhou, Stefano Ermon, and Jiaming Song. Inductive moment matching. In Proceedings of the 42nd International Conference on Machine Learning (ICML) , volume 267 of Proceedings of Machine Learning Research , pages 78651–78686. PMLR, 2025. URL https://proceedings.mlr.press/v267/zhou25c.html .Jan Zrimec, Xiaozhi Fu, Azam Sheikh Muhammad, Christos Skrekas, Vykintas Jauniskis, Nora K. Speicher, Christoph S. Börlin, Vilhelm Verendel, Morteza Haghir Chehreghani, Devdatt Dubhashi, Verena Siewers, Florian David, Jens Nielsen, and Aleksej Zelezniak. Controlling gene expression with deep generative design of regulatory DNA. Nature Communications , 13(1):5099, 2022. doi: 10.1038/s41467-022-32818-8. 
+
+# A Additional Background and Related Work 
+
+For small molecule design, unconditional generation is rarely sufficient. Molecules are usually sought under task-specific constraints or desired properties. Materials applications may require compounds with target electronic, thermodynamic, or mechanical properties, such as a desired band gap, formation energy, or elastic response, while drug-discovery applications often require ligands that bind a protein pocket and simultaneously satisfy constraints such as affinity, selectivity, solubility, toxicity, and synthetic accessibility (Zeni et al., 2025; Chen et al., 2024; Kadan et al., 2025; Hu et al., 2025; Fromer et al., 2024). Since these objectives can compete with one another, practical molecular design requires generative models that can adapt across multiple design tasks. Sequence-dependent DNA mechanics are increasingly recognized as contributors to nucleosome organization and cis-regulatory function (Basu et al., 2021, 2022; Jiang et al., 2023; Mariani et al., 2025). Promoters and active 19 enhancers often coincide with nucleosome-depleted or accessible chromatin, and evidence suggests that these patterns may be shaped in part by sequence-encoded mechanical properties, including intrinsic cyclizability, a proxy for DNA bendability (Basu et al., 2021; Jiang et al., 2023). Yet many motif-centric synthetic regulatory designs specify transcription factor binding sites while leaving the surrounding DNA-shape and flexibility context under-specified (Yella et al., 2018; Zhang et al., 2023). Designing sequences with target mechanical profiles could help synthetic regulatory regions better resemble natural cis-regulatory elements. 
+
+Generative models for molecular and sequence design. Recent 3D molecular generators use equivariant diffusion, flow matching, or diffusion-transformer architectures to jointly model atom types and molecular geometry without relying on a fixed autoregressive atom-generation order (Hoogeboom et al., 2022; Zheng et al., 2025; Irwin et al., 2025; Dunn and Koes, 2026; Joshi et al., 2025). Methods for 3D molecule generation, optimization, and property-guided design include PropMolFlow (Zeng et al., 2026), JODO (Huang et al., 2024), GCDM (Morehead and Cheng, 2024), GeoLDM (Xu et al., 2023), EquiFM (Song et al., 2023c), and EEGSDE (Bao et al., 2023). In parallel, generative models have been developed for regulatory DNA and genome-scale sequence design, including conditional regulatory-sequence diffusion models such as DNA-Diffusion (DaSilva et al., 2026) and D3 (Sarkar et al., 2026), promoter-focused diffusion models such as multinomial diffusion for promoter design (Du et al., 2024), and genome-scale autoregressive foundation models such as Evo (Nguyen et al., 2024) and Evo 2 (Brixi et al., 2026). However, these approaches differ in how controllability is achieved: some models are trained on paired data samples, whereas genome-scale foundation models are often steered by inference-time search. Dirichlet Flow Matching (Stark et al., 2024) develops flow matching on the simplex for categorical sequence generation and enables both classifier and classifier-free guidance. While this provides an important route to controllable DNA generation, our approach differs in that steering is formulated through posterior samples of the clean object under a fixed base generator, allowing arbitrary downstream rewards to be changed at inference-time without retraining the generator or learning a new conditional model. 
+
+Recent guidance and flow-map methods. GILC derives gradient-informed logit corrections from a denoiser-based variational approximation (Dou et al., 2026). In its molecular setup, guidance acts on atom types within a generator that also produces coordinates. Our molecular reward can depend jointly on coordinates and atom types, using stochastic joint posterior look-aheads. GILC requires no posterior-distillation training. For Cv , gap, HOMO, and LUMO, GILC-PG reports MAEs of 1 .53, 783, 374, and 875 (Table 4 of Dou et al., 2026). Our all-endpoint MAEs are 0 .445, 494, 246, and 322 on the same properties (Table 2). These are cross-generator comparisons. GILC-PG’s remaining two entries are 0 .808 and 2 .15 in printed order. Their dipole and polarizability labels conflict with the ordering of the cited reference bounds. Riemannian MeanFlow learns deterministic manifold flow maps (Woo et al., 2026); our endpoint-flow-map control tests the associated deterministic look-ahead rule on the same DNA generator, while dMFM estimates a reward-weighted posterior expectation. 
+
+Inference-time guidance for biological sequences. Existing inference-time methods include classifier or reward guidance, diffusion posterior sampling, flow-map trajectory tilting, Feynman–Kac steering, best-of-N
+
+sampling, beam search, and Monte Carlo tree search (Ho and Salimans, 2022; Chung et al., 2023; Lin et al., 2025; Sabour et al., 2025; Hartman et al., 2025; Didi et al., 2026). Recent biological applications include beam-search-guided DNA generation with Evo 2 and inference-time search for protein binder design (Brixi et al., 2026; Didi et al., 2026). These methods typically use particle weights given by rewards estimated by rolling out to the endpoint, denoiser approximations, or task-specific search procedures. In contrast, MFM-based steering estimates the terminal value gradient from posterior samples of the clean object, giving a gradient-informed steering mechanism that keeps the base generator fixed and can be applied across continuous, discrete, and mixed discrete–continuous modalities. 
+
+# B Additional DNA Evaluation 
+
+20 B.1 Cyclizability, diversity, and sequence-model scores 
+
+We evaluated whether C0-steered yeast DNA dMFM samples preserve raw sequence diversity relative to held-out real yeast sequences. The reference data consist of length-50 yeast middle-window DNA sequences over {A, C, G, T }
+
+from (Basu et al., 2021). Samples from the parent-disjoint L = 50 dMFM trained on the 230 a-parents, novelty and nearest-neighbour distances are measured against the 58 held-out test parents. Tables 5–7 are all computed on the same 1,000 samples per target as Table 1. For each steering direction, we analyzed 1,000 unguided and 1,000 guided samples from the dMFM C0 runs. For two sequences x, y of length L, normalized Hamming distance was computed as 
+
+h(x, y ) = 1
+
+L
+
+∑
+
+> i
+
+1[xi̸ = yi].
+
+We report exact uniqueness, exact novelty relative to the a_train and held-out test parents, nearest-reference distance, nearest-generated distance, and mean pairwise generated distance. Real-data baselines were computed by drawing 1,000 windows without replacement from the full data and from the a_train , a_val and held-out 
+
+test parent sets using analyzer seed 0. The primary comparator is the held-out test_sample . Evo2 was used as an external sequence-model plausibility check; Evo 2 7B was run in bf16 without FlashAttention or Transformer Engine, as in the original scoring runs, and since FlashAttention is exact attention this affects only floating-point reduction order. For a sequence x = ( x1, . . . , x L), the forward mean log-probability was mean_logprob fwd (x) = 1
+
+L − 1
+
+> L
+
+∑
+
+> i=2
+
+log p(xi | x1, . . . , x i−1).
+
+The same score was computed on the reverse complement rc( x), and the reported score averages the forward and reverse-complement mean log-probabilities. Negative log-likelihood is reported as −mean_logprob, with nonparametric bootstrap confidence intervals over sequence-level NLL values using 2,000 resamples. 
+
+Table 5 Real-data diversity baselines for 1,000-sequence samples, on the parent-disjoint splits: a_train are the generator’s training parents, test the 58 held-out test parents, and full_sample draws from all 82,368 windows. 
+
+Set n Exact unique Nearest generated Pairwise generated Pairwise median 
+
+full_sample 1000 1.0000 0.5219 0.7377 0.7400 
+
+a_train_sample 1000 1.0000 0.5200 0.7361 0.7400 
+
+a_val_sample 1000 1.0000 0.5194 0.7385 0.7400 
+
+test_sample 1000 1.0000 0.5219 0.7381 0.7400 
+
+Table 6 Diversity statistics for generated C0-steered yeast dMFM samples, from the parent-disjoint L = 50 model at the one-step, N = 32 operating point — the same 1,000 samples per target that Table 1 and Table 7 report. Nearest train and 
+
+Novel train are against the a_train parents, test against the 58 held-out test parents, and held-out is the test_sample 
+
+baseline of Table 5. The two targets share one unguided set, so the two unguided rows are identical.                                                             
+
+> Target Set nGuide score mean Exact unique Novel train Novel test Nearest train Nearest test Nearest gen. Pairwise gen. Pairwise / held-out Nearest gen. / held-out -1.0000 guided 1000 -1.0015 1.0000 1.0000 1.0000 0.4475 0.4740 0.4963 0.7314 0.9910 0.9508 -1.0000 unguided 1000 -0.1767 1.0000 1.0000 1.0000 0.4583 0.4817 0.5221 0.7374 0.9991 1.0003 1.0000 guided 1000 1.0004 1.0000 1.0000 1.0000 0.4582 0.4818 0.5095 0.7360 0.9971 0.9761 1.0000 unguided 1000 -0.1767 1.0000 1.0000 1.0000 0.4583 0.4817 0.5221 0.7374 0.9991 1.0003
+
+All generated samples are exact-unique and exact-novel relative to both a_train and the held-out test parents. However, exact novelty alone is a weak diversity criterion, so the main comparison is against the held-out 
+
+test_sample pairwise and nearest-neighbor baselines. The target_c0 = +1 guided set preserves held-out-level global diversity: its mean pairwise Hamming fraction is 0 .7360, nearly identical to the held-out baseline of 0 .7381 and corresponding to 0 .9971 × the held-out value. Its nearest-generated distance is lower than held-out, 0 .5095 versus 0 .5219, indicating mild local clustering, but the global pairwise diversity remains effectively held-out-level. The target_c0 = -1 guided set clusters slightly more, with pairwise diversity 0 .7314 or 0 .9910 × the held-out 21 baseline and nearest-generated distance 0 .4963 or 0 .9508 × the held-out baseline. Both guided sets therefore sit below the held-out baseline on the nearest-neighbour statistic and the negative target sits further below, but the gap is small: a 0 .9% deficit in pairwise diversity and a 4 .9% deficit in nearest-generated distance. Both deficits are within five percentage points of the held-out baseline, so neither guided set is strongly clustered. 
+
+Table 7 Evo2 sequence-model plausibility for generated and reference yeast sequences, on the parent-disjoint L = 50 dMFM at the one-step, N = 32 operating point ( n = 1000 per set). Reference rows are 1,000-window draws from the training, validation and held-out test parents and from all windows; ∆ is against split_test_sample .                                                                        
+
+> Source Set Target nBases Orientation Evo2 NLL mean [95% CI] Perplexity ∆ held-out
+> generated guided -1.0000 1000 49 forward_rc_mean 1.3344 [1.3304, 1.3380] 3.7976 -0.0068
+> generated unguided -1.0000 1000 49 forward_rc_mean 1.3653 [1.3622, 1.3683] 3.9168 +0.0241
+> generated guided 1.0000 1000 49 forward_rc_mean 1.3661 [1.3632, 1.3685] 3.9199 +0.0249
+> generated unguided 1.0000 1000 49 forward_rc_mean 1.3653 [1.3622, 1.3683] 3.9168 +0.0241
+> reference split_test_sample –1000 49 forward_rc_mean 1.3412 [1.3362, 1.3459] 3.8237 +0.0000
+> reference split_train_sample –1000 49 forward_rc_mean 1.3447 [1.3395, 1.3494] 3.8370 +0.0035
+> reference split_val_sample –1000 49 forward_rc_mean 1.3411 [1.3357, 1.3465] 3.8231 -0.0001
+> reference full_sample –1000 49 forward_rc_mean 1.3484 [1.3442, 1.3524] 3.8511 +0.0071
+
+The scale to read these differences against is the spread among the real splits themselves, which is 0 .0071 nats: 
+
+full_sample 1.3484, split_train_sample 1.3447 and split_val_sample 1.3411, against held-out 1 .3412. Every generated set lies within 0 .025 nats of held-out real, one to three and a half times that spread, so none is implausible under Evo 2. Guidance moves the two targets in opposite directions by a small amount: steering to target_c0 = -1 lowers NLL from the unguided 1 .3653 to 1 .3344, marginally below held-out (∆ = −0.0068, bootstrap intervals just overlapping), while steering to +1 leaves it at the unguided value (1 .3661 against 1 .3653, ∆ = +0 .0249, intervals disjoint from held-out). Neither difference is large enough to support a direction-specific plausibility claim. The conclusion Evo 2 supports is therefore the weaker one: guided and unguided sets alike remain exact-novel and Evo 2-plausible at close to held-out level, and the diversity question is settled by the Hamming statistics of Table 6 rather than by Evo 2. 
+
+# C Theoretical Background and Proofs 
+
+## C.1 Flow Matching 
+
+The central problem of molecular generative models is to sample the molecule distribution X1 ∼ p1(x1). In our molecular experiments, p1(x1) is a joint distribution over heavy-atom identities and 3D coordinates. For DNA, p1(x1) is a joint categorical distribution over four nucleotide bases {A, C, G, T } across the sequence. Each nucleotide is represented by a vertex of ∆ 3 ⊂ R4, so a length-L sequence lies in VL. A perfectly trained base velocity field bt(xt) should transport Gaussian noise to this discrete endpoint support in the terminal limit. Let Xt be a noised state at time t for t between 0 and 1. A common choice is the linear interpolant 
+
+Xt = (1 − t) X0 + t X 1, (19) where X0 ∼ N (0 , I) is Gaussian noise at time 0. We denote the distribution of Xt as pt(xt). An ODE with the same one-time marginals as the interpolant is 
+
+dX t = bt(Xt) dt, (20) where bt(Xt) is a trained velocity field. The ODE sampler (20) is a special case σt = 0 in the SDE sampler 
+
+dX t = ( bt(Xt) + σ2
+
+> t
+
+2 ∇ log pt(Xt)) dt + σt dB t. (21) Here σt is an arbitrary noise schedule and Bt is the standard Brownian motion. The score ∇ log pt(xt) is related to analytically to the trained velocity field via 
+
+∇ log pt(xt) = t b t(xt) − xt
+
+1 − t . (22) 22 We notice that practical molecular generators have been using the ODE path (20) for efficiency and numerical stability. 
+
+## C.2 Discrete Meta Flow Maps (dMFM) 
+
+Proposition 2 (Diagonal Meta Denoiser). For linear interpolant (19) , the meta denoiser satisfies 
+
+Ψs,s (¯ xs ; t, x t) = ψt∗ (S(¯ xs, x t)) , (23) 
+
+where ψ is the denoiser of the base discrete flow matching model. The base denoiser is evaluated at t∗ which is the GLASS reparameterization of t and s. S(¯ xs, x t) is the GLASS sufficient statistics. Proof. For the linear interpolant 
+
+Xt = (1 − t)X0 + tX 1, (24) the base discrete flow matching velocity and denoiser satisfy 
+
+bt(x) = ψt(x) − x
+
+1 − t . (25) In the notation of (Holderrieth et al., 2026b), the inner conditional flow path has ¯αs = s, ¯σs = 1 − s, ¯γ = 0 , (26) from which we can compute the GLASS weights as: 
+
+w1(s) = ∂s ¯σs
+
+¯σs
+
+= − 11 − s ,w2(s) = ∂s ¯αs − ¯αsw1(s) = 1 + s
+
+1 − s = 11 − s ,w3(s) = −¯γw 1(s) = 0 .
+
+By (Holderrieth et al., 2026b), the GLASS denoiser is related to the denoiser of the base flow with sufficient statistics S(¯ xs, x t) as 
+
+Dμ(s),Σ( s)(xt, ¯xs) = ψt∗ (S(¯ xs, x t)) , (27) as the GLASS velocity is therefore ¯bs(¯ xs; t, x t) = w1(s)¯ xs + w2(s)ψt∗ (S(¯ xs, x t)) + w3(s)xt
+
+= − 11 − s ¯xs + 11 − s ψt∗ (S(¯ xs, x t)) = ψt∗ (S(¯ xs, x t)) − ¯xs
+
+1 − s . (28) The base discrete flow denoiser evaluated at time t∗is related to the GLASS velocity as 
+
+ψt∗ (S(¯ xs, x t)) = (1 − s)¯bs(¯ xs; t, x t) + ¯ xs. (29) Now we identify ¯bs with the diagonal meta velocity vs,s . By the definition of the discrete meta flow map in equation (8), Xs,u (¯ xs; t, x t) is the solution operator of the inner ODE equation (7). Hence, for fixed ( t, x t) and initial condition ¯ xs,
+
+ddu Xs,u (¯ xs; t, x t) u=s
+
+= ¯bs(¯ xs; t, x t). (30) On the other hand, the discrete meta flow map is parametrized with the meta-denoiser as, 
+
+Xs,u (¯ xs; t, x t) = 1 − u
+
+1 − s ¯xs + u − s
+
+1 − s Ψs,u (¯ xs; t, x t). (31) 23 Differentiating equation (31) with respect to u gives 
+
+ddu Xs,u (¯ xs; t, x t) = − 11 − s ¯xs + 11 − s Ψs,u (¯ xs; t, x t) + u − s
+
+1 − s ∂uΨs,u (¯ xs; t, x t). (32) On the diagonal of meta flow map times u = s, the last term vanishes, and we have 
+
+ddu Xs,u (¯ xs; t, x t) u=s
+
+= Ψs,s (¯ xs; t, x t) − ¯xs
+
+1 − s . (33) By the definition of the meta velocity and equation (30), we have 
+
+vs,s (¯ xs; t, x t) = Ψs,s (¯ xs; t, x t) − ¯xs
+
+1 − s = ¯bs(¯ xs; t, x t). (34) Combining equation (34) with (29), we obtain 
+
+Ψs,s (¯ xs; t, x t) = (1 − s)vs,s (¯ xs; t, x t) + ¯ xs = (1 − s)¯bs(¯ xs; t, x t) + ¯ xs = ψt∗ (S(¯ xs, x t)) . (35) For the independent Gaussian noises in the outer and inner linear interpolants, the promised reparameterization is explicit. For 0 ≤ t, s < 1, let 
+
+q = t2
+
+(1 − t)2 + s2
+
+(1 − s)2 , t∗ =
+
+√q
+
+1 + √q , S(¯ xs, x t) =  
+
+> t
+> (1 −t)2
+
+xt + s 
+
+> (1 −s)2
+
+¯xs
+
+√q(1 + √q) . (36) Indeed, the two Gaussian likelihoods depend on the endpoint through precision q and the numerator in S. The single observation at t∗ has the same likelihood in that endpoint, up to an endpoint-independent factor, so its posterior mean is the required conditional denoiser. At s = t = 0, the conditional denoiser is the unconditional mean, so no value of S is needed. The argument also applies to endpoints supported on simplex vertices and to jointly modeled modalities with a common schedule. dMFM is the solution operator of an ODE in equation (8) imposes further constraints on Xs,u and the meta denoiser Ψs,u (¯ xs ; t, x t). One such constraint is Xs,u obeying the Euler’s Equation: 
+
+∂sXs,u (¯ xs; t, x t) + vs,s (¯ xs; t, x t) · ∇ Xs,u (¯ xs; t, x t) = 0 . (37) Expressing 37 in terms of the meta denoiser Ψ similar to (Potaptchik et al., 2026b), we have: 
+
+Ψs,w (¯ xs; t, x t) = Ψs,s (¯ xs; t, x t) − γw,s 
+
+ ∂sΨs,w (¯ xs; t, x t) + JxΨs,w (¯ xs; t, x t)¯bs(¯ xs; t, x t) . (38) Here γw,s = (s−w)(1 −s)1−w and Jx is the Jacobian acting on Ψ. The right side of constraint (38) is an identity for the exact denoiser, but need not be a probability vector for a neural approximation. A simplex-valued Eulerian Self Distillation Target TESD  
+
+> s,w
+
+is therefore required in the cross-entropy loss below; a logit-space construction is given below. 
+
+LESD ( ˆΨ) = E
+
+ï
+
+CE 
+
+Å
+
+sg( TESD  
+
+> s,w
+
+( ˆΨ)(¯ xs ; t, x t)) ˆΨs,w (¯ xs ; t, x t)
+
+ãò 
+
+. (39) Constraint (38) has two equivalent exact-flow formulations, discussed below. These identities do not imply identical optimization behavior for finite neural networks. The Progressive Self Distillation Loss LPSD and Lagrangian Self Distillation Loss LLSD are defined next. One such constraint comes from the semi-group property of Xs,u . We require applying one dMFM from time s to w is equivalent to iterative applications of dMFM from time s to u
+
+and then from u to w for s ≤ u ≤ w, i.e. 
+
+Xs,w (¯ xs ; t, x t) = Xu,w (Xs,u (¯ xs ; t, x t); t, x t) (40) Converting equation (40) from meta flow map Xs,u to denoiser Ψs,u we get: 
+
+Ψs,w (¯ xs ; t, x t) = αs,u,w Ψs,u (¯ xs ; t, x t) + βs,u,w Ψu,w (Xs,u (¯ xs ; t, x t) ; t, x t) (41) 24 Here 
+
+αs,u,w = (u − s)(1 − w)(w − s)(1 − u) , βs,u,w = (w − u)(1 − s)(w − s)(1 − u) ,
+
+for s < u < w < 1, with boundary values given by limits. These weights are nonnegative and sum to one. We call the right side of equation (41) the Progressive Self Distillation Target TPSD 
+
+> s,u,w
+
+(Ψ)(¯ xs ; t, x t). The neural network 
+
+ˆΨs,w is trained to match the target TPSD 
+
+> s,u,w
+
+( ˆΨ) for any s ≤ u ≤ w according to the loss (41) 
+
+LPSD ( ˆΨ) = E
+
+ï
+
+CE 
+
+Å
+
+sg( TPSD 
+
+> s,u,w
+
+( ˆΨ)(¯ xs ; t, x t)) ˆΨs,w (¯ xs ; t, x t)
+
+ãò 
+
+(42) The above loss is defined as the Progressive Self Distillation Loss (PSD) . There is another constraint, equivalent to constraint (41). Similar to (Potaptchik et al., 2026b), it is: 
+
+Ψs,w (¯ xs; t, x t) = Ψw,w (Xs,w (¯ xs; t, x t); t, x t) − γs,w ∂wΨs,w (¯ xs; t, x t), (43) Here γs,w = ( w − s)(1 − w)/(1 − s). As for ESD, the raw right side need not remain on the simplex for a neural approximation. The cross-entropy loss therefore requires a simplex-valued Lagrangian Self Distillation Target 
+
+TLSD  
+
+> s,w
+
+(Ψ)(¯ xs; t, x t). At training time, constraint (43) is enforced via the cross-entropy 
+
+LLSD ( ˆΨ) = E
+
+ï
+
+CE 
+
+Å
+
+sg( TLSD  
+
+> s,w
+
+( ˆΨ)(¯ xs ; t, x t)) ˆΨs,w (¯ xs ; t, x t)
+
+ãò 
+
+, (44) which is defined as the Lagrangian Self Distillation Loss (LSD) .
+
+Simplex-valued consistency targets. For ESD, write Ds = ∂s + ¯bs · ∇ x, κs,w = (1 − w)/(( w − s)(1 − s)), and 
+
+δs,w = Dsˆzs,w − ⟨ ˆΨs,w , D sˆzs,w ⟩1.
+
+When the logarithm has positive arguments, the corresponding logit-space target is 
+
+TESD  
+
+> s,w
+
+= softmax  ˆzs,s − log( 1 − κ−1
+
+> s,w
+
+δs,w ) .
+
+For LSD, put ηs,w = ∂w ˆzs,w − ⟨ ˆΨs,w , ∂ w ˆzs,w ⟩1. The analogous target is 
+
+TLSD  
+
+> s,w
+
+= softmax Äˆzw,w ( ˆXs,w ) − log( 1 + γs,w ηs,w )ä .
+
+The fixed outer condition ( t, x t) is suppressed in these expressions. These are formal logit-space targets. In practice, we use clipping and weighting of the separate loss terms in the training. 
+
+## C.3 Composite Rewards 
+
+For composite rewards, the relevant independence is under the conditional endpoint law p1|t(· | xt). Conditional independence yields additivity of value functions, and hence of their gradients where the identity holds in a neighborhood. Gradient additivity alone does not imply independence. 
+
+Proposition 3 (Composite Reward). Fix t and suppose the conditional joint moment-generating function of (r1(X1), r 2(X1)) is finite in a neighborhood of the origin. At each xt, these rewards are independent under p1|t(· | xt) if and only if 
+
+V w1r1+w2r2 
+
+> t
+
+(xt) = V w1r1 
+
+> t
+
+(xt) + V w2r2 
+
+> t
+
+(xt)
+
+for all weights in that neighborhood. If this identity holds on an open set of conditioning states and the value functions are differentiable there, their gradients add on that set. Remark: Distinct predictors or physical properties do not establish conditional independence. Without it, apply the estimator to the combined reward. The finite-sample estimator (3) is generally biased; the estimator statement in the proof below is conditional on genuinely unbiased individual estimators being available. 25 Proof. Let t and xt be fixed. Throughout the proof, all expectations are taken with respect to the conditional law 
+
+X1 ∼ p1|t(· | xt). Define 
+
+A := r1(X1), B := r2(X1).
+
+For any reward ρ, we denote 
+
+V ρt (xt) := log E [exp( ρ(X1)) | Xt = xt] ,
+
+and let the estimator d∇V ρt (xt) estimates ∇V ρt (xt). Suppose that A = r1(X1) and B = r2(X1) are independent random variables under p1|t(· | xt). By the moment-generating-function factorization criterion for independence, or equivalently by the uniqueness theorem for moment generating functions, independence of A and B implies that for all a, b in a neighborhood of the origin, 
+
+E eaA +bB  = E eaA  E ebB  .
+
+For weights a = w1 and b = w2 in this neighborhood, we obtain 
+
+V w1r1+w2r2 
+
+> t
+
+(xt) = log E [exp ( w1r1(X1) + w2r2(X1))] = log ÄE îew1r1(X1)ó E îew2r2(X1)óä 
+
+= log E îew1r1(X1)ó + log E îew2r2(X1)ó
+
+= V w1r1 
+
+> t
+
+(xt) + V w2r2 
+
+> t
+
+(xt). (45) If this identity holds on an open set of xt and the value functions are differentiable, it gives: 
+
+∇V w1r1+w2r2 
+
+> t
+
+(xt) = ∇V w1r1 
+
+> t
+
+(xt) + ∇V w2r2 
+
+> t
+
+(xt).
+
+If the individual estimators are unbiased, linearity of expectation gives 
+
+EMC 
+
+îd∇V w1r1 
+
+> t
+
+(xt) + d∇V w2r2 
+
+> t
+
+(xt)ó = ∇V w1r1 
+
+> t
+
+(xt) + ∇V w2r2 
+
+> t
+
+(xt)= ∇V w1r1+w2r2 
+
+> t
+
+(xt).
+
+Hence the sum d∇V w1r1 
+
+> t
+
+(xt) + d∇V w2r2 
+
+> t
+
+(xt) is an unbiased estimator of ∇V w1r1+w2r2 
+
+> t
+
+(xt). Conversely, suppose that for all weights w1, w 2 in a neighborhood of the origin, the composite value function factorizes as 
+
+V w1r1+w2r2 
+
+> t
+
+(xt) = V w1r1 
+
+> t
+
+(xt) + V w2r2 
+
+> t
+
+(xt).
+
+Exponentiating both sides, we have 
+
+E [exp ( w1r1(X1) + w2r2(X1))] = E îew1r1(X1)ó E îew2r2(X1)ó .
+
+In term of moment generating functions, the above equations says 
+
+MA,B (w1, w 2) = MA(w1)MB (w2), (46) where MA,B is the joint moment generating function of ( A, B ) and MA, M B are the marginal moment generating functions. By the moment-generating-function factorization criterion for independence, equation (46) implies that A and B are independent. Equivalently, r1(X1) and r2(X1) are independent random variables under 
+
+p1|t(· | xt). 26 D Algorithms 
+
+Algorithm 1 dMFM Training 
+
+Require: Initial parameters θ of ˆ z; base discrete flow matching denoiser ψ 
+
+> 1:
+
+while not converged do  
+
+> 2:
+
+Sample x0 ∼ p0, x1 ∼ p1, ϵ ∼ N (0 , Id); sample t, s, u ∼ Unif[0 , 1]  
+
+> 3:
+
+Arrange s < u  
+
+> 4:
+
+xt = (1 − t)x0 + tx 1; ¯ xs = (1 − s)ϵ + s x 1 
+
+> 5:
+
+# Monte Carlo estimate of losses  
+
+> 6:
+
+Compute GLASS time t∗(t, s ) and sufficient statistic S(¯ xs, x t) 
+
+> 7:
+
+Compute GLASS denoiser ψt∗ (S(¯ xs, x t))  
+
+> 8:
+
+Ldiag ← − ψt∗ (S(¯ xs, x t)) log 
+
+Å
+
+softmax(ˆ zs,s (¯ xs ; t, x t)) 
+
+ã 
+
+> 9:
+
+Compute ESD Loss LESD  
+
+> 10:
+
+LdMFM ← L diag + LESD  
+
+> 11:
+
+Compute ∇θ LdMFM  
+
+> 12:
+
+minimize LdMFM by gradient descent  
+
+> 13:
+
+end while  
+
+> 14:
+
+return θ
+
+Algorithm 2 Multimodal MFM (multiMFM) Steering 
+
+Require: Continuous MFM Φ c; discrete dMFM Xd; multimodal MFM X = (Φ c, Xd); base velocity field byt and 
+
+bat for continuous modality y and discrete modality a; differentiable reward r(y, a ); times 0 = t0 < t 1 < · · · <tT = 1; dimension dc of y; token size M ; number of MFM lookaheads N ; guidance strength γ 
+
+> 1:
+
+Initialize y0, a 0 ∼ p0 
+
+> 2:
+
+for k = 0 , ..., T − 1 do  
+
+> 3:
+
+dt ← tk+1 − tk 
+
+> 4:
+
+Sample iid ϵyi ∼ N (0 , Idc ) and ϵai ∼ N (0 , IM ) for i = 1 , ..., N  
+
+> 5:
+
+(y1,i , a 1,i ) ← X0,1(ϵyi , ϵ ai ; tk, y tk , a tk ) 
+
+> 6:
+
+Compute ‘∂y V rtk (ytk , a tk ) and ‘∂aV rtk (ytk , a tk ) with equation (3)  
+
+> 7:
+
+With xt = ( yt, a t), set xtk+1 ← xtk + dt btk (xtk ) + γ d∇V rtk (xtk ) as in Eq. (17)  
+
+> 8:
+
+end for  
+
+> 9:
+
+return (y1, a 1)The property regressor R supplies guidance during sampling. We use the evaluation oracle to select QM9 hyperparameters and to report final errors. The sampler takes γ as an input and advances with (17). For multiMFM-SS with the steer-search trick, the sampler keeps a candidate set. In the QM9 runs reported here, the candidates are the base model’s endpoint predictions Dtk (xk) recorded at every outer step from tmin onward, together with the final integration endpoint — not the individual posterior look-aheads that enter the guidance estimate. At the end the sampler converts the candidates, scores them with the guide, and returns the PB-valid one with the lowest guide error, falling back to the endpoint if none passes. 27 Algorithm 3 QM9 steer-search from base-model endpoint predictions 
+
+Require: Inputs to Algorithm 2; earliest selection time tmin ; base endpoint predictor Dt; guide regressor R; target 
+
+y⋆; PB checker π 
+
+> 1:
+
+Initialize candidate set C ← ∅  
+
+> 2:
+
+for each step of the guided trajectory in Algorithm 2 do  
+
+> 3:
+
+if tk ≥ tmin then  
+
+> 4:
+
+Append Dtk (xk) to C 
+
+> 5:
+
+end if  
+
+> 6:
+
+Advance the guided state using the posterior-based value gradient  
+
+> 7:
+
+end for  
+
+> 8:
+
+Append final endpoint xT to C 
+
+> 9:
+
+Convert candidates and compute guide errors e(c) = |R (c) − y⋆| and PB validity π(c) 
+
+> 10:
+
+if any candidate passes PB then  
+
+> 11:
+
+return arg min c∈C :π(c)=1 e(c) 
+
+> 12:
+
+else  
+
+> 13:
+
+return xT 
+
+> 14:
+
+end if 
+
+On each stored step, the base generator supplies the same network output for Dtk (xk) and the ordinary update at (xk, t k). Caching that output suffices for both operations. The Table 2 implementation called the base generator a second time on 12–64 steps per trajectory, depending on the property, and used the same posterior draws as the endpoint arm. Candidate storage, guide scoring, molecular conversion, and PB checks also incur cost. 
+
+# E Architectures 
+
+## E.1 dMFM 
+
+The student model is a 1D DiT-based conditional denoiser that operates on sequence inputs x ∈ RB×L×K and produces a conditional mean estimate Ψs,t (x; tcond , x cond ).
+
+Rather than directly predicting velocity, the model induces a flow via 
+
+vs,t (x) = Ψs,t (x) − x
+
+1 − s .
+
+The architecture follows a standard DiT design with N = 4 transformer blocks. Each block consists of AdaLN-modulated self-attention and MLP layers with residual gating. Rotary positional embeddings are applied along the sequence dimension. The model conditions on three scalars ( s, t, t cond ) via learned timestep embeddings. Two conditioning streams are used: the first half of the network uses 
+
+cfirst = SiLU( es(s) + et(t) + econd (tcond )) ,
+
+while the second half and output layer use 
+
+csecond = SiLU( e(2)  
+
+> s
+
+(s) + e(2)  
+
+> t
+
+(t) + econd (tcond )) .
+
+Inputs lie in the ambient space over a K-token alphabet and are embedded via a linear combination of learned embeddings Ex ∈ RK×d. A separate embedding Excond is used for the conditional observation. The conditional input is gated by tcond through an AdaLN-style modulation: 
+
+excond = (1 + Γ cond ) ⊙ Excond (xcond ) + ∆ cond ,
+
+28 with ∆ cond , Γcond produced from econd (tcond ). The final token input is 
+
+xtok = Ex(x) + excond .
+
+For the conditional branch to vanish exactly at tcond = 0, the gate must explicitly enforce that boundary condition; the displayed affine modulation alone does not guarantee it. Each transformer block applies AdaLN-modulated attention and MLP updates: 
+
+h ← h + gmsa ⊙ MSA( ·), h ← h + gmlp ⊙ MLP( ·),
+
+where modulation parameters are affine functions of the conditioning vector. We trained the dMFM for 10 hours on one 80GB NVIDIA H100 GPU. 
+
+Table 8 Hyperparameters for DNA dMFM. 
+
+Hyperparameter Value 
+
+Data / state 
+
+Sequence length L 50 Alphabet size K 4Gap range [0 .75 , 1.0] 
+
+Architecture 
+
+Hidden dimension d 192 Transformer blocks 4Attention heads 6Head dimension 32 MLP expansion ratio 4.0Conditioning dimension 192 Attention softcap 50 .0
+
+Parameters 
+
+Total parameters 3,420 ,484 DiT backbone 2,912 ,836 Embeddings 1,536 
+
+xcond gate 74 ,112 Time embedders 432 ,000 
+
+Training 
+
+GLASS NFE 8
+
+Loss / curriculum 
+
+Consistency loss LESD ESD loss Diagonal weight 1.0Consistency weight 1.0
+
+Table 11 C0 regressor accuracy on the 58 held-out test parents (8,294 windows), parent-disjoint from both regressors’ training and selection parents. The guide supplies the steering gradient; the oracle is used only for post-hoc scoring and never enters generation, selection or hyperparameter choice. 
+
+Model Trained on MAE RMSE Pearson r Spearman ρ
+
+Guide a_train (230 parents) 0.1588 0.2306 0.8774 0.8838 Oracle b_train (230 parents) 0.1620 0.2347 0.8724 0.8764 
+
+## E.2 Multimodal Meta Flow Map 
+
+29 Table 9 DNA training per sequence length. All models are parent-disjoint (generator and dMFM on the 230 a-training parents, selected on the 29 a-validation parents). Architecture is identical across lengths ( d=192 , 4 DiT blocks, 6 heads, FF ×4); only batch size varies. 
+
+L=50 L=100 L=200 L=400 
+
+Base generator (DFM/DiT) 
+
+Training steps 200,000 200,000 200,000 200,000 Batch size 512 256 128 64 Learning rate 5 × 10 −5
+
+dMFM student 
+
+Selected step 49,000 39,000 45,000 45,750 Batch size 64 64 32 16 Learning rate 1 × 10 −4
+
+Windows per parent 143 135 121 93     
+
+> Table 10 Parent-disjoint split. Parents are split before windows are extracted, so every window count is an exact whole-parent multiple. The five subsets are mutually parent-disjoint, verified at build time and again at training time. No subsampling is applied to any training consumer.
+
+Subset Parents L=50 L=100 L=200 L=400 
+
+a_train (generator, dMFM, guide) 230 32,890 31,050 27,830 21,390 
+
+a_val (selection) 29 4,147 3,915 3,509 2,697 
+
+b_train (oracle) 230 32,890 31,050 27,830 21,390 
+
+b_val (oracle selection) 29 4,147 3,915 3,509 2,697 
+
+test (held out) 58 8,294 7,830 7,018 5,394 Total 576 82,368 77,760 69,696 53,568 
+
+E.2.1 Unconditional Flow Matching Model 
+
+We model the joint state 
+
+x1 = ( y1, a 1) ∈ Rd × { 1, . . . , K },
+
+where a1 is a discrete class label and y1 is a continuous coordinate. We embed the discrete variable in one-hot space and train entirely in the Euclidean state 
+
+x1 =  y1, OneHot( a1) ∈ Rd × RK .
+
+Classes are recovered only at the end by projecting the discrete component back to a categorical variable. We use a Gaussian-source linear interpolant for both modalities. Given 
+
+y0 ∼ N (0 , I d), a0 ∼ N (0 , I K ),
+
+independently of X1, define 
+
+yt = (1 − t)y0 + ty 1, at = (1 − t)a0 + t OneHot( a1).
+
+Thus at ∈ RK during training; it is not constrained to the simplex except at the endpoint. The joint dynamics are therefore a smooth ODE in Rd+K . The conditional path velocities are 
+
+vyt = y1 − yt
+
+1 − t , vat = OneHot( a1) − at
+
+1 − t .
+
+Rather than regress velocities directly, we predict the data endpoint. A single network 
+
+fθ (t, y t, a t) =  ˆy1(t, y t, a t), ˆz(t, y t, a t)
+
+30 outputs a continuous endpoint ˆ y1 ∈ Rd and class logits ˆ z ∈ RK . The predicted discrete endpoint is ˆa1(t, y t, a t) = softmaxˆ z(t, y t, a t) ∈ ∆K−1.
+
+The induced sampling velocity is 
+
+vθ (t, y t, a t) = 
+
+Å ˆy1 − yt
+
+1 − t , ˆa1 − at
+
+1 − t
+
+ã
+
+.
+
+This parametrization matches the linear interpolant structure, gives both modalities the same endpoint-to-current-state velocity form, and allows the discrete head to be trained with standard cross-entropy. We train with endpoint losses 
+
+Ly (θ) = E î∥ˆy1(t, y t, a t) − y1∥22
+
+ó ,
+
+La(θ) = E CE  ˆz(t, y t, a t), a 1
+
+ ,
+
+and 
+
+L(θ) = Ly (θ) + La(θ).
+
+The expectation is over 
+
+X1 ∼ pdata , t ∼ U [0 , 1] , (y0, a 0) ∼ N (0 , I d) ⊗ N (0 , I K ).
+
+For the linear interpolant, the MSE endpoint loss is equivalent to velocity matching up to the factor (1 − t)−2. The cross-entropy loss is a discrete denoising objective whose softmax output is also used as the endpoint prediction in the velocity field. The endpoint predictor is a small DiT-style transformer, similar to that of (Potaptchik et al., 2026b), over two modality tokens. We encode 
+
+hy = Wy yt + ey , ha = Waat + ea,
+
+where ey , e a are learned modality embeddings, giving 
+
+H0 = ( hy , h a) ∈ R2×D .
+
+A stack of transformer blocks with full self-attention lets the continuous and discrete tokens exchange information at every layer. Time enters through adaLN-Zero. A sinusoidal embedding of t is passed through an MLP to produce τ (t), which generates LayerNorm modulation parameters ( s, b, g ) for each block. For the MLP sublayer, Block( H, τ ) = H + g2(τ ) ⊙ MLP (LN 2(H) ⊙ (1 + s2(τ )) + b2(τ )) ,
+
+with an analogous modulated attention sublayer. The gates g(τ ) are zero-initialized, so the network starts as the identity and learns time-dependent corrections. After the final block, modality-specific heads decode the two tokens: ˆy1 = W out  
+
+> y
+
+HL[y], ˆz = W out  
+
+> a
+
+HL[a].
+
+Thus 
+
+fθ (t, y t, a t) = (ˆ y1, ˆz).
+
+At inference, we sample (y0, a 0) ∼ N (0 , I d) ⊗ N (0 , I K )and integrate 
+
+ddt 
+
+Åyt
+
+at
+
+ã
+
+= vθ (t, y t, a t)on [0 , 1 − ϵ], for example with explicit Euler. The endpoint-form velocities are ˆy1 − yt
+
+1 − t , ˆa1 − at
+
+1 − t .
+
+At the terminal step, the continuous output is read from ˆ y1, while the class is sampled from Categorical(softmaxˆ z).
+
+31 The margin ϵ > 0 avoids the singularity at t = 1. Hyperparameters found in Table 12. 
+
+Table 12 Training hyperparameters for the multiMFM toy example. 
+
+Hyperparameter Value 
+
+Data / state 
+
+Number of classes K 3Continuous dimension d 2Source distribution N (0 , I ) for both modalities Probability path Linear interpolant 
+
+Architecture 
+
+Model width D 128 Transformer blocks 6Attention heads 8MLP expansion ratio 4Tokens per sample 2, one per modality Conditioning adaLN-Zero 
+
+Optimization (all stages) 
+
+Optimizer AdamW Learning-rate schedule Cosine decay with warmup Warmup steps 500 
+
+Base flow model 
+
+Batch size 4096 Training steps 20 ,000 Peak learning rate 3 × 10 −4
+
+EMA decay 0.999 
+
+Meta flow map, diagonal stage 
+
+Batch size 2048 Training steps 10 ,000 Peak learning rate 3 × 10 −4
+
+EMA decay 0.999 
+
+Meta flow map, ESD stage 
+
+Batch size 1024 Training steps 10 ,000 Peak learning rate 1 × 10 −4
+
+EMA decay 0.995 Inner-gap anneal steps 5,000 
+
+Loss / curriculum 
+
+Continuous loss Ly MSE on ˆ y1
+
+Discrete loss Lc Cross-entropy on ˆ z
+
+Consistency loss LESD ESD loss Base flow model L = Ly + Lc
+
+Diagonal stage GLASS velocity match, both modalities weighted 1 .0ESD stage L = Ldiag + LESD , both weighted 1 .0
+
+Sampling 
+
+Integrator Explicit Euler Sampling steps 100 Early-stop margin ϵ 10 −3
+
+Class readout Sample from softmax(ˆ z) at t = 1 − ϵ
+
+E.2.2 Extension to Multimodal Meta Flow Maps. 
+
+The multimodal Meta Flow Map uses the same DiT backbone as the unconditional multimodal flow model, with three additional conditioning inputs: the inner times ( s, u ) and the outer state xcond = xt = ( yt, a t). The current 32 inner state ¯ xs = (¯ ys, ¯as) is embedded as in the base model, 
+
+h¯y = Wy ¯ys + ey , h¯a = Wa¯as + ea.
+
+The outer conditioning state is embedded by a separate conditional projection, 
+
+hcond  
+
+> y
+
+= W cond  
+
+> y
+
+yt + econd  
+
+> y
+
+, hcond  
+
+> a
+
+= W cond  
+
+> a
+
+at + econd  
+
+> a
+
+.
+
+We inject this conditioning additively into the corresponding modality tokens, gated by an embedding of the outer time th(0)  
+
+> y
+
+= h¯y + gy (t) ⊙ hcond  
+
+> y
+
+, h(0)  
+
+> a
+
+= h¯a + ga(t) ⊙ hcond  
+
+> a
+
+.
+
+The gates gy (t), g a(t) are produced by an MLP from the Fourier embedding of t and are initialized so that the conditional branch vanishes at the unconditional limit. The inner Meta Flow Map times are encoded separately, 
+
+cs,u,t = ϕs(s) + ϕu(u) + ϕt(t),
+
+and passed to each transformer block through adaLN-Zero modulation. Thus each block receives shift, scale, and gate parameters (βℓ, γ ℓ, α ℓ) = MLP ℓ(cs,u,t ),
+
+and applies 
+
+h ← h + αℓ ⊙ fℓ((1 + γℓ) ⊙ LN( h) + βℓ) ,
+
+for both attention and MLP sublayers. The output heads predict a continuous endpoint “Ψys,u ∈ Rdy and categorical logits ˆ zas,u , with 
+
+“Ψas,u = softmax(ˆ zas,u ).
+
+The model is trained with diagonal matching and ESD consistency, using MSE for the continuous head and cross-entropy for the discrete head. We trained the multiMFM for 24 hours on one 80GB NVIDIA H100 GPU. 
+
+# F Experimental Details 
+
+Hardware is specified for the individual experiments below. 
+
+## F.1 Exactly evaluable DNA rewards 
+
+The loop-seq assay provides 100-bp records, so a central 50-bp yeast window flanked by fixed 25-bp adapters carries a measured C0 value. Consecutive central windows overlap by 43 bp (stride 7), so they reconstruct into 576 contiguous 1,044-bp parent sequences. We split the 576 parents once, before any window is extracted, into two disjoint halves of 230 training and 29 validation parents each, plus 58 held-out test parents (8,294 windows). The generator and the guide predictor fguide are trained on the first half, the oracle foracle on the second, and every number we report is evaluated on the test parents, which none of the three has seen. Because the split precedes window extraction, no window in one partition overlaps a window in another; a split applied after extraction would place overlapping 43-bp neighbours on both sides. The cyclizability oracle remains a learned model and therefore cannot completely exclude shared predictor bias. We therefore evaluate dMFM using rewards that can be computed directly from the generated sequence. The first reward applies a smooth maximum over occurrences of the motif TTTTTC . The second applies a smooth minimum to the occurrence scores of TTTTTC and AAAATT , requiring both motifs. For every reward and length L ∈ { 50 , 100 , 200 , 400 }, we generate 100 paired guided and unguided samples. Each pair uses identical initial noise, and all guidance hyperparameters are fixed across lengths. We evaluate the exact target error, uniqueness, normalized pairwise Hamming distance, nearest distance to a parent-disjoint test set, and Evo 2-7B negative log-likelihood. 33 Data splitting was done as follows. 230 parents for the generator and guide, 230 for the oracle, 29 + 29 validation parents, and 58 held-out test parents. Windows are extracted after splitting, giving ⌊(1044 − L)/7⌋ + 1 windows per parent (143, 135, 121, 93 for L = 50 , 100 , 200 , 400), so every split is an exact whole-parent multiple. All generated sequences remain unique, and the changes in Hamming diversity and Evo 2 likelihood are small or favorable.  
+
+> Table 13 Paired reduction in exactly computed target error. Positive values mean that the guided sample has lower target error than its unguided pair. Parentheses give 95% confidence intervals over the paired improvement.
+
+Reward Length L Paired error reduction [95% CI] Motif 50 0.126 [0 .109 , 0.144] Motif 100 0.106 [0 .093 , 0.121] Motif 200 0.095 [0 .084 , 0.105] Motif 400 0.066 [0 .056 , 0.075] Conjunction 50 0.092 [0 .080 , 0.106] Conjunction 100 0.067 [0 .058 , 0.076] Conjunction 200 0.057 [0 .050 , 0.064] Conjunction 400 0.044 [0 .038 , 0.051] Guidance improves 93–98% of matched pairs across the eight settings. Every generated sample is unique. Relative to unguided sampling, normalized pairwise Hamming diversity decreases by only 0 .008–0 .020, while nearest-test distance decreases by 0 .003–0 .012. Evo 2 NLL improves in every setting. Thus, target attainment persists under exactly computed rewards without evidence of sample duplication or reduced sequence-model plausibility. 
+
+## F.2 Scale-free Monte Carlo protocol 
+
+Let g⋆ be an independent GLASS estimate using 2,048 terminal-noise samples, and let bgN be an estimate using 
+
+N independent terminal samples from the dMFM sampler. For S conditioning states, we define RelL1( bgN , g ⋆) = 
+
+∑Ss=1 ∥bgN,s − g⋆s ∥1
+
+∑Ss=1 ∥g⋆s ∥1
+
+, (47) Cos( bgN , g ⋆) = 1
+
+S
+
+> S
+
+∑
+
+> s=1
+
+⟨bgN,s , g ⋆s ⟩∥bgN,s ∥2∥g⋆s ∥2
+
+. (48) The pooled normalization avoids unstable ratios for individual states whose reference gradient is nearly zero. For every length, we use 32 conditioning states, obtained by integrating the base flow from Gaussian noise to 
+
+t = 0 .5 rather than held out from the data, and eight independent noise pools per state. Table 14 reports representative Monte Carlo budgets; the complete sweep from N = 1 to N = 256 appears in Appendix F.3.     
+
+> Table 14 Scale-free finite-MC gradient accuracy. Each entry is relative ℓ1error / cosine similarity against an independent GLASS-2048 reference, for finite-Nestimates from the one-step dMFM student. Lower relative error and higher cosine are better.
+
+Reward MC samples 50 bp 100 bp 200 bp 400 bp GC 8 1.73 /. 25 1.41 /. 32 1.18 /. 37 1.09 /. 38 GC 128 .76 /. 66 .61 /. 72 .50 /. 81 .50 /. 77 Motif 8 1.97 /. 24 1.61 /. 28 1.62 /. 31 1.29 /. 36 Motif 128 .91 /. 58 .74 /. 65 .76 /. 67 .68 /. 71 Conjunction 8 2.18 /. 18 1.99 /. 24 1.91 /. 25 1.71 /. 26 Conjunction 128 1.08 /. 47 .96 /. 58 .87 /. 61 .86 /. 60 34 F.3 Complete scale-free Monte Carlo results 
+
+Table 15 Complete scale-free gradient-estimation results. Each entry is relative ℓ1 error / cosine similarity against the independent GLASS-2048 reference, for finite-N estimates from the one-step dMFM student. 
+
+Reward N 50 bp 100 bp 200 bp 400 bp GC 1 3.44 /. 16 2.93 /. 16 2.26 /. 18 2.07 /. 20 GC 2 2.76 /. 17 2.13 /. 19 1.73 /. 22 1.62 /. 23 GC 4 2.02 /. 20 1.76 /. 24 1.39 /. 28 1.32 /. 29 GC 8 1.73 /. 25 1.41 /. 32 1.18 /. 37 1.09 /. 38 GC 16 1.46 /. 32 1.17 /. 41 .98 /. 49 .91 /. 47 GC 32 1.21 /. 45 .97 /. 52 .80 /. 62 .74 /. 58 GC 64 .97 /. 55 .76 /. 63 .64 /. 72 .60 /. 70 GC 128 .76 /. 66 .61 /. 72 .50 /. 81 .50 /. 77 GC 256 .58 /. 76 .48 /. 79 .40 /. 87 .44 /. 83 Motif 1 3.44 /. 18 2.91 /. 15 3.53 /. 18 2.86 /. 20 Motif 2 2.62 /. 19 2.37 /. 19 2.45 /. 20 2.33 /. 24 Motif 4 1.92 /. 22 1.99 /. 24 1.78 /. 26 1.74 /. 30 Motif 8 1.97 /. 24 1.61 /. 28 1.62 /. 31 1.29 /. 36 Motif 16 1.58 /. 29 1.24 /. 36 1.33 /. 38 1.14 /. 43 Motif 32 1.33 /. 37 1.06 /. 44 1.10 /. 47 .92 /. 53 Motif 64 1.09 /. 47 .90 /. 54 .89 /. 57 .78 /. 63 Motif 128 .91 /. 58 .74 /. 65 .76 /. 67 .68 /. 71 Motif 256 .77 /. 67 .63 /. 74 .64 /. 76 .60 /. 77 Conjunction 1 4.64 /. 13 3.99 /. 14 4.34 /. 15 3.72 /. 15 Conjunction 2 3.91 /. 13 3.26 /. 15 3.13 /. 16 3.00 /. 17 Conjunction 4 2.56 /. 15 2.41 /. 19 2.29 /. 18 2.27 /. 21 Conjunction 8 2.18 /. 18 1.99 /. 24 1.91 /. 25 1.71 /. 26 Conjunction 16 1.91 /. 24 1.58 /. 29 1.58 /. 31 1.44 /. 32 Conjunction 32 1.56 /. 29 1.37 /. 37 1.28 /. 40 1.19 /. 41 Conjunction 64 1.30 /. 37 1.17 /. 46 1.05 /. 50 1.00 /. 50 Conjunction 128 1.08 /. 47 .96 /. 58 .87 /. 61 .86 /. 60 Conjunction 256 .89 /. 58 .80 /. 68 .74 /. 71 .73 /. 69 
+
+## F.4 DNA Mechanics Steering 
+
+For a target cyclizability y⋆ and a sequence predictor fcyc , the unscaled reward is 
+
+runscaled (x; y⋆) = −| fcyc (x) − y⋆|2. (49) The main cyclizability experiment in Eq. (18) uses the guide CNN as fcyc and multiplies this reward by κ ≃ 11 .1. To differentiate the predictor with respect to nucleotide probabilities, we bypass its initial one-hot encoding step and pass the probability vectors directly to the network. The DNA search baselines require a stochastic sampler in order to branch, and use the SDE form of the same base generator, equation (2) with V ≡ 0, which has the same marginals as the ODE sampler; best-of-N and the dMFM use the deterministic sampler. We verified the validity of our generative backbone by distribution comparison of both cyclizability and correlation metrics, as in Figure 9. One can further inspect the effect of tilting the dMFM in Figure 10 as a function of guidance strength, and an example of a guided sample in Figure 11. 35 0 20 40 ACGT
+
+> base
+
+real 
+
+0 20 40 ACGT
+
+generated 
+
+0 20 40 ACGT
+
+uniform 
+
+0.00.2
+
+0 20 40 
+
+position 
+
+ACGT
+
+real − real 
+
+0 20 40 
+
+position 
+
+ACGT
+
+generated − real 
+
+0 20 40 
+
+position 
+
+ACGT
+
+uniform − real 
+
+−0.025 0.000 0.025 A C G T0.00.2
+
+> global frequency  real generated uniform
+
+−2 0
+
+predicted C0 
+
+0.00.51.0
+
+> density  real generated uniform
+
+Figure 9 Comparison of real yeast DNA sequences, sequences generated by the parent-disjoint L = 50 model, and a uniform baseline. Top row: position-wise base frequencies for the three sets, on a shared colour scale. Middle row: the corresponding differences from the real frequencies. Bottom row: global base marginals and the cyclizability distributions. The generated samples reproduce the real position-wise base-frequency structure and global base marginals, whereas the uniform baseline lacks the observed nucleotide biases. Cyclizability score distributions further show that generated sequences better match the real sequence distribution. 
+
+36 −1 0 1
+
+predicted C0 ( fguide )
+
+020 40 60   
+
+> count
+> MAE to 0.30: 0.560 unguided dMFM guided (a) No guidance ( γ= 0 ).
+
+−1 0 1
+
+predicted C0 ( fguide )
+
+050 100 150     
+
+> count
+> MAE to 0.30: 0.163
+> (b) Moderate guidance ( γ= 2 , 4 inner steps, N= 8 ).
+
+−1 0 1
+
+predicted C0 ( fguide )
+
+0100 200 300      
+
+> count
+> MAE to 0.30: 0.049
+> (c) Strong guidance ( γ= 8 at the op-erating point, 1 inner step, N= 32 ).
+
+Figure 10 Degrees of tilt of the cyclizability distribution as the guidance strength γ varies, for the parent-disjoint L = 50 
+
+model. Each panel overlays the unguided and guided score distributions; at γ = 0 the two coincide. The three strengths are chosen from a sweep over γ ∈ { 0, 1, 2, 4, 8, 32 }. All three panels are n = 1000 paired guided–unguided samples at target 0.30 ;mean |fguide − 0.30 | is 0.560 , 0.163 and 0.049 left to right. The ladder is not monotone in γ at a fixed (steps , N ) split — it is best at γ = 4 and regresses by γ = 32 — so the rightmost panel is the one-step, N = 32 operating point rather than a larger γ.0.0 0.5
+
+t
+
+10 −5
+
+10 −3
+
+10 −1
+
+10 1
+
+> ‖∇ Vt‖
+> unguided guided
+
+0.0 0.5
+
+t
+
+−4
+
+−20
+
+> estimated  Vt
+
+0.0 0.5
+
+t
+
+−10
+
+> guide score of endpoint
+
+Figure 11 Demonstration of guidance using dMFM, for one guided and one unguided DNA sample from the parent-disjoint 
+
+L = 50 model. Left: the norm of the value gradient along the trajectory, on a logarithmic axis. Middle: the estimated value. Right: the guide-predicted score of the current endpoint estimate. The gradients push the discrete variables in ambient space towards a sequence of higher reward. The sample shown is representative of the set; per-sample traces for the remaining samples are produced by the same script. 
+
+Comparison Total variation Real (train parents) vs. real (held-out parents) 0.0101 Generated vs. real (held-out parents) 0.0144 Uniform vs. real (held-out parents) 0.1064 
+
+Table 16 Total-variation distance between global base-composition marginals. The first row is the distance between two disjoint sets of real parents, a finite-sample reference for variation between real splits. Generated sequences are closer to held-out composition than the uniform baseline. 
+
+## F.5 Posterior diversity diagnostics 
+
+We ran additional DNA ablations to check posterior recovery, gradient-estimator scaling, and sequence quality after steering. Posterior recovery is evaluated by comparing normalized pairwise Hamming distances from dMFM posterior samples to the corresponding GLASS posterior sampler across sequence lengths and intermediate 37 times. The distances closely match the GLASS reference across lengths L ∈ { 50 , 100 , 200 , 400 } and times 
+
+t ∈ { 0, 0.25 , 0.5, 0.75 }, showing that dMFM preserves posterior diversity rather than collapsing to a single endpoint under scaling. Note that it’s expected that diversity will collapse for increasing t.
+
+Table 17 Posterior diversity scaling; entries are dMFM / GLASS normalized pairwise Hamming distances. 
+
+t L = 50 L = 100 L = 200 L = 400 0.00 0.732 / 0.736 0.737 / 0.738 0.742 / 0.740 0.731 / 0.733 0.25 0.713 / 0.716 0.711 / 0.714 0.717 / 0.717 0.714 / 0.713 0.50 0.563 / 0.555 0.552 / 0.563 0.556 / 0.559 0.567 / 0.555 0.75 0.063 / 0.059 0.056 / 0.060 0.061 / 0.061 0.067 / 0.060 
+
+## F.6 dMFM direction diagnostic against GLASS 
+
+At L = 50 we compare one-step and four-step students with a GLASS-128 gradient reference. The stored reference is near zero relative to the estimates, so raw per-coordinate MAE largely measures estimate magnitude. We report direction agreement instead, averaging the recorded 32-state, four-repeat grids at t = 0 .5. Near-zero reference directions remain sensitive to numerical and Monte Carlo error; this diagnostic is not a proof of posterior accuracy. The independent GLASS-2048 study in Appendix F.2 uses a separate protocol and also includes finite-reference uncertainty. 
+
+Table 18 Cosine similarity between the dMFM value gradient and a GLASS-128 reference at L = 50 , as a function of the number of posterior samples (MC). For direction-normalized guidance, this is more informative than raw MAE: the reference gradient has norm ≈ 0.01 against estimates of 0.2–10 , so a per-coordinate MAE mostly measures the estimate’s own size. At the one-step operating point used throughout (top row of each reward), direction improves steadily with MC; composing the four-step student four times (bottom row) does not. Each entry averages 32 conditioning states and four noise repeats. 
+
+Reward dMFM configuration MC=1 MC=2 MC=4 MC=8 MC=16 MC=32 GC 1-step (operating point) 0.115 0.112 0.152 0.175 0.227 0.297 
+
+4-step student ×4 0.137 0.142 0.128 0.112 0.122 0.142 Motif 1-step (operating point) 0.140 0.148 0.170 0.196 0.258 0.302 
+
+4-step student ×4 0.170 0.132 0.146 0.128 0.154 0.158 Conjunction 1-step (operating point) 0.049 0.048 0.074 0.102 0.142 0.176 
+
+4-step student ×4 0.082 0.083 0.085 0.073 0.061 0.076 
+
+## F.7 multiMFM Toy Example 
+
+F.7.1 Multimodal Flag Example 
+
+We first showcase an example of multiMFM in a synthetic toy example of colored particles in R2. The state space is x = ( c, y 1, y 2) where c ∈ C := {Blue , Red , White } and y1, y 2 ∈ R. We let p0 = N (0 , I3) × N (0 , I2) and 
+
+p1 = U(C) × U ([ −1, 1] 2). We first train a multimodal flow matching model to learn p1, before we train a multimodal Meta Flow Map. As our first demo we use a multimodal reward given where a reward rNorway is dependent the relationship of position (continuous) and color (discrete). Here we do the steering only on the discrete coordinates, and we observe the shape of the base distribution (square) is maintained. The second reward rSmiley is similarily depending on both position and color, but we here steer both position and color simultaneously. Note that as sampling is still stochastic, so we expect low-reward samples to also occur. More details are in Appendix E.2. Throughout, let X1 = ( c, y ) denote the joint endpoint, where c ∈ RK are the model-order color coordinates and 
+
+y = ( y1, y 2) ∈ R2 is the spatial coordinate. We use the smooth box indicator 
+
+σk(z; a, b ) = sigmoid  k(z − a) sigmoid  k(b − z),
+
+38 which approximates 1[a,b ](z) as k → ∞ . We also use the soft union 
+
+a ⊔ b = 1 − (1 − a)(1 − b).
+
+F.7.2 Norway flag reward 
+
+The Norway reward defines three soft regions in the ( y1, y 2) plane and assigns a target color to each region. Let 
+
+x0 denote the horizontal center of the vertical bar, and let wW and wB denote the white and blue half-widths, with wB < w W . The white and blue Nordic crosses are 
+
+W (y) = σk(y1; x0 − wW , x 0 + wW ) ⊔ σk(y2; −wW , w W ),B(y) = σk(y1; x0 − wB , x 0 + wB ) ⊔ σk(y2; −wB , w B ).
+
+These define nonnegative soft region scores in the color order ( R, B, W ): 
+
+sR(y) = 1 − W (y), sB (y) = B(y), sW (y) = W (y) 1 − B(y).
+
+We then reorder these scores into the model color convention ( B, W, R ): 
+
+s(y) =  sB (y), s W (y), s R(y) ∈ R3
+
+> ≥0
+
+.
+
+If c is represented as probabilities, the reward is 
+
+rNorway (X1) = ⟨c, s (y)⟩.
+
+The log-reward used for value estimation is log rNorway (X1) = log(max {⟨ c, s (y)⟩, ε }) .
+
+If c is represented as logits, we instead use the region-conditioned log-softmax reward log rsoft Norway (X1) = ⟨s(y), logsoftmax( c)⟩ .
+
+Optionally, s(y) is stop-gradiented when we want the reward to guide only the categorical coordinates. 
+
+F.7.3 Smiley reward 
+
+The smiley reward replaces the cross-shaped regions with three localized features: two Gaussian eyes and a parabolic mouth. Define 
+
+G(y; μ, σ ) = exp 
+
+Å
+
+− ∥y − μ∥22
+
+2σ2
+
+ã
+
+.
+
+With eye centers 
+
+μR = ( −xe, y e), μB = ( xe, y e),
+
+and shared scale σe, define 
+
+ER(y) = G(y; μR, σ e), EB (y) = G(y; μB , σ e).
+
+The mouth is a Gaussian tube around the parabola y2 = y0 + κy 21 , gated to a finite rectangle 
+
+M (y) = exp 
+
+Å
+
+− (y2 − y0 − κy 21 )2
+
+2σ2
+
+> m
+
+ã
+
+σk(y1; −mx, m x)σk(y2; m− 
+
+> y
+
+, m + 
+
+> y
+
+).
+
+A square gate restricts the reward to the learned spatial support: 
+
+S(y) = σk(y1; −1, 1) σk(y2; −1, 1) .
+
+39 In model color order ( B, W, R ), the feature scores are 
+
+s(y) = S(y) EB (y), M (y), E R(y) ∈ R3
+
+> ≥0
+
+.
+
+These scores are not normalized; the smiley features are localized, so most of the plane has s(y) ≈ 0. The smiley reward couples spatial features to color probabilities by 
+
+rSmiley (X1) = 
+
+> K
+
+∑
+
+> k=1
+
+softmax( c/T )k sk(y),
+
+where T is the color temperature. The corresponding log-reward is computed as log rSmiley (X1) = logsumexp k
+
+log  max {sk(y), ε } + log softmax( c/T )k
+
+ .
+
+This rewards samples that place the correct color on the corresponding spatial feature. 
+
+## F.8 Training details for molecular models 
+
+We trained unconditional TABASCO-based molecular generators on QM9 and GEOM-Drugs, jointly modeling heavy-atom identities and three-dimensional coordinates. For each dataset, we froze the generator and trained a multimodal meta flow map (MFM) using its GLASS posterior velocity as the teacher. Distillation used a fixed subset of each training set rather than all of it: 150 ,000 of the ≈ 1.17M GEOM-Drugs molecules, and 49 ,744 of the 50 ,000 QM9 molecules on which the QM9 base generator was trained (the remaining 256 were held out for evaluation). The same frozen QM9 MFM was used for all six property-guidance tasks. Base-model hyperparameters are listed in Table 19. 
+
+## F.9 QM9 and GEOM-Drugs steering protocol 
+
+Use during guidance. The QM9 student used in Table 2 is the 100,000-update cross-entropy/ESD checkpoint following the 40,000-update diagonal phase. It is evaluated with four off-diagonal flow-map jumps and 32 posterior samples within a 128-step outer ODE trajectory, with guidance acting in t ∈ [0 .05 , 0.95]. Both QM9 rows of Table 2 come from the same guided run. One configuration per property was selected under a common rule — lowest oracle MAE with final-endpoint PoseBusters validity in [0 .90 , 0.93] — over the guidance strength γ, the reward scale λ, a per-molecule RMS cap on the guidance gradient (applied separately to coordinate and atom gradients), and the earliest time tmin from which steer-search may select a candidate. The oracle was used for configuration selection. We evaluated the selected settings with three distinct generation seeds (7, 99, 2024). For each property, the first 1,000 atom counts and targets for seed 99 also appear in the earlier evaluation in Table 29.                                 
+
+> Table 21 QM9 guidance settings shared by paired endpoint and SS outputs. A dash means no cap.
+> Cvμα∆εεHOMO εLUMO
+> γ8615 132.75 Reward scale λ0.75 2.16 0.15 3000 10000 6000 Gradient RMS cap 1.01.50.3––2.0
+> tmin (SS earliest time) 0.50.90.60.70.60.8
+
+In the three-seed confirmation, SS reduces all-output oracle MAE for all six properties. Using the unrounded seed means underlying Table 2, the reductions range from 1 .3% for HOMO to 13 .6% for LUMO. Guide-predicted error falls by 41–73%, as expected when the guide itself ranks the candidates. The selected GEOM-Drugs MFM used two flow-map integration steps and eight posterior samples within a 100-step outer ODE trajectory. For GEOM-DRUGS the reward was tilted with λ = 20 and the value gradient 40 Table 19 Base-model training hyperparameters for the TABASCO molecular experiments. Checkpoint steps identify the generators used for MFM distillation and guidance. The GEOM-Drugs effective batch includes seven additional random rotations of each molecule.                                                              
+
+> Hyperparameter QM9 GEOM-Drugs
+> Data / state
+> Training set 50 ,000 molecules ≈1.17M conformers Hydrogen atoms Excluded Excluded Maximum heavy atoms in data 971 Atom-vector dimension 99Coordinate normalization divisor 1.02.0Probability path Linear Linear Training-time distribution Beta(1 .8,1) Beta(1 .8,1)
+> Architecture
+> Hidden width 64 256 Transformer layers 416 Attention heads 48Cross-attention Enabled Enabled
+> Optimization
+> Optimizer AdamW Adam Optimizer ( β1, β 2)(0 .9,0.999) (0 .9,0.995) Learning rate 2×10 −32×10 −3
+> Learning-rate schedule Constant Constant Weight decay 0.01 0Gradient clipping ( ℓ2)1.00.5EMA decay —0.999
+> Training
+> Batch before rotation copies 128 512 Additional rotation copies 07Batch including rotation copies 128 4,096 Selected checkpoint step 100 ,000 89 ,310 Coordinate / atom loss coefficients 1.0/0.11.0/0.1
+
+scaled by the guidance strength γ = 2 ( mu in the released code), applied at every outer step for t ∈ [0 .1, 0.9]. These settings were chosen in earlier pilot sweeps and the confirmation runs use fresh generation seeds 101–112; the run records do not enforce exclusion of a held-out target pool, so we do not claim one. The matched-cap block of Table 4 uses four posterior samples and guides every second step, i.e. a cheaper setting than the one above. These inference settings are separate from the training budgets above. These molecular experiments therefore use few-step posterior sampling rather than a single map evaluation. Note that the samplers (1) and (16) carry the coefficient σ2 
+
+> t
+
+/2 = (1 − t)/t in front of the estimated value gradient, whereas the implementation that produced the reported GEOM-DRUGS numbers multiplies the estimate by the constant γ above — that is, it integrates the practical sampler (17) used throughout this work. With γ = 2, the ratio of the practical coefficient to the ideal one is 2 t/ (1 − t), ranging from 2 /9 at t = 0 .1 to 18 at t = 0 .9. 
+
+Fingerprint guide predictor. The guide E maps a heavy-atom molecule (coordinates and atom types) to a 1024-bit structural fingerprint. It follows TFG-Flow’s predictor for this task: a six-layer E(3)-equivariant graph network (128-dimensional node features, 128-dimensional edge features, attention, SiLU) whose node features are mean-pooled over the real atoms and mapped by a linear head to 1024 logits, 1 .06M parameters in total. Atom types are embedded in 64 dimensions from the GEOM-DRUGS heavy-atom vocabulary (C, N, O, F, S, Cl, Br, I and a dummy class) and coordinates are consumed in the generator’s frame (Å divided by 2 .0). Targets are the OpenBabel FP2 path fingerprint of the molecule, with bonds re-perceived from the 3-D coordinates, which is TFG-Flow’s fingerprint definition. Training minimises the binary cross-entropy of the 1024 bits on 1 ,172 ,182 GEOM-DRUGS molecules, with 146 ,401 held out for validation and model selection by validation Tanimoto 41 Table 20 Hyperparameters of the selected final MFM training phases. The update counts refer to these phases only. Both students were initialized from previously trained MFM checkpoints: the QM9 student from a preceding 40 ,000 -update diagonal-only phase at peak learning rate 2 × 10 −4, itself initialized from the frozen base-flow weights. 
+
+Hyperparameter QM9 GEOM-Drugs 
+
+Architecture / training 
+
+Hidden width / layers / heads 64 / 4 / 4 256 / 16 / 8Conditioning Additive Additive Velocity parameterization Endpoint Endpoint Batch per GPU 64 96 Number of GPUs 1 4Global batch 64 384 Selected updates in phase 100 ,000 10 ,000 Cosine schedule horizon 100 ,000 30 ,000 Time-embedding max frequency 4 200 
+
+Optimization 
+
+Optimizer Adam Adam Peak learning rate 5 × 10 −5 10 −4
+
+Warmup steps 500 500 Gradient clipping ( ℓ2) 1.0 1.0EMA decay 0.999 0.995 
+
+Objective / conditioning 
+
+Objective Diagonal + ESD Diagonal + ESD Atom loss Cross-entropy Squared error Coordinate / atom weights 1.0 / 1.0 1.0 / 1.0Diagonal / ESD loss weights 1.0 / 1.0 2.0 / 1.0ESD delta / target clip None 8.0 / 10 .0Maximum inner-time jump u − s 1.0 0.15 Inner-gap anneal fraction 0.5 0.2Maximum training time 0.95 0.95 Conditioning states Noised data endpoints Noised data endpoints Extra mass at tcond = 0 0 0.1
+
+similarity (predictions thresholded at 0 .5). We used AdamW with gradient clipping 1 .0 and trained in four legs, warm-starting each from the previous: one single-GPU leg at learning rate 10 −4, then two three-GPU legs (per-GPU batch 256, global 768) at 3 × 10 −4, and a final three-GPU leg of 40 epochs at peak learning rate 10 −3
+
+with 500 warmup steps and cosine decay. Validation Tanimoto progressed 0 .764 → 0.788 → 0.817 → 0.852 across the legs; the selected checkpoint is epoch 34 of the last leg, with validation Tanimoto 0 .852 and validation BCE 0.0686. 
+
+## F.10 Mode collapse checks on molecular steering 
+
+We compute PoseBusters (PB) validity over all generated molecules, including conversion failures in the denomi-nator, using each dataset’s PB configuration. Table 22 reports QM9 validity for the 1,000-output runs described in Appendix H.4. On GEOM-DRUGS, guided and unguided outputs share the same initial noise and targets. 42 Table 22 PoseBusters validity (%). The guided QM9 columns use the CE/ESD student, with 1,000 outputs per run and respectively 1, 3, 3, 4, 3, and 3 runs in the property order shown. We give mean ± SEM across runs where available. Several runs reuse a seed. The shared unsteered baseline uses generation seeds 1, 2, and 3. The GEOM-DRUGS row pools three replicates of 4,096 outputs per arm, each comprising four distinct generation seeds. 
+
+Dataset Guidance target N Unsteered (%) MultiMFM (%) MultiMFM-SS (%) 
+
+QM9 Cv 1,000 98 .4 ± 0.23 90 .5 98 .4QM9 μ 1,000 98 .4 ± 0.23 91 .3 ± 0.15 96 .2 ± 0.06 QM9 α 1,000 98 .4 ± 0.23 92 .5 ± 0.36 98 .5 ± 0.20 QM9 ∆ε 1,000 98 .4 ± 0.23 91 .8 ± 0.30 98 .4 ± 0.26 QM9 εHOMO 1,000 98 .4 ± 0.23 90 .2 ± 0.58 98 .1 ± 0.44 QM9 εLUMO 1,000 98 .4 ± 0.23 90 .6 ± 0.17 97 .2 ± 0.19 GEOM-Drugs Structural fingerprint 4,096 × 3 87 .5 89 .5 –
+
+QM9 PB validity was 98 .4 ± 0.23% before steering, 90 .2–92 .5% with multiMFM, and 96 .2–98 .5% with multiMFM-SS. For the GEOM-DRUGS fingerprint-guidance runs, validity was 89 .5%, against 87 .5% for the unsteered base generator on the same molecules. QM9 summaries contain both a uniqueness fraction and a fraction normalized by the total number generated. Let nSMILES be the number of molecules for which a SMILES string was obtained, 
+
+nunique the number of distinct strings, and N the number generated. The recorded metrics are 
+
+U = nunique 
+
+nSMILES 
+
+, Uall = nunique 
+
+N . (50) SMILES were produced using RDKit’s MolToSmiles . The uniqueness calculation precedes PB filtering: these numbers describe the molecules with generated SMILES, not the subset that passes every PB check. As seen in Table 23, the uniqueness improves under steering. 
+
+Table 23 QM9 uniqueness (%) in the earlier diagonal-student experiment (Appendix H.10). Each entry is the mean ±
+
+SEM across generation seeds 1, 2, and 3, with 1,000 outputs per seed and property. Both steered uniqueness measures use guided endpoints. Steer-search uses separately tuned trajectories and selects among posterior look-aheads and the endpoint. The unsteered column uses the same baseline runs as Table 22. 
+
+Target Unsteered U (%) Steered U (%) Steered Uall (%) Steer-search U (%) 
+
+Cv 70 .8 ± 0.51 94 .2 ± 0.40 92 .9 ± 0.52 97 .7 ± 0.22 
+
+μ 70 .8 ± 0.51 88 .2 ± 0.28 87 .3 ± 0.32 97 .8 ± 0.39 
+
+α 70 .8 ± 0.51 94 .6 ± 0.17 93 .9 ± 0.06 98 .3 ± 0.23 ∆ε 70 .8 ± 0.51 89 .3 ± 0.63 88 .9 ± 0.72 97 .5 ± 0.33 
+
+εHOMO 70 .8 ± 0.51 90 .9 ± 0.90 89 .9 ± 0.82 98 .2 ± 0.32 
+
+εLUMO 70 .8 ± 0.51 90 .8 ± 0.34 90 .1 ± 0.32 97 .9 ± 0.35 
+
+# G Licences 
+
+We used QM9 for molecular property-guided generation experiments. QM9 is cited through its original dataset paper (Ramakrishnan et al., 2014); the dataset card we used lists the license as CC0 1.0. GEOM-DRUGS is taken from (Axelrod and Gómez-Bombarelli, 2022). We used PoseBusters (Buttenschoen et al., 2024) for physical-validity evaluation; the PoseBusters repository is licensed under the MIT License. For DNA experiments, we used 50-bp yeast DNA sequences and cyclizability measurements from the loop-seq study of (Basu et al., 2021). The corresponding Nature data-availability statement reports that sequencing data are deposited in NCBI SRA under accession PRJNA667271, that source data are provided with the paper, and that there are no restrictions on data availability. We did not identify a separate software-style license for the supplementary loop-seq data. 43 50 100 200 400 800 Integration steps 10 −2           
+
+> 6 × 10 −3
+> 2 × 10 −2
+> 3 × 10 −2
+> Total variation
+> (a) Exact 256-state toy
+> Guided vs. target Direct target control
+> 24816 Posterior samples N 0.14 0.16 0.18 0.20 0.22 Oracle MAE
+> (b) DNA hard-token guidance
+> Tuned pathwise, N=16
+> 246810 12 Target offset k(SD) 0.2 0.4 0.6 0.8 Radius-of-gyration MAE ( Å)
+> (c) GEOM target selectivity
+> multiMFM Best-of-4
+
+Figure 12 Controls for guidance and target selectivity. (a) Exact discrete toy: guided samples and direct-target integration control. (b) DNA hard-token guidance: oracle MAE, with SEM across seeds; the dashed line is tuned pathwise guidance. (c) GEOM radius-of-gyration targeting: SEM across 128 molecules from one seed at each target offset. Panels use distinct protocols, detailed in Appendix H. 
+
+# H Additional Controls, Protocols, and Cost Accounting 
+
+## H.1 Exact discrete law and guidance estimators 
+
+The toy uses length four and four tokens, a seeded distribution over all 256 states, and a quadratic terminal reward. Exact enumeration supplies the base denoiser, posterior mean, and tilted target; no network is trained. For each integration resolution we draw 500,000 samples. The direct-target control integrates a flow with the analytically tilted endpoint law. Total variation is computed between the empirical categorical histogram and the analytic target, so finite-sample error remains even with accurate integration. The target and base distributions differ by TV 0 .3936. At 800 integration steps, guided samples have TV 0 .0058 from the exact target. At 400 steps, multiplying the prescribed guidance correction by 0 , 0.5, 1, or 1 .5 gives target TVs 0 .3937 , 0.2143 , 0.0063 ,
+
+and 0 .1734 in a separate coefficient sweep. This tests the coefficient as well as numerical refinement. Substituting the discrete base drift below gives 
+
+σ2
+
+> t
+
+2 d∇V t(xt) = 
+
+∑ 
+
+> i
+
+wiZi − ψt(xt)1 − t , wi = er(Zi)
+
+∑ 
+
+> j
+
+er(Zj ) . (51) For categorical posterior draws Zi, this evaluates r on hard tokens and requires no reward or sampler derivatives. Finite learned maps are decoded to hard tokens in our DNA implementation, introducing posterior approximation error. Self-normalized weights remain biased at finite N ; at N = 1 they are reward-independent. We therefore test N ≥ 2. Molecular experiments use the pathwise estimator (3); the new DNA estimator and scaling controls use (4). In the molecular implementation we use a tuned strength γ in place of the ideal coefficient, with a scaled terminal reward inside the value function: 
+
+dX t =  bt(Xt) + γ C t[‘∇Vt(Xt)]  dt. (52) Here Ct applies the experiment’s guidance window and gradient cap; DNA additionally uses direction normalization at the stated operating points. The reward scale changes posterior importance weights and cannot generally be absorbed into γ. These practical settings are reported with each experiment and do not preserve the ideal-law guarantee. A relaxed-denoiser diagnostic gives cosine similarities to the exact value gradient of about 0 .94–0 .98 at t = 0 .1–0 .75, but the relaxed gradient nearly vanishes at t = 0 .9. This finite toy does not establish an unbiased pathwise estimator for categorical endpoints. In learned DNA experiments, Eq. (4) decodes the look-aheads to hard one-hot sequences before reward evaluation. The rule still depends on posterior quality and can have high importance-weight variance. 44 Table 24 DNA guidance at y⋆ = 0 .30 , mean ± SEM across repeats of 300 outputs. The two rules use guide-selected configurations from the same allocation/window sweep. The final Eq. (4) configurations use eight fresh confirmation seeds; Eq. (3) uses five evaluation seeds. Timing is measured separately in Table 27. 
+
+# Rule Posterior samples N Repeats Oracle MAE Eq. (4) 2 5 0.2192 ± 0.0038 Eq. (4) 4 5 0.1408 ± 0.0009 Eq. (4) 8 8 0.1335 ± 0.0027 Eq. (4) 16 8 0.1281 ± 0.0015 Eq. (3), tuned 16 5 0.1321 ± 0.0029 
+
+Table 25 Controlled DNA distillation ablation, target y⋆ = 0 .30 . Mean ± SEM over three seeds of 300 outputs. Each row uses 848 generator forward calls, Eq. (4) , the same guide, strength, and guidance window. Reward-call counts differ; equal generator counts do not imply equal FLOPs. 
+
+# Posterior sampler Samples N Inner steps S Oracle MAE dMFM 16 1 0.1705 ± 0.0037 GLASS 16 1 0.5681 ± 0.0074 GLASS 8 2 0.1973 ± 0.0028 GLASS 4 4 0.2722 ± 0.0067 GLASS 2 8 0.4122 ± 0.0079 
+
+For a separate comparison of gradient directions, we evaluate the two rules at 16 states per time with 2,048 posterior samples. At t = 0 .7 and 0 .8, both rules have redraw cosine similarity above 0 .7 in 15 of 32 cases. On those 15 cases, their mean cross-rule cosine is 0 .87. At t = 0 .9 the estimated gradients are small and directional agreement breaks down. This conditional comparison complements the final design errors in Table 24. 
+
+Ablation scope. The controlled distillation experiment holds guidance strength and window fixed; it is separate from the tuned estimator experiment. The former uses three seeds of 300 samples at target 0 .30 and fixes N S = 16. The latter selects windows and sample allocations with guide-only pilots; the best gradient-free configurations are checked on fresh seeds. Its N = 2 , 4 entries use five evaluation repeats and N = 8 , 16 use eight confirmation repeats. All displayed uncertainties in these two tables are SEM across seed means, not across individual sequences. A deterministic terminal-flow-map look-ahead control reaches 0 .1425 ± 0.0034 at the top tested allocation. This is a control for the steering rule associated with flow maps, not an independently trained reproduction of every Riemannian MeanFlow component. Its teacher solve is assigned one effective map call, favoring that baseline in call accounting. 
+
+## H.2 Fixed-quality DNA steering 
+
+The reward is a smooth conjunction of four motifs ( TTTTTC , AAAATT , GAATTC , CACGTG ). Each motif-match score uses temperature 0.1, and the four scores are combined by a smooth minimum, also with temperature 0.1. At each length, 2,048 unguided sequences from a separate seed give the reference mean and SD of the score and the reference diversity. The target is placed k = 3 or k = 5 reference SDs above the mean, and the quadratic reward 45 Table 26 Fixed-quality DNA steering. For each length and target, the fastest tested setting that passes all three criteria on all three seeds, with ± SD over seeds. FK has no passing setting at k = 5 for K ∈ { 8, 16 , 32 }, so we list its lowest error instead.                                                                                                        
+
+> Length (bp) kMethod Nor KNormalized MAE ms/sequence 50 3dMFM 80.261 ±0.016 16 .57 ±0.01 50 3FK 16 0.453 ±0.038 20 .50 ±0.00 50 5dMFM 16 0.359 ±0.026 20 .37 ±0.04 50 5FK –1.436 (lowest) –200 3dMFM 80.211 ±0.011 32 .22 ±0.06 200 3FK 16 0.328 ±0.076 83 .61 ±0.00 200 5dMFM 16 0.260 ±0.020 51 .67 ±0.03 200 5FK –1.116 (lowest) –400 3dMFM 80.294 ±0.020 66 .83 ±0.02 400 3FK 16 0.241 ±0.023 194 .55 ±0.83 400 5dMFM 16 0.412 ±0.024 112 .31 ±0.01 400 5FK –0.954 (lowest) –
+
+has a width of 0.5 reference SD. Since targets are set relative to each length’s own reference, raw reward values are not comparable across lengths. A setting passes if its three-seed means reach normalized MAE ≤ 0.5, mean pairwise Hamming distance of at least 90% of the reference, and uniqueness of at least 95%; every passing setting we report also passes on each seed separately. We sweep the number of posterior samples N ∈ { 8, 16 , 32 } for dMFM and the number of particles K ∈ { 8, 16 , 32 } for FK. dMFM uses one student step, 96 base steps, guidance window [0 .46 , 0.95], a unit-normalized direction and a coefficient cap of 300, with the guidance strength chosen from {8, 16 , 32 , 64 }. FK uses 96 stochastic base steps, checks for resampling every eight steps with an effective-sample-size threshold of 0.5, and chooses its inverse temperature from {10 , 30 , 50 , 100 }. We choose the strength or temperature using a separate 50-sequence pilot for each configuration, then evaluate on three fresh seeds of 100 sequences each. We report the fastest setting that passes; this choice uses the evaluation pass/fail outcome and is limited to the settings tested. These practical settings do not preserve the ideal tilted law. Each length is run on one H200 with batch size 25 for both methods. Times cover generation, reward evaluation and FK resampling, but not model loading, reference calibration, pilot runs, warmup, file I/O or post-hoc diversity diagnostics. Accuracy and timing come from the same evaluation runs and describe sampling after configuration. Results are listed in Table 26. At k = 3, dMFM passes with N = 8 at every length, taking 16.6, 32.2 and 66.8 ms per sequence at 50, 200 and 400 bp; FK passes with K = 16 and takes 20.5, 83.6 and 194.5 ms. At k = 5, dMFM passes with N = 16 at every length, while FK fails the accuracy threshold for every budget and temperature in our grid. Complementary posterior and gradient diagnostics appear in Appendix H.8. 
+
+## H.3 Compute accounting and wall-clock measurements 
+
+We distinguish generator forward calls, generator backward work, reward evaluations, and elapsed time. A forward-equivalent counter with backward multiplier two is a proxy for generator work, not a hardware-independent FLOP total. In particular, the DNA counter of backward traversals counts a batch containing all posterior draws; adding one constant per traversal does not count its full per-output work. We therefore give the raw components and measured time instead of treating those counters as fully matched compute. On QM9, the shared-generator polarizability comparison uses 128 outer steps. The 470-call multiMFM point aggregates six seeds at guidance strength 2.5 and gives all-output MAE 1 .667 ± 0.057 Bohr 3 with PB validity 78 .5%. DPS uses three seeds and gives 2 .477 ± 0.072 Bohr 3 at 473 calls with PB validity 79 .5%. Errors here are mean ± SD across seeds, with 512 outputs per seed. These runs use the same base generator, guide, oracle, and PB protocol and retain invalid outputs in the MAE. Best-of-four gives MAE 3 .592 ± 0.092 and PB validity 98 .2% 46 Table 27 DNA cost audit, one H200, length 50, 400 outputs per repeat and three timing repeats. Reward evaluation is included. Each of the 47 pathwise backward traversals covers all 16 posterior draws and rewards. These timings and the accuracy ablations use separate runs. 
+
+Configuration Base fwd Student fwd Reward fwd Backward traversals ms/output dMFM, Eq. (3), N = 16 96.0 752.0 753.0 47.0 11.74 dMFM, Eq. (4), N = 16 96.0 752.0 753.0 0.0 5.96 GLASS, Eq. (4), N = 8, S = 2 848.0 0.0 377.0 0.0 9.17 
+
+at 512 generator calls, illustrating the validity–accuracy tradeoff. In the three-seed strength sweep at the same budget, increasing γ from 2.5 to 2.75 changes all-output MAE from 1.644 to 1.746 and PB validity from 78.5% to 73.6%. These counts omit reward work. The six multiMFM accuracy runs also logged 3.57–3.67 seconds per batch of 512 outputs on an A100 40GB (median 7.06 ms/output for the guided trajectory, before final selection and evaluation). The corresponding 473-call DPS runs recorded errors and call counts only. Separately, an A100 timing audit (batch 128, three repeats after warmup, float32) measures 39.5 ms/output for a multiMFM operating point with 358 generator forwards, 230 generator backwards, and 115 reward forwards and backwards. DPS at another operating point takes 15.0 ms/output with 185 generator forwards, 57 generator backwards, and 57 reward forwards and backwards. FK takes 6.3 ms/output with 1,144 generator forwards and 120 reward forwards. These are not the same operating points as the 470/473 comparison and do not establish a matched-accuracy speed ranking. Loading and evaluation-only oracle scoring are excluded. SS conversion, PB filtering, and candidate selection are not included in the multiMFM GPU timing. The posterior map is trained once per base generator. For the older diagonal QM9 student used in the compute controls, identified jobs took 73 minutes on one H200 and a further 26 minutes on one A100 for refinement. These durations include job overhead and may include updates beyond the chosen checkpoints; earlier checkpoint ancestry is incomplete. They are documented training stages, not a complete cumulative distillation total. That student has 363,465 parameters and the base checkpoint 338,121 state-dictionary elements. For the student in Table 2, the two training logs record 40,000 diagonal updates in 19.5 minutes and 100,000 additional consistency updates in 130.6 minutes. Both stages used batch size 64 on one H100 80GB GPU. Their total of 150.1 minutes includes in-run evaluations and excludes base-model pretraining and hyperparameter search. 
+
+## H.4 Molecular evaluation populations and published context 
+
+Table 28 reports all-output and PB-subset MAEs for the three seeds (7, 99, 2024) in Table 2. Each seed generates 1,024 molecules per property. For comparison, we reran TFG-Flow with seeds 42, 43, and 44, generating 4,096 molecules per seed. The rerun gives endpoint PB validity of 80 .4–87 .3% across the six properties. Its MAEs and validity rates are evaluated together, while Table 2 quotes the published TFG-Flow MAEs. Table 29 separately reports the earlier 1,000-output evaluation with the same student and steering settings. Its repeat counts and uncertainty convention follow below. Plain and SS entries are respectively the final endpoint and selected output of each identical trajectory. All-output MAEs retain invalid outputs; PB-subset MAEs condition on the returned molecule passing PB. There are 1, 3, 3, 4, 3, and 3 runs for Cv , μ, α, gap, HOMO, and LUMO. Reported uncertainty is sample SD divided by the square root of the number of runs. Several repeats use seed 99, whereas the polarizability and LUMO runs use seeds 99, 7, and 23; these error bars must not be interpreted as independent-seed confidence intervals. Every run has 1,000 requested targets. We convert energy errors from Hartree to meV using 27 , 211 .386 meV/Hartree. Per-molecule paired significance is not inferred from these summaries. The common configuration-selection rule minimizes oracle error within an endpoint PB-validity band of [0 .90 , 0.93]; this is not a fully untouched-oracle evaluation. The sampling guide alone scores candidates during SS. These runs harvest one base-model endpoint prediction per eligible outer step, rather than the individual posterior samples used to estimate guidance. SS therefore changes the output-selection distribution and incurs additional inference and CPU work. Its higher PB rate does not describe the validity of integrated endpoints. 47 Table 28 QM9 confirmation at the settings of Table 21. Per property, each of three seeds produces 1,024 multiMFM trajectories or 4,096 TFG-Flow outputs. The rerun MAEs and PB rates come from the same outputs. We score all returned outputs, then the subset passing PB. Endpoints and SS outputs use the same trajectories. Values are mean ± sample SD over seeds. Energy errors are in meV.                                                                                                                                                                         
+
+> Method / population Cvμα∆εεHOMO εLUMO
+> TFG-Flow rerun, all outputs 1.772 ±0.051 0.824 ±0.025 2.319 ±0.085 804 ±6294 ±3953 ±14 TFG-Flow rerun, PB-valid outputs 1.786 ±0.051 0.787 ±0.038 2.028 ±0.012 744 ±16 264 ±5936 ±18 TFG-Flow rerun, PB validity (%) 83 .0±0.383 .8±0.580 .4±0.680 .9±0.784 .2±0.987 .3±0.4multiMFM, all outputs 0.445 ±0.010 0.592 ±0.011 1.103 ±0.091 494 ±11 246 ±2322 ±15 multiMFM, PB-valid outputs 0.421 ±0.010 0.568 ±0.010 1.084 ±0.076 472 ±12 233 ±1310 ±23 multiMFM, PB validity (%) 91 .1±0.491 .3±0.992 .4±0.390 .9±0.590 .0±0.591 .4±0.3multiMFM-SS, all outputs 0.431 ±0.010 0.575 ±0.015 1.020 ±0.054 470 ±7243 ±7278 ±14 multiMFM-SS, PB-valid outputs 0.428 ±0.010 0.562 ±0.008 1.018 ±0.054 470 ±6238 ±4275 ±15 multiMFM-SS, PB validity (%) 98 .5±0.195 .6±0.698 .3±0.398 .6±0.298 .0±0.197 .5±0.4
+
+Table 29 QM9 property MAE ( ↓), with energy errors in meV. Mean ± SEM over available runs of 1,000 outputs; Cv
+
+has one run and no error bar. Some repeats share the RNG seed, so these are run-level spreads, not independent-seed confidence intervals. Plain and SS rows use the same trajectories and guidance settings. PB-subset rows condition on validity. Published references use different generators and protocols (Appendix H.4). 
+
+Method / population Cv μ α ∆ε εHOMO εLUMO 
+
+EEGSDE (published) 0.941 0.777 2.50 487 302 447 UniGEM (published) 0.873 0.805 2.22 511 233 592 TFG-Flow (published) 1.75 0.817 2.32 804 364 941 multiMFM, all endpoints 0.453 0.598 ± 0.013 1.073 ± 0.011 492 ± 7 257 ± 3 315 ± 5multiMFM, PB-valid subset 0.436 0.559 ± 0.012 1.055 ± 0.008 465 ± 5 238 ± 1 306 ± 6multiMFM-SS, all returned outputs 0.430 0.574 ± 0.014 1.001 ± 0.008 453 ± 6 244 ± 4 276 ± 5multiMFM-SS, PB-valid subset 0.426 0.562 ± 0.015 0.994 ± 0.008 450 ± 6 238 ± 1 274 ± 4multiMFM PB validity (%) 90 .5 91 .3 ± 0.2 92 .5 ± 0.4 91 .8 ± 0.3 90 .2 ± 0.6 90 .6 ± 0.2multiMFM-SS PB validity (%) 98 .4 96 .2 ± 0.1 98 .5 ± 0.2 98 .4 ± 0.3 98 .1 ± 0.4 97 .2 ± 0.2Replicates 1 3 3 4 3 3
+
+## H.5 Independent polarizability checks 
+
+The property errors in Section 3.2 come from a learned oracle. To check polarizability without one, we take a separate multiMFM run of 300 polarizability-steered molecules, of which 297 convert to valid structures. Looking these up in QM9 by stereo-stripped canonical SMILES, we find 117 matches; 180 have no match under this lookup. For the 117 matches we use the existing QM9 DFT labels. These refer to the QM9 optimized geometry rather than to the exact generated conformer. They give a target MAE of 1.468 Bohr 3, compared with 8.972 when the targets are shuffled among the same molecules. For the other 180 molecules, we add hydrogens, relax the structure, and estimate the static polarizability from the D4 dispersion model in GFN2-xTB (Bannwarth et al., 2019). The xTB values are calibrated with an affine fit on 400 QM9 molecules (zero failures, correlation 0.942, residual MAE 1.931 Bohr 3 on the fitting set). On this subset the target MAE is 4.036 Bohr 3, compared with 10.77 under shuffling and 1.527 according to the learned oracle. Running xTB on all 297 molecules gives a calibrated MAE of 3.205 Bohr 3, or 3.472 Bohr 3 without the relaxation step. Both checks give lower errors for the requested targets than for targets shuffled within each subset. For the unmatched subset, the independent estimate gives a larger error than the learned oracle (Figure 5). Shuffling tests target association within the same generated structures. This is a single-property, single-seed check, and xTB is semiempirical, so the numbers should not be read as a DFT-level evaluation of the generated conformers. 48 H.6 Joint QM9 steering 
+
+For each requested molecule, the two targets are drawn independently from the QM9 distribution of each property, conditioned on the number of heavy atoms. Both methods are scored with the same property oracles. With predictions ˆ yi and targets ci, the joint reward weight is exp[ − ∑2 
+
+> i=1
+
+wi(ˆ yi − ci)2], with the gap measured in Hartree. Table 3 reports gap errors in meV. For ( Cv , μ ), (∆ ε, μ ) and ( α, μ ), multiMFM uses weights (0 .225 , 0.648), (900 , 0.648) and (0 .045 , 0.648), and TFG-Flow uses (0 .06059 , 0.427), (442 .9, 0.427) and (1 , 1). Settings for both methods were chosen on a 256-molecule pilot. For multiMFM we took the configuration with the smallest sum of the two oracle MAEs, each divided by the QM9 standard deviation of its property, among configurations with at least 90% endpoint PB validity. For TFG-Flow we used its own threshold of 75% RDKit validity. For the gap and dipole pair, four TFG-Flow configurations were run at full size and we report the best one. The final runs use seeds 7, 99 and 2024 for multiMFM and 42, 43 and 44 for TFG-Flow. Plain multiMFM and steer-search share the same trajectories; steer-search selects candidates by the joint guide score and PB validity. Each seed contributes one all-output MAE per property and one PB rate. The 90% validity threshold was applied on the pilot only, so validity in the final runs can be slightly lower. 
+
+## H.7 GEOM protocols and fingerprint controls 
+
+The radius-of-gyration sweep uses the same generator for guidance and best-of-four, one seed and 128 outputs at each k ∈ { 1, 2, 3, 4, 6, 8, 10 , 12 }. Targets use atom-count-conditioned reference means and SDs; multiMFM uses one inner step and two posterior samples. Error bars are SEM across molecules, not generation seeds. The metric is directly computed from heavy-atom coordinates. At k = 12, multiMFM has all-output MAE 0 .659 ± 0.018 Å and PB validity 89 .8%, versus 0 .810 ± 0.019 Å and 84 .4% for best-of-four. Generator forward-equivalent counts are 376 and 400. Figure 12c shows the full sweep: search is competitive at mild targets, while guidance helps at the strongest shifts. For fingerprint guidance, the generator supports up to 71 heavy atoms. We train a fingerprint predictor using the TFG-Flow architecture and fingerprint definition (Lin et al., 2025); a released TFG-Flow predictor checkpoint is not used. The log-reward is a scaled soft-Tanimoto score ( λ = 20) from the predictor, while evaluation counts FP2 fingerprints directly from each converted output. Guidance strength is γ = 2, with two inner map steps, eight posterior draws, 100 outer steps, and guidance at every step in t ∈ [0 .1, 0.9]. Settings were chosen in earlier pilot sweeps; the confirmation runs use fresh generation seeds 101–112. Their records do not enforce exclusion of a held-out target pool. The 30-atom target condition uses four draws and guidance every second step. EMA student weights are used in both conditions. Generated molecules average about 25 heavy atoms in each condition; the caps refer to the target pool, not a claim that typical outputs contain 71 atoms. Each condition comprises 12 independently seeded shards of 1,024 molecules, pooled into three 4,096-molecule replicates. Guided and unguided arms share targets and initial noise within each shard. All outputs convert successfully. The mean replicate-relative gain in counted Tanimoto is 20 .65% ± 0.36% at the 71-atom cap and 10 .12% ± 0.15% at 30 atoms (SEM across replicates). Published TFG-Flow values use a different generator; matching the atom cap does not make this a controlled algorithm comparison. Unrelated real-molecule pairs can already have substantial FP2 overlap, so moderate absolute Tanimoto does not imply target reconstruction. Figure 6 shows the full distributions. Median similarity rises from 0.217 to 0.260 with the 71-atom target cap and from 0.213 to 0.234 with the 30-atom cap. Additional same-generator fingerprint sweeps found best-of-N competitive with or stronger than guidance: with 128 outputs and seed 401, best-of-40 gives Tanimoto 0.3787 at 4,000 generator calls, while guided best-of-23 gives 0.3737 at 3,956. Selection uses the guide, not the counted fingerprint metric. These single-seed comparisons do not establish an uncertainty-controlled ranking, but rule out a blanket advantage over search. 49 H.8 Posterior and gradient diagnostics 
+
+Figure 7 reports the corrected finite-N dMFM estimates. Posterior pairwise Hamming distances remain close to the GLASS reference from 50 to 400 bp (Appendix F.5). To examine gradient estimates, we use a quadratic GC-content target, a smooth occurrence score for TTTTTC , and a smooth conjunction of TTTTTC and AAAATT .At N = 8, relative errors range from 1 .09 to 2 .18 and cosine similarities from 0 .18 to 0 .38. Larger posterior budgets improve agreement, without systematic deterioration across these lengths. This finite-range diagnostic concerns pathwise guidance and does not establish fixed-cost accuracy for arbitrary sequence lengths. Full metrics and protocol are in Appendices F.2–F.3; the separate hard-token fixed-quality study measures design accuracy and runtime directly. 
+
+## H.9 Additional DNA endpoint-guidance and conjunction controls 
+
+Table 30 compares stochastic posterior guidance, deterministic endpoint guidance, and search. The deterministic FMAP control guides through a four-step teacher ODE continuation to the endpoint. It tests the deterministic endpoint steering rule associated with Riemannian MeanFlow; it is not an independently trained reproduction of that method. Its full teacher continuation is assigned one effective map call. The historical counter adds 1 .1 units per backward traversal to the billed generator forwards: 559 + 1 .1 × 271 = 857 .1 for FMAP and student-DPS. It omits reward cost and does not measure FLOPs or wall time. The outer integration lengths and tuned guidance settings differ across methods, so this is an operating-point comparison, separate from the controlled posterior-distillation ablation.                                       
+
+> Table 30 DNA endpoint-guidance and search controls at cyclizability target 0.30 . Oracle MAE is mean ±SEM across independent seeds, with 300 outputs per seed. The historical billed counter is defined in the text; it is not measured FLOPs or elapsed time.
+> Method Outer steps Seeds Billed counter Oracle MAE dMFM, Eq. (4) 96 8848 0.1281 ±0.0015 Deterministic FMAP 288 3857.1 0.1425 ±0.0034 DPS on the student 288 5857.1 0.1407 ±0.0040 FK, 9 particles 96 5864 0.1351 ±0.0017 Best-of-9 96 5864 0.1825 ±0.0024
+
+Table 31 gives a complementary four-motif comparison across all four trained sequence lengths. The motifs are 
+
+TTTTTC , AAAATT , GAATTC , and CACGTG , combined with a smooth minimum. Each target is five unguided reference SDs above its length-specific mean; errors are in raw score units, so their magnitudes are not directly comparable across lengths. dMFM uses one inner step and 16 posterior samples, 96 outer steps, and guidance window [0 .46 , 0.95]. Strength and coefficient cap are selected separately at each length using a 100-output pilot with a separate seed, followed by three evaluation seeds. This experiment measures target accuracy; the fixed-quality experiment additionally imposes diversity criteria.                                                        
+
+> Table 31 Four-motif conjunction target MAE, mean ±SEM across three independent seeds. Each seed has 300 outputs except FK-16 at 400 bp, which has 100. Generator forward calls per output are 96 (unguided), 848 (dMFM), 1,536 (FK-16), and 3,072 (best-of-32); reward-call counts differ.
+> Length Unguided dMFM FK-16 Best-of-32 50 0.17430 ±0.00145 0.01145 ±0.00003 0.07215 ±0.00075 0.10458 ±0.00113 100 0.12852 ±0.00119 0.00689 ±0.00015 0.04785 ±0.00040 0.07439 ±0.00085 200 0.09697 ±0.00065 0.00541 ±0.00011 0.03477 ±0.00072 0.05416 ±0.00023 400 0.06965 ±0.00099 0.00595 ±0.00009 0.02367 ±0.00063 0.03800 ±0.00021
+
+High uniqueness does not establish preservation of sequence statistics. In the separate diagnostic in Table 32, stronger guidance reduces four-motif target error while increasing 3-mer divergence from the training distribution. 50 Around 0 .015 bits of divergence, FK-9 has lower error than the displayed low-strength dMFM setting (0 .0910 versus 0 .1002); the stronger dMFM setting reaches 0 .0110 error at 0 .08266 bits. The training–validation reference divergence is 0 .000826 bits. This single-seed comparison illustrates the accuracy–drift tradeoff and does not establish an across-seed ranking or biological functionality. 
+
+Table 32 Four-motif accuracy and sequence-statistic drift at 50 bp. Selected strengths and search allocations from a single-seed, 300-output diagnostic; no across-seed uncertainty is inferred. JS is the 3-mer Jensen–Shannon divergence to the training distribution (bits); Hamming is mean pairwise Hamming distance divided by sequence length. All shown output sets are unique. 
+
+Method Generator calls Target MAE 3-mer JS Hamming dMFM, strength 8 848 0.1002 0.01444 0.7254 dMFM, strength 16 848 0.0498 0.04150 0.7119 dMFM, strength 32 848 0.0196 0.07060 0.6990 dMFM, strength 64 848 0.0110 0.08266 0.6914 Best-of-9 864 0.1251 0.00759 0.7314 FK-9 864 0.0910 0.01496 0.7313 FK-16 1,536 0.0730 0.02138 0.7262 
+
+## H.10 Earlier-student QM9 evaluation over independent seeds 
+
+Table 33 reports the earlier independent-seed single-property evaluation. It uses the earlier diagonal student, four inner integration steps and 32 posterior samples per guided outer step, with 128 outer steps. Generation seeds are 1, 2, and 3 and target seeds are 2027, 2028, and 2029. The plain and SS arms use their separately selected guidance settings. Here SS selects the best guide-scored PB-valid candidate from the harvested posterior look-aheads and final endpoint, falling back to the endpoint if none passes. It is therefore a different candidate-selection protocol from the updated main-table experiment. The displayed SDs belong only to these earlier runs; they are not transferred to the newer checkpoint or interpreted as paired plain–SS uncertainty. 
+
+Table 33 Independent-seed QM9 evaluation of the earlier diagonal student. Entries are mean ± sample SD over seeds 1, 2, and 3, each with 1,000 outputs per property. SS uses the earlier candidate-selection protocol described in the text. This experiment is separate from the updated main-table student. 
+
+Property Plain, all Plain, PB SS, all PB % (plain/SS) 
+
+Cv (cal/mol/K) 0.444 ± 0.006 0.415 ± 0.012 0.414 ± 0.015 90.3 / 100.0 
+
+μ (D) 0.818 ± 0.057 0.740 ± 0.053 0.528 ± 0.027 90.6 / 100.0 
+
+α (Bohr 3) 1.166 ± 0.030 1.113 ± 0.018 1.009 ± 0.041 90.5 / 100.0 Gap (meV) 592 ± 12 562 ± 6 413 ± 6 90.8 / 100.0 HOMO (meV) 270 ± 7 259 ± 13 243 ± 9 91.5 / 100.0 LUMO (meV) 395 ± 16 372 ± 11 265 ± 12 90.9 / 100.0 
+
+## H.11 Additional QM9 particle controls 
+
+Table 34 compares two FK-8 settings on the same generator and polarizability objective. The zero-strength particle control gives lower error than the λ = 0 .01 setting at the same generator count. The zero-strength setting disables reward-driven intermediate resampling while retaining terminal reward-based candidate selection. Both use 128 outer steps and eight particles, with three seeds of 512 outputs. These are accuracy and validity controls at the stated budgets, not a matched-wall-time comparison. 51 Table 34 Shared-generator QM9 polarizability controls, all-output MAE in Bohr 3 (mean ± SD over three seeds of 512 outputs). Both rows include all outputs. Generator counts omit reward work. 
+
+Control Generator calls All-output MAE PB % FK-8, λ = 0 .01 1,144 6.972 ± 0.441 98.4 8 particles, λ = 0 control 1,144 2.271 ± 0.065 98.2 
+
+52

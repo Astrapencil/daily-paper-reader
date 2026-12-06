@@ -1,0 +1,451 @@
+Title: FastDC: Efficient Execution of Hallucination Detection and Correction for Large Language Models
+
+URL Source: https://arxiv.org/pdf/2611.39311v1
+
+Published Time: Tue, 01 Dec 2026 03:06:55 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+Preprint 
+
+# FAST DC: E FFICIENT EXECUTION OF 
+
+# HALLUCINATION DETECTION AND CORRECTION FOR LARGE LANGUAGE MODELS 
+
+Jiangneng Li 
+
+Nanyang Technological University 
+
+> jiangnen002@e.ntu.edu.sg
+
+Xianzhi Zeng 
+
+Nanyang Technological University 
+
+> xianzhi001@e.ntu.edu.sg
+
+Peiqi Yin 
+
+The Chinese University of Hong Kong 
+
+> pqyin22@cse.cuhk.edu.hk
+
+Wenchao Zhou 
+
+Alibaba Cloud Computing 
+
+> zwc231487@alibaba-inc.com
+
+Gao Cong 
+
+Nanyang Technological University 
+
+> gaocong@ntu.edu.sg
+
+Cheng Long 
+
+Nanyang Technological University 
+
+> c.long@ntu.edu.sg
+
+## ABSTRACT 
+
+Detecting hallucinations and other errors in LLM-generated responses is essen-tial for accuracy-critical applications, such as financial analysis and healthcare. Sampling-based hallucination detection and evidence-based correction turn a sin-gle answer into a pipeline of interdependent language-model calls. However, the evaluation and verification required by these workflows increase the cost and la-tency of producing a final answer, motivating more efficient execution. This pipeline contains two useful forms of redundancy: independently sampled re-sponses can share identical token prefixes, while corrections often retain portions of the original answer. We present FastDC, an inference serving system for effi-cient execution of hallucination detection and correction. It shares model compu-tation across identical prefixes during detection and query generation, and verifies existing text as speculative candidates during correction. FastDC overlaps correc-tion checks while preserving revision order and separates attention execution to reduce interference with detection. Experiments with Qwen2.5-14B demonstrate 
+
+1.55 × and 1.22 × throughput speedups for short and long answers, respectively. Mean job completion time falls by 34.4% and 18.4%, and GPU execution time by 36.2% and 25.7%, respectively. 
+
+## 1 INTRODUCTION 
+
+Hallucination detection and correction are increasingly important as LLMs enter high-stakes appli-cations, such as financial analysis and healthcare. For instance, Azure’s groundedness API checks generated text against source material and offers an optional correction feature (Microsoft, 2026). In finance, BNY describes using independent model analyses to validate financial statements, with disagreements escalated for human review (BNY, 2026). Such checks place additional work on the path to a usable result, making their execution efficiency part of the serving problem. We study a detection–correction workflow (Guo et al., 2026) in which detection identifies poten-tially unreliable answers and correction verifies and revises flagged answers using external evidence. Figure 1 summarizes this workflow. Sampling-based detectors such as semantic entropy, SelfCheck-GPT, and confidence–consistency methods provide useful evidence about unreliable outputs (Kuhn et al., 2023; Manakul et al., 2023; Vashurin et al., 2025; Pawar et al., 2026). Research-and-revision pipelines such as RARR use external evidence to check and revise generated text (Gao et al., 2023). Both detection and correction involve LLM inference, and their requests can execute on a shared serving engine such as vLLM (Kwon et al., 2023) or SGLang (Zheng et al., 2024). In this setting, we optimize the complete pipeline and measure its cost and job completion time. In this workflow, we identify two forms of computational redundancy and exploit them to improve execution efficiency. Specifically, independent samples can have identical complete token histories; 1arXiv:2611.39311v1 [cs.CL] 29 Nov 2026 Preprint       
+
+> Question
+> When did the museum open?
+> Generation & detection
+> Answer: 1997
+> Samples: 1997, 1998, . . .
+> Correction
+> Evidence: 1998
+> Revise: 1997 →1998
+> Final answer
+> High uncertainty Low uncertainty
+
+Figure 1: Illustrative workflow on a shared LLM serving engine. The initial answer and auxiliary responses are generated concurrently; answers with high uncertainty proceed to evidence-based correction. their model forward can be shared before each logical sample draws independently. Correction has a different opportunity: much of a revised answer is already present in the previous wrong answer or retrieved evidence. That text can provide speculative candidates, provided every accepted token is verified under the correct current prompt. Reducing job completion time is critical for the timely delivery of final answers. However, optimiz-ing detection and correction independently does not necessarily achieve this goal. This is because when the two phases share an inference engine, accelerating one phase can slow the other through resource interference, ultimately increasing mean job completion time. Detection decodes one to-ken per step, whereas speculative correction verifies several; mixing them in one attention call forces detection off its fast single-token path. This motivates partial decoupling at the attention boundary, while retaining joint batching for the linear layers. In this paper, we present FastDC, a serving system for hallucination detection and correction built on vLLM (Kwon et al., 2023). Our design reuses language model computation across samples and text available within the same workflow, overlaps correction checks while preserving revision order, and reduces interference between detection and correction in the shared engine. For detection and query generation, we share forward computation across independent samples of the same prompt whenever their generated prefixes are identical. A shared state with multiplicity 
+
+m represents m independent samples with the same prompt and generated prefix. We compute the next-token distribution once and draw a token independently for each sample; samples that diverge resume separate computation. This reduces repeated model forwards while preserving independent sampling and response multiplicity. At the workflow level, we stop auxiliary sampling early once completed responses guarantee that the remaining samples cannot change the detector’s decision un-der the full sampling budget. For correction, we accelerate generation through speculative decoding, using text already present in the current prompt or generated output as candidate continuations. Na-tive n-gram lookup proposes continuations from the current prompt and generated history, reusing available text such as the current answer and retrieved evidence. For example, the previously gener-ated answer evaluated during hallucination detection can supply candidate tokens when included in the correction prompt. The LLM checks these reused tokens against its own predictions under that prompt and accepts them up to the first mismatch. This allows several tokens to be produced in a single forward pass. Furthermore, correction may require multiple checks on different parts of the generated answer. FastDC allows multiple checks to run in parallel while applying their results in the original order. If an earlier correction changes the answer, later checks based on the previous version are discarded and rerun on the updated answer. We coordinate shared sampling and speculative correction within the same engine by separating at-tention according to physical query length. Linear layers process both phases together, while single-query decode and multi-query verification use separate attention paths. This retains the batching benefits of joint matrix multiplications while mitigating the attention interference between the two phases. This partitioning also accommodates prefill alongside decoding and selects a suitable atten-tion path for the single-token group. We summarize our contributions as follows: • A unified execution system for detection and correction. We develop FastDC, a unified execution system built on vLLM that accelerates the complete hallucination detection– correction workflow. For detection and query generation, it shares model computation across independent samples. For correction, it reuses existing text as speculative candi-2Preprint dates that the LLM verifies before acceptance. The system further reduces unnecessary auxiliary generation and overlaps correction checks while preserving the detector’s fixed-budget decision and the order of answer revisions. • Efficient GPU execution for shared sampling and speculative correction. We decouple attention execution for single-token decoding and multi-token verification to reduce inter-ference, while retaining joint batching for matrix multiplications. The execution paths ac-commodate mixed prefill and decoding as well as smaller groups of single-token requests. • End-to-end and component-level evaluation. Experiments with Qwen2.5-14B demon-strate 1.55 × and 1.22 × throughput speedups for short and long answers, respectively, over the native vLLM workflow. We find that speculative correction alone reduces long-answer throughput by 16% due to attention interference, and that attention decoupling reverses this loss with a 36% gain. 
+
+## 2 PRELIMINARIES 
+
+2.1 DETECTION –CORRECTION WORKFLOW 
+
+Generation and detection. A workflow starts with a user question. The LLM generates the initial answer concurrently with additional independently sampled answers for the same question, which we call auxiliary responses (Pawar et al., 2026; Manakul et al., 2023). The detector evaluates the completed initial answer using these responses, computes a detection score, and compares it with a threshold. Answers with low uncertainty are returned directly; those with high uncertainty proceed to evidence-based correction. Figure 2 shows the complete workflow. 
+
+Evidence-based correction. For an answer with high uncertainty, the LLM generates queries to ask for external evidence, and then correct the answer. The workflow deduplicates and orders these queries, retrieves relevant passages, and ranks the evidence. It then checks the current answer against each evidence item, revising the answer when needed (Guo et al., 2026). We call the LLM invocation that decides whether a revision is needed a gate , and the invocation that produces the revised answer an editor . Checks and revisions follow a fixed order, so each check reads the answer after preceding revisions. The final answer is returned after all checks.  
+
+> Detection Correction
+> Generate an answer and samples concurrently Compute detection score and decide Return final answer Generate retrieval queries Retrieve and rank supporting evidence Check the current answer and revise if needed
+> Low uncertainty High uncertainty Checks complete Next evidence item
+
+Figure 2: The reference answering workflow. Detection either returns the original answer or triggers retrieval and ordered correction. Each successive evidence check uses the latest answer, including any preceding revisions. 
+
+Workflow formulation. For question x, let y denote the original answer and z1: N the N indepen-dent auxiliary responses. The fixed-budget detector computes 
+
+b = 1{fN (x, y, z 1: N ) > τ }, (1) with a fixed threshold τ . If b = 0 , the service returns y; if b = 1 , it starts correction. Let y(0) = y.At correction step j, the gate reads the current committed answer y(j−1) and fixed evidence ej . An edit, when required, produces y(j); otherwise y(j) = y(j−1) .3Preprint 
+
+Execution setting. All LLM stages share one model and GPU in this study. Semantic encoding, retrieval, and reranking execute in CPU workers. Different workflows may occupy different stages concurrently. 2.2 OPTIMIZATION OBJECTIVE 
+
+A generated answer must pass through detection and any required correction before it is delivered. Job completion time therefore determines how long users or downstream applications must wait for the final answer. In this paper, we aim to reduce GPU execution time and job completion time and increase final-answer throughput while preserving the results of the detection–correction workflow, including its detection decisions and final answers. 
+
+Job completion time (JCT). We treat the detection–correction workflow for each question as a job. For question x, let tarr (x) denote its arrival time at the service and tfinal (x) the time its complete final answer is delivered. We define its JCT as 
+
+TJCT (x) = tfinal (x) − tarr (x). (2) This wall-clock interval includes admission queueing, computation, and waiting between workflow stages. 
+
+Throughput. For a measurement window W = ( ta, t b], let Ndelivered (W ) count the final answers successfully delivered within W . We define throughput as 
+
+Rfinal (W ) = Ndelivered (W )
+
+tb − ta
+
+, (3) measured in answers per second. 
+
+Independent sampling. For a fixed sampling budget, e.g., 10 samplings, each auxiliary response must remain an independent draw from the original token generation distribution. Identical re-sponses still count as separate samples when computing the hallucination detection score. Execution optimizations may share computation, but must preserve these sampling and counting semantics. 
+
+Ordered correction. We aim to optimize the correction process described above while preserving its outputs. Therefore, to retain the output, we keep the search queries (natural-language questions used to retrieve evidence), retrieved evidence, LLM prompts, and generation settings unchanged. Further, FastDC has to preserve the original order of checks and revisions because an earlier revision can change the answer that later checks need to evaluate. 
+
+## 3 JOINT EXECUTION DESIGN 
+
+Figure 3 illustrates three key mechanisms through concrete examples: shared sampling, verified text reuse during correction, and concurrent checks that preserve revision order. 3.1 SHARED STATES FOR HALLUCINATION DETECTION AND QUERY GENERATION 
+
+For detection and query generation, FastDC shares model computation across independent samples that have the same prompt and generated prefix. Figure 3a illustrates four samples with the shared prefix “The capital is”. Instead of computing the next-token distribution four times, FastDC com-putes it once and draws a token independently for each sample. In this example, three samples generate “Paris” and one generates “Lyon”. The next decoding step therefore processes two distinct prefixes rather than four: the three “Paris” samples continue to share computation, while the “Lyon” sample proceeds separately. Each sample retains its own independent draw at every step. Formally, let h = ( w1, . . . , w ℓ) be the complete token history, consisting of the prompt followed by the generated prefix. Let Ih contain the logical samples with this history and the same sampling configuration; its multiplicity is mh = |I h|. Let V denote the token vocabulary. The next-token sampling distribution at history h is defined by 
+
+qh(v) = Pr( next token = v | h), v ∈ V . (4) 4Preprint 
+
+(a) Shared sampling 
+
+> Detection and repeated query generation
+
+(b) Target-verified correction                                          
+
+> Editor example: change the opening year
+> Question: What is the capital of France? Same history h:The capital is
+> 4 logical samples; multiplicity m= 4
+> One model forward at h
+> One shared distribution p(next token |h)
+> Four independent draws, one per logical sample
+> s1:Paris s2:Paris s3:Paris s4:Lyon
+> h+Paris
+> Multiplicity m= 3
+> h+Lyon
+> Multiplicity m= 1
+> One forward 3 IID draws One forward 1 IID draw
+> Original answer: The museum first opened in 1997 and is located in central Rome.
+> Evidence: Opening year: 1998.
+> Editor prefix: The museum first opened
+> Target verification: one forward
+> N-gram Editor
+> in 1997 and is located in in 1998 Previous suffix Accept Output 1998
+> Resume decoding; match a new suffix
+> ... 1998 and is located in central Rome. Verify, then commit
+
+(c) Gate lookahead with ordered answer revisions        
+
+> Same museum example: the editor revises the opening year from 1997 to 1998. Time
+> Current gate and editor Next gate Gate i(A0)
+> Year: disagree Editor i
+> 1997 →1998
+> Commit A1
+> Answer changed
+> Gate i+1 (A0)
+> Check location on A0
+> Result waits Discard old result
+> Gate i+1 (A1)
+> Recheck location on A1✓
+> Use the new result in order
+
+Figure 3: Key mechanisms of FastDC. (a) Samples with identical prompts and generated prefixes share computation while retaining independent draws and multiplicity. (b) Under its current prompt, the correction model verifies multiple candidate tokens from the original answer in one forward, accepting matching tokens and generating 1998 instead of 1997 . (c) Checks overlap, but results and revisions are applied in order. The early location check is reused if the answer is unchanged and rerun otherwise. It is obtained from the model logits using the same sampling settings and token constraints as sepa-rate execution. A single forward at h supplies these logits for all samples in Ih. Each sample draws its next token Ti as 
+
+Ti ∼ qh, i ∈ I h, independently . (5) Let v1, . . . , v K be the distinct tokens drawn, and let ∥ denote token concatenation. The resulting branch histories and multiplicities are 
+
+hj = h ∥ vj , mj = X
+
+> i∈I h
+
+1{Ti = vj },
+
+> K
+
+X
+
+> j=1
+
+mj = mh, (6) The multiplicities follow from the independent draws; they are not fixed in advance. In Figure 3a, 
+
+mh = 4 splits into m1 = 3 and m2 = 1 . The same rule applies at subsequent steps, sharing computation within each continuing branch. For a fixed qh, this produces the same joint sampling distribution as separate execution while retaining every logical sample. Each sample retains its own request state for independent sampling and completion handling. FastDC computes shared logits once and expands them to one row per logical sample before na-tive sampling. To preserve vLLM’s existing KV management, it copies only newly computed KV entries into the other requests’ allocated cache slots. Sharing requires an identical complete condi-tioning history. This mechanism complements vLLM’s automatic prefix caching. Prefix caching reuses previously computed prompt blocks, while our method additionally shares computation among samples that continue to generate identical prefixes. Appendix A describes the eligibility checks and integration with asynchronous execution. 5Preprint 3.2 CERTIFIED EARLY STOPPING 
+
+We implement early stopping with bounds on the fixed-budget detection score. Let ot contain com-pleted responses and available target statistics, and let C(ot) contain every full outcome consistent with those observations and the fixed generation budget. A valid interval satisfies 
+
+Lt ≤ fN (c) ≤ Ut for all c ∈ C (ot). (7) The comparison result between fN (c) and τ is fixed when Ut ≤ τ or Lt > τ . Early stopping therefore preserves the decision of the N -sample detector at the same threshold, without requiring all N responses to finish. The target and all N = 10 auxiliaries begin concurrently. For the length-normalized CoCoA in-stance (Vashurin et al., 2025; Pawar et al., 2026), let A be the complete target’s mean negative log-probability and let di = 1 − cos( e(y), e (zi)) ∈ [0 , 2] . The score is 
+
+f C 
+
+> N
+
+= AN
+
+> N
+
+X
+
+> i=1
+
+di. (8) For any completed subset S of size m, with DS = P 
+
+> i∈S
+
+di,
+
+LS = AD S
+
+N , US = A{DS + 2( N − m)}
+
+N . (9) The interval follows from the range of each remaining distance and covers arbitrary future outputs. For CoCoA, we compute A from the completed target answer and evaluate di only for completed auxiliary responses. For each unfinished response, we use the minimum and maximum possible distances, 0 and 2, to compute the score bounds. Once the target answer is complete, FastDC updates the score bounds as completed auxiliary re-sponses become available, while the remaining responses continue generating. Identical responses reuse the same embedding, but each sample still contributes separately to the score. When the bounds establish the decision, FastDC cancels unfinished auxiliary responses and retains the target answer for return or correction. Implementation details are given in Appendix B. The same rule applies to any detection score whose final value can be bounded from partial observations. 3.3 VERIFIED TEXT REUSE IN CORRECTION 
+
+The correction stage follows the research-and-revision workflow of RARR (Gao et al., 2023), using local retrieval and the same LLM for query generation, checking, and editing. To gather evidence, the model independently generates three sets of verification questions about the original answer. We merge duplicate questions and establish a fixed processing order. For each question, we retrieve passages and rerank them by relevance before checking whether the current answer needs revision. Correction can leave much of the original text unchanged. In Figure 3b, the original answer gives the museum’s opening year as 1997, while the retrieved evidence gives 1998. When the editor reaches “The museum first opened”, the original answer supplies the candidate continuation “in 1997 and is located in”. Under the correction prompt, the model accepts “in” but generates “1998” instead of the proposed “1997”. Later, matching “and is located in” supplies “central Rome.” as a new candidate, which the model verifies before accepting. Reusing these spans can advance several tokens in a single forward pass. We implement this reuse with native n-gram prompt lookup and greedy speculative decoding (Leviathan et al., 2023). Let ˜t1: k = (˜ t1, . . . , ˜tk) denote a sequence of k candidate tokens retrieved from text already in the prompt or generated output. At position j, the model predicts the next token 
+
+gj using the current prompt, the accepted output prefix, and the preceding candidate tokens ˜t1: j−1.Here, gj is the highest-probability token allowed by the call’s output constraints. A single causal forward evaluates these predictions for j = 1 , . . . , k + 1 . We accept the longest matching candidate prefix, whose length is 
+
+a = max {j ∈ { 0, . . . , k } : ˜ tℓ = gℓ for all 1 ≤ ℓ ≤ j}. (10) The decoder accepts ˜t1: a and emits ga+1 . At a mismatch, later candidates are discarded; subsequent proposals use the updated generated prefix. We reuse text rather than KV, because adding evidence changes the conditioning context. Imple-mentation details appear in Appendix C. 6Preprint 3.4 GATE LOOKAHEAD WITH ANSWER -VERSION VALIDATION 
+
+Text reuse reduces decoding iterations within a call. We further reduce waiting between correction steps by allowing the next check to run before the preceding check and any resulting revision finish. In Figure 3c, the year check and location check start on the same answer A0. If the year step leaves the answer unchanged, the early location result can be used when its turn arrives, avoiding a separate wait for that check. In the illustrated case, however, the editor changes 1997 to 1998 and produces 
+
+A1. The location check must then run again on A1: its complete input has changed even though the edited fact concerns the year. After retrieval, our implementation keeps up to two checks in flight while applying decisions and revisions in the original query/evidence order. Each early check records the answer and complete prompt it used. Before adopting its result, FastDC requires both to match the input that the sequential workflow would use at that position. A matching result is reused; otherwise, the check is repeated on the updated answer. An edit that leaves the answer unchanged, or is rejected by the existing revision policy, does not invalidate the next check. These two mechanisms operate at different levels: verified text reuse shortens each gate or editor call, while gate lookahead overlaps checks across calls. Further implementation details are provided in Appendix C. 3.5 PARTIAL DECOUPLING OF ATTENTION EXECUTION 
+
+A shared model forward can contain prompt processing for new questions or correction calls, single-token decoding, and multi-token candidate verification. Computation sharing and request comple-tion also change the number of requests in each group. An attention execution path suited to a large single-token group may therefore be inefficient when longer queries are mixed in or the group be-comes small. We address these differences by grouping attention queries and selecting how each group executes, while retaining joint batching for linear layers. For one forward pass, let P denote prefill requests, D non-prefill single-token decoding requests, and C multi-token verification requests. A prefill request p processes qp prompt tokens in this pass, including when the prompt is processed in chunks; a decoding request processes one token, and a verification request c processes qc > 1 tokens. Requests sharing the same forward computation are counted only once. Together, they contribute 
+
+M = X
+
+> p∈P
+
+qp + |D| + X
+
+> c∈C
+
+qc (11) token rows to the batched Q/K/V projection (Figure 4). Only attention is partitioned: sub-batches execute sequentially, each using its requests’ own KV caches and causal visibility. Their outputs return to the original row order before the batched output projection and FFN. Grouping metadata is prepared once per step and reused across layers. FlashAttention-2’s single-token decode path (Dao, 2024) requires a maximum query length of one across the call. A single multi-token prefill or verification request raises that maximum for the whole batch. As Figure 4 shows, FastDC runs a separate attention call for each group present in a mixed batch. Prefill processes the prompt tokens scheduled for this step. Single-token decoding 
+
+batches one query token from each decoding request, and Candidate verification processes the query positions in each multi-token candidate block. With the longer queries in separate calls, the decode call has a maximum query length of one. Under grouped-query attention (GQA) (Ainslie et al., 2023), several query heads within each de-code request attend to the same cached keys and values. For small decode groups without prefill, FastDC passes the queries directly to FlashAttention-2, which packs these heads internally. For larger groups, FastDC rearranges the queries before the attention call so that heads sharing a KV head are processed together. After the call, FastDC restores the outputs to their original head order. Appendix D gives the eligibility rules and the kernel settings used by each path. 7Preprint           
+
+> Attention groups (executed sequentially)
+> Batched Q/K/V proj.
+> XQKV
+> M rows
+> Restore row order
+> Group rows In Xorder
+> P
+> pqp
+> |D|
+> P
+> cqc
+> M rows
+> Output proj. + FFN
+> Prefill
+> (when present)
+> Single-token decoding Candidate verification
+> qpqueries 1 query
+> qcqueries
+> Native causal path Native causal path
+> Head packing KV
+> Query heads Shared KV head
+> Visible KV Masked KV
+
+Figure 4: Partial decoupling within one model forward. The Q/K/V projection processes all M
+
+token rows together. In mixed batches, only attention is split into sequential calls, one for each group present. The attention outputs return to their original row positions before the output projection and FFN process all rows together. 
+
+## 4 EXPERIMENTS 
+
+In the experimental study, we evaluate JCT, throughput, and GPU execution time. We also as-sess whether detector decisions and final answers are preserved. The main performance study uses 256 questions with 32 continuously replenished workflows. The cumulative ablation uses the same 256-question workload. All experiments are conducted on a single NVIDIA RTX A6000 GPU. Appendix E details the measurement windows and numerical controls. 4.1 WORKLOAD , CONTROLS , AND MEASUREMENT 
+
+Complete workflow. We use HotpotQA questions (Yang et al., 2018) and a frozen cor-pus of 269,612 passages, with BM25 retrieval (Robertson & Zaragoza, 2009) and a MiniLM reranker (Wang et al., 2020). RARR prompts and ordered checks/edits are adapted to local retrieval and a shared Qwen2.5-14B-Instruct model (Qwen et al., 2025). Short answers use a one-complete-sentence instruction and 256-token target/auxiliary caps; long answers use a 120-word paragraph instruction and 512-token caps. Each question has ten independent auxiliaries. Three independent qgen calls use temperature 0.7 and a 512-token cap; gates and editors use greedy structured genera-tion. CoCoA routing thresholds are 0.083 (short) and 0.097 (long), calibrated on NQ and SQuAD, respectively, at a 10% false-positive rate using a lexical correctness proxy. We transfer them un-changed to all HotpotQA configurations. The engine uses BF16, vLLM 0.31.0 V2 asynchronous scheduling, FA2, APC, chunked prefill, and supported CUDA Graphs, with 384 sequence slots, a 2,048-token budget, context 8,192, and GPU memory utilization 0.8. Workflow concurrency is 32, with eight CPU retrieval workers. 
+
+Configurations. Native vLLM (Native) runs the reference detection–correction workflow. It gen-erates all ten auxiliary responses, runs the three query-generation calls concurrently, and performs correction checks sequentially. FastDC adds detection and query sharing, certified early stopping, correction speculation, attention decoupling, and gate lookahead. 
+
+Numerical settings. Our main performance comparison uses vLLM’s default numerical settings. Under continuous batching, the same request can be grouped with different requests across runs. Even with a fixed sampling seed, changes in batch composition can affect floating-point results and token selection. To control for this variation, we run both systems with vLLM’s batch-invariant 
+
+setting 1 in a separate experiment and check whether FastDC reproduces Native’s detector decisions and final answers for each question. 
+
+> 1
+
+https://docs.vllm.ai/en/v0.31.0/features/batch_invariance/ 
+
+8Preprint Table 1: Native versus FastDC: 256 questions, 32 continuously replenished workflows. GPU time averages three independent whole-workload profiles. Configuration GPU time (s) ↓ Throughput (success/s) ↑ Mean JCT (s) ↓ p95 JCT (s) ↓ p99 JCT (s) ↓                               
+
+> Short answers
+> Native vLLM 147.11 2.441 11.44 53.93 73.73 FastDC 93.88 3.776 7.51 28.92 43.93
+> Improvement 36.2% ↓ 54.7% ↑ 34.4% ↓ 46.4% ↓ 40.4% ↓ Long answers
+> Native vLLM 427.81 0.682 46.62 100.81 121.70 FastDC 318.06 0.829 38.04 72.49 81.79
+> Improvement 25.7% ↓ 21.6% ↑ 18.4% ↓ 28.1% ↓ 32.8% ↓
+
+Workloads and evaluation sets. Our main evaluation uses 256 HotpotQA questions with up to 32 concurrent detection–correction workflows. Each completed workflow is replaced by a new question until all 256 questions have been submitted. The cumulative ablation uses the same questions and replenishment policy. The held-out evaluation uses a disjoint set of 256 HotpotQA questions with the same concurrency and replenishment policy. 
+
+Measurement. Throughput and JCT are measured over a central completion window, and GPU time over the full workload (Appendix E.1). For the main and held-out comparisons, we report the mean of four timing runs and three Nsight Systems profiles per configuration and answer length; the cumulative ablation uses three runs and two profiles. p95/p99 JCT are averaged over per-run quantiles, and GPU time is the union of GPU kernel intervals. Timings exclude model loading and warmup. 4.2 COMPLETE PIPELINE UNDER REPLENISHED LOAD 
+
+As shown in Table 1, FastDC improves throughput and JCT under continuously replenished load, with larger gains for short answers. Throughput reaches 1.55 × Native for short answers and 1.22 ×
+
+for long answers, while whole-workload GPU time falls by 36.2% and 25.7%, respectively. Short-answer mean, p95, and p99 JCT fall by 34.4%, 46.4%, and 40.4%, respectively; the corresponding long-answer reductions are 18.4%, 28.1%, and 32.8%. Throughput and mean JCT improve in all four reported timing repeats. FastDC achieves a larger speedup on short answers in terms of GPU time and throughput. This is because more computation can be shared across samples in the short answer scenario. According to the GPU profiles, prefix sharing avoids duplicate computation for 29.3% of logical token rows in the short-answer workload, compared with 6.7% in the long-answer workload. When the detector flags an answer, the workflow must go to the correction stage and check the generated result before returning the final answer. In the timing runs, only 14.4% of short-answer requests required this correction step, compared with 55.5% of long-answer requests. This makes the shared sampling advantage more significant in the short answering scenario. 4.3 CUMULATIVE ABLATION 
+
+We now proceed to the ablation study. Figure 5 evaluates seven cumulative configurations, using 256 questions and 32 continuously replenished workflows. We average throughput over three runs per configuration and answer length. Figure 5 adds one mechanism per row, on the same 256-question workload. 
+
+Shared sampling and early stopping. Detection sharing improves short-answer throughput by 17.4% and reduces GPU time in both answer conditions; its long-answer throughput benefit is smaller. As mentioned before, this happens since long answering scenario results in lower shared sampling rate. Query-generation sharing adds modest average GPU reductions but no further 9Preprint 0 50 100 150 200        
+
+> Native vLLM + Detection sharing + Query sharing + Certified early stop + Correction speculation + Attention decoupling + Gate lookahead (FastDC)
+> 2.419/s ref.
+> +17.4% +17.4%
+> -2.0% +15.0%
+> +8.1% +24.2%
+> +2.5% +27.3%
+> +12.5% +43.2%
+> +3.8% +48.7%
+
+Short answers Throughput            
+
+> 050 100 150 200
+> 0.698/s ref.
+> +0.6% +0.6%
+> -0.9% -0.4%
+> +3.7% +3.3%
+> -16.1% -13.3%
+> +35.7% +17.7%
+> +2.2% +20.3%
+
+Long answers Throughput          
+
+> 050 100
+> Native vLLM + Detection sharing + Query sharing + Certified early stop + Correction speculation + Attention decoupling + Gate lookahead (FastDC)
+> 133.7 s ref.
+> -7.7% -7.7%
+> -3.6% -11.0%
+> +0.6% -10.5%
+> -4.7% -14.7%
+> -10.4% -23.6%
+> -13.0% -33.5%
+
+Short answers GPU time          
+
+> 050 100
+> 424.8 s ref.
+> -3.4% -3.4%
+> -0.6% -3.9%
+> -5.7% -9.4%
+> +8.0% -2.1%
+> -21.1% -22.8%
+> -1.2% -23.7%
+
+Long answers GPU time 
+
+> Throughput relative to Native (%) - higher is better GPU time relative to Native (%) - lower is better
+
+Figure 5: Cumulative ablation: 256 questions, 32 continuously replenished workflows. Bars are nor-malized to Native; inner labels show the increment over the row above, outer labels the cumulative change. Whiskers: min–max over runs. throughput improvement. Early stopping then increases short-answer throughput by 8.1%, although its GPU increment has opposite signs in the two profiles. For short answers, early stopping raises throughput by 8.1% without a consistent GPU saving, since it mainly shortens detection latency; for long answers, it also reduces GPU time by 5.7% .
+
+Correction speculation, attention decoupling, and gate lookahead. Correction speculation slightly improves short-answer throughput, but reduces long-answer throughput by 16.1% and in-creases GPU time by 8.0%. This is because long answers enter correction more often, so more requests undergo speculative verification. When multi-token verification and single-token decoding share an attention call, the decoding requests lose access to the optimized single-token path. In the long-answer profiles, speculation reduces the number of model forward passes, yet total attention kernel time increases. With attention decoupling, long-answer throughput rises by 35.7% and GPU time falls by 21.1% relative to the preceding configuration with mixed attention. Gate lookahead increases throughput by 3.8% for short answers and 2.2% for long answers, while reducing short-answer GPU time by 13.0%. Overall, sampling sharing yields the largest incremental throughput gain for short answers, while attention decoupling yields the largest gain for long answers. 10 Preprint Table 2: Performance on 256 held-out HotpotQA questions. We report throughput (successful an-swers/s) and JCT over four runs per condition, and whole-workload GPU time over three indepen-dent profiles. Metric Default Native FastDC Improvement Batch-invariant Native FastDC Improvement                                         
+
+> Short answers
+> GPU time (s) 130.43 82.80 169.43 107.48 36.5% ↓ 36.6% ↓
+> Throughput 2.395 3.502 1.737 2.362 46.2% ↑ 36.0% ↑
+> Mean JCT (s) 13.12 9.01 18.16 12.52 31.3% ↓ 31.1% ↓
+> p95 JCT (s) 57.33 37.64 77.29 52.15 34.4% ↓ 32.5% ↓ Long answers
+> GPU time (s) 405.51 302.71 611.65 468.21 25.4% ↓ 23.5% ↓
+> Throughput 0.674 0.864 0.480 0.607 28.2% ↑ 26.5% ↑
+> Mean JCT (s) 45.22 36.09 62.70 51.92 20.2% ↓ 17.2% ↓
+> p95 JCT (s) 101.38 69.13 136.08 97.51 31.8% ↓ 28.3% ↓
+
+4.4 PERFORMANCE ON HELD -OUT QUESTIONS 
+
+To test whether the performance gains extend to other questions, we repeat the main comparison on 256 additional HotpotQA questions that do not overlap with those in Table 1, using the same workload settings. With default execution, FastDC improves throughput over Native by 46.2% for short answers and 28.2% for long answers (Table 2). On both question sets, FastDC reduces GPU time by about 36% for short answers and 25–26% for long answers (Tables 1 and 2). These similar savings show that FastDC’s GPU efficiency gains carry over to a new set of HotpotQA questions. The gains also persist when both systems use batch-invariant execution on the same held-out ques-tions. FastDC increases throughput by 36.0% for short answers and 26.5% for long answers, with higher throughput than Native in all four runs for each answer length. Mean JCT falls by 31.1% and 17.2%, respectively. 4.5 DO DETECTOR DECISIONS AND FINAL ANSWERS MATCH ?Under default execution, FastDC and Native made the same decision about whether to start cor-rection on 96.5% of short-answer requests and 93.0% of long-answer requests (Table 3). Among requests for which both systems returned an answer, the final texts matched exactly in 80.0% of short-answer cases and 24.0% of long-answer cases. The 24.0% match rate falls within the range we observed when Native repeated the same workload. Comparing the first Native run with each of the next three, we found that only 22.5–26.9% of long answers returned in both runs matched exactly. The lower match percentage of long answers compared with short answers suggests the higher uncertainty of longer language generation. Table 3: Output matches on the held-out questions in Table 2. Each row pools four runs on the same 256 questions. We compare the decision to start correction for all 1,024 request pairs. We compare final texts for exact matches when both systems return an answer. Numerics Answers returned Match rate between Native and FastDC Native FastDC Detector decision Final answer text           
+
+> Short answers
+> Default 1,010/1,024 1,012/1,024 96.5% (988/1,024) 80.0% (807/1,009)
+> Batch-invariant 1,016/1,024 1,016/1,024 100% (1,024/1,024) 100% (1,016/1,016) Long answers
+> Default 1,016/1,024 1,014/1,024 93.0% (952/1,024) 24.0% (243/1,013)
+> Batch-invariant 1,008/1,024 1,008/1,024 100% (1,024/1,024) 100% (1,008/1,008)
+
+11 Preprint To test whether FastDC preserves Native’s outputs while controlling for numerical variation across batches, we repeat the comparison with batch-invariant execution. FastDC and Native produced identical workflow outputs in all four runs. Their detector decisions matched on all 256 questions for both answer lengths. In each run, both systems returned answers to the same 254 questions in the short-answer setting and the same 252 in the long-answer setting. For every question they answered, the final texts matched exactly. This batch-invariant evaluation shows that FastDC preserves Native’s detector decisions and final answers on the held-out questions. 4.6 MECHANISM ANALYSIS 
+
+Shared sampling and text reuse. As shown in Table 4(a), shared sampling merges 29.3% of logical token rows for short answers and 6.7% for long answers. We replay the n-gram lookup on the check and edit calls recorded in these same 256-question runs. Candidates drawn from the answer under revision match 38.3% of the editor’s output tokens for long answers and 26.8% for short answers. Most of these matches appear in the revised answer itself. Correcting one fact in a paragraph can leave whole sentences intact, giving the editor more text to reuse than in a single-sentence answer. Table 4: Reuse by answer length (a) and per-layer attention time by request grouping (b). (a) Computation and text reuse                       
+
+> Measured share Short answers Long answers
+> Logical token rows merged by sharing 29.3% 6.7% Check tokens matched to prompt text 30.0% 27.5% Editor tokens matched to prompt text 38.0% 47.2% From the answer under revision 26.8% 38.3%
+> (b) Attention time for one captured mixed batch
+> Calls Requests in each attention call ms/layer Saved vs. mixed
+> 11.114 Baseline Prefill + Single-token decoding + Candidate verification
+> 21.031 7.5% Prefill Single-token decoding + Candidate verification
+> 30.450 59.6% Prefill Single-token decoding Candidate verification
+
+Attention decoupling. We replay the same 5 prefill, 118 single-token decoding, and 2 candidate verification requests in all three layouts, holding Q/K/V fixed at each of layers 0 and 23 (Table 4(b)). Separating prefill alone saves 7.5%. Giving decoding its own call also enables head packing, reduc-ing attention time from 1.114 to 0.450 ms per layer, including sequential calls and row reordering. In this batch, separating single-token decoding from candidate verification accounts for about 88% of the total attention time saved. 
+
+## 5 RELATED WORK 
+
+Detection and evidence-based revision. When an LLM is asked for a year, sampled responses such as “1998” and “It was in 1998” express the same answer. Kuhn et al. (2023) group such para-phrases and compute entropy over the probabilities of the distinct meanings. This semantic entropy rises when probability spreads across different answers, such as 1997 and 1998. Farquhar et al. (2024) use high semantic entropy to flag possible hallucinations. SelfCheckGPT checks whether other passages sampled for the same prompt support each sentence in the original response (Man-akul et al., 2023). CoCoA combines the model’s confidence in the original answer, estimated from token probabilities, with how closely that answer matches the other samples in meaning (Vashurin et al., 2025). Our end-to-end evaluation uses the CoCoA score studied by Pawar et al. (2026) to decide which answers need correction. For correction, RARR retrieves evidence for claims in the answer and revises unsupported claims while preserving as much of the answer as possible (Gao et al., 2023). FastDC serves the detector and the RARR revision steps on a shared model, using a fixed local corpus for retrieval. 12 Preprint 
+
+Sampling and computation sharing. Adaptive semantic-entropy estimation (Sun et al., 2026) and Adaptive-Consistency (Aggarwal et al., 2023) allocate samples for estimation or answer selec-tion. FastDC can stop sampling early and still return the decision the detector would reach with all 
+
+N samples. PagedAttention manages paged KV sharing (Kwon et al., 2023), SGLang reuses cached prefixes (Zheng et al., 2024), and Hydragen separates shared-prefix from suffix attention (Juravsky et al., 2024). There is a concurrent study in reasoning search. SpecScale computes the next-token distribution once for candidates with the same token prefix and samples independently for each can-didate (Jeong et al., 2026). FastDC applies the same principle to the auxiliary responses used for hallucination detection and the query plans used for correction. 
+
+Speculative decoding for correction. Speculative decoding verifies inexpensive proposals with a target model (Leviathan et al., 2023). During correction, FastDC uses n-gram lookup to propose continuations from the current prompt or from text already generated in the same call. The model checks the proposed tokens in one forward pass and accepts them up to the first mismatch. 
+
+Serving interference. SmartSpec selects speculation length using goodput and observed accep-tance (Liu et al., 2024), including high-load regimes where speculation can become counterpro-ductive. Sarathi-Serve balances prefill and decode through chunking and token budgets (Agrawal et al., 2024). FlashAttention optimizes attention execution (Dao et al., 2022). These works estab-lish the broader problems of heterogeneous query cost, tile effects, and serving-aware speculation. FastDC complements engine scheduling with operator-level partitioning: single-query detection and multi-query correction use separate attention paths while retaining joint matrix multiplications. 
+
+## 6 CONCLUSION 
+
+In this paper, we present FastDC, a unified system for efficient sampling-based hallucination de-tection and correction in vLLM. It shares model computation across independent samples, reuses existing text through verified speculation, and overlaps correction checks while preserving revision order. It partitions attention for the combined workload while retaining jointly batched linear layers. Experiments with Qwen2.5-14B on an RTX A6000 show that FastDC achieves 1.55 × and 1.22 ×
+
+the throughput of native vLLM for short and long answers, respectively, while reducing GPU exe-cution time by 36.2% and 25.7%. Our current design targets single-GPU execution. Future work will explore distributed serving, including how to place and schedule detection and correction across GPUs while balancing computation reuse, load distribution, and communication costs. 
+
+## REFERENCES 
+
+Pranjal Aggarwal, Aman Madaan, Yiming Yang, and Mausam. Let’s Sample Step by Step: Adaptive-Consistency for Efficient Reasoning and Coding with LLMs. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing , 2023. URL https: //arxiv.org/abs/2305.11860. Amey Agrawal, Nitin Kedia, Ashish Panwar, Jayashree Mohan, Nipun Kwatra, Bhargav S. Gulavani, Alexey Tumanov, and Ramachandran Ramjee. Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve, 2024. URL https://arxiv.org/abs/2403.02310. arXiv:2403.02310. Joshua Ainslie, James Lee-Thorp, Michiel de Jong, Yury Zemlyanskiy, Federico Lebron, and Sumit Sanghai. GQA: Training generalized multi-query transformer models from multi-head checkpoints. In Proceedings of the 2023 Conference on Empirical Methods in Natural Lan-guage Processing , pp. 4895–4901. Association for Computational Linguistics, 2023. doi: 10.18653/v1/2023.emnlp-main.298. URL https://aclanthology.org/2023.emnlp-main.298/. BNY. The next chapter in fund operations: AI in practice, October 2026. URL https://www.bny. com/corporate/global/en/insights/ai-fund-operations.html. Published October 5, 2026; accessed October 26, 2026. Tri Dao. FlashAttention-2: Faster attention with better parallelism and work partitioning. In The Twelfth International Conference on Learning Representations , 2024. URL https://openreview. net/forum?id=mZn2Xyh9Ec. 13 Preprint Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra, and Christopher Ré. FlashAttention: Fast and memory-efficient exact attention with IO-awareness, 2022. URL https://arxiv.org/abs/2205. 14135. arXiv:2205.14135. Sebastian Farquhar, Jannik Kossen, Lorenz Kuhn, and Yarin Gal. Detecting hallucinations in large language models using semantic entropy. Nature , 630:625–630, 2024. doi: 10.1038/ s41586-024-07421-0. URL https://www.nature.com/articles/s41586-024-07421-0. Luyu Gao, Zhuyun Dai, Panupong Pasupat, Anthony Chen, Arun Tejasvi Chaganty, Yicheng Fan, Vincent Zhao, Ni Lao, Hongrae Lee, Da-Cheng Juan, and Kelvin Guu. RARR: Researching and revising what language models say, using language models. In Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 16477– 16508, 2023. doi: 10.18653/v1/2023.acl-long.910. URL https://aclanthology.org/2023.acl-long. 910/. Dongxin Guo, Jikun Wu, and Siu Ming Yiu. Finground: Detecting and grounding financial halluci-nations via atomic claim verification. arXiv preprint arXiv:2604.23588 , 2026. Jinwoo Jeong, Woohyung Choi, Myeongjae Jeon, and Jeongseob Ahn. Taming Speculative Search for Test-Time Scaling in LLM Serving, 2026. URL https://arxiv.org/abs/2609.39334v1. arXiv:2609.39334, version 1. Jordan Juravsky, Bradley Brown, Ryan Ehrlich, Daniel Y. Fu, Christopher Ré, and Azalia Mirho-seini. Hydragen: High-Throughput LLM Inference with Shared Prefixes, 2024. URL https: //arxiv.org/abs/2402.05099. arXiv:2402.05099. Lorenz Kuhn, Yarin Gal, and Sebastian Farquhar. Semantic Uncertainty: Linguistic Invariances for Uncertainty Estimation in Natural Language Generation. In International Conference on Learning Representations , 2023. URL https://arxiv.org/abs/2302.09664. Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica. Efficient Memory Management for Large Language Model Serving with PagedAttention. In Proceedings of the ACM SIGOPS 29th Symposium on Operating Systems Principles , 2023. URL https://arxiv.org/abs/2309.06180. Yaniv Leviathan, Matan Kalman, and Yossi Matias. Fast inference from transformers via speculative decoding, 2023. URL https://arxiv.org/abs/2211.17192. arXiv:2211.17192. Xiaoxuan Liu, Cade Daniel, Langxiang Hu, Woosuk Kwon, Zhuohan Li, Xiangxi Mo, Alvin Cheung, Zhijie Deng, Ion Stoica, and Hao Zhang. Optimizing speculative decoding for serv-ing large language models using goodput, 2024. URL https://arxiv.org/abs/2406.14066v2. arXiv:2406.14066, version 2; SmartSpec. Potsawee Manakul, Adian Liusie, and Mark Gales. SelfCheckGPT: Zero-Resource Black-Box Hallucination Detection for Generative Large Language Models. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing , pp. 9004–9017, 2023. doi: 10.18653/v1/2023.emnlp-main.557. URL https://aclanthology.org/2023.emnlp-main.557/. Microsoft. Groundedness detection in Azure AI Content Safety, 2026. URL https://learn.microsoft. com/en-us/azure/ai-services/content-safety/concepts/groundedness. Microsoft Learn; updated October 20, 2026; accessed October 26, 2026. Urja Pawar, Rajitha Ramanayake, Owen O’Neill, Nabeel Kemal, Abhishek Mandal, Houssem Chat-bri, Christopher Martin, and Vadim Pertsovskiy. From tokens to semantics: Leveraging comple-mentary signals for hallucination detection in black-box LLMs. In AI4Good Workshop at NeurIPS 2026 , 2026. URL https://arxiv.org/abs/2609.02679v3. arXiv:2609.02679, version 3. Qwen, An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan Li, Dayiheng Liu, Fei Huang, Haoran Wei, Huan Lin, Jian Yang, Jianhong Tu, Jianwei Zhang, Jianxin Yang, Jiaxi Yang, Jingren Zhou, Junyang Lin, Kai Dang, Keming Lu, Keqin Bao, Kexin Yang, Le Yu, Mei Li, Mingfeng Xue, Pei Zhang, Qin Zhu, Rui Men, Runji Lin, Tianhao Li, Tianyi Tang, Tingyu Xia, Xingzhang Ren, Xuancheng Ren, Yang Fan, Yang Su, Yichang Zhang, Yu Wan, Yuqiong Liu, Zeyu Cui, Zhenru Zhang, and Zihan Qiu. Qwen2.5 technical report, 2025. URL https://arxiv.org/abs/2412.15115v2. arXiv:2412.15115. 14 Preprint Stephen Robertson and Hugo Zaragoza. The probabilistic relevance framework: BM25 and beyond. 
+
+Foundations and Trends in Information Retrieval , 3(4):333–389, 2009. doi: 10.1561/1500000019. URL https://doi.org/10.1561/1500000019. Qiyao Sun, Xingming Li, Xixiang He, Ao Cheng, Xuanyu Ji, Hailun Lu, Runke Huang, and Qingyong Hu. Efficient Hallucination Detection: Adaptive Bayesian Estimation of Seman-tic Entropy with Guided Semantic Exploration, 2026. URL https://arxiv.org/abs/2603.22812v1. arXiv:2603.22812, version 1. Roman Vashurin, Maiya Goloburda, Albina Ilina, Aleksandr Rubashevskii, Preslav Nakov, Artem Shelmanov, and Maxim Panov. CoCoA: A Minimum Bayes Risk framework bridging confidence and consistency for uncertainty quantification in LLMs. In Ad-vances in Neural Information Processing Systems , volume 38, pp. 106236–106281, 2025. doi: 10.52202/085713-3546. URL https://proceedings.neurips.cc/paper_files/paper/2025/hash/ 98d2006bf15f00e2ff293dfba4acb8b2-Abstract-Conference.html. Wenhui Wang, Furu Wei, Li Dong, Hangbo Bao, Nan Yang, and Ming Zhou. MiniLM: Deep self-attention distillation for task-agnostic compression of pre-trained transformers. In Advances in Neural Information Processing Systems , volume 33, 2020. URL https://proceedings.neurips.cc/ paper/2020/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html. Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William Cohen, Ruslan Salakhutdinov, and Christopher D. Manning. HotpotQA: A dataset for diverse, explainable multi-hop question answering. In Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing , pp. 2369–2380, 2018. doi: 10.18653/v1/D18-1259. URL https://aclanthology.org/ D18-1259/. Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, Chuyue Sun, Jeff Huang, Cody Hao Yu, Shiyi Cao, Christos Kozyrakis, Ion Stoica, Joseph E. Gonzalez, Clark Barrett, and Ying Sheng. SGLang: Efficient Execution of Structured Language Model Programs, 2024. URL https://arxiv.org/abs/ 2312.07104. arXiv:2312.07104. 15 Preprint 
+
+## A SHARED -S AMPLING IMPLEMENTATION DETAILS 
+
+Native request and KV management. vLLM retains responsibility for KV allocation, prefix caching, preemption, and reclamation. Within an explicit sampling group, the adapter selects one representative for requests with identical complete token histories, computed positions, and current scheduled spans. It copies newly computed KV entries into the other requests’ native allocations and expands the representative outputs to one row per logical request before native grammar, sam-pling, and log-probability processing. Each sample retains its identity, seed, and sampling position independently of representative selection. Repeated responses remain separate logical samples. KV allocations remain separate rather than forming a compressed prefix tree. 
+
+Prefill eligibility. Automatic prefix caching reuses available full prompt blocks. The guarded prefill path additionally shares eligible final spans inside a partial prompt block and their first-token computation. Full-block writers remain active because other scheduled requests may read those blocks during the same forward. These checks limit which prefill work can be shared; they do not remove all duplicate prefill computation. 
+
+Asynchronous state validation. The V2 engine schedules asynchronously, so its scheduled-progress counters can be ahead of the state already computed on the GPU. The adapter reads actual computed positions and histories before grouping requests, and also checks that their current sched-uled spans match. The implementation includes synchronization and CPU history comparison; both costs are included in service measurements. 
+
+Query-generation output assembly. All three query-generation calls run concurrently. Their out-puts are collected by fixed logical index before the unchanged query union is formed. The native baseline uses the same three-way concurrency, so this concurrency is not attributed to shared sam-pling. 
+
+## B COCOA C ERTIFICATE DETAILS 
+
+In Eq. (9), A is the mean negative log-probability of the tokens in the original answer. Clamping cosine similarity to [−1, 1] bounds each auxiliary response’s distance from that answer between 0 and 2. Once the original answer is complete, the score therefore lies in [0 , 2A] even before any auxiliary response is scored. Auxiliary responses that finish first are buffered until then. FastDC uses a margin of ϵ = 10 −10 near the threshold τ . It returns a low-risk decision if US + ϵ ≤ τ
+
+and a high-risk decision if LS > τ + ϵ. While the decision is uncertain, each newly scored auxiliary response updates the bounds. If all N responses are needed, the detector applies its original threshold to the full score. A generation producer continuously reads vLLM’s output streams and emits a completion event for each logical sample. A separate consumer performs CPU semantic encoding, reuses embeddings for identical texts, and updates the score bounds. Generation continues during encoding, and the con-sumer processes completed responses without waiting for a full sampling wave. Once the decision is fixed, the workflow submits native abort requests for unfinished auxiliaries and waits for cleanup. Failure handling releases all owned requests and admission slots. Cancellation preserves the original fixed-budget threshold decision. It prevents further generation steps from being scheduled after the engine processes the abort request; it cannot recover computa-tion already performed or stop an in-flight GPU step. Figure 5 measures the increment from adding certified cancellation after detection and qgen sharing. The certificate guarantees the threshold deci-sion; its performance effect depends on the remaining work and the cost of processing completions and cancellations. 
+
+## C CORRECTION EXECUTION DETAILS 
+
+Candidate lookup and verification. Native n-gram prompt lookup supports the greedy structured gate and editor calls. Matching suffixes of length four to eight can propose up to eight subsequent 16 Preprint tokens from the current prompt or generated history. The LLM verifies candidates under the call’s current prompt and native output-format constraints. Candidate text may contain factual errors; acceptance requires agreement with the model’s greedy predictions, rather than a claim that the candidate source is factually correct. The n-gram algorithm is an existing engine primitive. 
+
+Verification widths and graph execution. If the scheduler reserves r candidate positions but the proposer provides v, the worker evaluates min( r, v ) + 1 rows, including the normal token. Native logical reservation, grammar mapping, and rollback remain consistent with the executed span. This removes empty verification without assuming future acceptance. A graph selection fix retains com-patible single-token captures alongside speculative captures; it does not provide FULL graph replay for arbitrary mixed widths. Detection/query-generation sharing and correction speculation coexist in one engine. Speculative requests are not merged using the ordinary shared-state rule. 
+
+Lookahead lifecycle and preservation. The logical seed, output constraints, evidence, and gen-eration settings of each check are fixed by its position in the correction sequence. If an accepted revision changes the answer, completed checks from the old answer are discarded and unfinished at-tempts are canceled through native abort. The workflow waits for cleanup and reissues those checks on the updated answer using the same logical seeds. No stale verdict or KV is transplanted into the new prompt. Total device time includes useful and discarded attempts. Preservation checks enforce the sequential workflow’s inputs and revision order; experiments with batch-invariant numerics ad-ditionally check outputs under the changed batching order. 
+
+## D ATTENTION DECOUPLING IMPLEMENTATION DETAILS 
+
+Sub-batch construction and KV mapping. The backend prepares group metadata once per step after shared sampling and reuses it across layers. For mixed-prefill batches, native prefill flags iden-tify prompt work; actual query lengths distinguish the remaining single-token decoding and multi-token verification requests. Grouping does not depend on whether a request belongs to detection or correction. Each group retains the corresponding requests’ context lengths and KV block-table entries; requests in one group need not have identical prompts or context lengths. KV updates retain one native write and the original slot mapping. Contiguous groups use tensor views; noncontiguous groups use gather/scatter, whose cost is included. The prefill and small-group paths derive each group’s maximum context-length bound from native CPU metadata without an additional device synchronization. The attention groups execute sequentially, and their outputs return to the original row and head order before the next mixed linear layer. The groups have no separate request queues. 
+
+GQA packing and causal visibility. In the evaluated Qwen model, five query heads share each of eight KV heads. Packing rearranges Q from [n, 40 , 128] to [5 n, 8, 128] within the n requests. The packed heads of each request represent the same final position, so the decode call uses noncausal attention over that request’s permitted KV prefix. Prefill and verification retain their causal masks. For eligible small groups, FlashAttention-2 performs the same head rearrangement internally. 
+
+Numerical settings and validation. In our default-mode probes, the mixed call used 
+
+num_splits=0 and 128-position KV tiles. Given the same setting, FlashAttention-2’s automatic packing path selected one split and 64-position tiles. Packing Q before the call preserved the mixed call’s split setting and tile size. Tile size affects the reduction order and can change BF16 out-puts. Both paths pass one split under batch-invariant numerics. In a separate default-mode replay, we compared the mixed call with explicit head packing after partitioning. Their attention outputs matched element by element on identical Q/K/V inputs from three captured batches at each of layers 0, 23, and 47. 
+
+Attention path selection. FastDC selects the attention path using fixed rules based on the presence of prefill, the sizes of the decoding and verification groups, and their query and context lengths. The packed decode/verification path requires at least 32 single-token requests after sharing, at least one multi-token verification request, and maximum query length at most nine. When larger prefill spans are present, the mixed-prefill extension separates prefill, single-token decoding, and verification, provided at least 32 non-prefill single-token requests remain. For a batch without prefill, let d be 17 Preprint the number of single-token requests after sharing. The small-group path requires 8 ≤ d ≤ 31 and between 1 and ⌊d/ 2⌋ verification requests, each processing at most nine tokens. In each group, the largest context-length upper bound in the CPU metadata must lie between 1,024 and 4,096 tokens. In replays of small batches with identical Q/K/V inputs, the two native calls and row reordering together took less time than the mixed call. Batches that meet none of the splitting rules use the native attention call. 
+
+## E MEASUREMENT WINDOWS AND NUMERICAL CONTROLS 
+
+Native and FastDC use the same instrumented vLLM installation and both reuse CPU embeddings for identical response texts. E.1 WORKLOAD AND WINDOW ACCOUNTING 
+
+The main and held-out evaluations each use 256 HotpotQA questions selected using only source IDs and question text. The sets are disjoint by source ID and normalized question text. The cumulative ablation uses the main set. In all three studies, each completed or failed workflow releases a slot for the next question in the fixed order until all 256 questions have been submitted. Whole-workload GPU time includes pipeline startup and drain. Throughput is the number of suc-cessful completions between completion counts 64 and 192 divided by the elapsed time; completion counts include both successes and failures. JCT uses zero-based arrival indices 64–191 and tracks each selected request through completion, including requests that finish after the throughput window ends. E.2 NUMERICAL CONTROLS 
+
+In the main default comparison, shared compiled operators use configurations selected during Na-tive calibration and frozen before measurement. Both systems reuse these selections; checks cover launch configurations and executable GPU instructions. Native GEMM and default arithmetic re-main enabled. Different batch shapes can still select different native matrix kernels, and outputs need not match. The seven levels in Figure 5 use default numerics, native GEMM, and standard compiler autotun-ing. Batch invariance is disabled. Each level is measured on the same 256-question replenished workload, with three ordinary runs and two independent Nsight Systems 2025.3.1 profiles per an-swer condition. All 28 profiles use the same collector and pass checks against the recorded model forward counts, projection counts, and capture boundaries. In the held-out evaluation (Table 2), Native and FastDC use vLLM’s original linear kernels in both numerical settings. For the batch-invariant comparison, both systems enable deterministic reduc-tions in Inductor and disable in-place buffer reuse and combo-kernel benchmarking. 18

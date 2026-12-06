@@ -1,0 +1,780 @@
+Title: MD-BED: Coordinating Multiple Designers in Bayesian Experimental Design
+
+URL Source: https://arxiv.org/pdf/2611.37272v1
+
+Published Time: Mon, 30 Nov 2026 04:56:28 GMT
+
+Number of Pages: 25
+
+Markdown Content:
+# MD-BED: Coordinating Multiple Designers in Bayesian Experimental Design 
+
+Marcel Hedman 
+
+Department of Statistics University of Oxford 
+
+marcel.hedman@jesus.ox.ac.uk 
+
+## Abstract 
+
+To date, Bayesian experimental design (BED) has largely studied how a single adaptive policy should choose experiments. Yet many real-world data-acquisition systems distribute experimental decisions across multiple designers, such as labora-tories, field teams, or decentralised robots. We introduce multi-designer Bayesian experimental design (MD-BED) as a general paradigm for BED in which experi-mental decisions are distributed across multiple designers, and within this paradigm focus on a fully cooperative setting with decentralised execution. In this regime, de-signers share an inferential objective but choose experiments using only their local histories, creating a coordination problem: individually informative policies may collectively acquire redundant information. We formalise this failure through an information-theoretic coordination gap and show that, under conditionally indepen-dent acquisition, it is exactly characterised by the total correlation among designer histories. To address this problem, we adapt centralised training with decentralised execution (CTDE) to BED, jointly optimising locally executable policies against the information contained in their pooled experimental histories. We instantiate this framework with DAD-based algorithms trained using a contrastive information objective. Empirically, joint training reduces coordination failure, induces greater designer specialisation under heterogeneous experimental costs, and outperforms in-dependently trained policies without requiring communication at execution. These results establish coordination as an important challenge in Bayesian experimental design when experimental decisions are distributed across multiple designers. 
+
+## 1 Introduction 
+
+Intelligent, adaptive data acquisition is central to scientific discovery and is increasingly important in settings where decision-makers must determine what information to gather under limited resources [31, 1]. Bayesian experimental design (BED) provides a principled framework for this problem, selecting experiments according to the information they are expected to provide about unknown quantities of interest [29, 6, 38, 35]. Within the field, the canonical objective is the expected information gain (EIG), which measures the expected reduction in uncertainty from prior to posterior [29, 39]. Let θ denote an unknown quantity of interest, ξ an experimental design, and y an observation generated according to p(y | θ, ξ ). The EIG of ξ is 
+
+EIG( ξ) = I(θ; y | ξ) = Ep(θ)p(y|θ,ξ )
+
+
+
+log p(y | θ, ξ )
+
+p(y | ξ)
+
+
+
+, (1) where p(y | ξ) = R p(y | θ, ξ )p(θ)d θ. BED therefore evaluates an experiment by the information it is expected to provide before its outcome is known.                      
+
+> 40th Conference on Neural Information Processing Systems (NeurIPS 2026). Workshop: Reinforcement Learning for Experimental Sciences: Bridging the Simulation-to-Reality Gap. arXiv:2611.37272v1 [stat.ML] 27 Nov 2026 (a) Single-designer BED Design
+> ξt∼π(· | Ht−1)
+> Outcome yt
+> Trounds
+> (b) Multi-designer BED Designer πi
+> Design
+> ξi,t ∼πi(· | F i,t −1)
+> Outcome yi,t
+> Trounds
+> N×
+> (c) Cooperative, decentralised MD-BED
+> Acquired locally Valued jointly
+> π1H1
+> π2H2
+> ......
+> πNHN
+> PEIG (π)max
+> πI(θ;H1: N|π)
+> H1: N
+
+Figure 1: From single-designer to multi-designer Bayesian experimental design (MD-BED). (a) 
+
+Sequential BED involves a single designer, whose policy π selects each design from the history Ht−1;for example, π may be an amortised network or a posterior update followed by design optimisation. 
+
+(b) MD-BED generalises this setting by distributing experimental decisions across N designers, where designer πi acts on its available information Fi,t −1, which can include, among other things, its own history Hi,t −1 or the joint history H1: N,t −1. Designers may also differ in their objectives, capabilities and outcome models (Table 3 in Appendix D gives a taxonomy of these settings). (c) In the cooperative, decentralised setting considered here, each designer πi acquires data using only its own local history, but all designers share a single objective defined on the pooled history H1: N : the pooled expected information gain (PEIG). Other objectives, such as task-driven ones [37], could also be used. Beyond this single-step setting, BED is often performed sequentially, allowing later experiments to adapt to observations collected earlier. Traditionally, this entails repeatedly updating the posterior and re-optimising the next design myopically, which can make adaptive experimentation expensive at deployment. Recent policy-based methods instead amortise this process by learning mappings from experimental histories Ht directly to future designs, enabling rapid deployment-time decisions and non-myopic optimisation over complete experimental trajectories [11, 24, 15, 19, 37]. BED is consequently becoming a progressively broader framework for adaptive information acquisition, with recent applications ranging from likelihood-free scientific experiments to information gathering with large language models and scientific model discovery [7, 33]. One structural assumption, however, remains largely implicit across these developments in the literature: experimental decisions are typically treated as belonging to a single designer . In practice many real data-acquisition systems instead distribute experimental capacity across multiple designers. Separate laboratories may conduct experiments toward a common scientific objective [2], field teams may independently choose where to measure, distributed trial sites may adapt local interventions, and teams of robots may probe different parts of an unknown system. Related structures do appear across batch experimental design, sensor placement, decentralised active information gathering, Dec-POMDPs, and multi-robot active search [28, 12, 14]. These literatures establish that multiple decision-makers can acquire information jointly, but they approach the problem using machinery from distinct fields, are domain specific, and/or do not develop multi-designer experimental design as a general organising perspective within BED itself. We therefore introduce multi-designer Bayesian experimental design (MD-BED; Figure 1) as a paradigm for BED in which experimental decisions are distributed across multiple designers. This viewpoint encompasses a range of possible interaction structures: designers may be cooperative, competitive, or mixed-motive; execution may be centralised or decentralised; interaction may be synchronous, asynchronous, or organised into rounds; and designers may differ in their experimental capabilities, observation processes, constraints, and costs. In this work, we focus on one practically important regime: fully cooperative designers with decentralised execution , where all designers seek information about a shared latent quantity, while at test-time each chooses experiments using only its own local experimental history. This distinction between acquiring locally and valuing jointly is central to our formulation. Each designer may have its own design space and acquisition model, yet the experiments ultimately contribute to a shared inferential task. We therefore evaluate a collection of designer policies through the information contained in their pooled experimental histories, rather than by summing 2the information that each designer acquires in isolation. This immediately exposes a difficulty that does not arise for a single experimental decision-maker: coordination . Two designers can each select experiments that are highly informative individually while collectively gathering largely the same information. More generally, independently optimising each designer’s acquisition policy can reward information already expected to be obtained elsewhere in the team. Scaling BED from one designer to many therefore introduces a coordination problem in addition to familiar problems like adaptivity. We make this failure precise through an information-theoretic coordination gap , defined by the discrepancy between summed designer-wise information and the information in the pooled dataset. Under conditionally independent acquisition, we show that this gap is exactly characterised by the predictive total correlation among designer histories, providing a direct information-theoretic measure of redundant acquisition. This characterisation motivates leveraging machinery from cooperative multi-agent reinforcement learning (MARL) [5]. Specifically, we use centralised training with decen-tralised execution (CTDE), in which information unavailable during deployment may nevertheless be used to coordinate policies during learning [30, 36, 17, 43, 8]. We adapt this principle from MARL to BED. During training, we simulate the complete multi-designer experiment and optimise all designer policies jointly against the information in the pooled history; during execution, each designer remains restricted to its own local observations. Centralisation therefore enters only through the training objective, allowing a policy to learn that an experiment is valuable not merely because it is informative in isolation, but because it complements what the rest of the team is expected to acquire. We operationalise this framework by extending Deep Adaptive Design (DAD) [11] to coordinated multi-designer acquisition. Our resulting DAD-based algorithms retain factorised, locally executable policies while training them against a shared information objective defined on the pooled experiment. We additionally allow designers to have heterogeneous experimental costs, in which case coordination determines not only what information should be acquired but which designer should acquire it. Empirically, joint training substantially increases the information in the pooled dataset relative to independently trained policies, reduces the coordination gap, and induces complementary acquisition roles. These benefits persist as the number of designers increases, can emerge under shared policy parameters when designers can distinguish their roles, and extend naturally to heterogeneous cost structures. Taken together, our contributions develop multi-designer BED (MD-BED) as a distinct perspective within Bayesian experimental design. Rather than claiming that cooperative information gathering by multiple agents is itself new, we place such problems explicitly within BED; introduce a sub-setting in which locally acquired experiments are evaluated through a shared inferential objective while acting in a decentralised manner; provide an exact information-theoretic characterisation of coordination failure; adapt CTDE to BED as a mechanism for addressing this failure; and develop DAD-based algorithms that realise this approach in practice. More broadly, MD-BED provides a foundation for studying experimental design when information acquisition is distributed across multiple decision-makers rather than controlled by one. 
+
+## 2 Background 
+
+2.1 Single-Designer Bayesian Experimental Design 
+
+Single-designer BED provides a framework for efficient and rational data acquisition in budget-constrained settings [29]. As described in Section 1, standard BED selects a design according to the information it is expected to provide about an unknown quantity of interest (Eq. (1)). In sequential BED, newly acquired observations are incorporated into the posterior before selecting the next experiment. Let Ht = (( ξ1, y 1), . . . , (ξt, y t)) denote the history after t rounds. Conventional adaptive BED updates p(θ | Ht−1) after observing yt and then optimises the next design under this updated belief [38]. While this produces an adaptive strategy, the resulting decisions are typically myopic: each experiment is selected for its immediate expected utility without explicitly accounting for how its possible outcomes affect later design choices. Non-myopic approaches instead optimise the complete adaptive experiment [11]. A design policy π
+
+maps the current history to the next design, ξt ∼ π(· | Ht−1). Writing H := HT for the complete 3random history generated by executing π, the non-myopic trajectory-level information objective is 
+
+IT (π) = Ep(θ,H |π)
+
+
+
+log p(H | θ, π )
+
+p(H | π)
+
+
+
+= I(θ; H | π), (2) where, for a realised adaptive history, p(H|θ, π ) := QTt=1 π(ξt | Ht−1)p(yt | θ, ξ t, H t−1). Since the policy terms do not depend on θ, they cancel in the likelihood ratios appearing in the information objective and the contrastive bounds of Section 2.2. These quantities can therefore be evaluated using only the observation likelihoods, regardless of whether the policy is deterministic or stochastic. For deterministic policies, as used in our experiments, the conditional distribution over designs 
+
+π(ξt | Ht−1) is a point mass rather than a continuous density. Foster et al. [11] therefore omit the policy terms and write the trajectory likelihood as QTt=1 p(yt | θ, ξ t, H t−1), which is formally a density over the observation sequence, from which the complete history can be reconstructed under the fixed deterministic policy. We retain the full form above for generality; since the policy terms cancel, both conventions give identical objectives and bounds. Policy-based BED amortises this optimisation by learning the mapping from histories to designs before deployment. Deep Adaptive Design (DAD) [11] parameterises π with a neural network and optimises it directly against a trajectory-level information objective, enabling adaptive design decisions by a forward pass at deployment. Related approaches extend this idea to implicit likelihoods and alternative amortisation schemes [24, 15, 19]. Throughout, we allow history-dependent observation models of the form yt ∼ p(yt | θ, ξ t, H t−1),permitting earlier interventions to alter the system on which later observations are made. 
+
+2.2 Contrastive EIG Estimation for Single-Designer BED 
+
+The EIG objectives (Eq. (1) and (2)) are generally intractable because of difficulty evaluating the marginal history density p(H | π). A rich literature has therefore arisen for estimating the EIG itself [10, 9, 34, 21]. In particular, DAD typically uses sequential prior contrastive estimation (sPCE) to obtain a tractable lower bound for training [11]. Let θ0 ∼ p(θ) generate a trajectory H, and draw 
+
+L additional contrastive latents θ1: L
+
+> iid
+
+∼ p(θ). Then 
+
+LPCE (π; L) = E
+
+"
+
+log p(H|θ0, π )
+
+> 1
+> L+1
+
+PLℓ=0 p(H|θℓ, π )
+
+#
+
+≤ I(θ; H | π). (3) When the simulator and policy are reparameterisable, this objective can be differentiated through the full simulated experiment and used to train π end-to-end. For evaluation, sequential nested Monte Carlo (sNMC) gives a corresponding upper bound, 
+
+UNMC (π; L) = E
+
+"
+
+log p(H|θ0, π )
+
+> 1
+> L
+
+PLℓ=1 p(H|θℓ, π )
+
+#
+
+≥ I(θ; H | π). (4) Together, sPCE and sNMC provide lower and upper estimates of the information acquired by a policy. Other variational and likelihood-free estimators can be used in settings where these assumptions do not hold [24]. 
+
+## 3 Multi-Designer Bayesian Experimental Design 
+
+To enable a clear exposition of BED with multiple designers, it is useful to introduce an overarching paradigm for this class of problems. We term this paradigm multi-designer Bayesian experimental design (MD-BED), and use it to refer broadly to BED settings in which experimental decisions are distributed across multiple designers. Depending on the application, designers may differ in their objectives, information access, capabilities, observation processes, constraints, and costs, and may operate under centralised, decentralised, cooperative, or competitive interaction structures. Table 3 in Appendix D summarises several common settings encompassed by this perspective. 
+
+3.1 Cooperative Decentralised Formulation 
+
+In this work, we focus on a fully cooperative, decentralised MD-BED setting with a shared inferential target. Within this setting, we adopt a joint inferential objective: experiments are acquired locally but valued through the pooled history. 4Let θ ∼ p(θ) denote the latent quantity of interest and I := {1, . . . , N } a set of N designers acquiring data over T rounds. At round t, designer i ∈ I selects a design ξi,t ∈ X i and receives a local observation yi,t ∼ pi(y | θ, ξ i,t , H i,t −1), where Hi,t := (( ξi,s , y i,s )) ts=1 is its local experimental history, with Hi, 0 = ∅ and Hi := Hi,T . Dependence on Hi,t −1 allows earlier experiments by a designer to alter the system on which its later observations are made. We assume that a designer’s outcomes do not additionally depend on the designs or histories of other designers. We write H1: N,t := ( Hi,t )i∈I for the joint history, and ξt := ( ξi,t )i∈I for the joint design. Each designer follows a local policy πi, with π := ( πi)i∈I denoting the corresponding joint policy. In general, designer i selects ξi,t ∼ πi(· | F i,t −1), where Fi,t −1 is the information available to it before round t, which can include, among other things, its own history Hi,t −1 or the joint history H1: N,t −1
+
+(Table 3). Under decentralised execution, Fi,t −1 = Hi,t −1, so that 
+
+π(ξt | H1: N,t −1) = Y
+
+> i∈I
+
+πi(ξi,t | Hi,t −1). (5) Eq. (5) is the key execution constraint: the team may be trained jointly, but each designer acts only from information available locally. Under this formulation, data are acquired locally but valued jointly . Each designer generates its own experimental history, while the resulting data contribute to a shared inferential task. We therefore evaluate the team through the information contained in the joint experimental history, rather than by summing the information acquired by each designer in isolation. This choice is specific to the setting considered here: cooperative MD-BED is defined only by the presence of a shared team objective, and does not in general require either a shared inferential target or an objective defined on the pooled history. In particular, summing designer-wise information would still fall within the definition of cooperative MD-BED, and may even be appropriate when designers target distinct latent quantities. When the designers instead acquire data about a common latent target, as here, evaluating the pooled history provides a natural measure of the information acquired by the team. This leads to Definition 1. 
+
+Definition 1 (Pooled Expected Information Gain) . For a joint policy π inducing terminal joint history H1: N across multiple designers, we define the pooled expected information gain (PEIG) as 
+
+PEIG( π) := I(θ; H1: N | π) = E
+
+
+
+log p(H1: N | θ, π)
+
+p(H1: N | π)
+
+
+
+. (6) PEIG evaluates all data pooled across designers once; information acquired by several designers contributes only through the additional information it provides to the joint history. Combining the local observation models with Eq. (5) gives 
+
+p(H1: N | θ, π) = Y
+
+> i∈I
+> T
+
+Y
+
+> t=1
+
+πi(ξi,t | Hi,t −1) pi(yi,t | θ, ξ i,t , H i,t −1) = Y
+
+> i∈I
+
+p(Hi | θ, π i). (7) Thus the complete local histories are conditionally independent across designers given θ under the acquisition structure studied here, even when a designer’s outcomes depend on its own past. 
+
+3.2 Coordination Failure in Multi-Designer BED 
+
+The cooperative, decentralised setting above naturally raises a question of coordination : how can locally acting designers collectively acquire the most useful information about the shared inferential target θ? Intuitively, designers optimised independently should coordinate less effectively than design-ers whose policies can exploit joint information during training. In particular, while independently optimising each designer to maximise the EIG of its own history (i.e. P 
+
+> i∈I
+
+I(θ; Hi | πi)) preserves decentralised execution and reuses standard BED machinery, it likely does not account for what the others are expected to learn. Information that several designers acquire can therefore be rewarded multiple times, despite contributing only once to the pooled inferential objective in Eq. (6). To characterise this mismatch formally, we define a coordination gap in Proposition 1. First, let the total correlation among designer histories be defined as 
+
+TC( H1: N ) := KL p(H1: N ) Y
+
+> i∈I
+
+p(Hi)
+
+!
+
+= X
+
+> i∈I
+
+H(Hi) − H (H1: N ), (8) 5with conditional analogue TC( H1: N | θ) := P 
+
+> i
+
+H(Hi | θ) − H (H1: N | θ). For clarity, we suppress conditioning on the fixed policies in the identity below. 
+
+Proposition 1 (Coordination gap) . For any joint distribution over θ and H1: N , assuming conditional independence of the designer histories given θ,
+
+X
+
+> i∈I
+
+I(θ; Hi) − I(θ; H1: N ) = TC( H1: N ) ≥ 0. (9) The proof is given in Appendix B. We use the quantity in Proposition 1 as a metric for coordination gap in cooperative MD-BED with a shared inferential target: a diagnostic of the discrepancy between designer-wise and team-wise valuation of an experiment. This is not intended as the unique measure of coordination failure within MD-BED, but it is particularly natural for BED because it is expressed in the same information units as the underlying design objective. We report it alongside the information acquired jointly by the team. Under Proposition 1, independent optimisation over-counts information by exactly the total correlation among designer histories. For two designers, the gap reduces to I(H1; H2). More generally, 
+
+TC( H1: N ) = P 
+
+> i
+
+I(Hi; H1: i−1), so the gap measures the cumulative information in each designer’s history that is predictable from the histories acquired by the others. Although histories are independent once θ is known, marginalising over θ can make them strongly dependent. The coordination gap therefore captures a specific failure mode of cooperative MD-BED: designers may each acquire highly informative data while collectively spending experimental capacity on overlapping uncertainty. A small gap indicates close alignment between designer-wise and team-wise valuation, whereas a large gap indicates substantial redundancy across the team. 
+
+3.3 Heterogeneous Designers and Costs 
+
+The MD-BED formulation naturally accommodates designers with different design spaces, observa-tion models, capabilities, constraints, and experimental costs. Here we consider the case where the costs are driven by the history and the design currently being made. Let ci(ξi,t , H i,t −1) ≥ 0 denote the cost incurred when designer i selects design ξi,t . We consider a cost-aware objective (reminiscent of Hedman et al. [16]) 
+
+Jcost (π) := PEIG( π) − λ E
+
+"X
+
+> i∈I
+> T
+
+X
+
+> t=1
+
+ci(ξi,t , H i,t −1)
+
+#
+
+, (10) where λ ≥ 0 controls the information–cost trade-off. Heterogeneity makes coordination an allocation problem as well as an information problem. The value of assigning an experiment to designer i depends not only on that designer’s own information– cost trade-off, but also on what the remaining designers are expected to learn and at what cost. A coordinated approach can therefore specialise designers according to their relative capabilities and costs rather than optimising each designer in isolation. 
+
+## 4 Learning Coordinated Multi-Designer Policies 
+
+Having identified the gap between designer-wise and team-wise information objectives, we now turn to learning policies that exploit the joint objective while preserving decentralised execution. 
+
+4.1 CTDE for Multi-Designer BED 
+
+Decentralised execution restricts designer i to decisions based on its own local history. The resulting coordination challenge is that the value of a designer’s experiment depends on what the rest of the team is expected to acquire, even though those observations are unavailable at execution. Independent training does not account for this interaction, since each πi is optimised only from the perspective of its own local information objective. This suggests separating the information available when policies are trained from the information available when they are executed . We therefore adapt centralised training with decentralised execution 
+
+6(CTDE) from the MARL literature to BED [30, 36, 17]. During training, we simulate the complete joint history H1: N and optimise all constituent policies against the shared PEIG objective. At execution, (5) remains unchanged: designer i selects designs using only Hi,t −1.Centralisation therefore enters through the training signal rather than through execution-time commu-nication. A local policy can learn that an experiment is useful because it complements what the rest of the team is expected to acquire, even though it never observes the other designers’ histories at de-ployment. CTDE specifies this information structure rather than a particular architecture or optimiser; any factorised policy satisfying (5) can in principle be trained using a tractable estimator of PEIG. 
+
+4.2 Multi-Designer Contrastive Estimation 
+
+Similarly to the single designer BED setting, direct optimisation of PEIG remains intractable because it requires evaluating p(H1: N | π). We therefore extend the contrastive machinery of Section 2.2 to the joint multi-designer history. We draw θ0 ∼ p(θ), simulate H1: N ∼ p(H1: N | θ0, π), and draw L
+
+contrastive latents θ1: L
+
+> iid
+
+∼ p(θ). Subsequently, define the joint observation likelihood as in Eq. (7). The resulting multi-designer prior-contrastive bound is 
+
+LMD -PCE (π; L) = E
+
+"
+
+log p(H1: N | θ0, π)
+
+> 1
+> L+1
+
+PLℓ=0 p(H1: N | θℓ, π)
+
+#
+
+≤ PEIG( π). (11) When the simulator and policies are reparameterisable, (11) can be differentiated through the complete simulated multi-designer acquisition process, yielding a single team-level training signal for all local policies. Note, independent training applies a separate single designer contrastive objective to each 
+
+Hi, rewarding information regardless of whether another designer is expected to acquire the same evidence. MD-PCE instead scores H1: N inside one contrastive objective. 
+
+4.3 DAD-Based Algorithms 
+
+We instantiate MD-BED with a family of DAD-based policies. Each designer maps its own design– observation history through an encoder to a fixed-dimensional representation, and an emitter maps that representation, optionally with designer attributes, to the next design, so every variant satisfies the decentralised execution constraint in (5). Crossing the training objective with the parameterisation gives four algorithms: MD-DAD and MD-DAD-PS optimise the joint MD-PCE objective in (11) with designer-specific and shared parameters respectively, while I NDAD and I NDAD-PS are their independently trained counterparts, applying a single-designer contrastive objective to each local history. Shared-parameter variants may additionally receive a one-hot designer identifier, denoted by the -ID suffix, giving MD-DAD-PS-ID and I NDAD-PS-ID, which allows one policy to distinguish the designer it is deployed as. Table 4 in Appendix F summarises the family. 
+
+## 5 Related Work 
+
+Bayesian experimental design. Recent BED has moved from optimising isolated designs toward amortised acquisition policies. DAD learns a non-myopic policy over complete experimental trajectories [11], with subsequent work extending policy-based BED to implicit likelihoods [24], semi-amortised adaptation [15], reinforcement-learning formulations [4, 40], joint amortisation of inference and acquisition [19], task-driven objectives [37, 18], and fairness-aware acquisition [16]. We are complementary to this line: we ask how BED should be formulated when experimental control is distributed across multiple designers. 
+
+Multi-actor information gathering and coordination. Decentralised information gathering, active sensing and multi-robot search provide the closest precedent for coordinated acquisition without a cen-tral controller. Dec-POMDP formulations study cooperative information gathering under local poli-cies and limited communication [28], decentralised active search examines how actors can diversify their measurements [12], and Gupta [14] casts multi-robot active search as decentralised batch BED. None develops distributed experimental control as a general BED perspective in which locally adaptive histories are valued through a shared information objective. From MARL we inherit CTDE, which is standard for navigating coordination under partial observability [30, 36, 8, 43, 23, 45, 13], and where coordination failure has been studied directly [17, 42, 3]. Those methods optimise accumulated re-ward in a stochastic game; cooperative MD-BED instead optimises a Bayesian information objective 7Table 1: Coordination at N = 3 . PEIG bounds (mean ± s.e. over three seeds). Single-designer DAD spends all twelve experiments itself, so it faces no coordination problem and conditions each design on everything collected so far; it is an upper reference rather than a direct comparison.                                                                   
+
+> Method PEIG (lower) PEIG (upper) Coordination gap Gap bracket Random 5.39 ±0.01 5.40 ±0.01 n/a n/a INDAD-PS-ID 6.63 ±0.03 6.65 ±0.03 4.79 ±0.03 [4 .78 ,4.79]
+> INDAD 7.18 ±0.07 7.24 ±0.07 4.12 ±0.14 [4 .06 ,4.12]
+> MD-DAD-PS-ID 8.43 ±0.02 8.56 ±0.03 2.11 ±0.02 [1 .97 ,2.11]
+> MD-DAD 8.45 ±0.02 8.59 ±0.03 2.07 ±0.04 [1 .93 ,2.07]
+> DAD (one designer, T= 12 )9.81 ±0.06 10 .27 ±0.12 n/a n/a
+
+on the joint experiment, quantifies redundant acquisition information-theoretically, and trains decen-tralised design policies through the experimental generative model. In this work, execution requires no communication [41, 32], though communication is a natural extension of the MD-BED paradigm. 
+
+## 6 Experiments 
+
+We now evaluate MD-DAD and its broader CTDE framework. We study source localisation [11], a standard benchmark for BED: K = 2 hidden sources must be located from noisy observations. The total budget is held at N T = 12 experiments for every method and every team size, so N designers make T = 12 /N designs each. Further detail on the model, architectures and hyperparameters is in Appendix G. Results are means and standard errors over three seeds. 
+
+Metrics. We target PEIG (6) with MD-PCE (11) from below and MD-NMC (15) from above; the lower bound is the optimisation objective. We also report the coordination gap of Proposition 1, P 
+
+> i
+
+I(θ; Hi) − I(θ; H1: N ). Both of its terms are themselves targeted with bounds, so their difference is not itself a bound: we therefore report the plug-in value P 
+
+> i
+
+sPCE i − sPCE 1: N as a point estimate, alongside the gap bracket [P 
+
+> i
+
+sPCE i − sNMC 1: N , P 
+
+> i
+
+sNMC i − sPCE 1: N ], the narrowest interval the same rollouts certify the true gap to lie in, up to Monte Carlo error. 
+
+6.1 Coordination at a fixed team size 
+
+We first test the central claim that centralising information during training produces more coordinated acquisition. Table 1 shows that acquisition under policies trained to target PEIG (MD-DAD) increases the information in the acquired dataset. MD-DAD scores higher than the independently optimised I NDAD, and the same ordering holds under shared policy parameters (MD-DAD-PS-ID vs I NDAD-PS-ID). The coordination gap is roughly halved by the joint objective, so the team gains more informative and less marginally duplicated designs. Interestingly, this team gain arises while each designer becomes individually less informative. The per-designer EIGs in Table 11 show that a jointly trained designer is individually less informative than its independently trained counterpart despite the team as a whole performing more strongly. This illustrates the coordination failure identified above. Note each independently trained designer is essentially a single-designer DAD policy given the same horizon. Despite their poor coordination and risk of duplicated designs, I NDAD and I NDAD-PS-ID outcompete random design acquisition. Finally, a single designer spending the whole budget sequentially naturally performs most strongly. It faces no multi-designer coordination problem and conditions each design on experimental history. Its performance characterises the price of decentralisation. 
+
+6.2 Scaling with team size 
+
+Coordination is hardest when there are more designers to coordinate, so we next ask how robust the effect is as the team grows, with the budget fixed at N T = 12 so that adding designers redistributes data rather than adding it. Figure 2 shows the benefit of centralised training holds at every team size, with the parameter-sharing variants following the same pattern. Every method loses performance as designers are added and every coordination gap widens, but the margin between the objectives widens 82 3 4Number of designers N   
+
+> 6789PEIG lower bound
+> MD-DAD IɴDAD MD-DAD-PS-ID IɴDAD-PS-ID
+> 234Number of designers N
+> 12345Coordination gap
+
+Figure 2: Coordination as the team grows. PEIG lower bound (left) and coordination gap (right) against team size at a fixed budget of 12 experiments, so additional designers take correspondingly fewer rounds each. Error bars are one standard error over three seeds; Table 8 for per-point values. 2 3 4Number of designers N   
+
+> 6789PEIG lower bound
+> MD-DAD (separate params) MD-DAD-PS MD-DAD-PS-ID IɴDAD-PS IɴDAD-PS-ID
+> 234Number of designers N
+> 12345Coordination gap
+
+Figure 3: Designer identifiers under parameter sharing. Shared-parameter variants with and without the one-hot identifier against team size, with separately parameterised MD-DAD dashed for reference. Panels and error bars follow Figure 2; per-point values are in Table 9. with it: the harder coordination becomes, the more the joint objective is worth. Whether the decline itself reflects harder coordination or weaker adaptivity is separable, and we ablate it in Appendix J. 
+
+6.3 Designer identifiers under parameter sharing 
+
+Our designers experience homogeneous settings, so the parameter-sharing variants of Section 4.3 cannot natively tell themselves apart. A natural remedy is to give the shared policy a one-hot designer identifier, giving the -ID variants (Appendix F). We explore the effect of this on designer specialisation. Figure 3 shows that under the joint objective the identifier closes almost all of the shortfall against separate parameters at every team size; under the independent objective the same architectural change has no effect. This is what the mechanism predicts: an identifier supplies the 
+
+capacity to differentiate, while the incentive must come from the objective. Designers rewarded only for their own information have no reason to occupy distinct roles. 
+
+6.4 Heterogeneous costs 
+
+Finally we ask whether centralisation can enable coordinated designer specialisation and the allo-cation of roles by capability. To test this we let designers differ in what an experiment costs them (Eq. (10)), with two designers traversing the design space at travel-cost rates differing ninefold (Ap-pendix I). Under these constraints, we test whether a team learns to leave wide-ranging exploration to the cheaper designer, and confine the movement of the expensive designer, all while maintaining performance. Table 2 shows that both objectives cut spending and pay for it negligibly in information. Only the jointly trained team, however, adapts its strategy to the distinct capabilities of its designers, a strong sign of coordination. Note first that MD-DAD’s larger separation, the distance between the designers’ mean measurement locations, is a demonstration of coordination even before any cost signal: the designers carve up the design space so that each works with minimal overlap (Figure 4). 9Table 2: Heterogeneous costs with two designers, each objective with the penalty off and on; the 
+
+λ = 0 rows measure cost without penalising it and are the controls. Separation is the distance between the two designers’ mean measurement locations within a rollout, a geometric proxy for how far they divide the design space between them, and spread is the mean distance of a designer’s measurements from its own centre. Per-designer costs and the measurements themselves are in Appendix I. Figure 4 provides an intuitive visualisation.                                                                   
+
+> Spread Method PEIG (lower) Total cost Coord. gap Separation Cheap Expensive INDAD ( λ= 0 )8.34 ±0.07 6.83 ±0.10 3 .11 ±0.07 0 .52 ±0.03 0 .55 ±0.03 0 .53 ±0.03
+> INDAD ( λ= 0 .1)8.35 ±0.15 6.20 ±0.21 3 .08 ±0.11 0 .52 ±0.03 0 .54 ±0.01 0 .51 ±0.02
+> MD-DAD ( λ= 0 )9.56 ±0.07 8.34 ±0.15 1 .25 ±0.03 1 .33 ±0.04 0 .64 ±0.02 0 .70 ±0.02
+> MD-DAD ( λ= 0 .1)9.55 ±0.02 6.49 ±0.02 1 .32 ±0.03 1 .23 ±0.04 0 .69 ±0.03 0 .61 ±0.02
+
+Under cost pressure ( λ : 0 → 0.1) there is then further specialisation. The cheap designer’s spread increases while the expensive designer’s decreases; demonstrating designer specialisation. The larger exploratory trajectories are handed to the cheaper designer and the expensive designer confined to a small cluster of locally informative designs (Figure 4 shows this clearly in the design space). By contrast, the independently optimised designers minimise cost by reducing exploration for both policies uniformly, with spread falling in both cases, never deciding who should explore. Specialisation is therefore itself a form of coordination rather than merely a response to the penalty, and MD-BED supplies the objective under which it is learned. 
+
+## 7 Conclusion 
+
+In this work we introduce MD-BED, a paradigm for Bayesian experimental design in which ex-perimental control is distributed across multiple designers. Within this paradigm we focus on the cooperative, decentralised setting where data is acquired locally but valued jointly for a shared inferen-tial target. We show that optimising each designer against its own information overvalues acquisition by exactly the predictive total correlation among designer histories, so coordination joins as a new axis along which experimental design can struggle. Our algorithms navigate coordination failure by separating what a policy may use when trained from what it uses when it acts (centralised training with decentralised execution), optimising a contrastive bound on the introduced PEIG objective while each designer still designs from its own history alone. Jointly trained teams consequently acquire substantially more pooled information than independently trained policies. Under heterogeneous costs they learn further designer specialisation , confining the designer for which experiments are expensive to a smaller design region while its cheaper partner explores, where independently trained designers facing the same costs merely economise uniformly. 
+
+## Acknowledgments and Disclosure of Funding 
+
+MH is supported by funding provided by Novo Nordisk and by the EPSRC Centre for Doctoral Training in Modern Statistics and Statistical Machine Learning. 
+
+## References 
+
+[1] Anthony Atkinson, Alexander Donev, and Randall Tobias. Optimum Experimental Designs, with SAS . Oxford University Press, 2007. [2] Jiaru Bai, Sebastian Mosbach, Connor J Taylor, Dogancan Karan, Kok Foong Lee, Simon D Rihm, Jethro Akroyd, Alexei A Lapkin, and Markus Kraft. A dynamic knowledge graph approach to distributed self-driving laboratories. 2024. doi: 10.17863/CAM.104745. URL 
+
+https://www.repository.cam.ac.uk/handle/1810/362701 .[3] Paul Barde, Jakob Foerster, Derek Nowrouzezahrai, and Amy Zhang. A model-based solution to the offline multi-agent reinforcement learning coordination problem. In Proceedings of the 23rd 
+
+10 International Conference on Autonomous Agents and Multiagent Systems , AAMAS ’24, page 141–150, Richland, SC, 2024. International Foundation for Autonomous Agents and Multiagent Systems. ISBN 9798400704864. [4] Tom Blau, Edwin V. Bonilla, Iadine Chades, and Amir Dezfouli. Optimizing sequential experimental design with deep reinforcement learning. In Kamalika Chaudhuri, Stefanie Jegelka, Le Song, Csaba Szepesvari, Gang Niu, and Sivan Sabato, editors, Proceedings of the 39th International Conference on Machine Learning , volume 162 of Proceedings of Machine Learning Research , pages 2107–2128. PMLR, 17–23 Jul 2022. URL https://proceedings. mlr.press/v162/blau22a.html .[5] Lucian Bu¸ soniu, Robert Babuška, and Bart De Schutter. Multi-agent reinforcement learning: An overview. 2010. URL https://api.semanticscholar.org/CorpusID:17136625 .[6] Kathryn Chaloner and Isabella Verdinelli. Bayesian experimental design: A review. Statistical Science , pages 273–304, 1995. [7] Deepro Choudhury, Sinead Williamson, Adam Golinski, Ning Miao, Freddie Bickford Smith, Michael Kirchhof, Yizhe Zhang, and Tom Rainforth. BED-LLM: Intelligent information gathering with LLMs and Bayesian experimental design. In The Fourteenth International Conference on Learning Representations , 2026. URL https://openreview.net/forum? id=qyylZMLYT8 .[8] Jakob N. Foerster, Gregory Farquhar, Triantafyllos Afouras, Nantas Nardelli, and Shimon Whiteson. Counterfactual multi-agent policy gradients. In Proceedings of the Thirty-Second AAAI Conference on Artificial Intelligence and Thirtieth Innovative Applications of Artificial Intelligence Conference and Eighth AAAI Symposium on Educational Advances in Artificial Intelligence , AAAI’18/IAAI’18/EAAI’18. AAAI Press, 2018. ISBN 978-1-57735-800-8. [9] Adam Foster, Martin Jankowiak, Eli Bingham, Paul Horsfall, Yee Whye Teh, Tom Rainforth, and Noah Goodman. Variational Bayesian optimal experimental design. In Proceedings of the 33rd International Conference on Neural Information Processing Systems , 2019. [10] Adam Foster, Martin Jankowiak, Matthew O’Meara, Yee Whye Teh, and Tom Rainforth. A unified stochastic gradient approach to designing Bayesian-optimal experiments. In Silvia Chiappa and Roberto Calandra, editors, Proceedings of the Twenty Third Interna-tional Conference on Artificial Intelligence and Statistics , volume 108 of Proceedings of Machine Learning Research , pages 2959–2969. PMLR, 26–28 Aug 2020. URL https: //proceedings.mlr.press/v108/foster20a.html .[11] Adam Foster, Desi R Ivanova, Ilyas Malik, and Tom Rainforth. Deep adaptive design: Amortiz-ing sequential Bayesian experimental design. Proceedings of the 38th International Conference on Machine Learning (ICML), PMLR 139 , 2021. [12] Ramina Ghods, Arundhati Banerjee, and Jeff Schneider. Decentralized multi-agent active search for sparse signals. In Cassio de Campos and Marloes H. Maathuis, editors, Proceedings of the Thirty-Seventh Conference on Uncertainty in Artificial Intelligence , volume 161 of 
+
+Proceedings of Machine Learning Research , pages 696–706. PMLR, 27–30 Jul 2021. URL 
+
+https://proceedings.mlr.press/v161/ghods21a.html .[13] Jayesh K. Gupta, Maxim Egorov, and Mykel Kochenderfer. Cooperative multi-agent control using deep reinforcement learning. In Gita Sukthankar and Juan A. Rodriguez-Aguilar, editors, 
+
+Autonomous Agents and Multiagent Systems , pages 66–83, Cham, 2017. Springer International Publishing. [14] Tejus Gupta. Learning Bayesian Experimental Design Policies Efficiently . PhD thesis, Carnegie Mellon University, Pittsburgh, PA, August 2026. [15] Marcel Hedman, Desi R Ivanova, Cong Guan, and Tom Rainforth. Step-DAD: Semi-amortized policy-based Bayesian experimental design. In International Conference on Machine Learning ,pages 22904–22923. PMLR, 2025. 11 [16] Marcel Hedman, Emily Alger, Brieuc Lehmann, Chris Holmes, and Tom Rainforth. FairBED: Incorporating fairness into Bayesian experimental design, 2026. URL https://arxiv.org/ abs/2606.23515 .[17] Marcel Hedman, Kale-ab Tessera, Juan Claude Formanek, Anya Sims, Riccardo Zamboni, Trevor McInroe, John Torr, and Elliot Fosong. CODA: Coordination via on-policy diffusion for multi-agent offline reinforcement learning. Reinforcement Learning Journal , 7, 2026. [18] Daolang Huang, Yujia Guo, Luigi Acerbi, and Samuel Kaski. Amortized Bayesian experimental design for decision-making. In Proceedings of the 38th International Conference on Neural Information Processing Systems , NIPS ’24, Red Hook, NY, USA, 2024. Curran Associates Inc. ISBN 9798331314385. [19] Daolang Huang, Xinyi Wen, Ayush Bharti, Samuel Kaski, and Luigi Acerbi. ALINE: Joint amortization for Bayesian inference and active data acquisition. ArXiv , abs/2506.07259, 2025. URL https://api.semanticscholar.org/CorpusID:279251169 .[20] Jacopo Iollo, Christophe Heinkelé, Pierre Alliez, and Florence Forbes. PASOA- PArticle baSed Bayesian optimal adaptive design. In Ruslan Salakhutdinov, Zico Kolter, Katherine Heller, Adrian Weller, Nuria Oliver, Jonathan Scarlett, and Felix Berkenkamp, editors, Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 21020–21046. PMLR, 21–27 Jul 2024. URL https: //proceedings.mlr.press/v235/iollo24a.html .[21] Jacopo Iollo, Christophe Heinkelé, Pierre Alliez, and Florence Forbes. Bayesian experi-mental design via contrastive diffusions. In Y. Yue, A. Garg, N. Peng, F. Sha, and R. Yu, editors, International Conference on Learning Representations , volume 2025, pages 73125– 73151, 2025. URL https://proceedings.iclr.cc/paper_files/paper/2025/file/ b5cc526f12164b2144bb2e06f2e84864-Paper-Conference.pdf .[22] Sahel Iqbal, Adrien Corenflos, Simo Särkkä, and Hany Abdulsamad. Nesting particle filters for experimental design in dynamical systems. In Ruslan Salakhutdinov, Zico Kolter, Kather-ine Heller, Adrian Weller, Nuria Oliver, Jonathan Scarlett, and Felix Berkenkamp, editors, 
+
+Proceedings of the 41st International Conference on Machine Learning , volume 235 of Pro-ceedings of Machine Learning Research , pages 21047–21068. PMLR, 21–27 Jul 2024. URL 
+
+https://proceedings.mlr.press/v235/iqbal24a.html .[23] Shariq Iqbal and Fei Sha. Actor-attention-critic for multi-agent reinforcement learning. In Kamalika Chaudhuri and Ruslan Salakhutdinov, editors, Proceedings of the 36th International Conference on Machine Learning , volume 97 of Proceedings of Machine Learning Research ,pages 2961–2970. PMLR, 09–15 Jun 2019. URL https://proceedings.mlr.press/v97/ iqbal19a.html .[24] Desi R Ivanova, Adam Foster, Steven Kleinegesse, Michael Gutmann, and Tom Rainforth. Implicit Deep Adaptive Design: Policy–Based Experimental Design without Likelihoods. In Advances in Neural Information Processing Systems , volume 34, pages 25785–25798. Curran Associates, Inc., 2021. URL https://proceedings.neurips.cc/paper/2021/ file/d811406316b669ad3d370d78b51b1d2e-Paper.pdf .[25] Gavin Kerrigan, Marcel Hedman, Sahel Iqbal, and Tom Rainforth. TestBED: An open-source toolkit for Bayesian experimental design. arXiv preprint arXiv:2611.06633 , 2026. [26] Steven Kleinegesse and Michael U. Gutmann. Efficient Bayesian experimental design for implicit models. In Kamalika Chaudhuri and Masashi Sugiyama, editors, Proceedings of the Twenty-Second International Conference on Artificial Intelligence and Statistics , volume 89 of 
+
+Proceedings of Machine Learning Research , pages 476–485. PMLR, 16–18 Apr 2019. URL 
+
+https://proceedings.mlr.press/v89/kleinegesse19a.html .[27] Steven Kleinegesse and Michael U Gutmann. Bayesian experimental design for implicit models by mutual information neural estimation. In International Conference on Machine Learning ,2020. URL https://api.semanticscholar.org/CorpusID:211171409 .12 [28] Mikko Lauri, Joni Pajarinen, and Jan Peters. Multi-agent active information gathering in discrete and continuous-state decentralized POMDPs by policy graph improvement. Au-tonomous Agents and Multi-Agent Systems , 34(2), June 2020. ISSN 1387-2532. doi: 10.1007/s10458-020-09467-6. URL https://doi.org/10.1007/s10458-020-09467-6 .[29] Dennis V Lindley. On a measure of the information provided by an experiment. The Annals of Mathematical Statistics , pages 986–1005, 1956. [30] Ryan Lowe, Yi Wu, Aviv Tamar, Jean Harb, Pieter Abbeel, and Igor Mordatch. Multi-agent actor-critic for mixed cooperative-competitive environments. In Proceedings of the 31st International Conference on Neural Information Processing Systems , NIPS’17, page 6382–6393, Red Hook, NY, USA, 2017. Curran Associates Inc. ISBN 9781510860964. [31] David JC MacKay. Information-based objective functions for active data selection. Neural computation , 4(4):590–604, 1992. [32] Igor Mordatch and Pieter Abbeel. Emergence of grounded compositional language in multi-agent populations. AAAI’18/IAAI’18/EAAI’18. AAAI Press, 2018. ISBN 978-1-57735-800-8. [33] Kevin Murphy. Model discovery agent: LLM-assisted Bayesian experiment design for data-efficient discovery of mechanistic world models. 2026. URL https://api. semanticscholar.org/CorpusID:290990609 .[34] Tom Rainforth, Rob Cornish, Hongseok Yang, Andrew Warrington, and Frank Wood. On nesting Monte Carlo estimators. In Jennifer Dy and Andreas Krause, editors, Proceedings of the 35th International Conference on Machine Learning , volume 80 of Proceedings of Machine Learning Research , pages 4267–4276. PMLR, 10–15 Jul 2018. URL https://proceedings. mlr.press/v80/rainforth18a.html .[35] Tom Rainforth, Adam Foster, Desi R Ivanova, and Freddie Bickford Smith. Modern Bayesian experimental design. Statistical Science , 39(1):100–114, 2024. [36] Tabish Rashid, Mikayel Samvelyan, Christian Schroeder De Witt, Gregory Farquhar, Jakob Foerster, and Shimon Whiteson. Monotonic value function factorisation for deep multi-agent reinforcement learning. J. Mach. Learn. Res. , 21(1), January 2020. ISSN 1532-4435. [37] Tom Rossa, Angus Phillips, and Tom Rainforth. Action-BED: Task-driven Bayesian experi-mental design with singly intractable objectives, 2026. URL https://arxiv.org/abs/2606. 23662 .[38] Elizabeth G Ryan, Christopher C Drovandi, James M McGree, and Anthony N Pettitt. A review of modern computational algorithms for Bayesian optimal design. International Statistical Review , 84(1):128–154, 2016. [39] Claude Elwood Shannon. A mathematical theory of communication. The Bell system technical journal , 27(3):379–423, 1948. [40] Wanggang Shen and Xun Huan. Bayesian sequential optimal experimental design for nonlinear models using policy gradient reinforcement learning. ArXiv , abs/2110.15335, 2021. URL 
+
+https://api.semanticscholar.org/CorpusID:240070309 .[41] Sainbayar Sukhbaatar, Arthur Szlam, and Rob Fergus. Learning multiagent communication with backpropagation. In Advances in Neural Information Processing Systems 29: Annual Conference on Neural Information Processing Systems 2016, December 5-10, 2016, Barcelona, Spain , pages 2244–2252, 2016. URL https://proceedings.neurips.cc/paper/2016/ hash/55b1927fdafef39c48e5b73b5d61ea60-Abstract.html .[42] Callum Rhys Tilbury, Claude Formanek, Louise Beyers, Jonathan P. Shock, and Arnu Pretorius. Coordination failure in cooperative offline MARL, 2024. URL https://arxiv.org/abs/ 2407.01343 .[43] Chao Yu, Akash Velu, Eugene Vinitsky, Jiaxuan Gao, Yu Wang, Alexandre Bayen, and Yi Wu. The surprising effectiveness of PPO in cooperative multi-agent games. In Proceedings of the 36th International Conference on Neural Information Processing Systems , NIPS ’22, Red Hook, NY, USA, 2022. Curran Associates Inc. ISBN 9781713871088. 13 [44] Manzil Zaheer, Satwik Kottur, Siamak Ravanbakhsh, Barnabas Poczos, Russ R Salakhutdinov, and Alexander Smola. Deep sets. Advances in neural information processing systems , 30, 2017. [45] Fengjiao Zhang, Jie Li, and Zhi Li. A TD3-based multi-agent deep reinforcement learning method in mixed cooperation-competition environment. Neurocomputing , 411:206–215, 2020. ISSN 0925-2312. doi: https://doi.org/10.1016/j.neucom.2020.05.097. URL https://www. sciencedirect.com/science/article/pii/S0925231220309796 .14 A Additional related work 
+
+Section 5 concentrates on the work MD-BED builds on directly. For completeness we record here additional BED literature that our work inherits from but does not modify. 
+
+Bayesian experimental design. BED selects experiments by maximising an expected utility, most commonly the expected information gain [29, 6, 38, 35]. The expected information gain is doubly intractable, and a substantial computational literature addresses it: nested Monte Carlo and its variants [34, 22], variational and stochastic-gradient methods [9, 10], contrastive bounds of the kind used throughout this paper [10, 11], likelihood-free and mutual-information-estimation approaches [26, 27], and particle-based sequential schemes [20]. MD-BED is agnostic to this choice. We build on top of sPCE and sNMC because they are heavily employed in recent work. Any tractable estimator of PEIG could be substituted. 
+
+## B Proofs 
+
+B.1 Proof of Proposition 1 
+
+Proof. Write each mutual information in entropy form, I(θ; X) = H(X) − H (X | θ), and regroup the marginal and conditional terms: 
+
+X
+
+> i∈I
+
+I(θ; Hi) − I(θ; H1: N ) = X
+
+> i∈I
+
+[H(Hi) − H (Hi | θ)] − [H(H1: N ) − H (H1: N | θ)] =
+
+"X
+
+> i∈I
+
+H(Hi) − H (H1: N )
+
+#
+
+−
+
+"X
+
+> i∈I
+
+H(Hi | θ) − H (H1: N | θ)
+
+#
+
+= TC( H1: N ) − TC( H1: N | θ), (12) by the definition in Eq. (8) and its conditional analogue. This identity holds for any joint distribution over θ and H1: N .It remains to show that the second term vanishes under the assumption of the proposition. Both total correlations are KL divergences, 
+
+TC( H1: N | θ) = Ep(θ)
+
+"
+
+KL p(H1: N | θ) Y
+
+> i∈I
+
+p(Hi | θ)
+
+!# 
+
+, (13) and likewise for TC( H1: N ) with the marginals in place of the conditionals. Conditional independence of the designer histories given θ states exactly that p(H1: N | θ) = Q 
+
+> i
+
+p(Hi | θ), so the divergence in Eq. (13) is zero for p(θ)-almost every θ and hence TC( H1: N | θ) = 0 . Substituting into Eq. (12) gives X
+
+> i∈I
+
+I(θ; Hi) − I(θ; H1: N ) = TC( H1: N ),
+
+which is the claimed identity, and TC( H1: N ) ≥ 0 because it is a KL divergence, giving Eq. (9). In our setting the required conditional independence of local histories given θ is not an extra assumption but a consequence of the acquisition structure: since each designer’s outcomes depend only on its own history, Eq. (7) factorises p(H1: N | θ, π) over designers. Eq. (12) itself needs no such assumption, so the coordination gap remains an exact characterisation for conditionally dependent local histories: it is then the signed difference of two total correlations rather than a measure of redundancy alone. 
+
+## C Replicated parameter sharing policies are a subset of decentralised teams 
+
+Let Π be the class of local policies, Πdec = Π N the decentralised teams whose designers may use different local policies, and Πrep = {(π, . . . , π ) : π ∈ Π} the subclass in which the same policy is deployed by every designer, as under parameter sharing without a designer identifier. 15 Corollary 1. 
+
+sup 
+
+> π∈Πdec
+
+PEIG( π) ≥ sup 
+
+> π∈Πrep
+
+PEIG( π).
+
+Proof. Every replicated tuple (π, . . . , π ) lies in ΠN , so Πrep ⊆ Πdec . Therefore, the supremum of the same objective over Πdec cannot be smaller than the supremum over its subset Πrep .This result concerns representational capacity rather than optimisation or sample efficiency. Since 
+
+Πrep ⊆ Πdec , restricting all designers to a shared policy cannot increase the best achievable PEIG. It therefore does not by itself predict the empirical ordering of MD-DAD-PS and MD-DAD in Section 6.3. In practice, parameter sharing can nevertheless be advantageous because experience collected by different designers is used to update the same policy, improving sample efficiency and reducing the number of parameters that must be learned. The comparison therefore reflects a trade-off: fully decentralised policies provide a larger representable policy class, whereas parameter sharing imposes a useful restriction that can make learning more data-efficient. Supplying a designer identifier allows a shared policy to condition its behaviour on designer identity, recovering designer-specific behaviour while retaining shared parameters. 
+
+## D Multi-Designer BED Sub-Settings 
+
+Table 3 summarises select structural dimensions along which a MD-BED problem may vary. A particular application is specified by selecting one regime along each axis. 
+
+## E Estimating the multi-designer objective 
+
+This section states the estimators used to train and evaluate every method. 
+
+E.1 MD-PCE and MD-NMC 
+
+Let θ0 ∼ p(θ) generate a joint history H1: N under the factorised policy π, and let θ1: L
+
+> iid
+
+∼ p(θ) be contrastive latents. With the joint observation likelihood p(H1: N | θ, π) of Eq. (7), the multi-designer prior-contrastive bound of Eq. (11) is 
+
+LMD -PCE (π; L) = E
+
+"
+
+log p(H1: N | θ0, π)
+
+> 1
+> L+1
+
+PLℓ=0 p(H1: N | θℓ, π)
+
+#
+
+≤ PEIG( π). (14) and the corresponding nested Monte Carlo estimator excludes the positive sample from the marginal average, 
+
+UMD -NMC (π; L) = E
+
+"
+
+log p(H1: N | θ0, π)
+
+> 1
+> L
+
+PLℓ=1 p(H1: N | θℓ, π)
+
+#
+
+≥ PEIG( π). (15) Both are computed from one set of contrastive draws, since they differ only in whether ℓ = 0 enters the denominator, and together they bracket PEIG. MD-PCE is bounded above by log( L + 1) , so a bound approaching that ceiling reports the contrastive budget rather than the policy; we monitor this saturation directly. The independent objective, which scores each designer against the information in its own local history alone, is estimated by applying the same PCE bound to each designer’s local history and summing, 
+
+Lind (π; L) = X
+
+> i∈I
+
+E
+
+"
+
+log p(Hi | θ0, π i)
+
+> 1
+> L+1
+
+PLℓ=0 p(Hi | θℓ, π i)
+
+#
+
+. (16) During training each designer’s term draws its own contrastive latents, which keeps the N terms independent. At evaluation the joint and per-designer bounds share one set of draws, since there the two are differenced to form the coordination gap and pairing them removes Monte Carlo variance from that difference. 16 Table 3: A taxonomy of multi-designer Bayesian experimental design (MD-BED) settings. 
+
+Each row defines an approximately orthogonal structural dimension of an MD-BED problem. The setting studied in this work is shown in bold .
+
+Dimension Possible regimes Interpretation 
+
+Objective structure Fully cooperative 
+
+Mixed-motive Competitive Whether designers optimise a common inferential objective, partially aligned objectives, or opposing objectives. In the cooperative setting studied here, all acquired data contribute to the same team-level inferential utility. Execution information 
+
+Fi,t −1
+
+Centralised 
+
+Decentralised 
+
+Partially shared Whether experimental decisions may condition on the complete joint history, only a designer’s local history, or an intermediate information set containing selected information from other designers. Communication None 
+
+Intermittent Continuous Whether designers may exchange observations, posterior summaries, intended designs, or other messages during acquisition. Interaction timing Synchronous 
+
+Asynchronous Event-driven Whether designers select experiments in coordinated rounds, operate on independent clocks, or acquire data when designer- or environment-specific events permit. Inferential target Shared latent target 
+
+Partially shared targets Designer-specific targets Whether designers seek information about the same latent quantity, overlapping components of a larger latent state, or distinct quantities coupled through a common model. Acquisition dynamics History-independent 
+
+Local-history dependent 
+
+Cross-designer-history dependent Whether an observation depends only on the current design and latent quantity, additionally on the acting designer’s previous experiments, or on histories and interventions across multiple designers. Designer capabilities Homogeneous 
+
+Heterogeneous 
+
+Whether designers share the same design space and observation process or differ in sensing precision, experimental actions, noise models, constraints, or other acquisition capabilities. Policy parameterisation 
+
+Designer-specific Shared Shared + designer-conditioned 
+
+Whether designers use separate policy parameters, a common policy, or a shared policy conditioned on designer attributes or identities. Resource structure Independent budgets Shared team budget 
+
+Designer-specific costs 
+
+Mixed constraints Whether experimental resources are allocated independently, drawn from a common team budget, priced differently across designers, or constrained through combinations of local and global resource limits. Team composition Fixed 
+
+Variable Open Whether the identities and number of designers are known throughout acquisition, vary between experimental instances, or may change during the experiment through arrivals, failures, or departures. 
+
+## F DAD-based variants 
+
+Table 4 summarises the family of algorithms introduced in Section 4.3. The two axes are orthogonal: the training objective determines whether a designer is rewarded for information the rest of the team is also expected to acquire, and the parameterisation determines whether designers can differ. Shared-parameter variants may additionally take a one-hot designer identifier, denoted by the -ID suffix, which is what allows one set of weights to act as distinguishable designers. 
+
+## G Experimental details 
+
+Implementation. Our implementation of MD-BED is built on top of TestBED [25], an open-source toolkit for Bayesian experimental design, which we extend with multi-designer policies, objectives and estimators. 17 Table 4: DAD-based variants for MD-BED.      
+
+> Separate parameters Shared parameters Joint objective
+> (MD-PCE) MD-DAD MD-DAD-PS
+> Per-designer objective
+> (Single designer PCE) INDAD INDAD-PS
+
+Optimisation. Policies are trained with Adam under the settings in Table 5, using the architecture in Tables 6 and 7. Both are held fixed across every method and team size, so comparisons hold the policy class and the simulator budget fixed. 
+
+Evaluation. Evaluation uses fresh prior and observation samples drawn after training, with 2,048 
+
+outer samples and 10 6 contrastive samples per bound. MD-PCE and MD-NMC provide the lower and upper bound. Reported uncertainty is the standard error across independently trained seeds, not across Monte Carlo batches from a single checkpoint. Standard errors for the coordination gap are computed from per-sample differences, since every term is scored on the same rollout under the same latent draw and the difference is therefore strongly paired. 
+
+Source localisation. A measurement at location ξ ∈ Rp returns 
+
+y ∼ N log b +
+
+> K
+
+X
+
+> k=1
+
+(ϵ + ∥ξ − θk∥22)−1
+
+!
+
+, σ 2
+
+!
+
+, (17) the total intensity of K sources at unknown locations θk, observed on a log scale in noise. We use 
+
+K = 2 sources and p = 2 , so each design ξ and each source location θk lies in R2, with prior 
+
+θk ∼ N (0 , I ), b = 0 .1, ϵ = 10 −4, and σ = 0 .5 in Eq. (17). The total budget is fixed at N T = 12 
+
+measurements, giving T = 6 for N = 2 , T = 4 for N = 3 and T = 3 for N = 4 .
+
+Compute. Every run trains one team on a single GPU and is in the order of magnitude of hours. 
+
+Policy architecture. The original DAD encoder pools a history with a DeepSets-style sum [11, 44], making the representation permutation invariant: a history is a set of design–outcome pairs and the posterior it induces does not depend on the order they were collected in. Later policies replace that sum with attention over the same pairs [24], which keeps the posterior-sufficiency intuition while letting the pairs inform one another rather than being embedded in isolation. We follow that line and add a learned embedding of the round index to every token, including the readout token, which carries the current history length. Order invariance is therefore given up deliberately, in exchange for the policy knowing how far through the experiment it is. At a fixed budget the rounds already spent determine the rounds remaining, and the optimal design depends on that: a designer with one round left should place its final measurement to resolve as much residual uncertainty as it can, whereas the same designer at the start can afford a design that is uninformative in itself but positions it to exploit what it learns. A permutation-invariant encoder can condition on the difference only indirectly, through the size of the history handed to it. The distinction matters more here than for a single designer, since a fixed total budget divided among N designers leaves each of them fewer rounds over which to plan. 
+
+Hyperparameters and architecture. Table 5 gives the training hyperparameters and Tables 6 and 7 the architecture, all shared by every method and team size. Every designer holds one encoder–emitter pair under separate parameterisation, and the team holds one such pair under parameter sharing. 
+
+## H Per-point results 
+
+Tables 8 and 9 give the values plotted in Figures 2 and 3. 18 Table 5: Training hyperparameters. Shared by every team size.                         
+
+> Parameter Source localisation Contrastive samples, L(training) 65 ,536
+> Outer samples (training) 1,024
+> Initial learning rate 10 −4
+> Betas (0 .9,0.999)
+> Learning-rate schedule none Gradient-norm clip 1.0
+> Gradient steps 50 ,000
+> Total budget, N T 12
+> Designers, N{2,3,4}
+> Rounds per designer, T{6,4,3}
+> Contrastive samples (evaluation) 10 6
+> Outer samples (evaluation) 2,048
+> Seeds 3
+
+Table 6: Encoder Eϕ1 . An attention-based history encoder applied to designer i’s own local history. Each round of that history contributes one token, and a learned embedding of the round index is added to it. The readout is a learned CLS token carrying the embedding of the current history length, so the policy knows how many of its rounds remain; its output after the final block is the history representation R(Hi,t −1). An empty history is represented by a learned null embedding.                                  
+
+> Layer Description Dimension Activation Input (ξi,t , y i,t )per round 3–H1 Fully connected 256 GELU Token Fully connected 128 –Time embedding Learned, added to each token 128 –
+> CLS Learned query token 128 –Blocks 3×pre-norm Transformer, 4heads 128 GELU Feed-forward Within each block 512 GELU Output LayerNorm on the CLS output 128 –
+
+## I Where the designers measure under heterogeneous costs 
+
+Motivation. In practice, designer coordination can extend beyond just avoiding redundancy (i.e. designers covering different parts of the design space because information acquired twice is counted once). Heterogeneous costs pose a second and distinct problem, of allocating roles to the designers best able to perform them. If one designer can move cheaply and another cannot, the efficient division is for the cheap designer to explore widely while the expensive one exploits locally, taking a small number of measurements that are informative without requiring it to relocate. Nothing in the objective states that division; it would have to be discovered from the cost structure alone. This experiment explores this (initially discussed in Section 6.4). 
+
+Setting. Two designers share the source-localisation task of Section 6 and the same twelve-experiment budget, six rounds each, and differ only in what movement costs them. Each pays 
+
+ci = ρi∥ξi,t − ξi,t −1∥ to relocate between consecutive measurements, with rates ρ1 = 0 .2 for the inexpensive designer and ρ2 = 1 .8 for the expensive one. The rates average to one, so λ in Eq. (10) is interpretable as nats per unit distance for the average designer, and the ninefold spread carries the heterogeneity: the two designers are otherwise identical in design space, observation model, architecture and budget. Nothing tells a designer which one it is except the rate entering the shared objective, so any difference in how they behave has to be learned. We compare λ = 0 , where cost is recorded but never penalised, against λ = 0 .1.
+
+Results. Figure 4 shows the measurement locations, and Table 10 repeats Table 2 with the expendi-ture split between the designers. Two of its columns describe the geometry. Separation is the distance between the two designers’ mean measurement locations within a rollout, which is large when the designers have divided the design space and small when they are working in the same place, making 19 Table 7: Emitter Fϕ2 . Maps the history representation to the next design. Under the -PS -ID variants a one-hot designer identifier zi is concatenated to the input, widening it to 128 + N ; the first linear layer is then itself the per-designer embedding table.               
+
+> Layer Description Dimension Activation Input R(Hi,t −1), optionally with zi128 (+ N)–H1 Fully connected 128 GELU Output ξi,t 2identity
+
+Table 8: Scaling with team size. PEIG (mean ± s.e. over three seeds) at a fixed total budget of 12 
+
+measurements.                                                                                                                                                      
+
+> NMethod PEIG (lower) PEIG (upper) Coordination gap Gap bracket 2MD-DAD 9.64 ±0.09 10 .55 ±0.12 1.20 ±0.02 [0 .29 ,1.21]
+> 3MD-DAD 8.45 ±0.02 8.59 ±0.03 2.07 ±0.04 [1 .93 ,2.07]
+> 4MD-DAD 7.67 ±0.05 7.71 ±0.05 2.51 ±0.08 [2 .46 ,2.51]
+> 2INDAD 8.36 ±0.08 8.58 ±0.12 3.20 ±0.09 [2 .98 ,3.20]
+> 3INDAD 7.18 ±0.07 7.24 ±0.07 4.12 ±0.14 [4 .06 ,4.12]
+> 4INDAD 6.25 ±0.08 6.28 ±0.08 4.75 ±0.05 [4 .73 ,4.75]
+> 2MD-DAD-PS-ID 9.62 ±0.03 10 .41 ±0.04 1.26 ±0.02 [0 .47 ,1.27]
+> 3MD-DAD-PS-ID 8.43 ±0.02 8.56 ±0.03 2.11 ±0.02 [1 .97 ,2.11]
+> 4MD-DAD-PS-ID 7.61 ±0.02 7.65 ±0.02 2.50 ±0.05 [2 .45 ,2.50]
+> 2INDAD-PS-ID 8.06 ±0.00 8.14 ±0.02 3.45 ±0.02 [3 .36 ,3.45]
+> 3INDAD-PS-ID 6.63 ±0.03 6.65 ±0.03 4.79 ±0.03 [4 .78 ,4.79]
+> 4INDAD-PS-ID 5.56 ±0.05 5.57 ±0.05 5.52 ±0.06 [5 .51 ,5.52]
+
+it a geometric proxy for coordination. Spread is the mean distance of a designer’s measurements from its own centre, large when a designer ranges widely and small when it concentrates. 
+
+Coordination is visible as separation. The jointly trained designers keep their centroids 1.33 apart against 0.52 for the independently trained ones, at every cost weight. The figure for independently optimised policies is smaller than the designers’ own spread, which means each designer’s measure-ments lie inside the region its partner is also measuring: the two are selecting designs with the same part of the design space. MD-DAD instead partitions the space between its designers (Figure 4). 
+
+Costs induce designer specialisation. Under the penalty for the jointly trained policy, the expen-sive designer contracts its spread while the inexpensive designer expands and takes over a wider exploration (Figure 4 and Table 10). The team therefore leaves roaming to the designer that can afford it and gives the expensive designer a small, tightly clustered set of measurements chosen to be informative from where it already is. Separation falls minorly, so the designers remain in distinct regions throughout, and the PEIG is unchanged: the reallocation is free in information terms. I NDAD, facing the identical cost structure, contracts both designers slightly, reallocates nothing between them, and leaves its separation exactly where it was. Cost is thus a second source of coordination pressure, distinct from redundancy, and the joint objective adapts to it while the independent one does not. 
+
+## J Decomposing the cost of adding designers 
+
+Section 6.2 shows the PEIG of every method falling as the team grows at a fixed total budget. Two mechanisms could produce that: coordination could be getting harder, so that the joint objective repairs less of the redundancy, or adaptivity could be getting weaker, since each designer conditions on a shrinking share of the data while choosing its designs. Figure 5 and Table 11 separate them by adding single-designer DAD at each horizon a team member actually experiences. Three readings follow. First, an independently trained designer is a single-designer DAD policy: its individual bound matches DAD at the same horizon at every team size. This is what the independent objective is defined to produce. Jointly trained designers are individually worse than this, while their teams are jointly better, which is the coordination gap discussed throughout. 20 Table 9: Designer identifiers under parameter sharing. PEIG (mean ± s.e. over three seeds). The separate-parameter MD-DAD rows are the reference. 
+
+N Method PEIG (lower) PEIG (upper) Coordination gap Gap bracket 2 MD-DAD-PS 8.23 ± 0.06 8.42 ± 0.08 2.93 ± 0.07 [2 .75 , 2.94] 
+
+3 MD-DAD-PS 7.03 ± 0.04 7.06 ± 0.04 3.82 ± 0.10 [3 .78 , 3.82] 
+
+4 MD-DAD-PS 6.11 ± 0.03 6.12 ± 0.03 4.05 ± 0.05 [4 .04 , 4.05] 
+
+2 MD-DAD-PS-ID 9.62 ± 0.03 10 .41 ± 0.04 1.26 ± 0.02 [0 .47 , 1.27] 
+
+3 MD-DAD-PS-ID 8.43 ± 0.02 8.56 ± 0.03 2.11 ± 0.02 [1 .97 , 2.11] 
+
+4 MD-DAD-PS-ID 7.61 ± 0.02 7.65 ± 0.02 2.50 ± 0.05 [2 .45 , 2.50] 
+
+2 INDAD-PS 8.10 ± 0.06 8.20 ± 0.07 3.40 ± 0.02 [3 .30 , 3.41] 
+
+3 INDAD-PS 6.51 ± 0.07 6.52 ± 0.07 4.74 ± 0.07 [4 .74 , 4.74] 
+
+4 INDAD-PS 5.50 ± 0.01 5.50 ± 0.00 5.44 ± 0.04 [5 .44 , 5.44] 
+
+2 INDAD-PS-ID 8.06 ± 0.00 8.14 ± 0.02 3.45 ± 0.02 [3 .36 , 3.45] 
+
+3 INDAD-PS-ID 6.63 ± 0.03 6.65 ± 0.03 4.79 ± 0.03 [4 .78 , 4.79] 
+
+4 INDAD-PS-ID 5.56 ± 0.05 5.57 ± 0.05 5.52 ± 0.06 [5 .51 , 5.52] 
+
+2 MD-DAD 9.64 ± 0.09 10 .55 ± 0.12 1.20 ± 0.02 [0 .29 , 1.21] 
+
+3 MD-DAD 8.45 ± 0.02 8.59 ± 0.03 2.07 ± 0.04 [1 .93 , 2.07] 
+
+4 MD-DAD 7.67 ± 0.05 7.71 ± 0.05 2.51 ± 0.08 [2 .46 , 2.51] −2 0 2−3 −2 −1 012              
+
+> IɴDAD, λ= 0
+> Designer 1 (inexpensive) Designer 2 (expensive)
+> −2 02
+> IɴDAD, λ= 0.1
+> −2 02
+> MD-DAD, λ= 0
+> −2 02
+> MD-DAD, λ= 0.1
+
+Figure 4: Measurement locations under heterogeneous costs. Every measurement of 64 rollouts, coloured by designer, with crosses at each designer’s mean location. Blue is the inexpensive designer and orange the expensive one. The crosses pool all rollouts, whereas the separation in Table 10 is measured within each rollout and then averaged; the two agree for MD-DAD ( 1.16 against 1.33 ,
+
+λ = 0 ) because its designers occupy the same regions in every rollout, and disagree for I NDAD ( 0.14 
+
+against 0.52 , λ = 0 and λ = 0 .1) because its designers separate in a direction that varies from rollout to rollout and averages away. Second, the amount joint training recovers is close to constant in the team size. Coordination failure grows with N , since the coordination gap of I NDAD rises. The decline in team performance is therefore not the joint objective coping less well as designers are added. Third, the shortfall against a single designer holding the whole budget grows steadily. Since the coordination component is flat, this residual is what decentralised execution costs, and it is a loss of adaptivity rather than of coordination. 
+
+## K Limitations 
+
+The MD-BED formulation, the PEIG objective and Proposition 1 place no restriction on the likelihood or design space, applying equally to explicit and implicit likelihoods and to continuous and discrete designs. Our empirical evaluation, however, covers only the explicit-likelihood, continuous-design case, since MD-PCE, MD-NMC and MD-DAD require an evaluable likelihood and a reparameteris-able simulator. Implicit models and discrete designs could be handled by substituting likelihood-free bounds [24] or RL-based policy training [4], which we leave to future work. 21 Table 10: Design geometry under heterogeneous costs (mean ± s.e. over three seeds). Recreation of Table 2 with the expenditure split between the two designers added.                                                                                          
+
+> Spread Cost Method PEIG (lower) Total cost Coord. gap Separation Cheap Exp. Cheap Exp. INDAD ( λ= 0 )8.34 ±0.07 6.83 ±0.10 3 .11 ±0.07 0 .52 ±0.03 0 .55 ±0.03 0 .53 ±0.03 0 .69 ±0.01 6 .15 ±0.09
+> INDAD ( λ= 0 .1)8.35 ±0.15 6.20 ±0.21 3 .08 ±0.11 0 .52 ±0.03 0 .54 ±0.01 0 .51 ±0.02 0 .65 ±0.01 5 .55 ±0.21
+> MD-DAD ( λ= 0 )9.56 ±0.07 8.34 ±0.15 1 .25 ±0.03 1 .33 ±0.04 0 .64 ±0.02 0 .70 ±0.02 0 .79 ±0.02 7 .55 ±0.13
+> MD-DAD ( λ= 0 .1)9.55 ±0.02 6.49 ±0.02 1 .32 ±0.03 1 .23 ±0.04 0 .69 ±0.03 0 .61 ±0.02 0 .80 ±0.02 5 .69 ±0.00 234Number of designers N
+> 345678910 PEIG lower bound
+> One designer, all 12 experiments (9.81)
+> Gained by adding designers Gained by coordinating them Forgone by decentralising MD-DAD IɴDAD One designer, 12/ Nexperiments
+
+Figure 5: Adaptivity vs coordination. Four regimes are shown: one designer restricted to a single member’s share of the budget (dotted), N independently trained designers (I NDAD), the same N de-signers trained jointly (MD-DAD), and one DAD designer spending the whole budget alone (dashed). The three bands between them are the quantities this experiment separates. Additional designers increase PEIG over a designer with the same planning horizon (grey) even when trained independently (I NDAD): model outcome noise makes otherwise-identical designers diverge. Coordinating with MD-DAD further increases PEIG. The band forgone by decentralising (orange) scales with the team. The decline in team performance is therefore the loss of adaptivity under decentralised execution, not the joint objective failing to keep pace given the blue band is relatively constant compared to the grey band. Table 11: Where the information goes as designers are added. PEIG lower bound (mean ± s.e. over three seeds) at a fixed total budget of 12 measurements. The DAD column is one designer spending only T experiments, so it holds the planning horizon of a single team member while forgoing the rest of the budget. Per-designer columns score I(θ; Hi) (lower) on one designer’s own history, exactly as a single-designer bound would, and average that over the N designers of the team. 
+
+One designer Per designer PEIG (lower) 
+
+N T DAD INDAD MD-DAD INDAD MD-DAD MD-DAD −INDAD 1 12 9.81 ± 0.06 n/a n/a n/a n/a n/a 2 6 5.74 ± 0.01 5.78 5.42 8.36 ± 0.08 9.64 ± 0.09 1.28 
+
+3 4 3.74 ± 0.04 3.76 3.51 7.18 ± 0.07 8.45 ± 0.02 1.28 
+
+4 3 2.76 ± 0.02 2.75 2.54 6.25 ± 0.08 7.67 ± 0.05 1.42 
+
+22 NeurIPS Paper Checklist 
+
+1. Claims 
+
+Question: Do the main claims made in the abstract and introduction accurately reflect the paper’s contributions and scope? Answer: [Yes] Justification: The abstract and Section 1 state the contributions (the MD-BED formulation, the coordination gap, CTDE for BED, and the DAD-based algorithms); these are matched by the results in Sections 3–4 and the experiments in Section 6. 2. Limitations 
+
+Question: Does the paper discuss the limitations of the work performed by the authors? Answer: [Yes] Justification: See Appendix K. 3. Theory assumptions and proofs 
+
+Question: For each theoretical result, does the paper provide the full set of assumptions and a complete (and correct) proof? Answer: [Yes] Justification: Proposition 1 is stated with its assumptions in Section 3.2, and the full proof is given in Appendix B. 4. Experimental result reproducibility 
+
+Question: Does the paper fully disclose all the information needed to reproduce the main ex-perimental results of the paper to the extent that it affects the main claims and/or conclusions of the paper (regardless of whether the code and data are provided or not)? Answer: [Yes] Justification: Section 6 describes the experiments, and Appendices E and G specify the generative model, estimators, architecture, hyperparameters, number of seeds and evaluation protocol. 5. Open access to data and code 
+
+Question: Does the paper provide open access to the data and code, with sufficient instruc-tions to faithfully reproduce the main experimental results, as described in supplemental material? Answer: [No] Justification: The results are in tasks which are simulator-based and require no external data, and Appendix G provides sufficient detail to reimplement the method. Code is not released with the submission. 6. Experimental setting/details 
+
+Question: Does the paper specify all the training and test details (e.g., data splits, hyperpa-rameters, how they were chosen, type of optimizer) necessary to understand the results? Answer: [Yes] Justification: Appendix G reports the architecture, optimiser, learning rate, gradient steps, inner and outer sample counts, and the experimental budget, all held fixed across methods and team sizes. 7. Experiment statistical significance 
+
+Question: Does the paper report error bars suitably and correctly defined or other appropriate information about the statistical significance of the experiments? Answer: [Yes] Justification: All results are averaged over seeds, with error bars denoting ±1 standard error across seeds, as stated in Section 6. Estimator uncertainty is reported separately as the sPCE/sNMC bracket. 23 8. Experiments compute resources 
+
+Question: For each experiment, does the paper provide sufficient information on the com-puter resources (type of compute workers, memory, time of execution) needed to reproduce the experiments? Answer: [Yes] Justification: All policy training runs on a single commodity GPU and takes a few hours per run. Per-experiment training settings are reported in Appendix G. 9. Code of ethics 
+
+Question: Does the research conducted in the paper conform, in every respect, with the NeurIPS Code of Ethics https://neurips.cc/public/EthicsGuidelines ?Answer: [Yes] Justification: The research conforms with the NeurIPS Code of Ethics; it does not involve human subjects or personal data, and uses only simulator-based benchmarks. 10. Broader impacts 
+
+Question: Does the paper discuss both potential positive societal impacts and negative societal impacts of the work performed? Answer: [Yes] Justification: The work concerns how experimental effort is allocated among designers, so its impacts follow those of the experiments it coordinates: acquiring the same information from fewer experiments reduces cost, time and burden on participants, while the same efficiency is available to campaigns whose purpose is harmful. The paper releases no data or models that could be repurposed directly. 11. Safeguards 
+
+Question: Does the paper describe safeguards that have been put in place for responsible release of data or models that have a high risk for misuse (e.g., pre-trained language models, image generators, or scraped datasets)? Answer: [N/A] Justification: The paper does not release any pretrained models, generative models or scraped datasets; it introduces a design objective evaluated on simulators. 12. New assets 
+
+Question: Are new assets introduced in the paper well documented and is the documentation provided alongside the assets? Answer: [N/A] Justification: The paper does not release new datasets or pretrained models. The proposed method is documented in Sections 3–4 and Appendix G. 13. Crowdsourcing and research with human subjects 
+
+Question: For crowdsourcing experiments and research with human subjects, does the paper include the full text of instructions given to participants and screenshots, if applicable, as well as details about compensation (if any)? Answer: [N/A] Justification: The paper does not involve crowdsourcing or research with human subjects. 14. Institutional review board (IRB) approvals or equivalent for research with human subjects 
+
+Question: Does the paper describe potential risks incurred by study participants, whether such risks were disclosed to the subjects, and whether Institutional Review Board (IRB) approvals (or an equivalent approval/review based on the requirements of your country or institution) were obtained? Answer: [N/A] Justification: The paper does not involve research with human subjects, so no IRB approval was required. 24 15. Declaration of LLM usage 
+
+Question: Does the paper describe the usage of LLMs if it is an important, original, or non-standard component of the core methods in this research? Note that if the LLM is used only for writing, editing, or formatting purposes and does not impact the core methodology, scientific rigor, or originality of the research, declaration is not required. Answer: [N/A] Justification: LLMs are not used as part of the core methodology of this research. 25

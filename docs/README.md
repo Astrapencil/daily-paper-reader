@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-26 ~ 2026-12-05</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-06</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 24 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-05 07:20:25 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-06 00:41:07 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026-11-26 至 12-05 共筛读 24 篇文献，其中精读 12 篇、速读 12 篇，重点集中在“从组织形态反推分子信息”与“空间组织建模”两条线上。</p>
-<p>最值得看的是两篇 9.0 分工作：《Reconstructing Gene Expression Fields from Histology》用组织学图像重建基因表达场，《Sudoku》则通过生成学习理解组织的空间组织方式，两者共同指向“形态—分子—空间”一体化的建模思路。</p>
-<p>普通读者可先读这两篇精读把握主线，再顺着速读里的分期对比预训练（H&amp;E 对齐 IHC、转录组与蛋白组）理解多模态对齐如何落地。</p>
+<p>12月6日共筛选19篇论文，精读7篇、速读12篇，重点聚焦多智能体云环境检索与多模态推理、LLM幻觉检测与纠正。</p>
+<p>最值得看的是9.0分的多智能体检索/多模态推理编排，以及8.0分的FastDC幻觉检测纠正；速读中的GT-VLM几何Token推理与VLM空间推理缺口也值得关注。</p>
+<p>普通读者可先读两篇精读论文的摘要与结论，再按兴趣延伸到速读中的几何推理或生物设计方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Reconstructing Gene Expression Fields from Histology">Reconstructing Gene Expression Fields from Histology</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sudoku: Understanding Spatial Organization of Tissue by Learning to Generate">Sudoku: Understanding Spatial Organization of Tissue by Learning to Generate</span></li><li><span class="dpr-home-dashboard-paper-title" title="ViBES: Learning Budgeted Multimodal Evidence Selection for Agentic Reasoning">ViBES: Learning Budgeted Multimodal Evidence Selection for Agentic Reasoning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Multi-Agent System for Orchestrating Retrieval and Multimodal Reasoning in Cloud Environments">Multi-Agent System for Orchestrating Retrieval and Multimodal Reasoning in Cloud Environments</span></li><li><span class="dpr-home-dashboard-paper-title" title="FastDC: Efficient Execution of Hallucination Detection and Correction for Large Language Models">FastDC: Efficient Execution of Hallucination Detection and Correction for Large Language Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="EXACT: executable answer contracts for tool-augmented medical visual reasoning">EXACT: executable answer contracts for tool-augmented medical visual reasoning</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>8</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>5</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,9 +96,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="VGR-Searcher: Enhancing Visually Grounded Reasoning for Multimodal Search Agents">VGR-Searcher: Enhancing Visually Grounded Reasoning for Multimodal Search Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="CytoCoScientist: Within-Task Recursive Self-Improvement for Autonomous Biological Research">CytoCoScientist: Within-Task Recursive Self-Improvement for Autonomous Biological Research</span></li><li><span class="dpr-home-dashboard-paper-title" title="Staged Contrastive Pretraining of Heterogeneous Pathology Cohorts: Aligning H&amp;E with IHC, Transcriptomics, and Proteomics">Staged Contrastive Pretraining of Heterogeneous Pathology Cohorts: Aligning H&amp;E with IHC, Transcriptomics, and Proteomics</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="GT-VLM: Learning to Reason and Act with Geometry Tokens">GT-VLM: Learning to Reason and Act with Geometry Tokens</span></li><li><span class="dpr-home-dashboard-paper-title" title="Inference-time Steering in Biological Design with Multimodal Meta Flow Maps">Inference-time Steering in Biological Design with Multimodal Meta Flow Maps</span></li><li><span class="dpr-home-dashboard-paper-title" title="Recognition Gains, Compositional Gaps: Rethinking Spatial Reasoning in Vision-Language Models">Recognition Gains, Compositional Gaps: Rethinking Spatial Reasoning in Vision-Language Models</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>8</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>12</strong></span></div>
 </section>
 </div>
 
