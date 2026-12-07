@@ -1,0 +1,2226 @@
+MetaBioFab: towards a world model for self-building and self-planning
+biofoundries
+Yuan Gao1,2
+Tong Si1,2,3,∗
+1State Key Laboratory for Quantitative Synthetic Biology, Shenzhen Institute of Synthetic Biology,
+Shenzhen Institutes of Advanced Technology, Chinese Academy of Sciences, Shenzhen 518055, China
+2University of Chinese Academy of Sciences, Beijing 100049, China
+3Department of Biological Sciences, Faculty of Synthetic Biology,
+Shenzhen University of Advanced Technology, Shenzhen 518107, China
+*Correspondence: Tong Si (tong.si@siat.ac.cn).
+Abstract
+Autonomous science calls for AI that can help design the laboratories in which it experiments.
+Building
+biofoundries and translating scientific goals into executable workflows draw on scarce expertise spanning biology,
+automation and systems integration. A laboratory world model could help AI reason from scientific goals to the
+capabilities a facility would need (self-building), and from a proposed configuration to executable experimental plans
+(self-planning). We developed MetaBioFab as a step toward this vision. It uses a shared executable model to generate
+and rehearse experimental plans and evaluate alternative facility configurations. As a first proof of concept, we
+demonstrate this approach with three assays across five stations, linking experimental requests, registered methods,
+shared-resource schedules and material states. In a computational comparison of 60 multi-assay designs, the planner
+returned valid plans for 52 designs with the original configuration and for all 60 with an additional modeled shaker,
+under the same nominal two-second planning budget and operator capacity. Material-state replay also identified a
+water-transfer omission shared by 16 plans that passed timing and liquid-conservation checks. Paired recordings
+of an analysis island and assays run on an Opentrons Flex provide initial physical reference points. These results
+show how a virtual laboratory can support reasoning about both experimental plans and changes to the facility.
+Learning from observed runs, failures and expert interventions could extend this foundation toward laboratories
+whose capabilities evolve with the scientific questions they address.
+We invite groups interested in laboratory world models and benchmarks to collaborate with us (gaoyuanbio@qq.com or
+tong.si@siat.ac.cn).
+Scientists designing a new experiment sometimes have to design part of the laboratory itself. A question may require a
+new measurement, a different combination of instruments, or a way to move samples between procedures that have
+never been connected. The scientific goal determines the capabilities required; the available capabilities determine
+which experiments can be attempted. For autonomous science, this reciprocal relationship makes the laboratory itself
+an object of reasoning and design. We envision AI systems that help develop experimental capabilities while learning
+how to use them, so that questions, methods and the means of testing those questions can evolve together.
+Biofoundries provide a concrete setting for this vision. By integrating standardized biological methods, automation and
+analytics, they extend the scale and complexity of synthetic biology experiments[1–6]. Establishing or reconfiguring a
+facility requires decisions about instruments, physical interfaces, sample transport and control software, drawing on
+specialist teams and commercial integration providers[2]. Within an operational facility, adapting to a new scientific
+objective still requires choices about methods, material flows and the capabilities needed to carry them out. Practitioners
+have identified expertise spanning wet biology and automation as particularly scarce[2]. Access to equipment alone
+therefore leaves a further challenge: making the knowledge required to assemble and use experimental capabilities
+explicit, reusable and adaptable.
+We frame this challenge as two coupled design problems (Supplementary Fig. S1). In self-building, an agent would
+infer the capabilities needed for a scientific objective and propose how to assemble or reconfigure the corresponding
+instruments, methods and interfaces. In self-planning, it would compose and rehearse experiments within a given
+configuration, allocating resources and anticipating changes in samples and materials. A plan that cannot be executed
+may reveal a missing capability; a change in capability may make a new class of plans possible. Evaluating either
+decision requires a model of how actions interact with the experimental environment. A laboratory world model would
+allow an agent to ask both what a facility can do and what the facility would need to become.
+World models enable agents to learn representations of environmental dynamics and evaluate behavior within them[7].
+In a laboratory, such a representation should connect experimental goals to instruments, operators, materials and the
+1
+arXiv:2612.01229v1  [cs.RO]  1 Dec 2026
+
+
+consequences of proposed actions. It should support counterfactual questions: would an added instrument remove a
+bottleneck, could a different handoff make a workflow executable, and which assumptions about a protocol need to
+be checked experimentally? Observed runs, failures and expert corrections could progressively refine the model and
+its conditions of applicability. Such a model would preserve the knowledge gained while establishing an experimental
+capability, enabling subsequent researchers and agents to reuse, test and extend it. The long-term objective is to make
+the capacity to obtain reliable evidence itself cumulative.
+Several lines of work underpin this approach. Protocol languages and hardware abstractions make procedures and
+device capabilities explicit[8–11]; automated planning and workflow verification connect these descriptions to executable
+operations[12, 13]. LabscriptAI addresses the programming barrier through an execution-aware agent harness[14],
+while PRISM uses simulation feedback to refine robotic protocols[15]. LabBuilder extends reasoning to the physical
+arrangement of laboratory assets[16], and VERID combines persistent liquid and spatial state with simulated and
+physical execution[17]. Scheduling methods address concurrent demands on devices and operators[18–21], while
+economic models provide criteria for comparing plans and resource use[22, 23]. Together, these developments raise
+a question: how can a representation support reasoning over both the experiments to be performed and the facility
+configuration that makes them possible?
+We start with the operational relationship between a configured biofoundry and the multi-assay plans it can support.
+MetaBioFab represents registered methods, instrument capabilities, shared resources and material states in one
+executable model (Fig. 1). It connects natural-language intent interpretation to method compilation, scheduling and
+virtual rehearsal for cell-free GFP expression, BCA protein quantification and PicoGreen DNA quantification across five
+stations and one shared operator. Following a capability-benchmark framing[24], we treat this system as an executable
+digital model, distinct from a bidirectionally connected digital twin[25], and summarize each component’s acceptance
+conditions and results in Table 1. We also compare modeled time and operating cost using the Experiment Price Index
+(EPI)[22, 23]. The language model interprets the request; the method compiler defines the tasks; the scheduler chooses
+equipment and times; deterministic checkers assess the resulting commitments. We evaluate intent interpretation
+and downstream planning separately. Counterfactual resource comparisons test how added capacity changes plan
+availability; timing, quantity and location checks test complementary conditions for carrying out the proposed actions.
+Paired laboratory recordings and model views, together with Flex demonstrations, provide initial physical reference
+points (Fig. 5). This operational starting point makes the relationship between experimental plans and laboratory
+configuration explicit and testable, laying a foundation for models that learn how experimental capabilities should be
+used and expanded.
+Results
+Location replay identifies an omitted movement and tests its repair
+Material-location replay exposed one compiler defect in all 16 GFP-containing discovery plans. The other eight discovery
+plans did not contain GFP and had no location failures. For example, in test-00 the diagnostic identified J1:WATER at
+staging:device:19:J1:WATER just before the J1:prepare_plate liquid event, which required the stock at the bench.
+The original carrier assignment carried the reaction tubes to plate preparation and omitted the separate water stock.
+Timing and component conservation both passed. In the revised compiler, the stage_dilution_water task and its
+dependency carriers route the stock from assembly to the bench. Plate preparation depends on this staging step. The
+location audit automatically reported the stock and station mismatch. Inspection of the carrier declarations traced it
+to the omitted branch. All 24 separately frozen repair workloads passed independent timing, conservation and location
+checks. A retrospective rerun of the 16 original GFP workloads with the revised compiler also passed all three checks.
+In the water-carrier omission test, removing the stock ID from post-assembly carrier lists left the stock’s liquid actions
+intact. The location checker flagged all 24 variants at liquid use, while timing and quantity checks passed (Fig. 2b,c
+and Supplementary Table S4).
+Across the frozen mutation suite, schedule checks flagged 144 row variants, quantity checks flagged 72 extreme transfer
+requests, and location replay flagged 66 missing cross-station movements. The observed detections were disjoint
+within this suite. Each mutation family targeted one field or event type, so the results show that each layer can
+detect a defect the others miss. The suite does not estimate how often naturally occurring errors fall into each
+class. The extreme-volume detections came from transfer bounds, including nonnegative volume, source stock and
+destination capacity. Separate access and intent probes detected 72 invalid action orders and seven recorded deadline
+errors, bringing the total to 361 construction-confirmed violations. The 40 unchanged and six station-equivalent
+records were unflagged. In the separate 26-asset lifecycle study, all positive traces were accepted and all 156 specified
+invalid-order probes were rejected. In a separate challenge, 48 event edits changed doses while leaving the compiled
+2
+
+
+Request
+We have DNA encoding GFP
+and want to make the protein.
+Can you plan that run alongside
+our BCA and PicoGreen assays
+so we finish within eight hours?
+Intent
+GFP: 1 group + NTC
+BCA: 31 samples
+PicoGreen: 23 samples
+Deadline: 8 h
+Budget: CNY 10,000
+Task graph
+Schedule
+BCA
+PicoGreen
+GFP
+SpectraMax iD5
+Fluent 780
+KS4000
+Fluent 1080
+Manual bench
+GFP plate
+Dilution water
+Library configuration
+Selected configuration
+Library configuration
+Opentrons Flex
+Agilent Bravo
+SpectraMax i3X
+KS4000
+Fluent 1080
+Fluent 780
+SpectraMax iD5
+KS4000
+Fluent 780
+Opentrons Flex
+CLARIOstar Plus
+KS4000
+a
+b
+c
+Figure 1: One executable representation connects planning to rehearsal. a, An illustrative request for GFP expression,
+BCA and PicoGreen is mapped to a typed intent, a task graph and a resource schedule. Task-node colors identify the assigned
+stations in c. Dashed arrows show proposed feedback to the requester during deployment. The language benchmark evaluates
+the intent before confirmation. b, The center card shows the four instruments configured for this workload. The outer cards
+illustrate other combinations of library assets. Lines from the center card expand the selected configuration in c. c, At 11,817 s,
+the GFP plate is in transit from the manual bench to the SpectraMax iD5, and dilution water remains at the bench. The
+operator is an illustrative composite. The mobile arm, rail-mounted arm and bench plate rack illustrate an optional handoff
+configuration. All benchmark transfers use the shared operator. Asset-access contracts are tested on separate action traces.
+3
+
+
+Intent
+Schedule
+Liquid quantities
+Material location
+Asset contract
+Control plans
+Deleted transfer
+Incompatible device
+Shifted operation
+Changed volume
+Access-order violation
+Intent deadline
+Moderate volume changes
+(exploratory, n=48)
+–
+0/40
+0/40
+0/40
+–
+–
+0/72
+0/72
+66/72
+–
+–
+72/72
+0/72
+0/72
+–
+–
+72/72
+0/72
+0/72
+–
+–
+0/72
+72/72
+0/72
+–
+–
+–
+–
+–
+72/72
+7/7
+–
+–
+–
+–
+–
+0/48
+6/48
+0/48
+–
+Water: Fluent 1080
+Water: bench
+a
+b
+c
+Figure 2: Complementary checks and the dilution-water repair. a, Detections by error type and checking layer, with
+counts computed from the retained mutations. Entries give detections per tested case. A dash marks a check outside the input’s
+scope. Liquid quantities include conservation and transfer bounds; the 72 extreme volume edits triggered the bounds. The
+moderate-dose row reports a separate exploratory challenge. The intent column measures agreement with benchmark reference
+intents. Autonomous verification of new requests remains untested. Asset-access probes are separate action traces. b,c, Identical
+camera views localize the dilution-water stock before and after explicit bench staging. Red marks the erroneous location; the
+corrected stock uses the material-location layer color. The 24 repaired plans pass timing, conservation and location checks.
+recipe fixed. The quantity checker rejected six edits on stock or capacity bounds. The other 42 passed the tested
+timing, quantity and location checks. In a separate retrospective check, the existing digital action guard rejected all
+48 event edits with ACTION_TAMPERED by regenerating events from the plan. That guard tests consistency with the
+compiled plan. Assay recipe conformity requires an independent reference for the graph itself. Such a check would
+compare per-well components, volumes or dilution ratios, and standard and control roles against a separately frozen
+method specification[26].
+A shared plan aligns equipment use, plate roles and material state
+The compiler translates three registered assays into task graphs containing controls, standards, liquid actions and
+named material movements. A representative workload combines GFP expression with 31 BCA and 23 PicoGreen
+unknowns (Fig. 3). Independent preparation and reading overlap the long GFP incubation, while one operator handles
+manual preparation, transfers and instrument loading. The BCA plate contains 31 unknowns and nine standards
+(including the zero-concentration standard), all in duplicate (80 wells). The PicoGreen and GFP read plates occupy
+54 and 2 wells, respectively. Both manual transfers and human preparation of opaque cellfreeMIX and standards are
+represented explicitly.
+Four recorded task milestones connect the schedule to the scene and ledger. The plate maps distinguish sample, standard,
+blank, positive-template and no-template roles rather than using visual similarity as evidence of state agreement. An
+4
+
+
+independent Python–JavaScript comparison found no differences in identity, location, action or component-volume
+fields across 2,334 sampled states from 24 plans.
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+3.5
+4.0
+Time after 09:00 (h)
+Fluent 1080
+Fluent 780
+KS4000
+SpectraMax iD5
+Human bench
+Operator
+1
+2
+3
+4
+1  GFP assembly  |  6.0 min
+2  PicoGreen read  |  28.3 min
+3  GFP dilution  |  196.9 min
+4  BCA read  |  232.9 min
+1 2 3 4 5 6 7 8 9 101112
+A
+B
+C
+D
+E
+F
+G
+H
+BCA
+1 2 3 4 5 6 7 8 9 101112
+A
+B
+C
+D
+E
+F
+G
+H
+PicoGreen
+1 2 3 4 5 6 7 8 9 101112
+A
+B
+C
+D
+E
+F
+G
+H
+GFP
+0
+2
+4
+x (m)
+−1
+0
+1
+2
+3
+4
+y (m)
+Bench
+Fluent 1080
+Fluent 780
+iD5
+KS4000
+a
+b
+c
+d
+GFP
+BCA
+PicoGreen
+Unoccupied
+Sample
+Standard
+Blank
+Positive
+NTC
+Figure 3: One workload viewed through time, state and movement. a, Device operations and shared-operator
+reservations, with four numbered task times. The axis extends beyond the last BCA read. b, Complete scene views at the
+corresponding times; colored circles identify recorded active carriers, and the arrow marks the represented transfer. Carrier
+glyphs are enlarged for readability. c, Roles assigned to occupied wells by the compiler, with a common role legend. Final
+occupied-well volumes are 225, 200 and 100 µL for BCA, PicoGreen and GFP. Exact component volumes accompany the source
+data. d, Interstation movements in the configured layout, using the same Manhattan routes as the transport model.
+5
+
+
+Table 1: Capability benchmark specification and observed results. The audience is biofoundry platform engineers and assay users
+preparing shared-device work. An experiment is one registered assay run; a workload is a set of experiments sharing resources and
+completion constraints. Acceptance properties and the initial test suites were fixed before their runs. No prospective performance
+thresholds or deployment stage gates were registered; the development decisions below are retrospective recommendations. An
+unmeasured practical alternative is listed explicitly rather than assigned an inferred score.
+Capability / use
+case
+Comparator
+Acceptance property / per-
+formance target
+Evaluation size
+Observed result
+Development de-
+cision
+Intent interpreta-
+tion; convert a re-
+quest
+Controlled parser; two
+models
+Exact method, samples and
+limits. Accuracy target not
+prespecified.
+72 supported, 12
+clarify, 12 reject
+/ model
+Supported
+exact
+match:
+24/72 rules;
+66/72 Flash;
+71/72 Pro. Deadline errors
+remain.
+Continue;
+broaden models
+and
+external
+requests.
+Concurrent
+scheduling;
+allo-
+cate devices and
+operator
+Parallel greedy, serial
+FIFO,
+serial/parallel
+SGS
+Every returned plan passes
+independent checks. Return-
+rate target not prespecified.
+60 designs; 1,080
+initial outcomes;
+20-design budget
+extension
+693/693
+returned
+plans
+valid. Of 18 feasible subset
+designs: CP 18, SGS 12 and
+4. Two further designs were
+proved infeasible.
+Maintain checks;
+extend practical
+comparators.
+Fault replanning;
+preserve
+started
+work
+Original
+schedule
+within
+each
+outage
+scenario
+Avoid
+outage;
+preserve
+started rows; retain dead-
+lines/windows.
+24
+reader;
+18
+shaker cases
+Reader:
+24
+valid,
+no
+makespan increase. Shaker:
+9 standard valid (+180 s), 9
+tight proved infeasible (Ta-
+ble S3).
+Continue;
+qual-
+ify physical re-
+covery.
+Material
+state;
+locate
+required
+stocks
+Timing
+and
+conser-
+vation checks; water-
+carrier omission
+Required material at its op-
+eration station. Detection-
+rate target not prespecified.
+16
+discovery
+plans; 24 repair
+workloads
+Missing water movement lo-
+calized; 24 repaired plans
+pass; 24 water-carrier omis-
+sions detected.
+Recipe
+confor-
+mity
+unevalu-
+ated.
+Compare
+against
+a
+sep-
+arately
+frozen
+method.
+Asset access; vali-
+date action order
+Positive and invalid ac-
+cess traces
+Execute valid lifecycle; re-
+ject specified invalid order
+without state corruption.
+26
+assets;
+156
+invalid-order
+probes
+All positive traces accepted;
+all invalid-order probes re-
+jected. Separate from assay
+execution.
+Maintain
+con-
+tracts; integrate
+device adapters.
+Practical
+deploy-
+ment; compare al-
+ternatives
+Manual
+scheduling;
+vendor analysis; real
+execution
+Prospective criteria to be
+agreed with platform users.
+Not yet observed No manual, vendor-matched
+or new wet-lab comparison.
+Collect external
+evidence before
+deployment
+claims.
+Language models interpret requests beyond the controlled grammar
+DeepSeek Flash and Pro recovered exact reference intents for 66/72 and 71/72 supported requests, compared with
+24/72 for the rule parser (Supplementary Fig. S2). The 72 requests express 24 semantic designs in controlled English,
+open English and mixed Chinese–English. Flash matched 24, 22 and 20 requests in these styles; Pro matched 24,
+24 and 23. The supported-request bootstrap intervals, obtained by clustering paraphrases by semantic design, were
+84.7–97.2% and 95.8–100%. Both models rejected all 12 unsupported requests. Their strict clarification scores were
+8/12 and 11/12; scorer-alias diagnostics and all failed outputs are retained in the supplementary analysis.
+All seven supported-request errors changed the completion deadline despite an explicit time origin. A schedule can
+satisfy an incorrectly interpreted deadline. The benchmark detects this mismatch by comparing the typed intent with
+a reference written before the model ran. Before accepting a schedule, the requester or operator should review the
+original request alongside the typed intent to confirm the resolved clock deadline, time origin and binding limits. The
+benchmark scores precede this confirmation step. Median end-to-end latency was 2.79 s for Flash and 9.07 s for Pro,
+with aggregate tariff estimates below US$0.09 and US$0.59 per 120 calls, respectively.
+Constraint search increases valid-plan returns under shared-resource limits
+Sixty workload designs span 1, 3, 6, 9 or 12 experiments, two handling policies and two completion horizons. The
+initial comparison crossed 60 designs, two objectives, three planners and three executions per design, yielding 1,080
+outcomes. All 693 returned plans passed the applicable timing, conservation and location checks. Under the fastest
+objective, CP-SAT returned 156/180 valid plans, parallel greedy 96/180 and serial FIFO 90/180. Longer searches
+classified 53 designs as feasible and seven as infeasible (three standard-policy and four tight-policy designs) within the
+concurrent model (Fig. 4b). Supplementary Table S2 separates certified infeasibility, unresolved solver returns and
+heuristic nonreturns, with additional return rates on the 53 certified-feasible designs. FIFO adds whole-experiment
+precedence, so its infeasibility certificates apply to a more restrictive model.
+On the fixed 20-design subset, CP-SAT returned valid plans for all 18 feasible designs and proved two infeasible under
+each nominal budget (2, 10 and 60 s). Serial and parallel SGS returned valid plans for 12/18 and 4/18 of the feasible
+6
+
+
+designs at each budget, respectively (Fig. 4a and Supplementary Table S8). At 2 s, one serial-SGS call exhausted its
+allowance. The other SGS nonreturns terminated without a plan under the fixed single-pass policy. At the nominal 2-s
+setting, 45/360 initial CP-SAT calls and 4/20 subset calls took more than 2.001 s including plan assembly and internal
+checks; the maxima were 3.691 and 2.083 s, respectively. Median planning times were 0.033 s for serial SGS and 0.022 s
+for parallel SGS (Supplementary Table S5). The SGS variants adapt classical scheduling schemes to explicit transfers,
+alternative devices and maximum waiting windows[19, 27]. Longer allowances did not improve their return counts
+under the fixed search policies. Across 32 jointly valid fastest-objective workloads in the initial comparison, CP-SAT
+reduced makespan relative to parallel greedy by 4.59% on average (95% workload-bootstrap interval 2.55–6.75%). This
+gain applies to the implemented comparators; manual planning and matched vendor-simulator workflows have not yet
+been measured.
+Modeled economics distinguish concurrency from operating-cost savings
+Concurrency improved the modeled time–cost index even when nominal costs tied. Applying the EPI construction[22]
+to the initial valid plans, CP-SAT reduced modeled EPI relative to parallel greedy by 2.54% under the fastest objective
+(95% workload-bootstrap interval 1.45–3.71%; 32 jointly valid workloads). Cheapest-objective costs tied on all 34 jointly
+valid workloads; their EPI reduction was 2.24% (1.23–3.37%). Thus EPI summarizes the time–cost trade-off rather
+than providing independent evidence of expenditure reduction. Absolute per-sample curves are descriptive because
+assay composition changes with load (Supplementary Fig. S4).
+Under exclusive device use, the capacity sensitivity analysis identified an additional shaker station as a stronger
+intervention than a second reader. Single-batch capacity limits apply throughout; cross-assay co-incubation and
+batching are not modeled. Under the same nominal 2-s planning budget, the original configuration returned 52/60
+valid plans, an additional hypothetical shaker returned 60/60, and an additional reader returned 53/60. The shaker
+supplied valid plans for all seven designs previously proved infeasible with the original resources. Among 52 jointly
+valid baseline–shaker workloads, mean within-workload percentage reductions in makespan and modeled EPI were
+24.70% and 13.72%, while nominal cost increased by CNY 0.27 on average. Across the 52 valid first executions in the
+initial study, shaker occupancy had a median of 91.8%, compared with 5.2% for the reader (Fig. 4d; Supplementary
+Fig. S4). The capacity comparison isolates the effect of adding loading sites while holding operator capacity fixed.
+Detected errors likewise cannot be assigned a realized saving without observing their consequences. In the representative
+workload, the explicit water-staging branch adds 34 operator seconds and CNY 0.58 at the nominal rate. Late manual
+recovery may therefore be inexpensive; loss of an entire GFP incubation is not implied by the location error alone.
+Conditional recovery and repetition scenarios, together with their unmeasured cost inputs, are supplied in the
+supplementary analysis.
+Shaker outage outcomes depend on the configured handling window
+The fault studies used different workload sets and injection phases. The reader was unavailable from 1 to 3,600 s in 24
+repair workloads. All 24 replans returned valid schedules with no makespan increase. Across the 24 workloads, 32
+reader operations overlapped the outage in the baseline and were shifted later by 50–2,516 s on the same device. In 18
+independently valid baseline workloads, a 240-s KS4000 outage began 60 s before the first unstarted incubation on that
+shaker. All nine standard-policy workloads returned valid revised schedules with a 180-s makespan increase (Fig. 4e).
+All nine tight-policy workloads were proved INFEASIBLE (Supplementary Table S3). In all 18 cases, frozen assembly
+and the earliest post-outage incubation start imply a lower bound of 417 s from the end of the assembly process to the
+start of the incubation process. This exceeds the tight 360-s window and fits within the standard 600-s window. Both
+limits are engineering assumptions. Returned plans avoided the outage and preserved operations that had already
+started. The results characterize the two specified scenarios. A matched device-sensitivity comparison would require
+the same workloads, outage durations and injection phases.
+Facility bindings turn equipment assets into a defined planning domain
+MetaBioFab connects facility instances to reusable geometry and explicit task eligibility. The Shenzhen Synthetic
+Biology Infrastructure catalog supplies 73 instrument instances and 52 distinct model designations. Fifty-four instances
+bind to 43 asset identifiers, leaving 19 instances unassigned; the full library contains 71 assets (Supplementary Fig. S6).
+Sixty-four assets declare joints, 65 contain animation poses and 26 provide access lifecycles. These overlapping features
+support reusable scenes and mechanism checks rather than implying that every asset can execute a registered assay.
+The asset models correspond to working instruments. Recorded and reconstructed views of the analysis island show the
+same workcell arrangement, pipetting head and plate-storage positions on the Fluent 1080, and rack and gripper at the
+7
+
+
+1
+3
+6
+9
+12
+Experiments / workload
+0
+1
+2
+3
+4
+Valid plans / 4
+a
+CP-SAT
+Serial SGS
+Parallel SGS
+1
+3
+6
+9
+12
+Experiments / workload
+0
+6
+12
+Workloads / 12
+12
+12
+12
+11
+1*
+6
+6
+b
+Feasible
+Infeasible
+1
+3
+6
+9
+12
+Experiments / workload
+0.80
+0.85
+0.90
+0.95
+1.00
+1.05
+EPI ratio (CP-SAT / baseline)
+12
+12
+8
+12
+12
+6
+No paired
+valid plan
+c
+Parallel greedy
+Serial FIFO
+1
+3
+6
+9
+12
+Experiments / workload
+0
+4
+8
+12
+Valid plans / 12
+d
+Original
++ Shaker
++ Reader
+Fluent 1080
+Fluent 780
+KS4000
+iD5
+Bench
+Operator
+Before
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+Time after 09:00 (h)
+Fluent 1080
+Fluent 780
+KS4000
+iD5
+Bench
+Operator
+After
++180 s
+e
+Figure 4: Scheduling, modeled economics and bottleneck sensitivity. a, Valid-plan returns on the common 20-workload
+subset under the nominal 2-s budget; each load contains four designs. b, Final feasibility classifications for all 60 designs.
+The marked load-nine case required a subsequent 93.6-s infeasibility proof. c, Paired modeled EPI ratios relative to parallel
+greedy and FIFO, averaged within each workload before summarizing by load. Whiskers show the within-load minimum and
+maximum; numbers give jointly valid workload counts. Missing points indicate no jointly valid workload. d, Independent
+sensitivity runs with the original resources or one additional hypothetical shaker or reader, with the same configured 2-s budget.
+e, Resource-aligned schedules before and after a representative shaker outage. Shading marks the unavailable interval; the arrow
+indicates the 180-s completion shift. The representative saved schedule pair is an independently checked reconstruction, not an
+additional outcome in the fault count.
+8
+
+
+plate handoff (Fig. 5a–c). On an Opentrons Flex, we ran a tenfold fluorescein dilution series and an automated alcohol
+dehydrogenase (ADH) assay. Fluorescence decreased across the dilution series toward the blank level (Fig. 5d,e). The
+ADH substrate response gave an apparent Km of 4.36 mM (Fig. 5f,g).
+1
+2
+3
+1
+2
+3
+1
+2
+3
+1
+2
+3
+1
+2
+3
+1
+2
+3
+1
+2
+3
+4
+5
+6
+7
+8
+9
+Plate column
+103
+104
+105
+106
+107
+Fluorescence (RFU)
+A
+B
+C
+0
+10
+20
+30
+40
+Substrate (mM)
+0.0
+0.1
+0.2
+Rate (ΔOD340/min)
+0
+1
+2
+Time (min)
+0.5
+0.8
+Net OD340
+10 mM
+a
+Workcell overview
+Recorded
+Reconstructed
+1
+Spinnaker plate handler
+2
+Brooks XPeel plate desealer
+3
+Under-bench unit
+b
+Fluent 1080 deck
+Recorded
+Reconstructed
+1
+Multichannel pipetting head
+2
+Plate storage rack
+3
+Plate carrier slot
+c
+Plate handoff
+Recorded
+Reconstructed
+1
+Instrument housing
+2
+Plate rack
+3
+Plate gripper
+d
+Fluorescein preparation on Flex
+1
+Tip rack
+2
+Reagent reservoir
+3
+Assay microplate
+f
+Automated ADH preparation on Flex
+1
+Pipette head
+2
+Mounted tips
+3
+Deck work area
+e
+Tenfold fluorescein dilution
+g
+ADH substrate response
+Figure 5: Initial physical demonstrations. a–c, Recorded (left) and reconstructed (right) views of the analysis island.
+Matching numbers identify components in the workcell overview, Fluent 1080 deck and plate handoff at 46.0, 40.4 and 12.0 s in
+the aligned recording, respectively. d, Opentrons Flex deck during the fluorescein run. e, Fluorescence in rows A, B and C of
+one plate across a tenfold dilution series (columns 1–8). Column 9 contains blanks. f, Video frame showing the pipette head and
+mounted tips during automated ADH preparation. g, ADH rates for three technical replicates at each substrate concentration,
+calculated over 0–2 min after subtraction of the matched no-enzyme blank. An unweighted Michaelis–Menten fit to the mean
+rates at seven nonzero concentrations gave apparent Km = 4.36 mM and Vmax = 0.217 ∆OD340/min. Inset, blank-corrected
+absorbance for one replicate at 10 mM (rate, 0.151 ∆OD340/min).
+The main benchmark uses five stations: Fluent 1080, Fluent 780, SpectraMax iD5, a demonstration KS4000 and a human
+bench. Their capability records specify eligible labware, optics, conditions and capacity. This configuration connects
+the resource to a precise use case, while the wider library supplies assets for other contract and visualization tasks.
+Five additional digital layouts illustrate rail-mounted, central-arm, vertically stacked, compact and rotary-platform
+configurations (Supplementary Fig. S5).
+Device choice is part of the plan rather than a fixed instrument sequence. Eighteen illustrative interventions crossed
+the three registered assays, availability of both Fluent models or either model alone, and fastest or cheapest objectives.
+All 18 returned plans passed arithmetic, component-conservation and material-location checks. With both instruments
+available, the fastest objective selected Fluent 1080 and the cheapest selected Fluent 780 for all three assays; restricting
+availability produced a valid plan on the remaining instrument. These examples isolate selection among registered
+profiles (Supplementary Table S10).
+9
+
+
+Discussion
+MetaBioFab demonstrates a pre-execution capability: locating errors that become visible only when a plan’s timing,
+quantities, material locations and equipment states are represented explicitly. The dilution-water example connects
+discovery to repair and independent rechecking. Its practical contribution is a traceable account of which stock is
+required, where and when, alongside the shared-resource schedule. Three-dimensional assets place these commitments
+in an inspectable scene; the present experiments establish the symbolic checks rather than a measured improvement in
+human inspection.
+The contribution is a facility-linked representation and a component-resolved benchmark across three registered
+biological methods. LabBuilder evaluates generated layouts, PRISM tests protocol refinement and execution, and
+VERID maintains workcell state through simulation and hardware dispatch[15–17]. Here, a shared representation lets
+us compare what scheduling, conservation and location checks establish on plans that compete for the same configured
+resources. A missing handoff can pass timing and conservation, and a dose edit within stock and capacity limits
+can pass all three benchmark checks. The separate action guard catches event edits that disagree with the graph.
+Method conformity requires an independent specification for that graph. Supplementary Table S1 compares reported
+capabilities and distinguishes physical coordination from shared-resource scheduling. It provides context for these
+differences in evaluation scope.
+A capability benchmark should inform a development decision rather than equate an instrument count with readiness[24].
+This evidence supports maintaining the registered compiler and independent checking tests as computational components
+while further developing intent clarification, recipe checking and resource-aware recovery. It does not support hardware
+release or procurement on the basis of nominal EPI alone. Small makespan gains and tied cheapest-objective costs
+show that the strongest benefit here is valid-plan coverage and explicit failure diagnosis. Economic benefit depends on
+how often a detected error would require recovery or repetition in practice.
+A minimal physical comparison would pair the planned and observed events of one cross-station workflow, including
+handoff location and timing and a measured liquid-delivery or readout quantity. Matched manual planning and vendor
+analysis could assess practical alternatives on shared inputs. A separate comparison of two-dimensional records and
+three-dimensional replay with the same state information could assess inspection accuracy and time. These comparisons
+require new observations.
+These results come from one configured facility, a single shared operator and three registered methods. A direct test of
+the expertise that multi-assay planning demands would compare the system with experienced planners working on the
+same requests and record planning time and errors. We have not performed this comparison.
+The representation also points toward a laboratory world model. The capacity comparison is a minimal instance
+of self-building: within the model, an added shaker rather than an added reader made all 60 designs executable.
+Planning and rehearsal within a fixed configuration correspond to self-planning. The model predicts how a plan changes
+equipment occupancy, liquid volumes and stock locations over time. Before execution, these predicted states can be
+checked against the scheduling and material constraints. In this study, the recorded plans and event traces allowed us
+to trace a failed check to a particular transfer. Initial recordings on the analysis island and an Opentrons Flex (Fig. 5)
+show how the model corresponds to working instruments. Recording predicted and observed events from the same run
+would provide a first calibration against the physical facility[25]. Shared facility configurations and records of executed
+runs would allow other biofoundries to compare these models and benchmarks across sites.
+Methods
+Representation and execution-aware harness
+The language interface uses the existing LabscriptAI authoring loop with one model and sequential tool execution[14],
+following the broader separation of reasoning, tool actions and embodied program generation[28, 29]. Its two relevant
+tools compile a typed experiment intent or request clarification. The intent states simulation-assumption acceptance,
+methods, unknown-sample counts, replicates, enabled device identities, releases, deadlines and a nominal operating
+budget. The local workday starts at 09:00 Asia/Shanghai, defined as t = 0; thus 16:00 maps to a 25,200 s deadline
+and 10:00 to a 3,600 s release. Missing required values trigger a structured question, whereas an explicit unsupported
+setting is preserved for compiler rejection. At most three compiler attempts are allowed; successful compilation or
+clarification ends the loop.
+The deterministic compiler instantiates the method registry into a directed task graph. It adds sample and control
+identities, a plate map, initial stocks, liquid-transfer actions, resource candidates and temporal constraints. Version 3
+10
+
+
+task and dependency records explicitly identify their carriers, including the separate dilution-water branch.
+A
+schedule specifies operation and transfer intervals, equipment choices and reservations. The material engine consumes
+time-ordered start, finish and liquid-completion events, retaining parent–well relationships, component volumes and
+root-container locations. The same plan supplies the shared-scene replay state and schedule-linked snapshots; the
+separately identified instrument-detail examples use their own recorded protocol states. A secondary browser-state
+check samples every event boundary and interval midpoint across the 24 repair plans. It compares JavaScript and
+Python identity, event count, action phase, root/well location and component-volume fields. Arithmetic validation runs
+on the underlying records; image pixels are not an input to the checker.
+Facility sources and digital assets
+The facility inventory was assembled from the published SIAT instrumentation catalog (https://infrasynbio.siat.
+ac.cn/platform/instrumentation). Instance-to-asset bindings are explicit records, and distinct model counts are
+based on the raw model strings rather than a new model taxonomy. Unknown matches remain unassigned. Geometry
+and contracts remain in the original asset resource; the accompanying package stores references, hashes, licensing
+metadata, small contract outputs and figure sources. The scheduling and ledger analyses used asset identifiers and
+declared capabilities.
+A fresh per-asset contract execution exercises the declared joints, poses and access lifecycle where present, and
+geometry/static checks otherwise. Joint, pose, lifecycle and liquid-profile counts are independent feature counts.
+They do not automatically confer a registered assay capability. The selectable assay catalog instead specifies device
+eligibility, optics, labware, capacities and allowed conditions for Fluent 1080 (instance 19), Fluent 780 (instance 18),
+iD5 (instance 67), a demonstration KS4000 and the human bench. The rail island has its own station set and contracts.
+Existing Opentrons official analysis files and MuJoCo traces are preserved as separately identified digital protocol
+examples[30]. Third-party asset sources are recorded individually, including ChemLab-Assets geometry[31]. Reused
+components and derivative assemblies carry CC BY-NC 4.0 and upstream third-party exceptions; per-asset credits
+retain these terms separately from the original software license.
+Whole-instrument views and shared-scene panels use native source geometry rendered in Blender 5.2.0 LTS with
+Workbench, Standard colour management, cavity shading and orthographic cameras. The shared rehearsal scene has a
+continuous 0.90-m-high U-shaped counter, floor-standing Fluent cabinets and countertop reader, shaker and manual
+preparation assets. Its five station anchors exactly match the compact scheduling coordinates: bench (0, 0), Fluent 1080
+(3, 0), Fluent 780 (3, 3), iD5 (0, 3) and KS4000 (5, 3) m. This assembly is a configured layout linked to facility identities;
+it is not a surveyed floorplan. Scene frames are exported at 2,400×1,500 pixels with a transparent background and
+composited onto white. Carrier glyphs are enlarged visual markers; the instrument geometry retains its source scale.
+The circular detail insets use the native MuJoCo renderer. Fluent mechanism motion and tube levels come from the
+existing dry mechanism preview and recorded GFP ledger, respectively. Flex tip and plate liquids derive from the
+commands in the official serial-dilution protocol analysis. These local views illustrate mechanism and accounting detail
+independently of the shared three-assay schedule. A local viewer exposes command-linked joint values and liquid
+volumes alongside the native frames; its control-page captures are supplied as supplementary source material. Scene
+annotations, panel letters and quantitative graphics are vector overlays assembled in Python. The source data record
+source hashes, camera/projection metadata, scene inputs and the state times used for each image. The original Rizon4
+island demonstration remains a separate resource example.
+Registered methods and liquid assumptions
+GFP uses the registered CFXpress demonstration: one positive-template group and a no-template group, one to
+four replicates per group, 50 µL tube reactions, 30 ◦C incubation for 10,800 s, stopping on ice and Ex488/Em525
+fluorescence[32]. The 45 µL opaque MIX plus 5 µL DNA or water, assumed DNA stock concentration and fivefold read
+dilution (20 µL reaction plus 80 µL water) are explicitly accepted demonstration choices. Human-prepared MIX is not
+reconstructed by the model.
+BCA uses 25 µL sample plus 200 µL working reagent, a 50:1 A:B working-reagent ratio, 30 s mixing, 37 ◦C incubation
+for 1,800 s and 562 nm absorbance[33]. Its nine standard concentrations are 2,000, 1,500, 1,000, 750, 500, 250, 125, 25
+and 0 µg mL−1. PicoGreen uses 100 µL pre-diluted sample plus 100 µL working reagent, four registered standard levels
+of 1,000, 100, 10 and 0 ng mL−1, a 120–300 s dark-incubation window and Ex480/Em520 fluorescence[34]. Standards
+and working reagents are human-prepared.
+Processing durations, setup, cleanup, dead volumes, initial stocks and nominal rates are explicit catalog or method
+parameters. Each batch uses at most 96 wells. The load study stages 4,608 tips, 12 black and 12 clear plates, 96
+tubes and 24 reservoirs for every method; these are benchmark assumptions, not measured inventory. The compiler
+11
+
+
+sets a standard assembly-to-incubation limit of 600 s as an engineering assumption for GFP and BCA. The tight
+policy uses 360 s and reduces the GFP cold-stop and BCA equilibration limits to 110 and 120 s. Both policies use
+the manufacturer-derived PicoGreen window. Supplementary Table S9 identifies the compiler revision used for these
+settings.
+Constraint model and baselines
+Each task i chooses an eligible resource r with integer start and end times si, ei and resource-dependent duration
+dir. Each device serves one assay task at a time, so its intervals do not overlap. Catalog capacity is a single-batch
+eligibility limit; cross-assay co-incubation and batching are not modeled. A single operator is reserved for complete
+manual operations and transfers, and instrument loading and cleanup. Every dependency includes a transfer interval;
+cross-station duration is the ceiling of Manhattan distance divided by 0.8 m s−1, plus a 20 s handoff, while a same-station
+handoff takes 5 s. The coordinates belong to three configured layouts. Sample waiting windows refer to the relevant
+process boundaries, including loading offsets. Releases, deadlines, availability and external reservations constrain all
+applicable intervals.
+Nominal consumable, device and operator costs are accumulated in integer cents and bounded by the supplied budget.
+Hourly resource rates are CNY 180 and 100 for the two liquid handlers, 90 for the reader, 25 for the shaker and 60 for
+the operator. The fastest objective minimizes makespan; the cheapest minimizes nominal operating cost. Costs are
+model parameters rather than measured spending. A solver’s OPTIMAL status applies only to the finite configured
+model, layout and objective.
+OR-Tools CP-SAT 9.15.6755[35] uses one worker and seed 7. The initial comparison sets a nominal two-second planning
+budget for CP-SAT, parallel greedy and FIFO. CP-SAT and FIFO deduct model construction from the configured solver
+allowance. Parallel greedy checks elapsed time at search checkpoints while testing deterministic dispatch candidates
+and repairing a bounded number of maximum-wait conflicts. FIFO adds whole-experiment precedence to the same CP
+model, restricting the feasible set. The external planning timer includes returned-plan assembly and internal validation.
+Independent scoring is timed separately. Supplementary Table S5 reports observed planning-call times.
+The retrospective baseline extension implements serial and parallel SGS[19, 27], adapted to device alternatives, explicit
+transfers and maximum waiting windows. The serial scheme inserts a prioritized ready task at its earliest legal position.
+The parallel scheme enumerates legal task–device placements, advances to the earliest feasible event, then chooses
+among placements eligible at that event. Both forward-check immediate maximum-wait children. Four fixed priorities
+are compared separately for each scheme on six development designs; the policy is selected by valid-plan rate, followed
+by makespan and fixed rule order. Input order is selected for both. Each of the same 20 test designs is then run
+independently at 2, 10 and 60 s. The schemes do not restart or expand their search after a terminal failure. One 2-s
+serial-SGS execution exhausted its cap and is retained as unresolved rather than infeasible. Complete configuration
+digests, source amendments and superseded results are retained.
+Study design and independent scoring
+The legacy taskgraph-v2 replay exposed the water-stock defect before the corrected compiler was frozen. The revised
+taskgraph-v3 compiler was then used for the 60-design benchmark and the 24-workload repair set. The change added the
+water-staging dependency and generalized explicit carrier declarations to all methods. The same revision added a tight
+handling policy and updated the PicoGreen standard series from five levels to four. The legacy and revised evaluations
+therefore use distinct compiler configurations (Supplementary Table S9). The revised benchmark froze specifications,
+scorers and source dependencies after six development workloads and separate language probes. All 693 returned plans
+and the 18 device-choice examples use biofoundry.taskgraph.v3 and the frozen compiler identified in Supplementary
+Table S9. Schedulers receive reference typed intents, isolating their outcomes from language-interpretation errors. The
+60 scheduling designs cross five loads, two handling policies, two horizons and three instances per combination. Samples,
+replicates, releases, configured layouts and selected external reader bookings vary under an independent seed stream.
+Single-method cases sample all three methods; multi-experiment cases include GFP alongside BCA and PicoGreen.
+Both objectives, three planners and three executions produce 1,080 outcomes. No case is removed after execution.
+The certificate, longer-budget and SGS analyses reuse these designs and are retrospective extensions, not a new
+untouched test set. Certificate analysis escalates unresolved cases through 2-, 10- and 60-s caps; the single remaining
+case receives a separately recorded 300-s cap. Budget sensitivity uses a fixed 20-case subset, balanced at four cases per
+load, with every algorithm–budget combination executed afresh. Sources, configurations and retained failure records
+identify each extension. Source and configuration manifests distinguish initial freezes from later provenance annotations;
+local recording is not a public preregistration.
+12
+
+
+The checkers test explicit acceptance properties[36]. The arithmetic scorer independently recomputes timing, resources
+and registered task identity from the supplied graph and catalog. The separate event-state pass recomputes component
+conservation, capacity, dead volume and material location from the event stream and initial containers. These are
+independent implementations that share specifications with the compiler and replay (Supplementary Table S6). Schedule
+validation checks that rows implement the supplied task graph. It cannot establish that the graph contains every
+step of an independently specified method. A valid return passes every applicable check in this benchmark. Recipe
+conformity is unevaluated. Solver certificates apply to the configured constraints.
+Modeled economics and capacity sensitivity
+Following the EPI construction of Woo and Keasling[22] and its application to modular biofoundry workflows[23], we
+calculate Emodel =
+p
+(T/N)(C/N), where T is scheduled elapsed time in hours, C is nominal consumable, machine
+and operator cost in CNY, and N sums requested input samples or GFP positive-template groups, excluding technical
+replication and added controls. The same N is used for time and cost within a workload. Units are
+√
+h CNY per
+requested input sample; this is not a dimensionless index. Since the methods yield different biological outputs and
+their mixture changes with load, absolute curves describe the constructed suite. Ratios compare identical workload
+compositions. All outcomes are retained; time, cost and EPI are computed only for valid returns. No biological
+success-rate adjustment is applied.
+The registered stages provide explicit inputs, processes, outputs, durations and costs, corresponding to the information
+structure of robot-assisted modules (RAMs)[23]. They remain digital method stages rather than physically qualified
+modules. Neither the EPI calculation nor these stages supply capital cost, maintenance, observed biological success or
+realized financial benefit.
+A separate retrospective sensitivity analysis recompiles all 60 designs under three catalogs: original resources, an
+additional KS4000-like shaker, or an additional iD5-like reader. Each added resource copies the original capability,
+capacity, duration and nominal rate, with an anchor displaced by 0.6 m in each configured layout. Existing bookings,
+consumables, single-operator capacity, waiting windows and deadlines remain fixed. Every run receives the same
+2-s construction/search allowance and independent schedule, liquid and location checks. The 180 single executions
+retain all plans, failures, source hashes and modified configurations. This scalar-resource intervention excludes physical
+placement, temperature transitions, capital cost and payback.
+The conditional water-recovery calculation sums the operation and transfer reservations and rounded-cent operator
+charges of the added staging branch in the representative plan. Expected avoided cost additionally requires natural
+error prevalence, the probability that late recovery fails, the cost of any repeat, and review overhead. These quantities
+were not observed; neither mutation counts nor a missing stock location substitutes for them.
+Language tasks, models and inference expense
+The language test contains 72 supported requests derived from 24 semantic designs, each written in controlled English,
+open English and mixed Chinese–English, plus 12 requests with missing or contradictory information and 12 unsupported
+requests. Reference intents are defined before model execution and act as the benchmark oracle for intent comparisons,
+including the seven deadline mismatches. Deployment would require user confirmation of the typed intent or a separately
+evaluated intent-verification procedure. Correct compilation requires exact agreement on methods, counts, replicates,
+device identities, budget, deadline and releases, ignoring arbitrary experiment identifiers. Correct clarification requires
+a relevant field tag from the frozen alias list and a nonempty question. A post-study diagnostic identifies five relevant
+questions whose nested or free-text field tags fell outside that list, without replacing the primary scoring. Correct
+rejection requires a paired compiler-tool invocation and refusal with a reason relevant to the unsupported request;
+ordinary text, transport errors and unrelated budget failures do not count. The controlled rule parser uses its existing
+explicit budget, duration and assay grammar and may abstain; abstention is not scored as successful clarification or
+rejection.
+Both models receive the same prompt, compiler tools and request set. Each request is executed once, with two
+additional executions for 12 prespecified requests per model, totaling 120 runs per model. The requested identifiers
+are deepseek-flash and deepseek-v4-pro; provider documentation maps these to DeepSeek-V4.1-Flash-1017 and
+DeepSeek-V4-Pro-0813[37]. The authoring loop sets a maximum output pool of 8,192 tokens and retains model/provider
+labels returned by the harness, tool calls, reasoning/output usage, errors and latency. Reported token-based fee
+estimates use the provider’s dated prices, cache distinctions and peak/off-peak ranges, separately from modeled
+laboratory operating cost. The Supplementary Information reports a retrospective GLM probe using the official
+standard endpoint and zero-tariff GLM-4-Flash-250414, the identical frozen prompt and compiler tools, automatic
+tool choice and the same 8,192-token output limit. Its 96 test executions are scored separately from 12 development
+13
+
+
+executions. Rate-limited GLM-4.7-Flash attempts and forced-tool diagnostic calls are retained but excluded from the
+comparison. Provider responses and token usage are recorded; a nominal zero tariff is not an invoice measurement.
+Faults, location repair and controlled defects
+The 24 separately frozen repair workloads test the corrected carrier model under the fastest objective and independent
+arithmetic and state checks. For fault replanning, tnow denotes simulated outage onset on the parent plan’s clock.
+Rows with start times at or before tnow are frozen at their original start, end and resource. A fixed transfer also
+retains its endpoints. All remaining operations and transfers satisfy si ≥tnow. The modeled material snapshot is the
+parent ledger replay through that time. A returned replan is replayed from the same initial inventory and graph, with
+the fixed schedule prefix providing the historical operations and transfers. The solver takes schedule constraints and
+calendar blocks as inputs. It receives no independently measured stock or location snapshot. If the failed device has an
+active operation (si ≤tnow < ei), the replan raises IN_FLIGHT_FAILURE and requires operator recovery. Reader faults
+block the interval [1, 3600) s; overlapping unavailable intervals are treated as a union. The active-reader probe and the
+future-work replans are recorded in source-data/v2/repair/faults.jsonl.
+The shaker study uses the 18 common-subset designs with a valid independent 60-s baseline and an eligible KS4000
+incubation. The 240-s outage is injected 60 s before that incubation. Replanning uses a 5-s construction-and-search
+cap, with independent checks of outage avoidance and preservation of started rows. Supplementary Table S3 indexes
+the original infeasibility returns and reports a separate retrospective timing reproduction. A separate exploratory 960-s
+outage produced 18 INFEASIBLE outcomes under the unchanged limits.
+Asset-access testing exercises positive lifecycle traces and six invalid-order probes on each of 26 declared assets. The
+assay scheduler does not produce those traces. Mutation testing[38] uses a fixed seed, 24 base plans and separate
+plan, asset and intent inputs. Supplementary Table S7 gives field-level changes and the construction criteria for
+the 407 records. The movement deletion removes paired custody events and retains the scheduled interval. Six
+same-station deletions preserve the station-level facts tested here. The separate 192-record challenge includes 162
+construction-confirmed errors, including 48 edits to liquid-event doses relative to the unchanged compiled recipe. Of
+the other 30 records, three were station-equivalent deletions and 27 were unlabeled with respect to other constraints. A
+check flagged 25 of the 27 unlabeled records. These records are excluded from false-positive estimates. Raw mutations
+and diagnostics are retained.
+Statistical reporting
+The workload design is the independent unit for schedule summaries. Repeated executions measure algorithmic/run
+variation and are averaged within each workload before uncertainty is computed. Percentile 95% intervals use 10,000
+workload-bootstrap resamples with a fixed seed. Paired relative makespan or cost changes are computed only for
+corresponding valid runs and then averaged within each jointly valid workload. The number of such workloads
+is reported alongside each effect; failed plans are never assigned a synthetic time or cost. The v4 EPI extension
+instead first averages valid repeated metrics within each workload, then computes paired percentage changes of those
+workload means; all three repeats must be valid for both methods. EPI intervals resample those paired workloads.
+Capacity sensitivity has one fresh execution per workload and scenario and is summarized descriptively, with mean
+within-workload percentage reductions and paired nominal cost differences. For language results, the main analysis
+uses the first execution of each request. Supported paraphrases are clustered by their 24 underlying semantic designs
+for pooled uncertainty, while the additional repeats are reported separately. Certificate, budget, fault and mutation
+extensions are reported as finite-suite counts. Mutation records share 24 underlying plans; the main mutation set
+also includes 72 probes on 24 sampled assets and seven observed intent errors. The exploratory set contains 168 plan
+variants and 24 access probes on 17 assets. These records are not independent replicates, and the separate 26-asset
+lifecycle study is not pooled with them. These intervals describe empirical resampling variability within the constructed
+suite; degenerate bands at 0 or 100% do not imply zero uncertainty on new tasks. No significance tests, multiple-testing
+claims or biological sample sizes are inferred from them. We recorded the Python, NumPy, Matplotlib and solver
+versions used for the analyses.
+Scope and limitations
+The scheduling benchmark was evaluated digitally. The workstation recordings demonstrate physical operation and
+readout but were not linked to benchmark plans by a shared run identifier. Layout dimensions, handling times and
+liquid-handling parameters are engineering assumptions that require physical qualification, as do collision-free motion
+and human inspection of the rendered scenes. The constructed mutations measure detection of specified errors, and
+14
+
+
+separate asset-action tests cover declared device operations. Generalization beyond the three registered methods,
+the tested language models and the configured facility requires studies in additional laboratories. Self-building was
+examined only as a comparison of added modeled capacity; physical reconfiguration of the facility was not performed.
+Data, code and research assistance
+The study records include the fixed requests, workload specifications, catalogs, model traces, scheduling outcomes and
+defect diagnostics. Supplementary Table S9 identifies the inputs and the separate timing, water-repair and digital-action
+checks. The code used for these analyses has not been released publicly. Native geometry and the original video are
+referenced through source manifests so that their licenses and versions remain explicit. Earlier LabscriptAI experimental
+data are not pooled into this study.
+Language models assisted with code development, analysis scripts and English drafting and editing. The evaluated
+language-model runs are distinguished from this research assistance in the retained records. Figure renders use project
+geometry rather than image-generation models. The authors retain responsibility for the scientific content.
+Funding
+This work was financially supported by the National Key Research and Development Program of China
+(2021YFA0910800), the Strategic Priority Research Program of the Chinese Academy of Sciences (XDB0480000),
+Guangdong S&T Program (2024B1111140001), National Natural Science Foundation of China (32488301), and
+Shenzhen Science and Technology Program (RCJC20221008092810021).
+Author contributions
+Yuan Gao conceived the study and wrote the manuscript. Tong Si supervised the study and provided resources.
+Competing interests
+The authors declare no competing interests.
+References
+[1] Hillson, N. et al. Building a global alliance of biofoundries. Nature Communications 10, 2040 (2019). URL https:
+//doi.org/10.1038/s41467-019-10079-2.
+[2] Holowko, M. B., Frow, E. K., Reid, J. C., Rourke, M. & Vickers, C. E. Building a biofoundry. Synthetic Biology 6, ysaa026
+(2021). URL https://doi.org/10.1093/synbio/ysaa026.
+[3] Chao, R., Mishra, S., Si, T. & Zhao, H. Engineering biological systems using automated biofoundries. Metabolic Engineering
+42, 98–108 (2017). URL https://doi.org/10.1016/j.ymben.2017.06.003.
+[4] Si, T. et al. Automated multiplex genome-scale engineering in yeast. Nature Communications 8, 15187 (2017). URL
+https://doi.org/10.1038/ncomms15187.
+[5] HamediRad, M. et al. Towards a fully automated algorithm driven platform for biosystems design. Nature Communications
+10, 5150 (2019). URL https://doi.org/10.1038/s41467-019-13189-z.
+[6] Carbonell, P. et al. An automated design-build-test-learn pipeline for enhanced microbial production of fine chemicals.
+Communications Biology 1, 66 (2018). URL https://doi.org/10.1038/s42003-018-0076-9.
+[7] Ha, D. & Schmidhuber, J. World models (2018). URL https://doi.org/10.48550/arXiv.1803.10122. 1803.10122.
+[8] Ananthanarayanan, V. & Thies, W. BioCoder: A programming language for standardizing and automating biology protocols.
+Journal of Biological Engineering 4, 13 (2010). URL https://doi.org/10.1186/1754-1611-4-13.
+[9] Linshiz, G. et al. PaR-PaR laboratory automation platform. ACS Synthetic Biology 2, 216–222 (2013). URL https:
+//doi.org/10.1021/sb300075t. Published online 9 October 2012; issue date 17 May 2013.
+[10] Bates, M., Berliner, A. J., Lachoff, J., Jaschke, P. R. & Groban, E. S. Wet lab accelerator: A web-based application
+democratizing laboratory automation for synthetic biology.
+ACS Synthetic Biology 6, 167–171 (2017).
+URL https:
+//doi.org/10.1021/acssynbio.6b00108.
+[11] Wierenga, R. P., Golas, S. M., Ho, W., Coley, C. W. & Esvelt, K. M. PyLabRobot: An open-source, hardware-agnostic
+interface for liquid-handling robots and accessories. Device 1, 100111 (2023). URL https://doi.org/10.1016/j.device.
+2023.100111.
+15
+
+
+[12] Whitehead, E., Rudolf, F., Kaltenbach, H.-M. & Stelling, J. Automated planning enables complex protocols on liquid-handling
+robots. ACS Synthetic Biology 7, 922–932 (2018). URL https://doi.org/10.1021/acssynbio.8b00021.
+[13] Li, J. et al. LabCompiler: A framework for verifiable human-machine laboratory execution from imperfect protocols (2026).
+URL https://arxiv.org/abs/2610.19550v1. ArXiv:2610.19550v1.
+[14] Gao, Y. et al. Execution-aware agent harness for accessible and responsible synthetic biology automation (2026). URL
+https://doi.org/10.1101/2025.09.30.679666. BioRxiv v3, September 2026; originally posted in 2025.
+[15] Hsu, B. et al. PRISM: protocol refinement through intelligent simulation modeling. Digital Discovery 5, 2613–2628 (2026).
+URL https://doi.org/10.1039/D6DD00004E.
+[16] Cao, J., Zhao, Z., Feng, B. et al. LabBuilder: Protocol-grounded 3D layout generation for interactable and safe laboratory
+(2026). URL https://doi.org/10.48550/arXiv.2605.02288. ArXiv:2605.02288v2, accepted to ICML 2026.
+[17] Delley, Y. et al. Semantic representation for agentic self-play in automated laboratories (2026). URL https://www.gstatic.
+com/science-ai/verid_semantic_lab.pdf. Google Research, technical report dated 16 October 2026.
+[18] Brucker, P., Drexl, A., Möhring, R., Neumann, K. & Pesch, E.
+Resource-constrained project scheduling: Notation,
+classification, models, and methods. European Journal of Operational Research 112, 3–41 (1999). URL https://doi.org/
+10.1016/S0377-2217(98)00204-5.
+[19] Kolisch, R. Serial and parallel resource-constrained project scheduling methods revisited: Theory and computation. European
+Journal of Operational Research 90, 320–333 (1996). URL https://doi.org/10.1016/0377-2217(95)00357-6.
+[20] Laborie, P., Rogerie, J., Shaw, P. & Vilím, P. IBM ILOG CP Optimizer for scheduling. Constraints 23, 210–250 (2018).
+URL https://doi.org/10.1007/s10601-018-9281-x.
+[21] McDannald, A., Tisaranni, J. & Joress, H. Optimal resource utilization for autonomous laboratory orchestrators. Digital
+Discovery 5, 5244–5252 (2026). URL https://doi.org/10.1039/D6DD00437G.
+[22] Woo, H. M. & Keasling, J. D. Measuring the economic efficiency of laboratory automation in biotechnology. Trends in
+Biotechnology 42, 1076–1080 (2024). URL https://doi.org/10.1016/j.tibtech.2024.02.001.
+[23] Heo, Y. B., Ko, S. C., Keasling, J. D. & Woo, H. M. Techno-economic assessment-guided biofoundry for microbial strain
+development. Trends in Biotechnology 44, 1054–1078 (2026). URL https://doi.org/10.1016/j.tibtech.2025.11.002.
+[24] Hillson, N. J. A procedural framework for benchmarking biofoundry capabilities. ACS Synthetic Biology 12, 3778–3782
+(2023). URL https://doi.org/10.1021/acssynbio.3c00491.
+[25] Kritzinger, W., Karner, M., Traar, G., Henjes, J. & Sihn, W. Digital Twin in manufacturing: A categorical literature review
+and classification. IFAC-PapersOnLine 51, 1016–1022 (2018). URL https://doi.org/10.1016/j.ifacol.2018.08.474.
+[26] Setty, P. V., Ramanathan, A., Foster, I. & Stevens, R. AEGIS: Assay-aware protocol validation and runtime monitoring for
+open-source liquid handling robots (2026). URL https://doi.org/10.48550/arXiv.2607.15620. ArXiv:2607.15620v1.
+[27] Kolisch, R. & Hartmann, S. Experimental investigation of heuristics for resource-constrained project scheduling: An update.
+European Journal of Operational Research 174, 23–37 (2006). URL https://doi.org/10.1016/j.ejor.2005.01.065.
+[28] Yao, S. et al. ReAct: Synergizing reasoning and acting in language models. In International Conference on Learning
+Representations (2023). URL https://arxiv.org/abs/2210.03629. ArXiv:2210.03629; accepted at ICLR 2023.
+[29] Liang, J. et al. Code as policies: Language model programs for embodied control. In 2023 IEEE International Conference
+on Robotics and Automation, 9493–9500 (2023). URL https://doi.org/10.1109/ICRA48891.2023.10160591.
+[30] Todorov, E., Erez, T. & Tassa, Y. MuJoCo: A physics engine for model-based control. In 2012 IEEE/RSJ International
+Conference on Intelligent Robots and Systems, 5026–5033 (2012). URL https://doi.org/10.1109/IROS.2012.6386109.
+[31] Song, Z. et al. ChemLab-Assets: Simulation-ready chemistry laboratory instruments with executable behaviour contracts
+(2026). URL https://github.com/mbzuai-nlp/ChemLab-Assets. Version 1.3.0; dataset and code repository.
+[32] GenScript. CFXpress E. coli Cell-free Protein Synthesis Kit Instruction Manual. URL https://www.genscript.com/
+gsfiles/techfiles/CFXpress_Ecoli_Cell-free_Kit_Instruction_Manual.pdf.
+Version 1.0, June 2025; pp. 4 and 6;
+accessed 19 October 2026.
+[33] Thermo Fisher Scientific.
+Pierce BCA Protein Assay Kit User Guide.
+URL https://assets.thermofisher.com/
+TFS-Assets/LSG/manuals/MAN0011430_Pierce_BCA_Protein_Asy_UG.pdf.
+MAN0011430 Rev D; pp. 2–3; accessed 19
+October 2026.
+[34] Thermo Fisher Scientific. Quant-iT PicoGreen dsDNA Reagent and Kit User Guide. URL https://documents.thermofisher.
+com/TFS-Assets/LSG/manuals/mp07581.pdf. MAN0001931 Rev A.0; pp. 3–4; accessed 19 October 2026.
+[35] Perron, L. & Furnon, V. OR-Tools: Google’s operations research tools (2026). URL https://developers.google.com/
+optimization. Version 9.15.6755.
+[36] Leucker, M. & Schallhart, C. A brief account of runtime verification. The Journal of Logic and Algebraic Programming 78,
+293–303 (2009). URL https://doi.org/10.1016/j.jlap.2008.08.004.
+[37] DeepSeek. Models and pricing: legacy flash alias mapping (2026). URL https://api-docs.deepseek.com/quick_start/
+pricing/. Accessed 19 October 2026; provider documentation, not independent weight verification.
+[38] Jia, Y. & Harman, M. An analysis and survey of the development of mutation testing. IEEE Transactions on Software
+Engineering 37, 649–678 (2011). URL https://doi.org/10.1109/TSE.2010.62.
+16
+
+
+Supplementary Information
+Table S1: Comparison with representative systems by reported scope. Coordination denotes assigned actions or handoffs across
+distinct devices. Shared-resource optimization denotes an explicit timing or allocation objective under resource constraints.
+Geometry denotes a reusable scene or instrument asset layer. Spatial state tracks the location or custody of material carriers.
+Simulation lists the properties simulated in the cited work. The final column distinguishes validation on a shared multi-assay
+workload from evaluation of individual protocols. NR indicates that the cited source does not report the particular capability.
+System
+Multi-device
+coordination
+Shared-resource
+optimization
+Reusable
+geometry
+Spatial
+material state
+Simulation or digital
+replay
+Validation scope
+LabBuilder [16]
+NR
+NR
+Annotated
+3D assets
+Asset
+placement
+Geometric, safety and
+navigation constraints
+Generated layout
+benchmark
+PRISM [15]
+Reported for
+qPCR
+NR
+NR
+Deck layout
+and well
+assignments
+Action and
+liquid-handling
+validation
+Physical qPCR and
+simulated Cell
+Painting, evaluated
+separately
+Roboliq [12]
+NR
+Robot-program
+optimization
+NR
+NR
+NR
+Liquid-handling
+program generation
+and examples
+LabCompiler [13]
+Human–machine
+workflows
+NR
+NR
+NR
+Workflow verification
+Human–machine
+workflows
+McDannald et
+al. [21]
+Task-status
+dependencies
+and assignment
+Scheduling with
+compatible shared
+batches
+NR
+NR
+Scheduling scenarios
+Resource utilization
+under workflow
+dependencies
+VERID [17]
+Physical liquid
+handler, reader
+and transfer arm
+NR
+NR
+Persistent
+entity tree and
+liquid state
+State-aware
+simulation gate and
+recovery
+Physical workflow
+with synchronized
+device state
+AEGIS [26]
+NR
+NR
+NR
+Well and
+reagent rules
+Source-level assay
+checks and runtime
+tip monitoring
+OT-2 protocol
+benchmark and
+physical dye fault
+probes
+MetaBioFab
+Modeled station
+assignments and
+manual transfers
+CP-SAT for shared
+devices and
+operator
+71 digital
+assets
+Station-level
+carrier and
+well state
+Timing, quantity and
+location checks on
+shared plans
+Three assays
+benchmarked
+digitally.
+Analysis-island
+comparisons and
+Flex assays (Fig. 5).
+Evidence locations. LabBuilder, Secs. 3.1–3.3 and Table 3. PRISM, Secs. 2.4 and 3.2–3.3, including the qPCR workcell and simulated
+Cell Painting case. Roboliq, abstract and robot-program examples. LabCompiler, Secs. 3.3–3.4 and 5.4. McDannald et al., preprint
+Secs. 4–5. VERID, Secs. 2.1–2.4 and 6.1–6.2 (technical report, pp. 3–5 and 12–13). AEGIS, Secs. 1.1, 2.2 and 3.3. MetaBioFab, Figs. 2–4
+and Supplementary Tables S6 and S4.
+Scheduling outcomes and fault certificates
+Table S2: Initial planning outcomes by planner and objective. Each row represents 60 workload designs and 180 executions (three
+per design). All valid executions returned a plan that passed the applicable schedule and state checks. The last column reuses the
+same executions, restricted to the 53 designs later certified feasible in the concurrent model (159 executions). FIFO proofs apply
+to the model with additional whole-experiment precedence. Source records are source-data/v2/heldout/scheduling.jsonl
+and source-data/v3/scheduling/truth-final.json. The separate 300-s follow-up resolved the remaining UNKNOWN design
+as infeasible.
+Planner
+Objective
+Valid
+UNKNOWN
+Other nonreturn
+INFEASIBLE
+Valid designs
+Valid on 53 designs
+CP-SAT
+Fastest
+156
+6
+0
+18
+52/60
+156/159
+CP-SAT
+Cheapest
+159
+3
+0
+18
+53/60
+159/159
+Parallel greedy
+Fastest
+96
+0
+84
+0
+32/60
+96/159
+Parallel greedy
+Cheapest
+102
+0
+78
+0
+34/60
+102/159
+Serial FIFO
+Fastest
+90
+0
+0
+90
+30/60
+90/159
+Serial FIFO
+Cheapest
+90
+0
+0
+90
+30/60
+90/159
+Total
+693
+9
+162
+216
+All nine UNKNOWN outcomes are unresolved. The 162 heuristic nonreturns carry the code NO_GREEDY_PLAN. The
+60-design denominator describes the full test, while the 53-design denominator conditions on retrospective feasibility
+certificates. The 180 and 159 denominators count executions. A valid design has at least one valid execution for that
+planner and objective.
+17
+
+
+Table S3: The nine proved-infeasible 240-s KS4000 outage cases. The original records report termination status in source-data/
+v3/scheduling/ks4000_outage.jsonl. They did not retain solver elapsed time. The last column gives CP-SAT wall time from
+a retrospective reproduction with the same workload, outage and fixed rows, excluding model construction. The reproduction
+used OR-Tools 9.15.6755, one worker and seed 7. Its raw timing and fixed-row digests are in source-data/v3/scheduling/
+ks4000-proof-timing.json.
+Workload
+Policy
+Outage start (s)
+Outage end (s)
+Original and reproduced status
+Reproduced solver time (ms)
+heldout-006
+Tight
+680
+920
+INFEASIBLE
+0.21
+heldout-009
+Tight
+1366
+1606
+INFEASIBLE
+0.21
+heldout-018
+Tight
+500
+740
+INFEASIBLE
+1.81
+heldout-021
+Tight
+500
+740
+INFEASIBLE
+0.79
+heldout-030
+Tight
+320
+560
+INFEASIBLE
+1.39
+heldout-033
+Tight
+478
+718
+INFEASIBLE
+1.41
+heldout-042
+Tight
+478
+718
+INFEASIBLE
+2.40
+heldout-045
+Tight
+320
+560
+INFEASIBLE
+2.38
+heldout-054
+Tight
+298
+538
+INFEASIBLE
+3.17
+Versioned event and material-state contract
+The frozen repair records pair biofoundry.taskgraph.v3 with biofoundry.schedule.v2. The task graph binds task
+IDs to capability, candidate resources, carrier_ids and per-dependency dependency_carriers. An operation row
+binds the task to a resource and time interval. A transfer row links two task IDs, with explicit source and destination
+stations and an operator reservation. Event records give time_s, phase, task_id, kind, resource, container_ids
+and, for liquid completion, source–destination–volume triples. Initial containers define component volumes, capacity,
+dead volume and parent identifiers. In these plans a well has one plate parent and inherits its station through that
+parent. The independent scorer follows the parent chain to the root.
+At operation start, listed carriers must be at the resource or its staging location, with the declared preparation-stock
+exception for manual_inputs. Operation start places those carriers at the resource. Transfer start checks the source
+station and marks each root transit:<task-id>:<carrier-id>. The root remains unavailable for stationary use
+until transfer finish stages it at the destination. Operation finish stages carriers at that resource. Liquid completion
+checks source and destination custody at the task station before applying proportional component withdrawal and
+addition. Exclusive station and operator reservations constrain overlapping operations and transfers. These checks
+cover declared resource intervals and station custody. The model provides no independent geometric collision or general
+carrier-locking guarantee.
+The event generator orders events by timestamp. For events with the same timestamp, it places finishes first and uses
+task ID to break remaining ties. Starts and liquid completions share the same priority. Equal keys preserve generation
+order, so a start precedes a same-task liquid completion if they tie. For zero-cleanup tasks such as plate preparation,
+a tied finish stages the carrier before its liquid completion, and staging counts as custody at that station. A tied
+outgoing transfer starts after that completion because the operation ID is a prefix of its transfer ID. The cross-language
+audit compares replay of the same ordered event stream. A replay at t includes every event with timestamp ≤t
+and shows the post-event state at that boundary. Device activity uses half-open intervals [si, ei). The independent
+state scorer uses a 10−8 µL slack for dead-volume and capacity comparisons and flags component-total discrepancies
+greater than 10−7 µL. The production ledger checks per-container and global component sums with a 10−7 µL tolerance.
+The separate Python–JavaScript replay audit sampled every distinct boundary and the midpoint between adjacent
+boundaries, including time zero and the makespan. In 2,334 states across 24 repair plans, the maximum component or
+total-volume difference was zero, as were the identity, location and device-action mismatch counts.
+An independent scorer checked the event and ledger outputs. A separate browser implementation provided a cross-
+language check, recorded in source-data/v2/browser-summary.json.
+18
+
+
+Table S4: Water-stock diagnosis and repair trace. The discovery diagnostic is for test-00, obtained by replaying the archived
+taskgraph v2 plan. The illustrated repair is source-data/v2/repair/plans/repair-000.json. The post-assembly deletion
+diagnostic is in source-data/v2/repair/injections.jsonl. The discovery and repair IDs refer to different workloads.
+Case
+Event or audit point
+Observed or required water-stock state
+test-00
+Immediately before the J1:prepare_plate
+liquid event
+At Fluent 1080 staging (device:19).
+Liquid use requires
+bench.
+repair-000
+874–901 s, 5-m transfer to water staging
+E1:WATER leaves Fluent 1080, is marked in transit, then is
+staged at the bench.
+repair-000
+901–911 s, staging task and bench handoff
+The stock remains on the bench station and is staged for plate
+preparation.
+repair-000
+11,773 s start, 11,857 s liquid completion
+Bench custody at start. The stock supplies 80 µL to each GFP
+read well at liquid completion.
+Water omitted
+11,857 s, liquid completion
+The independent diagnostic records Fluent 1080 staging in-
+stead of the required bench location.
+Table S5: Observed planner-call times under the nominal two-second planning allowance. The initial rows pool both objectives.
+The 20-design rows use the fastest objective. Times cover the planner call, including returned-plan assembly and any internal
+validation. They exclude independent scoring. The final column counts calls more than 1 ms over the nominal allowance.
+Source fields are planning_s in source-data/v2/heldout/scheduling.jsonl and wall_s in source-data/v3/scheduling/cp_
+sat_budget_curve.jsonl and source-data/v3/scheduling/sgs_v33_runs.jsonl.
+Planner
+Calls
+Median (s)
+Maximum (s)
+Calls > 2.001 s
+Initial CP-SAT
+360
+0.073
+3.691
+45
+Initial parallel greedy
+360
+2.000
+2.232
+38
+Initial serial FIFO
+360
+0.042
+1.508
+0
+20-design CP-SAT
+20
+0.084
+2.083
+4
+20-design serial SGS
+20
+0.033
+2.000
+0
+20-design parallel SGS
+20
+0.022
+1.326
+0
+The transfer-event deletion test removes two custody events and retains their transfer row. The 72 records sample 11
+dependency types, including preparation-to-assembly (20), assembly-to-incubation (11) and nine other types. Edge
+IDs for all 72 are in source-data/v3/mutations/mutants.jsonl. In the water-carrier omission test, by contrast, the
+mutated carrier lists omit water after assembly while the liquid-transfer triples still name it. A liquid-use check can
+detect the latter discrepancy, whereas detecting a reagent missing from both declarations would require an independent
+specification.
+Checker inputs and construction truth
+Table S6: Checker inputs, reference rules and shared dependencies. Independent implementations can still inherit a specification
+omission.
+Check
+Input
+Reference rule or oracle
+Shared dependencies and scope
+Intent
+Typed intent and raw benchmark
+request
+Author-written reference intent frozen
+before inference
+Shared intent field schema. Compares
+methods and limits at intent level.
+Schedule
+Rows, reservations, task graph,
+catalog, bookings
+Independent arithmetic for registered
+rows, durations, eligibility, precedence,
+resource conflicts, deadlines and costs
+Uses the supplied compiler graph and
+catalog. Graph completeness against
+an external method is unevaluated.
+Quantity
+Initial container ledger and or-
+dered liquid events
+Independent component bookkeeping,
+capacity and dead-volume checks
+Uses the same initial inventories and
+event semantics. Recipe doses and roles
+are unevaluated.
+Location
+Initial parent hierarchy and or-
+dered custody and liquid events
+Independent station checks at opera-
+tion and transfer starts and at liquid
+completion
+Uses the same carrier declarations and
+event stream.
+Missing declarations
+shared by graph and event generation
+can escape checks.
+Asset access
+Separate declared lifecycle and ac-
+tion sequence
+Expected acceptance or rejection of
+specified valid or invalid action orders
+Uses declared contract and initial state.
+Evidence is separate from the assay
+schedule.
+Recipe conformity
+Per-well doses, composition and
+control roles would be required
+Would require a separately frozen
+method specification
+Unevaluated by the above checkers.
+19
+
+
+Table S7: Field-level mutation examples and construction criteria. IDs index source-data/v3/mutations/mutants.jsonl.
+The moderate-volume example indexes source-data/v3/mutation-challenge-annotated.jsonl. The construction criterion is
+defined from the inputs before checking the recorded detector result.
+Record
+Before to after
+Construction criterion
+Movement, v3-0040
+Delete start and finish events on the assembly-to-water-
+staging edge. Keep the schedule interval, task graph
+and liquid actions.
+A required carrier no longer reaches its later sta-
+tion. Timing sees unchanged rows (0/72). Loca-
+tion flags all 66 cross-station removals. In this
+example, water staging fails its custody check at
+848 s. Six same-station removals are equivalent
+for tested station custody, interval and compo-
+nent properties.
+Device, v3-0112
+Set assembly row resource from device:18 to bench.
+Keep the compiled task and intent.
+New resource fails the frozen task’s device eligi-
+bility.
+Time, v3-0184
+Shift incubation start from 560 to 532 s. Shift end,
+process times and associated reservations.
+The new start precedes the dependency’s comple-
+tion.
+Extreme volume,
+v3-0256
+Change one event’s transfer amount from 5 to
+100,005 µL. Retain source and destination IDs, initial
+stocks and compiled dose.
+Requested delivery exceeds available stock or re-
+ceiving capacity. Only the event amount is edited.
+The original encoded recipe stays fixed.
+Access, v3-0328
+Append a second load after closing the access state in
+the cytometer contract trace.
+The closed access state forbids loading un-
+der the declared contract.
+Expected code is
+ACCESS_CLOSED.
+Deadline, v3-0400
+Recorded typed deadline 25,200 s versus the reference
+deadline 21,600 s.
+The prewritten reference encodes the requested
+deadline.
+Moderate volume,
+v3-challenge-0000
+Change one event’s dose from 25 to 20 µL. Keep the
+source and destination IDs, initial stocks, schedule and
+original compiled dose.
+The delivered dose differs from the original en-
+coded recipe. A balanced source debit and desti-
+nation credit can preserve totals. This construc-
+tion reference does not establish external method
+validity.
+Table S8: Outcome states on the 20-design scheduling subset by configured planning budget. CP-SAT proved heldout-051 and
+heldout-057 infeasible at each budget. Valid returns from all three planners lie among the remaining 18 designs. The sources
+are source-data/v3/scheduling/cp_sat_budget_curve.jsonl and source-data/v3/scheduling/sgs_v33_runs.jsonl.
+Planner
+Budget (s)
+Valid
+INFEASIBLE
+Unresolved
+Heuristic nonreturn
+CP-SAT
+2
+18
+2
+0
+0
+CP-SAT
+10
+18
+2
+0
+0
+CP-SAT
+60
+18
+2
+0
+0
+Serial SGS
+2
+12
+0
+1
+7
+Serial SGS
+10
+12
+0
+0
+8
+Serial SGS
+60
+12
+0
+0
+8
+Parallel SGS
+2
+4
+0
+0
+16
+Parallel SGS
+10
+4
+0
+0
+16
+Parallel SGS
+60
+4
+0
+0
+16
+Table S9: Versions and evidence locations. The 60-design benchmark, repair workloads and device-choice examples use the
+frozen taskgraph-v3 compiler. Mutation tests use saved plans from the repair set.
+Evidence
+Source and scope
+Discovery
+Archived held-out plans generated by the taskgraph v2 compiler, before the
+water-staging correction.
+Initial scheduling and repair
+source-data/v2/. Taskgraph v3, schedule v2. Includes the original 60-design
+benchmark, the separately frozen 24-workload repair set, and reader replans.
+Scheduling extensions and mutations
+source-data/v3/. Certificates, common-subset runs, shaker outages, the frozen v3.1
+mutation suite and the separate exploratory challenge.
+Economics and device choice
+source-data/v4/ and source-data/v5/hardware-examples/. Modeled economics,
+capacity scenarios and 18 illustrative profile interventions.
+Retrospective rechecks
+source-data/v3/scheduling/ks4000-proof-timing.json and
+source-data/v3/opus-review-rechecks.json. Shaker proof timings, legacy GFP
+reruns and digital action guard outcomes.
+Revised compiler used for the benchmark (taskgraph v3). Recorded checksum of the methods module:
+SHA-256: 69f29b5d6c8a4d1d149a7ced09dd41f9c4f8cde7de8c5230fd0a2d008c95e2ee.
+The discovery runs used the earlier taskgraph v2 compiler.
+Language evaluation and routing diagnostics
+The rule parser compiled all 24 controlled requests and abstained on all 48 open/mixed supported requests. It also
+abstained on 9/12 clarification requests and all 12 unsupported requests; the other three clarification requests were
+incorrectly compiled. Abstention does not constitute successful clarification or rejection. Flash and Pro scored 8/12
+20
+
+
+a
+AI-assisted laboratory design and experiment planning
+Laboratory world model
+Scientific goal
+Target measurement or outcome
+Facility configuration
+Instruments, people and methods
+Self-building
+Design or reconfigure capabilities
+Self-planning
+Choose and rehearse feasible experiments
+Future learning from observations, failures and expert corrections
+b
+MetaBioFab prototype
+Registered assays
+GFP expression, BCA and PicoGreen
++
+Configured facility
+Fluent 1080 and 780, iD5, KS4000
+Manual bench and one shared operator
+Shared executable model
+Task dependencies · Resource reservations
+Material locations and quantities
+Workcell
+3D reconstruction · same viewpoint
+c
+Modeled capacity comparison
+Valid plans across 60 designs
+Original facility
+52/60
++ one reader
+53/60
++ one shaker
+60/60
+0
+30
+60
+One shared operator · nominal 2 s planning budget
+Exclusive device use without batching
+d
+Modeled rehearsal · 11,817 s
+Water
+at bench
+iD5
+GFP plate in transit
+Figure S1: Laboratory world models and the MetaBioFab prototype. a, A laboratory world model could reason from
+scientific goals to the capabilities a facility would need (self-building) and from a facility configuration to experiments it could
+support (self-planning). The dashed arrow shows how physical observations, failures and expert corrections could inform future
+model learning. b, MetaBioFab compiles reference intents for three registered assays against a configured facility and links task
+dependencies, resource reservations and material state. The photograph and reconstruction show the workcell from the same
+viewpoint. c, Across 60 designs with one shared operator and a nominal two-second planning budget, the original configuration
+returned 52 valid plans. Adding a modeled reader yielded 53, and adding a modeled shaker yielded 60. The comparison assumes
+exclusive device use without batching. d, At 11,817 s in a representative plan, the GFP plate is in transit from the manual bench
+to the iD5 reader while dilution water remains at the bench.
+and 11/12 under the fixed clarification field aliases. A separate reading of the five remaining questions found relevant
+requests for missing information, expressed through nested or free-text fields outside those aliases; primary strict scores
+remain unchanged. Prespecified repeat executions succeeded on 22/24 Flash and 24/24 Pro runs.
+A retrospective GLM-4-Flash-250414 probe used the same system prompt, user requests, two tools, automatic tool
+choice and 8,192-token output cap at the official standard endpoint. All 96 test calls returned successfully at the
+API level without proposing any tool calls, yielding 0/96 strict successes; the 12 development calls are separate. A
+direct endpoint diagnostic reproduced the no-tool behavior with the user message present. Forced-tool diagnostics
+and rate-limited GLM-4.7-Flash attempts are retained as development records. These observations identify a negative
+routing configuration, not a general cross-provider performance ranking. They do not replace a matched comparison
+with additional mainstream models.
+21
+
+
+Controlled
+Open
+Mixed zh–en
+Clarify
+Reject
+0
+50
+100
+Strict success (%)
+24/24
+24/24
+abstain
+24/24
+abstain
+9/12
+abstain
+12/12
+abstain
+24
+22
+20
+8
+12
+24
+24
+23
+11
+12
+Rule parser
+DeepSeek Flash
+DeepSeek Pro
+0
+5
+10
+15
+20
+25
+Latency (s)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Estimated US$ / 120 calls
+Flash
+Pro
+5
+6
+7
+8
+Deadline after 09:00 (h)
+Pro 8 h mixed
+Flash 8 h mixed
+Flash 6 h open
+Flash 6 h mixed
+Flash 6 h mixed
+Flash 6 h mixed
+Flash 6 h open
+Requested
+DeepSeek Flash
+DeepSeek Pro
+a
+b
+c
+Figure S2: Language interpretation and observed deadline errors. a, Strict first-run success, with 24 supported
+requests per style and 12 clarification or rejection requests. Numbers inside model bars are successful counts. Parser abstentions
+are shown separately; three clarification requests were instead incorrectly compiled. b, Median first-run latency versus tariff-
+estimated aggregate fee for 120 calls. Horizontal ranges are empirical fifth–95th latency percentiles; vertical ranges reflect
+provider-price/cache assumptions, not confidence intervals or invoices. c, The seven observed supported-request mismatches,
+comparing requested and returned completion horizons. Full assay identities and verbatim requests are retained in source data.
+2
+10
+60
+Planning allowance (s)
+0.0
+2.5
+5.0
+7.5
+10.0
+12.5
+15.0
+17.5
+20.0
+Valid plans / 20
+18/20
+12/20
+4/20
+CP-SAT
+Serial SGS
+Parallel SGS
+Figure S3: Matched planning allowances. Each point uses 20 independently rerun workload designs at a 2-, 10- or
+60-s construction/search allowance. The plotted denominator is all 20 designs. Table S8 identifies the 18 feasible designs for
+interpreting the conditional return counts. The heuristics use their fixed development-selected policy and do not restart after
+terminal failure; one serial-SGS 2-s run reached its allowance.
+22
+
+
+Economic interpretation and conditional error consequences
+The modeled EPI uses scheduled elapsed time and nominal costs, not measured operation time, invoices or biological
+success. For the fastest objective, the paired CP-SAT–FIFO reduction is 5.27% (95% workload-bootstrap interval
+3.59–6.99%; 30 jointly valid designs); the cheapest-objective reduction is 5.87% (4.01–7.77%; 30 designs). The main
+comparison with parallel greedy uses 32 and 34 jointly valid designs, respectively. No failed outcome receives an
+imputed time, cost or EPI.
+In the capacity sensitivity analysis, an additional reader yielded a mean within-workload makespan reduction of 0.33%
+and an EPI reduction of 0.14% across 52 jointly valid designs, while mean nominal cost increased by CNY 0.51.
+The mean absolute makespan change was an increase of 2.67 s and the median relative change was zero, reflecting
+heterogeneous effects. Some finite-budget incumbents became slower even though the expanded resource set retained
+all original choices. These are search outcomes, not proofs that additional hardware worsens the optimal schedule.
+Adding a reader produced a valid plan for one additional design. Adding a shaker produced valid plans for all eight
+designs that lacked a valid baseline plan. Seven of these eight baseline designs were eventually proved infeasible with
+the original resources, while the remaining design was a finite-budget search failure.
+In the compact demonstration workload (source-data/v2/example.json), the 3-m Fluent 1080-to-bench transfer
+takes 24 s, followed by 5 s for staging and 5 s for the local handoff. At CNY 60 per hour, rounding each reservation
+charge up to the next cent gives CNY 0.40, 0.09 and 0.09 (CNY 0.58 total). The 5-m route in repair-000 instead
+takes 27 s (Supplementary Table S4). If the omission is noticed during setup and recovered manually, neither reagent
+loss nor repetition necessarily follows. If a later condition makes samples unusable, the cost of repeating the affected
+assay would need to be measured. An expected avoided-cost model requires the natural error frequency, probability of
+unsuccessful recovery and repeat costs, less rehearsal and review overhead. These inputs remain unobserved. Directed
+or randomized mutation frequencies cannot estimate them, and a three-hour GFP incubation is not automatically
+wasted by missing dilution water.
+1
+3
+6
+9
+12
+Experiments / workload
+2
+4
+6
+8
+10
+Modeled EPI (sqrt(h CNY) / input sample)
+a
+CP-SAT
+Parallel greedy
+Serial FIFO
+KS4000
+iD5
+Operator
+0
+20
+40
+60
+80
+100
+Reserved time / makespan (%)
+b
+Figure S4: Descriptive modeled EPI and resource occupancy. a, Mean EPI across valid workload means under the
+fastest objective. Different loads contain different assay mixtures and sample counts; these curves are not matched biological
+productivity comparisons. Missing points indicate no valid plan. b, Reserved time divided by makespan for the 52 valid first
+CP-SAT executions in the initial study. Boxes show the median and interquartile range; whiskers extend to 1.5 times the
+interquartile range and points show remaining observations. Occupancy is a model output, not measured facility utilization.
+23
+
+
+a   Rizon4 rail island
+b   Central robot cell
+c   Vertically stacked cell
+d   Compact cell with side storage
+e   Rotating equipment platform
+Figure S5: Five digital layouts for biofoundry workcells. a, A rail-mounted Rizon4 arm serves stations arranged along a
+bench. b, Instruments surround a central robot. c, A multilevel rack places instruments at different heights. d, A compact
+stacked cell includes a side storage unit. e, A compact rotating platform carries one SpectraMax i3X plate reader. Views are
+scaled individually. These reference layouts were outside the five-station scheduling benchmark.
+24
+
+
+Additional device-binding examples
+Table S10: Illustrative availability and objective interventions on registered liquid-handler profiles. Each row is one planning
+call under a nominal two-second budget with an independently checked returned plan. All rows pass arithmetic, mass and
+material-location checks. Time and cost are modeled, with the same input samples and method settings as the single-assay
+extracts of the recorded example; these are explanatory cases rather than a new unseen benchmark.
+Assay
+Available handlers
+Objective
+Selected
+Time (s)
+Cost (CNY)
+BCA
+1080 + 780
+fastest
+1080
+3965
+196.30
+BCA
+1080 + 780
+cheapest
+780
+4430
+192.01
+BCA
+1080
+fastest
+1080
+3965
+196.30
+BCA
+1080
+cheapest
+1080
+3965
+196.30
+BCA
+780
+fastest
+780
+4430
+192.01
+BCA
+780
+cheapest
+780
+4430
+192.01
+PicoGreen
+1080 + 780
+fastest
+1080
+1284
+196.08
+PicoGreen
+1080 + 780
+cheapest
+780
+1603
+192.93
+PicoGreen
+1080
+fastest
+1080
+1284
+196.08
+PicoGreen
+1080
+cheapest
+1080
+1284
+196.08
+PicoGreen
+780
+fastest
+780
+1603
+192.93
+PicoGreen
+780
+cheapest
+780
+1603
+192.93
+GFP
+1080 + 780
+fastest
+1080
+11770
+141.17
+GFP
+1080 + 780
+cheapest
+780
+11810
+139.68
+GFP
+1080
+fastest
+1080
+11770
+141.17
+GFP
+1080
+cheapest
+1080
+11770
+141.17
+GFP
+780
+fastest
+780
+11810
+139.68
+GFP
+780
+cheapest
+780
+11810
+139.68
+25
+
+
+73
+instances
+71
+library assets
+Deduplication 54→43
+52 model designations
+a
+Fluent 1080
+Fluent 780
+AssayMAP Bravo
+Opentrons Flex
+Liquid handling
+SpectraMax iD5
+SpectraMax i3X
+CLARIOstar Plus
+iBright FL1500
+Optical detection
+KS 4000 i control
+LogPhase 600
+CellXpert C170i
+ambr 15
+Incubation and culture
+AKTA pure 25M1
+1290 Infinity II
+RapidFire 400/6470
+ZenoTOF 7600
+Chromatography,
+mass spectrometry
+LSRFortessa
+CytoFLEX LX
+DNBSEQ-G99RS
+Helios
+Cytometry,
+sequencing
+Optima XE-100
+Optima XPN-100
+Sorvall LYNX 6000
+5910 Ri
+Centrifugation
+b
+Fluent 1080
+1  Pipetting head
+2  Tube liquid level
+Opentrons Flex
+1  Liquid in tip
+2  Plate liquid level
+c
+65 assets with poses  ·  64 joint contracts  ·  26 access lifecycles  ·  2 liquid-accounting assets
+Figure S6: Facility bindings and executable asset features. a, Twenty-four representative native assets, grouped by
+family and normalized within equal thumbnail cells; thumbnail sizes are not to scale. b, Complete Fluent 1080 and Opentrons
+Flex models with circular native-replay details. Fluent insets show a pipetting head and tube liquid level; Flex insets show liquid
+in a mounted tip and a 96-well plate. These depict a recorded GFP material-state example and a separate official-analysis-driven
+serial-dilution example, respectively. c, Inventory assignment and library binding counts. The connector between 54 instances
+and 43 asset identifiers denotes deduplication, so its width does not encode a conserved flow. The library contains 28 additional
+unbound identifiers. The feature counts overlap and refer to the frozen library contracts; the separate Flex protocol runtime is
+not counted as an additional library liquid profile.
+26

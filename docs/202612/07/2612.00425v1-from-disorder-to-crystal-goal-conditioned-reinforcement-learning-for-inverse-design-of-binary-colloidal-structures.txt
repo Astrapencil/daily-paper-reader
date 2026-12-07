@@ -1,0 +1,4579 @@
+From Disorder to Crystal: Goal-Conditioned Reinforcement Learning
+for Inverse Design of Binary Colloidal Structures
+Harry Papargyriou1, Ryan Soucek2, Beth Hsiao-Yen Wei2, Jeetain Mittal2,3,4, and Ali
+Mesbah1,*
+1Department of Chemical and Biomolecular Engineering, University of California, Berkeley,
+California 94720, USA
+2Artie McFerrin Department of Chemical Engineering, Texas A&M University, College
+Station, Texas 77843, USA
+3Department of Chemistry, Texas A&M University, College Station, Texas 77843, USA
+4Interdisciplinary Graduate Program in Genetics and Genomics, Texas A&M University,
+College Station, Texas 77843, USA
+*Corresponding author. E-mail: mesbah@berkeley.edu
+Abstract
+Colloidal self-assembly offers a scalable route to materials whose properties emerge from
+their structure. Yet, designing pair potentials that reliably assemble a target crystal remains
+challenging. The mapping from interaction parameters to assembled structure is highly nonlinear,
+and the outcome depends on both thermodynamic stability and kinetic accessibility. Here, we
+introduce a goal-conditioned reinforcement learning (GCRL) framework in which an agent designs
+modified Lennard-Jones pair potentials, inspired by DNA-functionalized particle interactions.
+The agent receives a sparse, binary reward based only on whether the target structure assembles.
+It uses hindsight experience replay to also learn from runs that yield a non-target crystal, by
+relabeling them as successful examples of the crystal they did produce. We validate the framework
+on seven binary colloidal crystals spanning two and three dimensions: square single stripe, binary
+triangular kagome, square, open honeycomb, simple cubic, cubic diamond, and body-centered
+cubic. GCRL converges in all independent training runs for every target structure, and the
+designed potentials realize the structures in larger validation simulations for number densities
+from 1/4 to 4 times the training density. Without a physics-based initial guess, GCRL converges
+for cubic diamond and square single stripe, whereas relative-entropy minimization reaches neither
+target and the neuroevolution of augmenting topologies method converges for neither. For most
+targets, the designed like-particle range matches the like-neighbor distance of the lattice, as in
+earlier relative-entropy designs. By discovering simple, experimentally motivated pair potentials
+for diverse binary crystals, GCRL brings inverse design a step closer to the laboratory synthesis
+of colloidal superlattices.
+1
+arXiv:2612.00425v1  [cond-mat.soft]  30 Nov 2026
+
+
+1
+Introduction
+Self-assembly (SA), where passive components — such as molecules, proteins or colloids — act as
+building blocks and spontaneously organize into ordered structures, offers a scalable “bottom-up”
+route to fabricate materials whose properties are encoded in their emergent microstructure. By
+leveraging programmable interparticle interactions (e.g., tunable attractions and selective binding[1–
+3]), SA holds promise as a versatile fabrication paradigm across a wide range of materials contexts.
+These include nanophotonics/nanoelectronics[4, 5], sensing[6, 7], multifunctional metamaterials[8]
+and catalysis[9, 10], where assembled structures enable functions that are difficult to achieve via
+traditional top-down fabrication[11–16].
+A central appeal of colloidal SA is that effective interparticle interactions can be treated as design
+degrees of freedom, enabling the design of interaction rules that can thermodynamically stabilize a
+plethora of target crystal structures. This flexibility poses an engineering challenge since a wide range
+of optimized interaction forms cannot be directly mapped onto known particle surface chemistry.
+This hinders experimental realizability and can limit transfer from simulation to laboratory settings.
+Spline potentials[17, 18] and isotropic potentials with multiple independently tunable length-scale
+features[19] are representative examples. Beyond these equilibrium considerations, SA outcomes
+depend heavily on kinetic pathway accessibility. Strong attractions or fast cooling can produce
+kinetic trapping, promoting the formation of competing metastable structures rather than the
+thermodynamically favorable one[20].
+Crystallization can proceed in one step[21] or through
+metastable intermediates[22, 23], and in either case the system can become kinetically arrested
+when bonds form faster than particles can rearrange[24, 25].
+From an optimization perspective, the overarching problem of systematically mapping target
+crystal structures to pair potentials is highly nonlinear. Small perturbations in the interaction
+and physical parameters of the system can produce qualitatively different SA outcomes, while the
+parameters that form a given crystal can occupy narrow regions of the design space[26–28]. In
+addition, because crystallization constitutes a rare barrier-crossing event[29], successful assembly
+pathways must be simulated over extensive timescales through computationally expensive many-
+body simulations in order to adequately sample nucleation, growth, and potential kinetic trapping
+phenomena. Consequently, identifying interaction potentials that produce a desired structure
+remains a challenging problem. To this end, inverse design (ID) addresses the problem of discovering
+pair potentials and interaction rules that yield desired crystal structures[30–33].
+A foundational statistical–mechanical framework for ID is relative-entropy minimization, which
+measures how different a sampled configurational ensemble is from a desired target ensemble[34].
+Relative-entropy minimization has been widely used to design isotropic pair potentials, including
+for Frank–Kasper phases and multicomponent crystals[35–37]. For simple interactions of the kind
+considered here, it has also provided essential insights into the assembly of complex binary crystals,
+showing that like-particle repulsion should act over a longer range than unlike-particle attraction[38].
+In practice, the relative-entropy minimization objective is related to differences between the sampled
+and target pair correlations, providing a physically interpretable similarity metric that guides
+adjustments of the interaction parameters[35, 38].
+As a result, relative-entropy minimization
+can drive the system toward reproducing a desired radial distribution profile[37, 39]. However,
+matching the target structure favors potentials under which the target is stable, but it does not
+ensure that the target assembles from a disordered state; for open lattices such as cubic diamond,
+assembly also depends on the initial parameter guess and the assembly protocol[38]. In addition,
+the potential depends steeply on the particle-size parameters, which can destabilize their updates
+unless these parameters are transformed[38]. ID has also been addressed via digital alchemy[40],
+which is a thermodynamic-inspired design approach. In digital alchemy, optimal interaction and
+2
+
+
+physical parameters are determined through estimating free-energy response functions, which are
+the gradients of the Helmholtz free energy with respect to particle shape-defining and interaction
+parameters. The method relies solely on equilibrium thermodynamics and may become ill-suited
+when metastable states trigger false convergence away from the target structure.
+Beyond thermodynamic and response function-based approaches, inverse materials design has also
+been pursued using evolutionary optimization and differentiable simulation frameworks. Evolution-
+ary algorithms (EA) — including neuroevolution methods such as NEAT [41] and covariance-matrix
+adaptation methods (CMA-ES)[42] — provide search techniques that span a wide range of applica-
+tions from SA[43–45] to the design of zeolites[46]. EA typically rely on rank-based selection, which
+uses the order of candidates rather than how much their performance differs. NEAT pairs this
+selection with stochastic mutations of network weights and topology, resulting in weakly informa-
+tive parameter updates and requiring many generations to converge to high-performing designs.
+Meanwhile, although advanced variants like CMA-ES attempt to approximate the Hessian matrix
+of the loss surface using directional covariance updates, they can still shrink the search too early
+when successful events are rare. Differentiable MD simulations[47–49] have enabled gradient-based
+optimization for ID by automatically differentiating objective or reward signals with respect to the
+design parameters. Differentiable MD typically computes gradients using reverse-mode automatic
+differentiation and adjoint sensitivity methods, which has enabled machine-learned interatomic po-
+tentials for polymer-folding, coarse-grained liquids, and quantum retinal isomerization dynamics[50].
+However, extending this to crystallization is difficult. Crystallization is a rare event, the dependence
+on physical and interaction parameters is highly nonlinear, and the phase diagrams themselves are
+punctuated by sharp and discontinuous structural transitions[51, 52]. Gradients computed across
+these boundaries can explode, giving no useful signal for updating the design parameters.
+In this work, we present a goal-conditioned reinforcement learning (GCRL) framework for the
+ID of colloidal SA systems. GCRL is a model-free optimization approach that alleviates the need
+for formulating the ID problem in terms of predefined collective variables such as pair correlation
+functions or thermodynamic response functions; it needs only a classifier that recognizes whether
+the target has formed. By characterizing successful crystallization as a terminal goal – whether the
+target structure assembles from a disordered state – rather than as the optimization of a smooth
+surrogate descriptor, GCRL is well suited to design spaces in which informative gradients are
+difficult to obtain. Moreover, every simulation, including failed ones, is kept in a replay buffer and
+reused in later policy updates. Furthermore, we constrain pairwise interactions to experimentally
+motivated forms by restricting pair potentials to modified Lennard-Jones (LJ) interactions[53], a
+form similar to that used to map DNA-shell interactions of nanoparticles[54] and the same form used
+to design binary crystals with relative-entropy minimization[38]. Such single-well potentials provide
+coarse-grained representations of the interactions observed in DNA-functionalized colloids[55, 56]
+and critical Casimir forces[57, 58]. Tuning such isotropic interactions through DNA-shell design has
+enabled the experimental realization of CsCl-type body-centered cubic and NaCl-type simple cubic
+lattices and a weakly ordered cubic diamond phase of DNA-functionalized nanoparticles[54]. While
+these interactions originate from distinct microscopic mechanisms and are not strictly pairwise
+additive, they are frequently mapped onto effective LJ pair potentials. This stands in contrast
+to highly engineered multi-well or Fourier-based potentials[59, 60] that are largely limited to in
+silico studies. We validate GCRL across seven binary colloidal target structures spanning 2D and
+3D motifs of varying symmetry and coordination. Additionally, we benchmark GCRL against
+relative-entropy minimization and NEAT on two target structures, starting without a physics-based
+initial guess, and quantify the effect of hindsight experience replay through an ablation. GCRL
+converges for both targets in about 40 epochs. At the same simulation cost per epoch, NEAT does
+not converge for either target within 100 epochs, and relative-entropy minimization does not recover
+3
+
+
+either target. For most targets, the designed like-particle range matches the like-neighbor distance
+of the target lattice, consistent with earlier relative-entropy designs[38].
+2
+Results and discussion
+In order to navigate the nonlinear and discontinuous interaction parameter landscape inherent
+to SA, the proposed ID framework operates as an iterative, closed-loop optimization cycle, as
+illustrated in Figure 1. Starting from a target crystal structure and an initially disordered particle
+configuration, the framework iteratively proposes interaction parameters that define modified LJ pair
+potentials[61]. These proposed interactions are evaluated through Langevin dynamics simulations,
+and the resulting configurations are structurally analyzed to determine whether the target crystal
+structure has formed. The outcome of this analysis is then fed back to guide the design in the
+next iteration. Through repeated interactions with the MD simulation environment, the framework
+progressively designs a set of modified LJ pair potential parameters that realize the target crystal
+structure.
+Within this framework, the ID task is formulated as an episodic GCRL problem in which each
+episode is a single step: one choice of parameters followed by one simulation. The policy πθ is
+represented by a neural network, parameterized by weights and biases θ, that maps each structural
+state-target pair (s, g) to actions a. Here, s denotes the structural state of the current particle
+configuration as a vector of per-class classification fractions, g denotes the desired target motif
+in the same descriptor space, and a denotes the LJ interaction parameters. The chosen design
+variables are the effective interaction lengths of like particles, σii ∈(0.4, 2.5), with the unlike-particle
+range fixed at σij = 1 — establishing the characteristic length scale of interactions — and the
+well depths, λii, λij ∈(0, 3.0), for like and unlike pairs (see Section 3.3). This parameter space is
+shared across all target structures considered in this work. Each action is evaluated by propagating
+the system dynamics under the corresponding pair potentials, following a temperature-annealing
+protocol (see Section 3.3). That protocol evolves the system from a high-temperature disordered
+state that overcomes glassy states and promotes exploration of configuration space toward a near-
+zero-temperature regime to design kinetically accessible, low-temperature structures. Following each
+simulation, the terminal configuration is structurally analyzed to quantify the fraction of particles
+self-assembled into the desired crystal structure (see Section 3.4), yielding the next structural state
+s′. This inferred structural state is then used to generate a binary reward signal, r, indicating
+whether the desired structure has been realized (success or failure). The framework utilizes a
+batch of B parallel trajectories, each conditioned on the same target structure g. To promote
+exploration of the interaction parameter space, stochasticity is introduced by initializing each
+optimization trajectory from a distinct amorphous structural state s0 ∈(0, 0.1)d, where s0 is a
+structural descriptor — near-zero for all trajectories, reflecting a disordered starting configuration
+— and is distinct from the actual particle coordinates used in the MD simulation. To isolate the
+effect of the proposed interaction parameters, all MD simulations are initialized from the same
+randomized particle arrangement. All B optimization trajectories share a single policy πθ and their
+transitions are pooled into a common replay buffer, so each parallel run contributes offline to policy
+updates while collectively covering a broader region of the interaction parameter space.
+A critical challenge in the ID for colloidal SA is that early in training most simulations fail, so
+the binary reward carries little information. To address this, the proposed framework leverages
+Hindsight Experience Replay (HER)[62], which enables learning also from runs in which a non-target
+crystal forms. For example, suppose GCRL targets a structure g but the system instead realizes a
+different structure. When the terminal configuration is either amorphous or not classifiable as any
+4
+
+
+Figure 1: Closed-loop inverse design framework used for design of interaction parameters that produce
+target crystal structures through SA. The procedure starts from a target crystal structure g and a disordered
+particle configuration s0. The goal-conditioned reinforcement learning policy — parameterized by a neural
+network with parameters θ — receives the current structural state and the target crystal structure (s, g)
+and proposes an action a, consisting of parameters for modified Lennard–Jones (LJ) pair potentials[61]
+between like- and unlike-particle species. These LJ pair potentials are evaluated through Langevin dynamics
+simulations. Each simulation begins from the same randomized particle arrangement and is evolved under
+a temperature-annealing schedule, starting at high temperature and gradually cooling toward a near-zero-
+temperature state. The final configuration s′ is then analyzed to determine whether the desired crystal motif
+has formed. The result of this analysis is converted into a reward signal r and returned to the agent for
+policy update. Several interaction parameter sets are evaluated simultaneously at each training step, allowing
+different regions of parameter space to be explored in parallel while sharing a common policy. To reduce
+the effect of sparse rewards, hindsight experience replay[62] is used to relabel stored transitions (st, at, r, s′
+t).
+The current target structure (g) is replaced with the structure actually self-assembled during simulation, and
+the reward r is recomputed against this achieved goal. These relabeled transitions are stored alongside the
+originals, so that even simulations that fail to reach the intended target contribute useful learning signal.
+of the 7 target crystals, the episode is stored with r = −1 and is not relabeled, since no identifiable
+achieved goal g′ exists. When a recognizable but non-target crystal forms, however, HER stores a
+second copy of each transition (s, a, r′, s′, g′), in which the goal g′ is the structure that was actually
+realized, and the new reward r′ is calculated with respect to this substituted goal. These experiences,
+both original and relabeled, are stored in the same replay buffer and sampled to update the policy.
+Seven binary colloidal structures were targeted, spanning two-dimensional (2D) and three-
+dimensional (3D) crystal motifs with distinct lattice symmetries and coordination environments, as
+shown in Figure 2. The 2D targets include: (a) square lattice (SL), (b) open honeycomb (OHC), (c)
+square single stripe (SSS), and (d) binary triangular kagome (BTr). The 3D targets include: (e)
+simple cubic (SC), (f) cubic diamond (CD), and (g) body-centered cubic (BCC). SL, OHC, and
+BCC are well-established target structures for colloidal SA[38, 63–67]. Using the same modified
+LJ potential, Wei et al. designed SL, OHC, BCC, and CD with relative-entropy minimization[38],
+and Mao et al. realized CsCl-type BCC, NaCl-type SC, and weakly ordered CD lattices of DNA-
+functionalized nanoparticles[54]. In contrast, SSS and BTr have previously been realized using
+soft-core, purely repulsive potentials[37], but we are unaware of any prior reports of attractive pair
+potentials with bonding minima (V < 0). Attractive wells let the crystal assemble on cooling from a
+5
+
+
+(a) square lattice
+(b) open honeycomb
+(c) square single stripe
+(d) binary triangular kagome
+(e) simple cubic
+(f) cubic diamond
+(g) body-centered cubic
+Figure 2: Overview of the seven two- and three-dimensional binary colloidal SA systems.
+dilute fluid, as in experiments with DNA-functionalized particles, rather than on compression. SSS
+has the same square lattice as SL but a different arrangement of the two species, with like particles
+forming rows instead of alternating. Moreover, BTr extends our investigation beyond equimolar
+mixtures, as its crystal motif requires a 2:1 stoichiometric ratio. We further included SC and CD
+as 3D counterparts to the SL and OHC, respectively. SC extends square coordination to three
+dimensions, whereas CD represents an open crystal motif with low-coordination tetrahedral bonding
+network, with relevance to photonic band-gap materials[68, 69].
+Demonstrating the effectiveness of GCRL at designing interaction parameters that realize a
+sparse bonding network, we investigate OHC, as it is an open, low-coordination target. Figure 3(a)–
+(c) visualize the dynamic evolution of the mean action values proposed by the GCRL agent averaged
+across the B = 6 optimization trajectories during training. These trajectories illustrate how the
+algorithm transitions from exploration of the parameter space to exploitation of an optimal solution
+after detecting high-performance regions. This shift is characterized by the fluctuations of the
+design parameters becoming progressively more localized throughout training whereby exploration
+width narrows as successful crystallization events accumulate, consistent with the adaptive noise
+scheduling strategy (see Section 3.2.4). This trend occurs because the uncertainty associated with
+the actions sampled at the subsequent epoch depends on the percentage of successful events sampled
+in the previous epoch. Hence, the GCRL agent narrows exploration when the outcomes of the
+previous epochs are promising, while still allowing broader exploration of the parameter space if
+the next epoch’s samples do not yield the target crystal structure. This exploration-to-exploitation
+transition is further reflected in Figure 3(d), which tracks mean reward and average crystal quality
+–– defined as the fraction of particles classified as belonging to the target crystal structure (see
+Section 3.4) –– across the B trajectories per epoch. None of the six simulations forms OHC in
+the first six epochs, and non-target motifs form instead (representative snapshots are shown in the
+same panel). From epoch 7 on, one to four of the six simulations form OHC in many epochs, but
+all six succeed consistently only after about 60 epochs, when the average crystal quality also rises.
+Training terminates once all B trajectories yield the target structure (mean reward r = 0) for five
+consecutive epochs, as seen at the end of Figure 3(d).
+We now discuss the ID of other target crystal structures. Figure 4(a) depicts the common
+6
+
+
+2.0 
+2.5 
+0.5 
+1.0 
+1.5 
+ii
+0 
+1 
+2 
+3 
+ii 
+0.0 
+0 
+1 
+2 
+3 
+ij
+0
+10 
+20 
+30 
+40 
+50 
+60 
+Epoch 
+Mean Reward 
+1.0 
+0.8 
+0.6 
+0.4 
+0.2 
+0.0 
+0.2 
+0.4 
+0.6 
+0.8 
+1.0 
+0 
+10 
+20 
+30 
+Epoch 
+40 
+50 
+60 
+Average Crystal Quality 
+(a)
+(b)
+(c)
+(d)
+Figure 3: GCRL training dynamics for the ID of the OHC crystal structure: (a)–(c) Evolution of mean values
+of the interaction parameters [σii, λii, λij]⊤over the training epochs of GCRL for OHC. The agent initiates
+from the parameter-space center [σ0
+ii = 1.45, λ0
+ii = 1.5, λ0
+ij = 1.5]⊤and converges to optimal parameters that
+realize the target structure [σ⋆
+ii = 1.90, λ⋆
+ii = 0.45, λ⋆
+ij = 2.97]⊤. (d) Evolution of the mean reward (left
+axis) and average crystal quality (right axis) during training. The reward function quantifies crystallization
+performance, with values approaching 0 indicating parameter sets that successfully realize the OHC structure.
+Crystal quality is defined as the fraction of particles adopting the desired OHC local environment. Snapshots
+of structures realized at different training epochs are shown.
+interaction parameters initialization at the center of the parameter space applied across all target
+motifs, providing a neutral and non-informative initial condition. Training was repeated five times
+for each structure. Optimization trajectories for all target structures are provided in Figures S1–S34.
+From this initialization, GCRL consistently converges within 66 training epochs across all seven
+target structures (Table S2). These converged values of interaction parameters are summarized
+in Table S1 and are also explicitly mapped in Figure 4(a). Figure 4(b) plots the ratio of like- to
+unlike-particle attractive interaction strengths against the ratio of the effective interaction lengths,
+with the successful realization events sampled during the first training run of each structure shown
+as semi-transparent circles (events from the remaining runs are omitted for clarity). This mapping
+reveals that the realization of the SSS structure requires the like-particle LJ pair potentials to
+exhibit shorter interaction lengths than the unlike-particle ones (σii/σij < 1). Conversely, for OHC
+and SL, BTr, CD, SC and BCC, the like-particle LJ pair potentials must act over a longer distance
+compared to the unlike-particle ones (σii/σij > 1), as found with relative-entropy minimization for
+SL, OHC, BCC, and CD[38]. These values follow from the lattice geometry. If unlike neighbors sit
+at the minimum of their potential, 21/6σij ≈1.12, the like-neighbor distance in the target lattice is
+1.12 times
+√
+2 for SL and SC,
+√
+3 for OHC, and
+p
+8/3 for CD, that is, 1.59, 1.94, and 1.83. The
+7
+
+
+0.4
+0.6
+0.8
+1.0
+1.2
+1.4
+1.6
+1.8
+2.0
+ii
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+1.4
+ii
+1.00
+1.25
+1.50
+1.75
+2.00
+2.25
+2.50
+2.75
+3.00
+ij
+BB
+AA
+0.50
+0.75
+1.00
+1.25
+1.50
+1.75
+2.00
+2.25
+2.50
+ii
+ij
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+ii
+ij
+BB
+AA
+(a)
+(b)
+Figure 4: Design map of converged interaction parameters. The target structures used for design are:
+OHC (Blue), SL (Brown), SSS (Purple), BCC (Green), CD (Cyan), SC (Red), BTr (Orange). (a) Absolute
+values of the converged interaction parameters [σii, λii, λij]⊤for all target structures are shown as stars. (b)
+Ratio of like- to unlike-particle interactions magnitude (λii/λij) is plotted against the ratio of the effective
+interaction lengths (σii/σij). Apart from the converged values of interaction parameters shown as stars,
+the successful crystallization events sampled during the first training run of each structure are shown as
+semi-transparent circles; events from the remaining runs are omitted for clarity. Two orange stars correspond
+to the BTr structure and arise from a modified parameterization, in which optimization is performed over
+[σBB, λAA = λBB, λAB]⊤with σAA=σAB = 1.0. In every other structure inverse design is carried out over
+[σAA = σBB, λAA = λBB, λAB]⊤with σAB = 1.0.
+converged values of σii, 1.56 (SL), 1.59 (SC), 1.90 (OHC), and 1.88 (CD) (Table S1), place like
+neighbors close to these distances, at the edge of their repulsive core. In BCC, like neighbors are
+only 2/
+√
+3 times farther apart than unlike neighbors, and the converged σii = 1.19 places them near
+the minimum of their own potential, which would require σii = 2/
+√
+3 ≈1.15. This is why SL and
+SC, and likewise OHC and CD, occupy similar ranges of σii/σij in Fig. 4(b). For OHC and SSS,
+unlike-particle interactions dominate over the like-particle ones (λ⋆
+ii ≪λ⋆
+ij, where λ⋆denotes the
+converged value of λ). For SC, SL, BTr, BCC and CD like- and unlike-particle attractive interaction
+strengths become nearly identical (λ⋆
+ii ≈λ⋆
+ij) or unlike-particle interactions are moderately stronger
+(λ⋆
+ii < λ⋆
+ij). This indicates that the attractive interaction strength associated with the converged
+unlike-particle LJ pair potentials is about equal to or greater than that of the like-particle LJ pair
+potentials. Overall, the converged parameter values span a wide subset of the parameter space.
+While the converged values nearly satisfy λ⋆
+ii ≤λ⋆
+ij, the broader set of successful sampled
+events — shown as semi-transparent data points in Figure 4(b) — reveals that unlike-particle
+attraction dominance is not a necessary condition for the ID of pair potentials that realize all target
+crystal structures. Specifically, for six out of the seven structures (OHC, SL, BTr, CD, SC, BCC),
+crystallization occurs even when the like-particle attraction strength exceeds that of unlike-particles,
+8
+
+
+provided that the σii/σij ratio falls within a specific range. Notably, for SC and OHC, we observe
+the formation of the target crystal structure even when the like-particle attraction strength is more
+than 2.5 times larger than the unlike-particle one. In such cases, like particles attract each other
+more strongly than unlike particles, which might be expected to favor demixing and phase separation.
+However, the target crystal structure is still realized in these regimes under the applied cooling
+protocol. The usual argument that stronger like attraction favors demixing assumes that like and
+unlike pairs act over the same range, which is not the case here (σii/σij > 1), so the outcome also
+depends on the lattice geometry. Whether the binary crystal is the equilibrium phase in this regime
+or is selected by the cooling protocol requires free-energy calculations.
+To verify that the designed potential parameters consistently yield the target crystal motifs,
+we performed MD simulations using the designed pair potentials; ten validation simulations were
+conducted per system. In particular, we applied the same cooling protocol for a simulation time
+that is 10 times greater than the one applied in the training runs (see Section 3.3) while increasing
+the number of particles in the system (see Table 1). We recorded a snapshot of the system’s
+configuration every 1000 τ so that the clustering and crystallization could be evaluated for each
+system. Figure 5 shows the evolution of the validation MD simulations governing the SA events.
+Each row visualizes the progression from disordered initial state through intermediate stages to
+the final assembled crystal structure. On the right side of the figure, both largest-cluster and
+crystallization (see Section 3.4) dynamics are plotted against time for each of the desired system,
+where shaded region represents the standard deviation. In 2D systems, the largest-cluster fraction is
+lower because these systems tend to form multiple clusters, whereas 3D systems tend to agglomerate
+into a single cluster.The designed potentials also realize the target structures across the density
+sweep, except SSS at 1/8 of the training density, where the classified fraction (0.578) falls just below
+the success threshold of 0.6 (Figure S45). Variations in the crystallization fractions are consistent
+with differing degrees of clustering, with dilute systems forming more clusters.
+The narrow standard deviation across the validation runs for all seven target systems confirms
+that the SA outcome is reproducible since ten separate stochastic trajectories — conducted for
+each system — consistently yield the same structure. Both the Polyhedral Template Matching
+(PTM)[70] and Common Neighbor Analysis (CNA)[71] fail to identify particles at cluster boundaries
+due to reduced coordination, and although OVITO’s Identify Diamond Structure tool[72] detects
+first- and second-neighbor shells of CD and Hexagonal Diamond (HD) ordered particles, boundary
+particles remain a source of error even when the bulk is perfectly ordered. This effect is reduced in
+larger systems, where the surface-to-bulk ratio is smaller. To account for this, we classify an ideal
+target cluster first and use the resulting fraction to normalize the raw crystallization fractions across
+all validation runs. The normalized fractions range from 0.8 to 1.0, with the residual deviation
+attributed to differences between the realized boundary geometry and the ideal prototype used
+as the reference. Moreover, thermal fluctuations introduce a further complication since Brownian
+motion causes transient lattice disruptions and therefore transient misclassification in CNA. This
+is particularly evident in SSS, which follows a non-sigmoidal crystallization profile and ultimately
+settles into a noisy plateau at low temperatures. PTM is less sensitive to these thermal displacements
+and is therefore preferred for the 3D systems.
+Diamond assembly presents an additional challenge, as the resulting structures exhibit coexistence
+between cubic and hexagonal polymorphs, as also found for the relative-entropy design of CD under
+the same cooling protocol[38]. The total fraction exceeds 0.95, with the cubic polytype showing a
+slight predominance over the hexagonal one (≈0.6 and ≈0.4, respectively). This polymorphism
+arises because both types of diamond have very similar free energies[26, 73], and further analysis of
+higher-order neighbor shells is needed to reveal significant differences in their radial distribution
+functions. This explains why even highly engineered isotropic[19] and anisotropic[26, 73] potentials
+9
+
+
+0
+20000
+40000
+60000
+80000
+100000
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction
+Crystallization
+Largest Cluster
+0.01
+0.20
+0.40
+0.60
+0.80
+1.00
+0
+20000
+40000
+60000
+80000
+100000
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction
+Crystallization
+Largest Cluster
+0.01
+0.20
+0.40
+0.60
+0.80
+1.00
+0
+20000
+40000
+60000
+80000
+100000
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction
+Crystallization
+Largest Cluster
+0.20
+0.40
+0.60
+0.80
+1.00
+0
+20000
+40000
+60000
+80000
+100000
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction
+Crystallization
+Largest Cluster
+0.01
+0.20
+0.40
+0.60
+0.80
+1.00
+0
+20000
+40000
+60000
+80000
+100000
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction
+Crystallization
+Largest Cluster
+0.01
+0.20
+0.40
+0.60
+0.80
+1.00
+0
+20000
+40000
+60000
+80000
+100000
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction
+Total Diamond
+Cubic Diamond
+Hexagonal Diamond
+Largest Cluster
+0.01
+0.20
+0.40
+0.60
+0.80
+1.00
+0
+20000
+40000
+60000
+80000
+100000
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction
+Crystallization
+Largest Cluster
+0.01
+0.20
+0.40
+0.60
+0.80
+1.00
+(a)
+(b)
+(c)
+(d)
+(e)
+(f)
+(g)
+0.01
+}
+T*
+T*
+T*
+t/τ 
+T*
+t/τ 
+T*
+t/τ 
+t/τ 
+T*
+T*
+t /τ 
+t /τ 
+T*
+t /τ 
+Figure 5: Clustering and crystallization dynamics for seven target crystal structures: (a) square lattice, (b)
+open honeycomb, (c) square single stripe, (d) binary triangular kagome, (e) simple cubic, (f) diamond, and (g)
+body-centered cubic. All systems are equimolar, except BTr which has a 2:1 composition ratio; particle counts
+and number densities for each validation system are given in Table 1. Each simulation is initialized at T ∗= 1
+(T ∗= kBT/ε, where kB is the Boltzmann constant, T is the absolute temperature, and ε is the LJ well depth)
+to ensure sufficient thermal energy for overcoming kinetic barriers, then cooled to T ∗= 0.01 over the course
+of the run. Training runs evolve for 104τ; validation runs for 105τ (τ =
+p
+mσ2/ε, where m is the particle
+mass and σ = σAB is the unit of length). Representative snapshots at selected checkpoints illustrate the
+progression of the SA process. For panel (f), packing polymorphism between cubic and hexagonal diamond
+is observed under isotropic interactions; contributions of both polymorphs are quantified separately. Right
+panels show the corresponding mean largest-cluster and crystallization fractions across ten validation runs;
+shaded regions indicate standard deviation.
+struggle to realize distinct diamond polymorphs, and even when successful, it is usually through
+the use of seeding techniques[74]. Hence, the inability to distinguish the polymorphs does not arise
+from GCRL, but rather reflects the inherent limitation of isotropic potentials to isolate structures
+whose geometric differences arise primarily from higher-neighbor shell information.
+Beyond this inherent limitation of isotropic pair potentials, the assembly trajectories shown in
+Figure 5 reveal qualitatively distinct signatures under the applied cooling protocol. Each structure
+10
+
+
+pathway is consistent among duplicate runs, demonstrating the reproducibility of the interaction
+potentials. Furthermore, the assembly pathway snapshots demonstrate that the system consistently
+overcomes energy barriers to form target structures with minimal defects. For future analysis, we
+aim to further investigate the pathway assemblies of each structure to better understand shape
+evolution during the growth stage, to compare the effects of interaction parameters on pathways,
+and to determine whether the process follows classical or non-classical nucleation mechanisms.
+We next benchmark GCRL against relative-entropy minimization (Srel), and NEAT on the
+CD and SSS target structures. The two targets pose different design problems. CD is an open,
+low-coordination 3D structure with a tetrahedral bonding network. SSS is a 2D lattice with the
+same geometry as SL but a different arrangement of the two species, for which, to our knowledge, no
+attractive pair potential has been reported. Srel aims to minimize the relative entropy between the
+system sampled under the current pair potential and the target crystal. This drives the sampled pair
+correlation functions towards the target structure ones [34, 75] (see SI). Started from a physics-based
+initial guess, Srel designed CD potentials with the same modified LJ form that formed diamond
+crystallites with mixed cubic and hexagonal stacking under the same cooling protocol[38]. Here,
+to compare the methods under the same conditions, Srel starts from the same point as GCRL, at
+the center of the parameter space. Each Srel iteration uses one simulation, whereas each GCRL
+epoch uses six, so 40 Srel iterations cost about as much as seven GCRL epochs. Figure 4 indicates
+that σii is the primary design variable, so we mainly track how σii evolves. Figure 6 shows the
+training for η = [10, 0.20, 0.20]⊤. After the first update, σii settles on a plateau at ≈1.47. The
+parameters λii and λij also settle, at ≈0.8 and ≈0.4, respectively. The classifier does not identify
+CD in the final configuration. About 39% of the particles are classified as simple cubic and about
+9% as close-packed (FCC or HCP). Figure S46 shows that higher values of ησ make σii oscillate
+between the bounds of the design space. Lower values leave σii almost unchanged from its initial
+value within 40 epochs, and the final configurations are classified as simple cubic rather than CD.
+Figure S47 shows a similar picture for SSS. With ησ = 0.083, the parameters converge to σii ≈0.87.
+For ησ ≥0.25, σii oscillates between the bounds of the design space without converging. The
+classifier does not detect SSS in the final configuration of any of these runs. Within the scanned
+range, no value of ησ produced SSS. Srel therefore either settles in a region of parameter space
+where non-target structures form or oscillates between the bounds of the design space. It did not
+recover the target structure for either CD or SSS from this starting point.
+0
+10
+20
+30
+40
+Epoch
+1.30
+1.40
+1.50
+1.60
+ii
+(a)
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ii
+(b)
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+(c)
+Figure 6: Relative-entropy minimization training dynamics for the ID of the CD crystal structure with
+learning rates η = [10, 0.20, 0.20]⊤. (a)–(c) Evolution of the interaction parameters [σii, λii, λij]⊤over the
+training epochs for CD. Training starts from the parameter-space center [σ0
+ii = 1.45, λ0
+ii = 1.5, λ0
+ij = 1.5]⊤,
+and each epoch corresponds to one MD simulation followed by one parameter update. The σii axis in (a) is
+magnified. Learning-rate sweeps for CD and SSS are shown in Figures S46 and S47.
+11
+
+
+NEAT[41] was compared to GCRL as consistently as possible. It uses the same design space,
+initial particle configuration and binary reward. The reward is r = 0 if the normalized target fraction
+reaches or exceeds ϵ = 0.6 and r = −1 otherwise. The population has six genomes, equal to the
+B = 6 trajectories of GCRL, and one training epoch corresponds to one NEAT generation. As for
+GCRL, we performed five NEAT training runs for each of the two target structures. Novelty search
+was used for the first five epochs, after which the search was driven by the objective alone. During
+training, NEAT samples interaction parameters that realize CD in all five runs, starting within the
+first five epochs. However, none of the runs reaches the convergence criterion used for GCRL within
+100 epochs, as shown in Figure 7 and Figures S48–S51. This criterion requires all six samples to be
+successful for five consecutive epochs. We attribute this to weak credit assignment. With a binary
+reward, all successful genomes tie at r = 0 and all failures tie at r = −1, so rank-based selection
+cannot tell a near miss from a distant failure. Because NEAT keeps mutating its population, this
+criterion is harder for NEAT to meet than for GCRL, whose exploration noise shrinks once successes
+appear. By the time of first success, the two methods are comparable on CD; for example, GCRL
+run 1 first forms CD at epoch 5 (Figure S20). The picture is very different for SSS. NEAT does not
+sample SSS in any of the five runs, as shown in Figures S52–S56, and the highest crystal quality
+reached is 0.54, below the success threshold. NEAT and GCRL both evaluate six simulations per
+epoch, so their training epochs carry the same simulation cost. As summarized in Table S2, GCRL
+converges in 39.2 ± 9.1 epochs for CD and 37.2 ± 9.7 epochs for SSS, whereas NEAT does not
+converge for either structure within 100 epochs (Figures S48–S56). NEAT therefore finds parameters
+that form CD but does not consolidate them into a converged design, and it does not find SSS at all.
+0
+1
+2
+3
+ii
+(b)
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+(a)
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+(c)
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+(d)
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure 7: NEAT training dynamics for the ID of the CD crystal structure. (a)–(c) Evolution of population-
+averaged values of the interaction parameters [σii, λii, λij]⊤over the training epochs of NEAT for CD. Each
+epoch corresponds to one NEAT generation of six genomes. (d) Evolution of the mean reward (left axis) and
+average crystal quality (right axis) during training. The reward is 0 when a parameter set realizes the CD
+structure and −1 otherwise. Crystal quality is defined as the fraction of particles adopting the desired CD
+local environment.
+12
+
+
+We next test the contribution of HER with an ablation on SSS and CD. For each structure,
+we performed five additional GCRL runs without HER and compared them with the five training
+runs with HER reported above. The runs without HER are shown in Figures S35–S44, and the
+number of training epochs each run needed is summarized in Table S2. For SSS, GCRL converges in
+37.2 ± 9.7 epochs with HER and in 55.2 ± 15.8 epochs without it. For CD, the two cases are close,
+with 39.2 ± 9.1 epochs with HER and 41.6 ± 9.8 epochs without it. With five replicates per case,
+we treat the SSS difference as a trend. GCRL also converges in all ten runs without HER. These
+results indicate that HER is not required for convergence but can accelerate training, in particular
+when the target lies further from the initial conditions.
+3
+Computational Methods
+3.1
+Inverse Design Problem
+We consider the inverse design (ID) of a binary colloidal system consisting of N particles, whose
+non-equilibrium assembly under a prescribed thermal protocol yields a desired crystal structure.
+Let g ∈G ⊂RK+1 denote a target drawn from a finite set of K admissible lattices (with the
+additional dimension denoting the amorphous state), s ∈S ⊂RK the structural state of the system
+and a ∈A ⊂Rda denote a vector of interaction parameters specifying the pair potentials between
+species with da the number of optimized variables. For a fixed distribution of initial conditions and
+annealing schedule, an MD trajectory generated under a produces a final configuration Xf(a) from
+which a structural descriptor vector is extracted through a local structural analysis map:
+Φ : RN×d →S,
+d ∈{2, 3}
+such that s = Φ(Xf(a)). Let
+Ψ : S →G
+denote the structural classification map assigning descriptor vectors to crystal classes. The ID
+problem is then formulated as the search for interaction parameters that maximize the probability
+that the assembled configuration is classified as the desired structure:
+a ∈arg max
+a∈A P(Ψ(s) = g) .
+(1)
+3.2
+Goal-Conditioned Reinforcement Learning Framework
+3.2.1
+Policy and Value Function Parameterization
+Our approach addresses the sample-efficiency challenges of sparse-reward ID through a hybrid
+algorithm that combines maximum-entropy policy optimization with hindsight relabeling and
+performance-adaptive exploration. The framework extends Soft Actor-Critic[76] with stabilization
+techniques from TD3[77] and multi-goal learning capabilities from HER[62], while introducing a
+mechanism for externalized exploration control.
+The policy is represented by a neural network µθ : S × G →Rda that outputs a deterministic
+mean action conditioned on the current state and desired goal. Unlike standard SAC, which learns
+both mean and variance parameters, we externalize the exploration variance, sampling actions from:
+˜at ∼N(µθ(st, g), σ2
+t I),
+(2)
+where σt is scheduled based on training performance rather than learned (Section 3.2.4). This
+architectural choice decouples the policy’s exploitation behavior (encoded in µθ) from its exploration
+13
+
+
+strategy (controlled by σt), enabling explicit manipulation of the exploration-exploitation trade-off
+through curriculum-like variance annealing.
+Actions are mapped to bounded parameter ranges via the hyperbolic tangent:
+a = tanh(˜a) + 1
+2
+· (amax −amin) + amin,
+(3)
+where (amin, amax) define the physical boundaries of the predefined interaction parameter space.
+Value estimation employs twin critics Qϕ1(s, a, g) and Qϕ2(s, a, g) following TD3’s clipped
+double Q-learning paradigm. Each critic approximates the expected return when taking action a in
+state s while pursuing goal g. The dual architecture mitigates overestimation bias during policy
+improvement by optimizing against the more conservative estimate (min(Qϕ1, Qϕ2)).
+3.2.2
+Maximum-Entropy Objective with Entropy Scheduling
+The policy is trained to maximize a temperature-weighted entropy-regularized objective, adapting
+SAC’s maximum-entropy framework to the episodic setting:
+Lactor = E
+s,g∼D
+˜a∼πθ(·|s,g)
+"
+αt log πθ(a|s, g) −min
+i={1,2} Qϕi(s, a, g)
+#
+,
+(4)
+where αt is a scheduled temperature parameter (Section 3.2.5) and gradients flow through the
+reparameterization trick. The entropy term αt log πθ(a|s, g) incorporates the Jacobian correction
+for the tanh transformation:
+log πθ(a | s, g) =
+da
+X
+j=1
+h
+log N
+ ˜aj; µ(j)
+θ (s, g), σ2
+t
+ −log
+ 1 −tanh2(˜aj) + ϵ
+i
+,
+(5)
+where ϵ = 10−6 ensures numerical stability. This formulation encourages the policy to maintain
+distributional diversity early in training (αt large), gradually transitioning to exploitation as the
+temperature decays. Because σt is set by the schedule rather than learned, the entropy term acts
+on the policy only through the tanh correction, and it is switched off after Tdecay = 5 epochs
+(Section 3.2.5).
+Critic networks are trained via supervised learning over the training signals. Since each assembly
+trajectory terminates in a single step, the desired objective simplifies to the immediate reward
+without bootstrapping:
+Lcritic = E(s,a,r,s′,g)∼D
+h
+Qϕ1(s, a, g) −r(s′, g)
+2
++
+
+Qϕ2(s, a, g) −r(s′, g)
+2i
+.
+(6)
+The mapping of state to reward signal for the policy is a piecewise function that eliminates the need
+for smooth surrogate objectives:
+r(s′, g) =
+(
+0
+if s′
+g ≥ϵ
+−1
+otherwise,
+(7)
+where s′
+g is the normalized fraction of the desired structure in the final state, and ϵ = 0.6 is a
+success threshold. We set ϵ = 0.6 so that more than half of the realized structure adopts the
+target local environment. This formulation treats assembly as a satisfiability problem in which
+configurations either meet the structural criterion (r = 0) or fail (r = −1), with no intermediate
+credit assignment. It reflects the physical objective of structure realization, and avoids introducing
+bias through hand-crafted similarity metrics.
+14
+
+
+3.2.3
+Hindsight Experience Replay for Multi-Goal Learning
+Sparse binary rewards provide minimal learning signal when the agent consistently fails to achieve
+the intended goal. To address this, we implement a dual-storage hindsight strategy inspired by
+HER[62]. Each transition generated during exploration is stored twice in the replay buffer D:
+Original goal:
+(s, a, r, s′, g),
+Achieved goal:
+(s, a, r′, s′, g′).
+This relabeling scheme densifies the reward distribution by treating unintended structures as valid
+outcomes. Thus, even when the agent fails to produce the desired lattice, it learns that the chosen
+interaction parameters do successfully self-assemble some alternative structure. This mechanism is
+a data augmentation strategy, used for cold-start exploration by replacing a binary success signal
+with more achievable outcomes, each contributing to learning. From a physical perspective, this
+allows alternative assembled structures to be treated as informative outcomes, rather than failures,
+reflecting the presence of competing phases in the SA landscape.
+3.2.4
+Performance-Based Noise Scheduling
+This scheduling strategy is inspired by exploration-exploitation trade-offs studies in the multi-armed
+bandit literature[78]. The exploration standard deviation σt adapts dynamically based on the
+empirical success rate during policy rollouts, implementing a performance-driven curriculum. Let B
+denote the number of sampled transitions (MD rollouts) per training epoch. In all experiments, we
+fix B = 6. Let pt denote the fraction of transitions in the current batch that successfully assemble
+the desired structure. Defining ∆a = amax −amin and ∆σ = σhi −σlo, the noise schedule follows:
+σt+1 =
+
+
+
+
+
+σhi∆a
+t < eexplore
+h
+∆σ(1 −pt)B + σlo
+i
+∆a
+otherwise,
+(8)
+where σhi = 0.40 and σlo = 0.005 are the largest and smallest noise levels, as fractions of the
+parameter range, eexplore is the number of epochs determined to initial exploration. With the
+exponent B, the noise drops sharply as soon as any simulation in the batch succeeds: one success
+out of six reduces it to about one third of its maximum, and two successes to about one tenth. This
+schedule is loosely analogous to thermodynamic annealing protocols in MD simulations, in which
+fluctuations are reduced as the system approaches the desired structure.
+3.2.5
+Temperature Scheduling
+The entropy coefficient αt decays linearly to shift the policy from exploration to exploitation:
+αt =
+
+
+
+1.0 −
+t
+Tdecay
+if t < Tdecay
+0.0
+otherwise,
+(9)
+where Tdecay is a tunable hyper parameter which in our case was set equal to 5. This schedule
+complements the noise scheduler by reducing the entropic pressure on the policy as training
+progresses, allowing µθ to converge to deterministic, high-performing actions. The entropy term
+promotes exploration of the interaction landscape, analogous to initializing the system at high
+temperatures to avoid kinetically arrested states.
+15
+
+
+3.2.6
+Network Architecture
+The actor µθ and twin critics Qϕ1, Qϕ2 are each implemented as fully connected networks with
+two hidden layers of width 32, preceded by a bottleneck layer of width 20, and Tanh activations
+throughout.
+Both actor and critics are optimized with Adam[79]. The actor uses a learning rate of 3 × 10−3
+and the critics 3 × 10−4. Per training epoch, 10 critic gradient steps are taken before a single actor
+update. This asymmetric update schedule lets the critics learn the Q-landscape before the policy is
+adjusted.
+3.3
+Molecular Dynamics Protocol
+We employ a modified Lennard–Jones formalism[53] to describe the particle interactions in the
+mixture. The pair potential, the reduction to like- and unlike-particle parameters, the Langevin
+dynamics settings, and the cooling protocol follow Wei et al.[38]. In essence, we aim to investigate
+and tune the role of attraction:
+uij(r) =
+(
+uLJ
+ij (r) + (1 −λij) εij
+r ≤21/6σij
+λij uLJ
+ij (r)
+r > 21/6σij,
+(10)
+where uLJ
+ij (r) is the standard Lennard–Jones potential[80]:
+uLJ
+ij (r) = 4εij
+"σij
+r
+12
+−
+σij
+r
+6#
+.
+(11)
+In this expression, r denotes the center-to-center distance between two particles, and σij is the
+distance at which the standard Lennard–Jones potential crosses zero (often interpreted as the
+effective particle diameter). The parameter λij sets the depth of the attractive well, λijεij. For
+λij = 0, the interaction reduces to the Weeks–Chandler–Andersen (WCA)[61] potential while for
+λij = 1.0, the interaction represents the typical Lennard-Jones potential. In this study, however,
+we focus on the regime of enthalpically driven interactions (λij > 0). We consider a binary system
+with interaction parameters satisfying εAA = εAB = εBB = ε, where ε sets the characteristic
+interaction energy scale. Additionally, we constrain like-particle interactions as σAA = σBB = σii
+and λAA = λBB = λii. With σAB = 1 fixed as the unit of length, the design parameters are
+a = [σAA, λAA, λAB]⊤∈R3; for BTr, σBB is varied instead, with σAA = σAB = 1.
+To define the thermodynamic conditions under which SA is studied, we perform out-of-equilibrium
+MD simulations using HOOMD-blue (version 5.2.0)[81]. The simulations are carried out at constant
+number of particles and fixed simulation box dimensions, while the temperature is varied according
+to an annealing schedule. The reduced temperature is defined as T ∗= kBT/ε. The particle dynamics
+are governed by Langevin equations of motion. The simulation timestep is ∆t = 0.001 τ, and the
+particle friction coefficient is set to γ = 0.1 m/τ, where m is the particle mass (taken to be identical
+for all species) and τ =
+p
+mσ2/ε is the characteristic Lennard–Jones time unit. Here, σ = σAB is
+the unit of length.
+At the beginning of each simulation, the system is initialized at T ∗= 1 to provide sufficient
+thermal energy for overcoming kinetic barriers and glass states. Temperature is then gradually
+quenched to T ∗= 0.01 over the course of the simulation in order to promote low-energy states. This
+protocol drives the evolution of the system under controlled cooling in out-of-equilibrium simulations.
+During training runs, the system evolves under the cooling protocol for 104τ, while validation runs
+simulate a time period of 105τ. At low temperatures, thermal fluctuations are strongly suppressed,
+16
+
+
+and the system dynamics are dominated by interparticle interactions, allowing us to focus on the
+role of the interaction potential in directing structure formation.
+To improve computational efficiency of training, all interaction parameter sets are evaluated in
+parallel at each training epoch. The initial configurations for the MD simulations were constructed
+as follows: each primitive lattice vector characterizing a desired structure was extracted and used
+to generate the corresponding crystal lattice. The simulation box was then expanded isotropically
+to 3.0 times its initial volume, and the configuration was prepared by thermalizing the system to
+T ∗= 1, and simulating it using Weeks–Chandler–Andersen (WCA) potentials with σii = σij = 2.2
+for 3 × 104τ. Lastly, the generated configurations were relaxed with the FIRE energy minimization
+method[82].
+Training runs are performed under dilute conditions, with system sizes of 576 (2D) and 1000
+(3D) particles. Validation runs are first performed at the training density with the system size
+increased to 15000–16000 particles, repeated ten times per system. To assess the robustness of the
+designed pair potentials, we further validate them over a density sweep spanning 1/8 to 4 times the
+training density at fixed particle number. All systems are equimolar, apart from the BTr system,
+which has a 2:1 composition ratio. Table 1 summarizes the number density values and particle
+counts used in MD simulations during both training and validation runs for each desired crystal
+structure.
+Table 1: Number densities and particle counts for training and validation runs for different target systems
+System
+Number Density
+Nparticles
+Validation, training density
+BTr
+0.128
+15129
+OHC, SSS, SL
+0.128
+15000
+BCC, CD, SC
+0.082
+16000
+Validation, density sweepa
+BTr
+0.016–0.512
+15129
+OHC, SSS, SL
+0.016–0.512
+15000
+BCC, CD, SC
+0.0103–0.328
+16000
+Training
+2D
+0.128
+576
+3D
+0.082
+1000
+a Five densities at 1/8, 1/4, 1/2, 2 and 4 times the training density
+3.4
+Structure Classification
+To quantify SA outcomes, we employ structural classification methods to identify particles belonging
+to the desired phases. For three-dimensional systems, we use OVITO (version 3.11.3) polyhedral
+template matching (PTM) method[70] and the identify diamond structure (IDS) method[72]. For two-
+dimensional systems, we use the common neighbor analysis (CNA) method[71]. These approaches
+allow us to compute the fraction of particles that assemble into the desired structure. Furthermore,
+we isolate spatial groupings of these identified phases using OVITO’s cluster analysis modifier[83],
+which utilizes a connected components algorithm to partition the neighbor graph into discrete,
+isolated clusters based on a user-defined connectivity criterion.
+17
+
+
+4
+Conclusions
+In this work, we demonstrate that a GCRL framework can be used for the targeted ID of binary
+colloidal crystal lattices using relatively simple isotropic pair potentials. Rather than relying on
+similarity metrics and smooth thermodynamic response functions[34, 40], GCRL evaluates ID success
+directly through the structural classification of realized configurations generated by MD simulations.
+This capability is especially relevant for SA problems where mapping between pair potentials and
+structural performance is highly non-linear and successful crystallization pathways are confined to
+narrow regions of the pair-potential design space.
+An important feature of the GCRL approach is its generalizability. Because GCRL relies only
+on the extraction of suitable structural descriptors, it can be extended to other crystal motifs
+without any fundamental reformulation, provided that a classifier can recognize the new target,
+including its arrangement of species.
+Within this setting, the incorporation of HER[62] adds
+learning signal from runs that form a non-target crystal by relabeling achieved configurations as
+alternative goals. This enables useful augmentation of the simulation data. In the benchmark
+against relative-entropy minimization and NEAT on CD and SSS, with all methods started without
+a physics-based initial guess, GCRL converges for both structures in about 40 epochs, while NEAT
+does not converge for either structure within 100 epochs at the same simulation cost per epoch, and
+relative-entropy minimization does not recover either target. Relative-entropy minimization either
+settles on parameters that form non-target structures or oscillates between the bounds of the design
+space. The stochastic policy with adaptive noise scheduling may help GCRL avoid this behavior.
+NEAT samples CD but does not converge to a design, and it never samples SSS. The replay buffer,
+which reuses all past simulations, may contribute to this difference. The HER ablation on SSS and
+CD shows that HER is not required for convergence but can accelerate training.
+The 2D OHC and 3D CD analogs follow different assembly pathways despite similar converged
+parameters (see Table S1), suggesting that assembly trajectories are shaped not only by the pair
+potentials, but are also influenced by the dimensionality of the system and the coordination number
+of the target crystal structure. Whether the observed kinetic signatures reflect distinct nucleation
+mechanisms or are artifacts of the cooling protocol requires further controlled study. The temporal
+separation between clustering and crystallization could arise from a structural relaxation lag, since
+low temperatures may promote rapid nuclei formation while also limiting the ability to rearrange
+and diffuse before the system freezes into the ordered phase.
+More broadly, these results reveal several findings into the ID of colloidal SA systems. First, for
+six out of the seven studied target crystal structures (SL, OHC, BTr, SC, BCC, CD), the target
+crystal structure is realized even when like-particle attraction strength exceeds that of unlike-particle
+interactions — a regime where demixing would be expected if like and unlike pairs acted over
+the same range. Furthermore, OHC and SC each possess a successful crystallization case where
+like-particle attraction strength exceeds that of unlike-particle interactions by more than a factor of
+2.5. Whether the binary crystal is thermodynamically stable in this regime or kinetically selected
+under the cooling protocol requires dedicated phase-diagram calculations. Second, analysis of the
+converged interaction parameters across all desired structures reveals that σii values fall in narrow
+ranges that, for most targets, are set by the like-neighbor distance of the target lattice, whereas no
+clear pattern emerges for the λ parameters. This indicates that the ratio σii/σij is a primary design
+parameter for pair potentials, consistent with relative-entropy designs[38], while λ spans a regime
+of values capable of yielding the target structure. Because the cooling ramp spans two decades in
+temperature, the overall attraction strength mainly sets the temperature at which the crystal forms,
+which may explain the broad range of successful λ values. Consequently, the ID problem exhibits a
+many-to-one mapping between interaction parameters and assembled structures, highlighting an
+18
+
+
+inherent degeneracy in the solution space.
+The proposed ID framework employs single-well isotropic pair potentials, which capture radial
+correlations but do not explicitly encode angular dependence. While single-well isotropic potentials
+keep the interaction form physically simple, they limit the range of structural features that can
+be realized, particularly for structures that differ primarily in orientational correlations. In this
+context, anisotropic building blocks, such as patchy particles[84–86], provide an experimentally
+relevant route to encoding directional interactions, although they fall outside the scope of the present
+study. As demonstrated here, isotropic single-well potentials also struggle to distinguish between
+polymorphs that differ only in stacking sequence, such as CD (A–B–C-A–B-C) and HD (A–B–A–B).
+In addition, reinforcement learning inherently relies on iterative interaction with the environment
+(MD simulations) and is therefore sample-intensive when navigating the interaction parameter space.
+Finally, the bounds of the parameter space must be specified in advance, which requires some prior
+knowledge of the interaction range relevant to the target system. The reward also depends on the
+structural classifier: a classifier that checks only local geometry can accept structures that differ
+from the target in the arrangement of species or in lattice spacing, so the classifier must be chosen
+with care for each target.
+Despite the successful realization of these structures, several mechanistic questions remain open.
+Chief among them is whether the observed crystallization pathways reflect intrinsic thermodynamic
+behavior or are kinetic artifacts of the annealing protocol. Although lower temperatures reduce
+the barrier to clustering, they simultaneously suppress particle diffusivity and limit structural
+relaxation. The thermodynamic boundaries between demixing and binary crystal formation also
+warrant closer examination, mapping the phase space over which target structures remain stable,
+and determining how cooling protocol influences the final realized structure. Furthermore, future
+emphasis will be placed on employing physical models of experimentally realizable systems — such as
+DNA-functionalized colloids — aiming to translate these inverse design principles into configurations
+that enable direct laboratory implementation.
+Author contributions
+H.P.: Conceptualization, Methodology, Software, Formal analysis, Investigation, Visualization,
+Writing – original draft, Writing – review & editing. R.S.: Conceptualization, Methodology, Software,
+Formal analysis, Investigation, Visualization, Writing – original draft, Writing – review & editing.
+B.H.W.: Conceptualization, Writing – review & editing. J.M.: Conceptualization, Writing –
+review & editing, Supervision, Project administration, Funding acquisition A.M.: Conceptualization,
+Writing – review & editing, Supervision, Project administration, Funding acquisition.
+Conflicts of interest
+There are no conflicts to declare.
+Data availability
+The data supporting the findings of this study are available from the corresponding author upon
+reasonable request.
+The codes can be found in the GitHub repository: https://github.com/Mesbah-Lab-UCB/GCRL-f
+or-InvDes-of-Colloidal-Crystals
+19
+
+
+Acknowledgements
+This research was supported by the U.S. Army Research Office under Grant No. W911NF2410245.
+Harry Papargyriou acknowledges support from the Onassis Foundation.
+References
+[1] Kaylie L. Young, Matthew R. Jones, Jian Zhang, Robert J. Macfarlane, Raul Esquivel-Sirvent,
+Rikkert J. Nap, Jinsong Wu, George C. Schatz, Byeongdu Lee, and Chad A. Mirkin. Assembly of
+reconfigurable one-dimensional colloidal superlattices due to a synergy of fundamental nanoscale
+forces. Proc. Natl. Acad. Sci. U.S.A., 109(7):2240–2245, 2012. doi: 10.1073/pnas.1119301109.
+URL https://pnas.org/doi/full/10.1073/pnas.1119301109.
+[2] Shivani Semwal, Cassandra Clowe-Coish, Ivan Saika-Voivod, and Anand Yethiraj. Tunable
+colloids with dipolar and depletion interactions: Toward field-switchable crystals and gels. Phys.
+Rev. X, 12(4):041021, 2022. doi: 10.1103/PhysRevX.12.041021. URL https://link.aps.org
+/doi/10.1103/PhysRevX.12.041021.
+[3] Daniela J. Kraft, Ran Ni, Frank Smallenburg, Michiel Hermes, Kisun Yoon, David A. Weitz,
+Alfons Van Blaaderen, Jan Groenewold, Marjolein Dijkstra, and Willem K. Kegel. Surface
+roughness directed self-assembly of patchy particles into colloidal micelles. Proc. Natl. Acad.
+Sci. U.S.A., 109(27):10787–10792, 2012.
+doi: 10.1073/pnas.1116820109.
+URL https:
+//pnas.org/doi/full/10.1073/pnas.1116820109.
+[4] Lin Sun, Haixin Lin, Daniel J. Park, Marc R. Bourgeois, Michael B. Ross, Jessie C. Ku,
+George C. Schatz, and Chad A. Mirkin. Polarization-dependent optical response in anisotropic
+nanoparticle–DNA superlattices. Nano Lett., 17(4):2313–2318, 2017. doi: 10.1021/acs.nanolett
+.6b05101. URL https://pubs.acs.org/doi/10.1021/acs.nanolett.6b05101.
+[5] David Daniel Ruiz Arce, Shima Jazavandi Ghamsari, Artur Erbe, and Enrique C. Samano.
+Metallic nanowires self-assembled in quasi-circular nanomolds templated by DNA origami. Int.
+J. Mol. Sci., 24(17):13549, 2023. doi: 10.3390/ijms241713549. URL https://www.mdpi.com/1
+422-0067/24/17/13549.
+[6] Stacey N. Barnaby, Ryan V. Thaner, Michael B. Ross, Keith A. Brown, George C. Schatz, and
+Chad A. Mirkin. Modular and chemically responsive oligonucleotide “bonds” in nanoparticle
+superlattices. J. Am. Chem. Soc., 137(42):13566–13571, 2015. doi: 10.1021/jacs.5b07908. URL
+https://pubs.acs.org/doi/10.1021/jacs.5b07908.
+[7] Jae-Seung Lee, Min Su Han, and Chad A. Mirkin. Colorimetric detection of mercuric ion (hg2+
+) in aqueous media using DNA-functionalized gold nanoparticles. Angew. Chem. Int. Ed., 46
+(22):4093–4096, 2007. doi: 10.1002/anie.200700269. URL https://onlinelibrary.wiley.co
+m/doi/10.1002/anie.200700269.
+[8] F. X. Redl, K.-S. Cho, C. B. Murray, and S. O’Brien. Three-dimensional binary superlattices
+of magnetic nanocrystals and semiconductor quantum dots. Nature, 423(6943):968–971, 2003.
+doi: 10.1038/nature01702. URL https://www.nature.com/articles/nature01702.
+[9] Yijin Kang, Xingchen Ye, Jun Chen, Yun Cai, Rosa E. Diaz, Radoslav R. Adzic, Eric A. Stach,
+and Christopher B. Murray. Design of pt–pd binary superlattices exploiting shape effects and
+20
+
+
+synergistic effects for oxygen reduction reactions. J. Am. Chem. Soc., 135(1):42–45, 2013. doi:
+10.1021/ja3097527. URL https://pubs.acs.org/doi/10.1021/ja3097527.
+[10] Yijin Kang, Xingchen Ye, Jun Chen, Liang Qi, Rosa E. Diaz, Vicky Doan-Nguyen, Guozhong
+Xing, Cherie R. Kagan, Ju Li, Raymond J. Gorte, Eric A. Stach, and Christopher B. Murray.
+Engineering catalytic contacts and thermal stability: Gold/iron oxide binary nanocrystal
+superlattices for CO oxidation. J. Am. Chem. Soc., 135(4):1499–1505, 2013. doi: 10.1021/ja31
+0427u. URL https://pubs.acs.org/doi/10.1021/ja310427u.
+[11] Le He, Mingsheng Wang, Jianping Ge, and Yadong Yin. Magnetic assembly route to colloidal
+responsive photonic nanostructures. Acc. Chem. Res., 45(9):1431–1440, 2012. doi: 10.1021/ar
+200276t. URL https://pubs.acs.org/doi/10.1021/ar200276t.
+[12] Matthew R. Jones, Nadrian C. Seeman, and Chad A. Mirkin. Programmable materials and
+the nature of the DNA bond. Science, 347(6224):1260901, 2015. doi: 10.1126/science.1260901.
+URL https://www.science.org/doi/10.1126/science.1260901.
+[13] Shuguang Zhang. Fabrication of novel biomaterials through molecular self-assembly. Nat.
+Biotechnol., 21(10):1171–1178, 2003. doi: 10.1038/nbt874. URL https://www.nature.com/a
+rticles/nbt874.
+[14] John B. Matson and Samuel I. Stupp.
+Self-assembling peptide scaffolds for regenerative
+medicine. Chem. Commun., 48(1):26–33, 2012. doi: 10.1039/C1CC15551B. URL https:
+//xlink.rsc.org/?DOI=C1CC15551B.
+[15] Ali Nawaz Babar, Thor August Schimmell Weis, Konstantinos Tsoukalas, Shima Kadkho-
+dazadeh, Guillermo Arregui, Babak Vosoughi Lahijani, and Søren Stobbe. Self-assembled
+photonic cavities with atomic-scale confinement. Nature, 624(7990):57–63, 2023. doi: 10.1038/
+s41586-023-06736-8. URL https://www.nature.com/articles/s41586-023-06736-8.
+[16] George M. Whitesides and Bartosz Grzybowski. Self-assembly at all scales. Science, 295(5564):
+2418–2421, 2002. doi: 10.1126/science.1070821. URL https://www.science.org/doi/10.1
+126/science.1070821.
+[17] D. Banerjee, B. A. Lindquist, R. B. Jadrich, and T. M. Truskett. Assembly of particle strings
+via isotropic potentials. J. Chem. Phys., 150(12):124903, 2019. doi: 10.1063/1.5088604. URL
+https://doi.org/10.1063/1.5088604.
+[18] Carl S. Adorf, James Antonaglia, Julia Dshemuchadse, and Sharon C. Glotzer. Inverse design
+of simple pair potentials for the self-assembly of complex structures. J. Chem. Phys., 149(20):
+204102, 2018. doi: 10.1063/1.5063802. URL https://doi.org/10.1063/1.5063802.
+[19] Mikael C. Rechtsman, Frank H. Stillinger, and Salvatore Torquato. Synthetic diamond and
+wurtzite structures self-assemble with isotropic pair interactions. Phys. Rev. E, 75(3):031403,
+2007. doi: 10.1103/PhysRevE.75.031403. URL https://link.aps.org/doi/10.1103/PhysR
+evE.75.031403.
+[20] Michael F. Hagan, Oren M. Elrad, and Robert L. Jack. Mechanisms of kinetic trapping in
+self-assembly and phase transformation. J. Chem. Phys., 135(10):104115, 2011. ISSN 0021-9606,
+1089-7690. doi: 10.1063/1.3635775. URL https://pubs.aip.org/jcp/article/135/10/10
+4115/983390/Mechanisms-of-kinetic-trapping-in-self-assembly.
+21
+
+
+[21] George S. Springer. Homogeneous nucleation. In Thomas F. Irvine and James P. Hartnett,
+editors, Advances in Heat Transfer, volume 14 of Advances in Heat Transfer, pages 281–
+346. Elsevier, 1979. doi: https://doi.org/10.1016/S0065-2717(08)70089-3. URL https:
+//www.sciencedirect.com/science/article/pii/S0065271708700893.
+[22] Wilhelm Ostwald. Studien über die bildung und umwandlung fester körper. 1. abhandlung:
+Übersättigung und Überkaltung. Z. Phys. Chem., 22(1):289–330, 1897. doi: 10.1515/zpch-189
+7-2233.
+[23] Pieter Rein Ten Wolde and Daan Frenkel. Homogeneous nucleation and the ostwald step
+rule.
+Phys. Chem. Chem. Phys., 1(9):2191–2196, 1999.
+doi: 10.1039/a809346f.
+URL
+https://xlink.rsc.org/?DOI=a809346f.
+[24] Anthony J. Kim, Raynaldo Scarlett, Paul L. Biancaniello, Talid Sinno, and John C. Crocker.
+Probing interfacial equilibration in microsphere crystals formed by DNA-directed assembly.
+Nat. Mater., 8(1):52–55, 2009. doi: 10.1038/nmat2338. URL https://www.nature.com/art
+icles/nmat2338.
+[25] Kun-Ta Wu, Lang Feng, Ruojie Sha, Rémi Dreyfus, Alexander Y. Grosberg, Nadrian C. Seeman,
+and Paul M. Chaikin. Kinetics of DNA-coated sticky particles. Phys. Rev. E, 88(2):022304,
+2013. doi: 10.1103/PhysRevE.88.022304. URL https://link.aps.org/doi/10.1103/PhysR
+evE.88.022304.
+[26] Flavio Romano and Francesco Sciortino.
+Patterning symmetry in the rational design of
+colloidal crystals. Nat. Commun., 3(1):975, 2012. doi: 10.1038/ncomms1968. URL https:
+//www.nature.com/articles/ncomms1968.
+[27] Rosalind J. Allen, Daan Frenkel, and Pieter Rein Ten Wolde.
+Simulating rare events in
+equilibrium or nonequilibrium stochastic systems. J. Chem. Phys., 124(2):024102, 2006. doi:
+10.1063/1.2140273. URL https://pubs.aip.org/jcp/article/124/2/024102/295559/Sim
+ulating-rare-events-in-equilibrium-or.
+[28] Michael F. Hagan. Modeling viral capsid assembly. In Stuart A. Rice and Aaron R. Dinner,
+editors, Advances in Chemical Physics, pages 1–68. Wiley, 2014. doi: 10.1002/9781118755815.
+ch01. URL https://onlinelibrary.wiley.com/doi/10.1002/9781118755815.ch01.
+[29] Pablo G Debenedetti. Metastable Liquids: Concepts and Principles. Princeton University Press,
+Princeton, N.J., 1996.
+[30] Sean P. Paradiso, Kris T. Delaney, and Glenn H. Fredrickson. Swarm intelligence platform
+for multiblock polymer inverse formulation design. ACS Macro Lett., 5(8):972–976, 2016. doi:
+10.1021/acsmacrolett.6b00494. URL https://pubs.acs.org/doi/10.1021/acsmacrolett.
+6b00494.
+[31] Avni Jain, Jeffrey R. Errington, and Thomas M. Truskett. Inverse design of simple pairwise
+interactions with low-coordinated 3d lattice ground states. Soft Matter, 9(14):3866, 2013. doi:
+10.1039/c3sm27785b. URL https://xlink.rsc.org/?DOI=c3sm27785b.
+[32] Adam F. Hannon, Yi Ding, Wubin Bai, Caroline A. Ross, and Alfredo Alexander-Katz.
+Optimizing topographical templates for directed self-assembly of block copolymers via inverse
+design simulations. Nano Lett., 14(1):318–325, 2014. doi: 10.1021/nl404067s. URL https:
+//pubs.acs.org/doi/10.1021/nl404067s.
+22
+
+
+[33] Zachary M. Sherman, Michael P. Howard, Beth A. Lindquist, Ryan B. Jadrich, and Thomas M.
+Truskett. Inverse methods for design of soft materials. J. Chem. Phys., 152(14):140902, 2020.
+ISSN 0021-9606, 1089-7690. doi: 10.1063/1.5145177. URL https://pubs.aip.org/jcp/art
+icle/152/14/140902/197917/Inverse-methods-for-design-of-soft-materials.
+[34] M. Scott Shell. The relative entropy is fundamental to multiscale and inverse thermodynamic
+problems. J. Chem. Phys., 129(14):144108, 2008. doi: 10.1063/1.2992060. URL https:
+//pubs.aip.org/jcp/article/129/14/144108/187242/The-relative-entropy-is-funda
+mental-to-multiscale.
+[35] Beth A. Lindquist, Ryan B. Jadrich, and Thomas M. Truskett. Communication: Inverse
+design for self-assembly via on-the-fly optimization. J. Chem. Phys., 145(11):111101, 2016. doi:
+10.1063/1.4962754. URL https://pubs.aip.org/jcp/article/145/11/111101/807435/Co
+mmunication-Inverse-design-for-self-assembly-via.
+[36] Beth A. Lindquist, Ryan B. Jadrich, William D. Piñeros, and Thomas M. Truskett. Inverse
+design of self-assembling frank-kasper phases and insights into emergent quasicrystals. J. Phys.
+Chem. B, 122(21):5547–5556, 2018. ISSN 1520-6106, 1520-5207. doi: 10.1021/acs.jpcb.7b11841.
+URL https://pubs.acs.org/jpcbfk/article/122/21/5547/1104910/Inverse-Design-o
+f-Self-Assembling-Frank-Kasper.
+[37] William D. Piñeros, Beth A. Lindquist, Ryan B. Jadrich, and Thomas M. Truskett. Inverse
+design of multicomponent assemblies. J. Chem. Phys., 148(10):104509, 2018. doi: 10.1063/1.50
+21648. URL https://doi.org/10.1063/1.5021648.
+[38] Beth Hsiao-Yen Wei, C. Levi Petix, Qizan Chen, Michael P. Howard, and Jeetain Mittal.
+Design of simple interactions to assemble complex crystals from binary mixtures of colloidal
+particles. Mol. Syst. Des. Eng., 11(4):324–335, 2026. doi: 10.1039/D5ME00129C. URL
+https://xlink.rsc.org/?DOI=D5ME00129C.
+[39] C. Levi Petix, Mohammadreza Fakhraei, Chris A. Kieslich, and Michael P. Howard. Surrogate
+modeling of the relative entropy for inverse design using smolyak sparse grids. J. Chem.
+Theory Comput., 20(4):1538–1546, 2024.
+doi: 10.1021/acs.jctc.3c00651.
+URL https:
+//pubs.acs.org/doi/10.1021/acs.jctc.3c00651.
+[40] Greg Van Anders, Daphne Klotsa, Andrew S. Karas, Paul M. Dodd, and Sharon C. Glotzer.
+Digital alchemy for materials design: Colloids and beyond. ACS Nano, 9(10):9542–9553, 2015.
+doi: 10.1021/acsnano.5b04181. URL https://pubs.acs.org/doi/10.1021/acsnano.5b041
+81.
+[41] Kenneth O. Stanley and Risto Miikkulainen. Evolving neural networks through augmenting
+topologies. Evol. Comput., 10(2):99–127, 2002. doi: 10.1162/106365602320169811. URL
+http://nn.cs.utexas.edu/?stanley:ec02.
+[42] Nikolaus Hansen. The CMA evolution strategy: A tutorial. arXiv, 2016. preprint.
+[43] Stephen Whitelam and Isaac Tamblyn. Neuroevolutionary learning of particles and protocols
+for self-assembly. Phys. Rev. Lett., 127(1):018003, 2021. doi: 10.1103/PhysRevLett.127.018003.
+URL https://link.aps.org/doi/10.1103/PhysRevLett.127.018003.
+[44] Jared O’Leary, Mira M. Khare, and Ali Mesbah. Novelty search for neuroevolutionary rein-
+forcement learning of deceptive systems: An application to control of colloidal self-assembly. In
+23
+
+
+2023 American Control Conference (ACC), pages 2776–2781. IEEE, 2023. doi: 10.23919/ACC
+55779.2023.10155994. URL https://ieeexplore.ieee.org/document/10155994/.
+[45] Gabriele M. Coli, Emanuele Boattini, Laura Filion, and Marjolein Dijkstra. Inverse design of
+soft materials via a deep learning–based evolutionary strategy. Sci. Adv., 8(3):eabj6731, 2022.
+ISSN 2375-2548. doi: 10.1126/sciadv.abj6731. URL https://www.science.org/doi/10.112
+6/sciadv.abj6731.
+[46] Chaohong Wang, Alberto Pérez De Alba Ortíz, and Marjolein Dijkstra.
+Inverse design
+method with enhanced sampling for complex open crystals: Application to novel zeolite self-
+assembly. ACS Nano, 19(18):17423–17437, 2025. doi: 10.1021/acsnano.4c17597. URL
+https://pubs.acs.org/doi/10.1021/acsnano.4c17597.
+[47] Roy Frostig, Matthew James Johnson, and Chris Leary. Compiling machine learning programs
+via high-level tracing, 2018. URL https://mlsys.org/Conferences/doc/2018/146.pdf.
+SysML.
+[48] Samuel S Schoenholz and Ekin D Cubuk. JAX, m.d. a framework for differentiable physics*. J.
+Stat. Mech.: Theory Exp., 2021(12):124016, 2021. ISSN 1742-5468. doi: 10.1088/1742-5468/ac
+3ae9. URL https://iopscience.iop.org/article/10.1088/1742-5468/ac3ae9.
+[49] Carl P. Goodrich, Ella M. King, Samuel S. Schoenholz, Ekin D. Cubuk, and Michael P.
+Brenner.
+Designing self-assembling kinetics with differentiable statistical physics models.
+Proc. Natl. Acad. Sci. U.S.A., 118(10):e2024083118, 2021. ISSN 0027-8424, 1091-6490. doi:
+10.1073/pnas.2024083118. URL https://pnas.org/doi/full/10.1073/pnas.2024083118.
+[50] Wujie Wang, Simon Axelrod, and Rafael Gómez-Bombarelli. Differentiable molecular simulations
+for control and learning. arXiv, 2020. preprint.
+[51] Julia Dshemuchadse, Pablo F. Damasceno, Carolyn L. Phillips, Michael Engel, and Sharon C.
+Glotzer. Moving beyond the constraints of chemistry via crystal structure discovery with
+isotropic multiwell pair potentials. Proc. Natl. Acad. Sci. U.S.A., 118(21):e2024034118, 2021. doi:
+10.1073/pnas.2024034118. URL https://pnas.org/doi/full/10.1073/pnas.2024034118.
+[52] Flavio Romano, Eduardo Sanz, and Francesco Sciortino. Phase diagram of a tetrahedral patchy
+particle model for different interaction ranges. J. Chem. Phys., 132(18):184501, 2010. doi:
+10.1063/1.3393777. URL https://pubs.aip.org/jcp/article/132/18/184501/905487/Ph
+ase-diagram-of-a-tetrahedral-patchy-particle.
+[53] Henry S. Ashbaugh and Harold W. Hatch. Natively unfolded protein stability as a coil-to-globule
+transition in charge/hydropathy space. J. Am. Chem. Soc., 130(29):9536–9542, 2008. doi:
+10.1021/ja802124e. URL https://pubs.acs.org/doi/10.1021/ja802124e.
+[54] Runfang Mao, Brian Minevich, Daniel McKeen, Qizan Chen, Fang Lu, Oleg Gang, and Jeetain
+Mittal. Regulating phase behavior of nanoparticle assemblies through engineering of DNA-
+mediated isotropic interactions. Proc. Natl. Acad. Sci. U.S.A., 120(52):e2302037120, 2023.
+ISSN 0027-8424, 1091-6490. doi: 10.1073/pnas.2302037120. URL https://pnas.org/doi/10.
+1073/pnas.2302037120.
+[55] W. Benjamin Rogers and John C. Crocker. Direct measurements of DNA-mediated colloidal
+interactions and their quantitative modeling. Proc. Natl. Acad. Sci. U.S.A., 108(38):15687–
+15692, 2011. doi: 10.1073/pnas.1109853108. URL https://pnas.org/doi/full/10.1073/pn
+as.1109853108.
+24
+
+
+[56] Fan Cui, Sophie Marbach, Jeana Aojie Zheng, Miranda Holmes-Cerfon, and David J. Pine.
+Comprehensive view of microscopic interactions between DNA-coated colloids. Nat. Commun.,
+13(1):2304, 2022. doi: 10.1038/s41467-022-29853-w. URL https://www.nature.com/article
+s/s41467-022-29853-w.
+[57] Van Duc Nguyen, Suzanne Faber, Zhibing Hu, Gerard H. Wegdam, and Peter Schall. Controlling
+colloidal phase transitions with critical casimir forces. Nat. Commun., 4(1):1584, 2013. doi:
+10.1038/ncomms2597. URL https://www.nature.com/articles/ncomms2597.
+[58] Falko Schmidt, Agnese Callegari, Abdallah Daddi-Moussa-Ider, Battulga Munkhbat, Ruggero
+Verre, Timur Shegai, Mikael Käll, Hartmut Löwen, Andrea Gambassi, and Giovanni Volpe.
+Tunable critical casimir forces counteract casimir–lifshitz attraction. Nat. Phys., 19:271–278,
+2023. doi: 10.1038/s41567-022-01795-6. URL http://dx.doi.org/10.1038/s41567-022-017
+95-6.
+[59] Pengji Zhou and Sharon C. Glotzer. Inverse design of isotropic pair potentials using digital
+alchemy with a generalized fourier potential. Eur. Phys. J. B, 94(12):243, 2021. doi: 10.1140/
+epjb/s10051-021-00250-4. URL https://link.springer.com/10.1140/epjb/s10051-021-0
+0250-4.
+[60] Salvatore Torquato. Inverse optimization techniques for targeted self-assembly. Soft Matter, 5
+(6):1157, 2009. doi: 10.1039/b814211b. URL https://xlink.rsc.org/?DOI=b814211b.
+[61] John D. Weeks, David Chandler, and Hans C. Andersen. Role of repulsive forces in determining
+the equilibrium structure of simple liquids. J. Chem. Phys., 54(12):5237–5247, 1971. doi:
+10.1063/1.1674820. URL https://doi.org/10.1063/1.1674820.
+[62] Marcin Andrychowicz, Filip Wolski, Alex Ray, Jonas Schneider, Rachel Fong, Peter Welinder,
+Bob McGrew, Josh Tobin, Pieter Abbeel, and Wojciech Zaremba. Hindsight experience replay.
+In Advances in Neural Information Processing Systems, volume 30. Curran Associates, Inc.,
+2017.
+[63] Avni Jain, Jeffrey R. Errington, and Thomas M. Truskett. Dimensionality and design of
+isotropic interactions that stabilize honeycomb, square, simple cubic, and diamond lattices.
+Phys. Rev. X, 4(3):031049, 2014. doi: 10.1103/PhysRevX.4.031049. URL https://link.aps
+.org/doi/10.1103/PhysRevX.4.031049.
+[64] William D. Piñeros, Ryan B. Jadrich, and Thomas M. Truskett. Design of two-dimensional
+particle assemblies using isotropic pair interactions with an attractive well. AIP Adv., 7(11):
+115307, 2017. doi: 10.1063/1.5005954. URL https://pubs.aip.org/adv/article/7/11/11
+5307/22449/Design-of-two-dimensional-particle-assemblies.
+[65] É. Marcotte, F. H. Stillinger, and S. Torquato. Optimized monotonic convex pair potentials
+stabilize low-coordinated crystals. Soft Matter, 7:2332–2335, 2011. doi: 10.1039/C0SM01205J.
+URL http://dx.doi.org/10.1039/C0SM01205J.
+[66] William D. Piñeros and Thomas M. Truskett. Designing pairwise interactions that stabilize
+open crystals: Truncated square and truncated hexagonal lattices. J. Chem. Phys., 146(14):
+144501, 2017. doi: 10.1063/1.4979715. URL https://doi.org/10.1063/1.4979715.
+[67] Avni Jain, Jeffrey R. Errington, and Thomas M. Truskett. Communication: Phase behavior of
+materials with isotropic interactions designed by inverse strategies to favor diamond and simple
+25
+
+
+cubic lattice ground states. J. Chem. Phys., 139(14):141102, 2013. doi: 10.1063/1.4825173.
+URL https://doi.org/10.1063/1.4825173.
+[68] K. M. Ho, C. T. Chan, and C. M. Soukoulis. Existence of a photonic gap in periodic dielectric
+structures. Phys. Rev. Lett., 65:3152–3155, 1990. doi: 10.1103/PhysRevLett.65.3152. URL
+https://link.aps.org/doi/10.1103/PhysRevLett.65.3152.
+[69] Mingxin He, John P. Gales, Étienne Ducrot, Zhe Gong, Gi-Ra Yi, Stefano Sacanna, and David J.
+Pine. Colloidal diamond. Nature, 585(7826):524–529, 2020. doi: 10.1038/s41586-020-2718-6.
+URL https://doi.org.
+[70] Peter Mahler Larsen, Søren Schmidt, and Jakob Schiøtz. Robust structural identification
+via polyhedral template matching. Modell. Simul. Mater. Sci. Eng., 24(5):055007, 2016. doi:
+10.1088/0965-0393/24/5/055007. URL https://doi.org/10.1088/0965-0393/24/5/055007.
+[71] Alexander Stukowski. Structure identification methods for atomistic simulations of crystalline
+materials. Modell. Simul. Mater. Sci. Eng., 20(4):045021, 2012. doi: 10.1088/0965-0393/20/4
+/045021. URL https://iopscience.iop.org/article/10.1088/0965-0393/20/4/045021.
+[72] E. Maras, O. Trushin, A. Stukowski, T. Ala-Nissila, and H. Jónsson. Global transition path
+search for dislocation formation in ge on si(001). Comput. Phys. Commun., 205:13–21, 2016.
+doi: https://doi.org/10.1016/j.cpc.2016.04.001. URL https://www.sciencedirect.com/scie
+nce/article/pii/S0010465516300893.
+[73] Yutao Ma, Joseph C. Aulicino, and Andrew L. Ferguson. Inverse design of self-assembling
+diamond photonic lattices from anisotropic colloidal clusters. J. Phys. Chem. B, 125(9):2398–
+2410, 2021. doi: 10.1021/acs.jpcb.0c08723. URL https://pubs.acs.org/doi/10.1021/acs
+.jpcb.0c08723.
+[74] Niladri Patra and Alexei V. Tkachenko. Programmable self-assembly of diamond polymorphs
+from chromatic patchy particles. Phys. Rev. E, 98(3):032611, 2018. doi: 10.1103/PhysRevE.98.
+032611. URL https://link.aps.org/doi/10.1103/PhysRevE.98.032611.
+[75] Adithya N Sreenivasan, C. Levi Petix, Zachary M. Sherman, and Michael P. Howard. relentless:
+Transparent, reproducible molecular dynamics simulations for optimization. J. Chem. Phys.,
+161(21):212502, 2024. doi: 10.1063/5.0233683. URL https://doi.org/10.1063/5.0233683.
+[76] Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and Sergey Levine. Soft actor-critic: Off-policy
+maximum entropy deep reinforcement learning with a stochastic actor. In Proceedings of the
+35th International Conference on Machine Learning, Proceedings of Machine Learning Research,
+pages 1861–1870. PMLR, 2018.
+[77] Scott Fujimoto, Herke van Hoof, and David Meger. Addressing function approximation error in
+actor-critic methods. In Proceedings of the 35th International Conference on Machine Learning,
+Proceedings of Machine Learning Research, pages 1587–1596. PMLR, 2018.
+[78] Herbert Robbins. Some aspects of the sequential design of experiments. Bull. Am. Math. Soc.,
+58(5):527–535, 1952.
+[79] Diederik P. Kingma and Jimmy Ba.
+Adam: A method for stochastic optimization.
+In
+International Conference on Learning Representations (ICLR), 2015. URL https://arxiv.or
+g/abs/1412.6980.
+26
+
+
+[80] J E Lennard-Jones. Cohesion. Proc. Phys. Soc., 43(5):461–482, 1931. doi: 10.1088/0959-5309/
+43/5/301. URL https://iopscience.iop.org/article/10.1088/0959-5309/43/5/301.
+[81] Joshua A. Anderson, Jens Glaser, and Sharon C. Glotzer. HOOMD-blue: A python package
+for high-performance molecular dynamics and hard particle monte carlo simulations. Comput.
+Mater. Sci., 173:109363, 2020.
+doi: 10.1016/j.commatsci.2019.109363.
+URL https:
+//linkinghub.elsevier.com/retrieve/pii/S0927025619306627.
+[82] Erik Bitzek, Pekka Koskinen, Franz Gähler, Michael Moseler, and Peter Gumbsch. Structural
+relaxation made simple. Phys. Rev. Lett., 97(17):170201, 2006. doi: 10.1103/PhysRevLett.97.1
+70201. URL https://link.aps.org/doi/10.1103/PhysRevLett.97.170201.
+[83] Alexander Stukowski. Visualization and analysis of atomistic simulation data with OVITO–
+the Open Visualization Tool.
+Modell. Simul. Mater. Sci. Eng., 18(1):015012, 2010.
+doi:
+10.1088/0965-0393/18/1/015012.
+[84] D. Zeb Rocklin and Xiaoming Mao. Self-assembly of three-dimensional open structures using
+patchy colloidal particles. Soft Matter, 10:7569–7576, 2014. doi: 10.1039/C4SM00587B. URL
+http://dx.doi.org/10.1039/C4SM00587B.
+[85] Zhenli Zhang and Sharon C. Glotzer. Self-assembly of patchy particles. Nano Lett., 4(8):1407–
+1413, 2004. doi: 10.1021/nl0493500. URL https://pubs.acs.org/doi/10.1021/nl0493500.
+[86] Gautam Bordia, Thomas P. Russell, and Ahmad K. Omar. Self-assembly of anisotropic particles
+on curved surfaces. ACS Nano, 19(44):38803–38813, 2025. doi: 10.1021/acsnano.5c15378. URL
+https://pubs.acs.org/doi/10.1021/acsnano.5c15378.
+27
+
+
+Supplementary Information
+Table S1: Converged interaction parameters for each target structure.
+Structure
+σAA
+σBB
+σAB
+λAA
+λAB
+λAA/λAB
+OHC
+1.898
+1.898
+1.000
+0.454
+2.968
+0.153
+SL
+1.562
+1.562
+1.000
+0.976
+1.210
+0.806
+SSS
+0.405
+0.405
+1.000
+0.116
+1.395
+0.083
+BCC
+1.190
+1.190
+1.000
+0.710
+1.346
+0.527
+CD
+1.875
+1.875
+1.000
+0.734
+1.363
+0.539
+SC
+1.589
+1.589
+1.000
+1.042
+1.034
+1.008
+BTr
+1.000
+1.451
+1.000
+1.011
+1.635
+0.619
+Table S2: Training epochs needed by each run for every target structure, with and without HER, with the
+mean and sample standard deviation (Std) across runs.
+Structure
+HER
+Run 1
+Run 2
+Run 3
+Run 4
+Run 5
+Mean
+Std
+BCC
+Yes
+32
+26
+45
+15
+13
+26.2
+13.1
+BTr
+Yes
+12
+13
+14
+13
+16
+13.6
+1.5
+CD
+Yes
+47
+48
+33
+27
+41
+39.2
+9.1
+CD
+No
+47
+43
+52
+40
+26
+41.6
+9.8
+OHC
+Yes
+66
+36
+40
+33
+63
+47.6
+15.7
+SC
+Yes
+14
+12
+12
+13
+11
+12.4
+1.1
+SL
+Yes
+26
+14
+15
+12
+13
+16.0
+5.7
+SSS
+Yes
+42
+39
+35
+48
+22
+37.2
+9.7
+SSS
+No
+61
+80
+40
+46
+49
+55.2
+15.8
+28
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S1: GCRL training dynamics for OHC (run 2 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+29
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S2: GCRL training dynamics for OHC (run 3 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+30
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S3: GCRL training dynamics for OHC (run 4 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+31
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+50
+60
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+50
+60
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S4: GCRL training dynamics for OHC (run 5 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+32
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S5: GCRL training dynamics for SL (run 1 of 5). The first three panels show the evolution of mean
+interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean reward
+(left axis) and average crystal quality (right axis) per epoch.
+33
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S6: GCRL training dynamics for SL (run 2 of 5). The first three panels show the evolution of mean
+interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean reward
+(left axis) and average crystal quality (right axis) per epoch.
+34
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+15
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+15
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S7: GCRL training dynamics for SL (run 3 of 5). The first three panels show the evolution of mean
+interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean reward
+(left axis) and average crystal quality (right axis) per epoch.
+35
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S8: GCRL training dynamics for SL (run 4 of 5). The first three panels show the evolution of mean
+interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean reward
+(left axis) and average crystal quality (right axis) per epoch.
+36
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S9: GCRL training dynamics for SL (run 5 of 5). The first three panels show the evolution of mean
+interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean reward
+(left axis) and average crystal quality (right axis) per epoch.
+37
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S10: GCRL training dynamics for BTr (run 1 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+38
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S11: GCRL training dynamics for BTr (run 2 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+39
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S12: GCRL training dynamics for BTr (run 3 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+40
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S13: GCRL training dynamics for BTr (run 4 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+41
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+15
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+15
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S14: GCRL training dynamics for BTr (run 5 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+42
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S15: GCRL training dynamics for SC (run 1 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+43
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S16: GCRL training dynamics for SC (run 2 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+44
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S17: GCRL training dynamics for SC (run 3 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+45
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S18: GCRL training dynamics for SC (run 4 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+46
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S19: GCRL training dynamics for SC (run 5 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+47
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S20: GCRL training dynamics for CD (run 1 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+48
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S21: GCRL training dynamics for CD (run 2 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+49
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S22: GCRL training dynamics for CD (run 3 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+50
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S23: GCRL training dynamics for CD (run 4 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+51
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S24: GCRL training dynamics for CD (run 5 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+52
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S25: GCRL training dynamics for BCC (run 1 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+53
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S26: GCRL training dynamics for BCC (run 2 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+54
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S27: GCRL training dynamics for BCC (run 3 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+55
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+15
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+15
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S28: GCRL training dynamics for BCC (run 4 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+56
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+5
+10
+Epoch
+0
+1
+2
+3
+ij
+0
+5
+10
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S29: GCRL training dynamics for BCC (run 5 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+57
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S30: GCRL training dynamics for SSS (run 1 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+58
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S31: GCRL training dynamics for SSS (run 2 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+59
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S32: GCRL training dynamics for SSS (run 3 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+60
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S33: GCRL training dynamics for SSS (run 4 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+61
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S34: GCRL training dynamics for SSS (run 5 of 5). The first three panels show the evolution of
+mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel shows the mean
+reward (left axis) and average crystal quality (right axis) per epoch.
+62
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+50
+60
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+50
+60
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S35: GCRL training dynamics for SSS without the HER strategy (run 1 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+63
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+50
+60
+70
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+50
+60
+70
+80
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S36: GCRL training dynamics for SSS without the HER strategy (run 2 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+64
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S37: GCRL training dynamics for SSS without the HER strategy (run 3 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+65
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S38: GCRL training dynamics for SSS without the HER strategy (run 4 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+66
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S39: GCRL training dynamics for SSS without the HER strategy (run 5 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+67
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S40: GCRL training dynamics for CD without the HER strategy (run 1 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+68
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S41: GCRL training dynamics for CD without the HER strategy (run 2 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+69
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+50
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+50
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S42: GCRL training dynamics for CD without the HER strategy (run 3 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+70
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S43: GCRL training dynamics for CD without the HER strategy (run 4 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+71
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+Epoch
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+Mean Reward
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S44: GCRL training dynamics for CD without the HER strategy (run 5 of 5). The first three panels
+show the evolution of mean interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right
+panel shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+72
+
+
+1.00
+0.80
+0.60
+0.40
+0.20
+0.01
+T *
+0
+50000
+100000
+t/
+0.0
+0.5
+1.0
+Crystallization fraction
+(a) square lattice
+1.00
+0.80
+0.60
+0.40
+0.20
+0.01
+T *
+0
+50000
+100000
+t/
+0.0
+0.5
+1.0
+Crystallization fraction
+(b) open honeycomb
+1.00
+0.80
+0.60
+0.40
+0.20
+0.01
+T *
+0
+50000
+100000
+t/
+0.0
+0.5
+1.0
+Crystallization fraction
+(c) square single stripe
+1.00
+0.80
+0.60
+0.40
+0.20
+0.01
+T *
+0
+50000
+100000
+t/
+0.0
+0.5
+1.0
+Crystallization fraction
+(d) binary triangular kagome
+1.00
+0.80
+0.60
+0.40
+0.20
+0.01
+T *
+0
+50000
+100000
+t/
+0.0
+0.5
+1.0
+Crystallization fraction
+(e) simple cubic
+1.00
+0.80
+0.60
+0.40
+0.20
+0.01
+T *
+0
+50000
+100000
+t/
+0.0
+0.5
+1.0
+Crystallization fraction
+(f) cubic diamond
+1.00
+0.80
+0.60
+0.40
+0.20
+0.01
+T *
+0
+50000
+100000
+t/
+0.0
+0.5
+1.0
+Crystallization fraction
+(g) body-centered cubic
+Density
+/8
+/4
+/2
+2
+4
+}
+Figure S45: Density sweep for all target structures. MD simulations using the GCRL-designed pair
+potentials were performed at number densities of 1/8, 1/4, 1/2, 2 and 4 times the training density, with the
+particle number fixed at the validation system size and the same cooling protocol as in the training runs,
+extended to 105τ as in the validation runs. Crystallization fractions were evaluated as in the main text.
+73
+
+
+Relative-entropy minimization
+The relative-entropy framework[34, 75] iteratively refines the pair potential parameters α by
+minimizing the difference between the radial distribution function (RDF) sampled under the current
+potential, g(r|α(i)), and the target RDF, gtgt(r), obtained from a pinned-lattice MD simulation. At
+each iteration i, the parameter update takes the form
+α(i+1) = α(i) + η
+Z ∞
+0
+drf(r)
+h
+g(r|α(i)) −gtgt(r)
+i h
+∇αu(r|α(i))
+i
+,
+(S1)
+where
+f(r) =
+(
+r
+(2D),
+r2
+(3D),
+(S2)
+η is a vector of learning rates set empirically, and ∇αu(r|α(i)) is the gradient of the pair potential
+with respect to the design parameters at current training epoch. The update drives the sampled
+RDF toward the target by adjusting the potential in proportion to the structural mismatch at each
+separation r. Relative-entropy minimization was applied on the Python program RELENTLESS, a
+Molecular Dynamics software designed to optimize simulations.
+74
+
+
+1.44
+1.45
+1.46
+1.47
+1.48
+ii
+0
+1
+2
+3
+ii
+= [0.5, 0.20, 0.20]
+0
+1
+2
+3
+ij
+1.44
+1.45
+1.46
+1.47
+1.48
+ii
+0
+1
+2
+3
+ii
+= [1, 0.20, 0.20]
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ii
+= [100, 0.20, 0.20]
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+Figure S46: Relative-entropy minimization for CD under different learning rates η = [ησ, ηλii, ηλij]⊤. Each
+row shows the evolution of σii, λii and λij over training epochs for one learning rate. The σii axes of the first
+two rows are magnified.
+75
+
+
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+1
+2
+3
+ii
+= [0.083, 0.20, 0.20]
+0
+1
+2
+3
+ij
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+1
+2
+3
+ii
+= [0.25, 0.20, 0.20]
+0
+1
+2
+3
+ij
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+1
+2
+3
+ii
+= [0.5, 0.20, 0.20]
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+Epoch
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ii
+= [1, 0.20, 0.20]
+0
+10
+20
+30
+40
+Epoch
+0
+1
+2
+3
+ij
+Figure S47: Relative-entropy minimization for SSS under different learning rates η = [ησ, ηλii, ηλij]⊤. Each
+row shows the evolution of σii, λii and λij over training epochs for one learning rate.
+76
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+10
+20
+30
+40
+50
+60
+Epoch
+0
+1
+2
+3
+ij
+0
+10
+20
+30
+40
+50
+60
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S48: NEAT training dynamics for CD (run 2 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+77
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S49: NEAT training dynamics for CD (run 3 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+78
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S50: NEAT training dynamics for CD (run 4 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+79
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S51: NEAT training dynamics for CD (run 5 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+80
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S52: NEAT training dynamics for SSS (run 1 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+81
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S53: NEAT training dynamics for SSS (run 2 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+82
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S54: NEAT training dynamics for SSS (run 3 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+83
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S55: NEAT training dynamics for SSS (run 4 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+84
+
+
+0
+1
+2
+3
+ii
+0.5
+1.0
+1.5
+2.0
+2.5
+ii
+0
+20
+40
+60
+80
+Epoch
+0
+1
+2
+3
+ij
+0
+20
+40
+60
+80
+Epoch
+1.00
+0.75
+0.50
+0.25
+0.00
+Mean Reward
+Mean Reward
+Crystal Quality
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Average Crystal Quality
+Figure S56: NEAT training dynamics for SSS (run 5 of 5). The first three panels show the evolution
+of population-averaged interaction parameters [σii, λii, λij]⊤over training epochs. The bottom-right panel
+shows the mean reward (left axis) and average crystal quality (right axis) per epoch.
+85

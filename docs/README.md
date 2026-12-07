@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-06</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-07</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-06 00:41:07 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-07 00:47:32 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>12月6日共筛选19篇论文，精读7篇、速读12篇，重点聚焦多智能体云环境检索与多模态推理、LLM幻觉检测与纠正。</p>
-<p>最值得看的是9.0分的多智能体检索/多模态推理编排，以及8.0分的FastDC幻觉检测纠正；速读中的GT-VLM几何Token推理与VLM空间推理缺口也值得关注。</p>
-<p>普通读者可先读两篇精读论文的摘要与结论，再按兴趣延伸到速读中的几何推理或生物设计方向。</p>
+<p>今日筛选19篇论文并精读7篇，重点聚焦空间推理与生物铸造世界模型。最值得看的是GeoRecall的跨层级几何与历史证据重读（9.0分）和MetaBioFab的自建自规划生物铸造世界模型（9.0分）。普通读者可先读这两篇精读，再按需浏览速读中的分子生成与轻量空间智能体方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -83,9 +81,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Multi-Agent System for Orchestrating Retrieval and Multimodal Reasoning in Cloud Environments">Multi-Agent System for Orchestrating Retrieval and Multimodal Reasoning in Cloud Environments</span></li><li><span class="dpr-home-dashboard-paper-title" title="FastDC: Efficient Execution of Hallucination Detection and Correction for Large Language Models">FastDC: Efficient Execution of Hallucination Detection and Correction for Large Language Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="EXACT: executable answer contracts for tool-augmented medical visual reasoning">EXACT: executable answer contracts for tool-augmented medical visual reasoning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="GeoRecall: Streaming Spatial Reasoning through Cross-Level Geometry and Historical Evidence Re-reading">GeoRecall: Streaming Spatial Reasoning through Cross-Level Geometry and Historical Evidence Re-reading</span></li><li><span class="dpr-home-dashboard-paper-title" title="MetaBioFab: towards a world model for self-building and self-planning biofoundries">MetaBioFab: towards a world model for self-building and self-planning biofoundries</span></li><li><span class="dpr-home-dashboard-paper-title" title="Do Self-Improving Vision-Language Agents Really Learn to See? Diagnosing and Mitigating Evidence Drift">Do Self-Improving Vision-Language Agents Really Learn to See? Diagnosing and Mitigating Evidence Drift</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>5</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>6</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,9 +94,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="GT-VLM: Learning to Reason and Act with Geometry Tokens">GT-VLM: Learning to Reason and Act with Geometry Tokens</span></li><li><span class="dpr-home-dashboard-paper-title" title="Inference-time Steering in Biological Design with Multimodal Meta Flow Maps">Inference-time Steering in Biological Design with Multimodal Meta Flow Maps</span></li><li><span class="dpr-home-dashboard-paper-title" title="Recognition Gains, Compositional Gaps: Rethinking Spatial Reasoning in Vision-Language Models">Recognition Gains, Compositional Gaps: Rethinking Spatial Reasoning in Vision-Language Models</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Dual-Loop Active Learning for Low-Data De Novo Molecular Generation under CNS and Docking Constraints">Dual-Loop Active Learning for Low-Data De Novo Molecular Generation under CNS and Docking Constraints</span></li><li><span class="dpr-home-dashboard-paper-title" title="SpatialPaw: Delegating Spatial Reasoning for Fast, Lightweight Training-Free Agents">SpatialPaw: Delegating Spatial Reasoning for Fast, Lightweight Training-Free Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="SPARK: Path-Aware Experiential Self-Evolution for VLMs Spatiotemporal Reasoning">SPARK: Path-Aware Experiential Self-Evolution for VLMs Spatiotemporal Reasoning</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>12</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>8</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>4</strong></span></div>
 </section>
 </div>
 

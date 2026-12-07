@@ -1,0 +1,890 @@
+Title: GeoRecall: Streaming Spatial Reasoning through Cross-Level Geometry and Historical Evidence Re-reading
+
+URL Source: https://arxiv.org/pdf/2611.40597v1
+
+Published Time: Tue, 01 Dec 2026 05:12:00 GMT
+
+Number of Pages: 19
+
+Markdown Content:
+## GeoRecall: Streaming Spatial Reasoning through Cross-Level Geometry and Historical Evidence Re-reading 
+
+Tianyu Geng 1, Yuhan Liu 2, Jianning Chi 1, Hansen Zhang 1, Yifan Zhao 1, Pei Fu 21Northeastern University 2Xiaomi, SeerRay Team 
+
+gengtianyu@mails.neu.edu.cn (a) Evidence first, question later  
+
+> Earlier spatial evidence
+
+Question not yet known Latest view 
+
+1 2 3 4 5 6
+
+Question arrives (42 s) 
+
+> Based on the visual information accumulated so far, please provide the room’s length, width, and area.
+
+Streaming observations Time 
+
+(b) Two requirements for historical reasoning 
+
+1 Availability Visual Features Aligned Geometry 
+
+> Source ID
+> Is the evidence retained?
+
+2 Accessibility ? Re-read geometry for room-scale estimation. 
+
+(c) GeoRecall: retain and revisit 
+
+Online encoding 
+
+Historical Evidence Memory  
+
+> Frame i Visual Features Geometry Features
+
+…… 
+
+> Frame j Visual Features Geometry Features
+
+……
+
+?
+
+> Question After Stop
+> QHER
+> Re-read geometry
+
+Question-conditioned source reading 
+
+…
+
+> Re-read historical geometry for room-scale estimation.
+> Bounded Dual-KV Management (BDKM)
+> Optional anchor protection
+
+i j k          
+
+> Geometry KV Qwen KV
+> Room-scale Estimate Length Width Area GT (Ground Truth) 4.30 m 3.50 m 15.05 m²
+> Pred (Ours) 4.35 m 3.57 m 15.53 m²
+
+CVGI 
+
+> 12
+> Complementary views support room-scale estimation.
+> Complementary
+> later view
+> (Viewpoint 2)
+> Partial local observation
+> (Viewpoint 1)
+
+Figure 1. Motivation of GeoRecall. (a) Questions may arrive after relevant observations have entered the stream. (b) Historical reasoning requires evidence retention and question-conditioned access. (c) GeoRecall retains source-indexed visual–geometric evidence for historical re-reading, with optional bounded dual-KV management. 
+
+Abstract 
+
+Streaming spatial question answering requires vision-language models (VLMs) to reason over causally ob-served RGB streams, where relevant spatial evidence may appear before a query arrives. Despite advances in geometry-enhanced VLMs, integrating multilevel ge-ometric information during streaming observation and accessing corresponding historical geometry at answer time remain challenging. To address these challenges, we propose GeoRecall, a streaming spatial reason-ing framework that couples observation-time multilevel visual–geometric interaction with answer-time histori-cal evidence re-reading. It comprises two complemen-tary mechanisms: Cross-Level Visual–Geometric In-teraction (CVGI) and Question-Conditioned Historical Evidence Re-reading (QHER). CVGI injects multilevel causal geometric features into evolving visual repre-sentations at multiple language-model layers. QHER decouples question-agnostic evidence preservation dur-ing streaming observation from question-conditioned retrieval at answer time. Specifically, when answer generation is triggered, the current question guides the construction of source-bound Evidence Tokens from re-tained observations. Geometry Readers then use these tokens to progressively access the corresponding mul-tilevel geometric features retained in memory, refining the representation of historical spatial evidence with-1arXiv:2611.40597v1 [cs.CV] 30 Nov 2026 out re-encoding past frames. As an auxiliary, training-free inference extension, Bounded Dual-KV Manage-ment (BDKM) independently manages the Geometry KV and Qwen KV caches under separate capacity bud-gets during long-stream inference. Experiments across four benchmarks show that GeoRecall achieves state-of-the-art overall performance on Stream3D-Bench and competitive results on three additional spatial bench-marks. These results highlight the effectiveness of in-tegrating multilevel geometry during streaming obser-vation and question-conditioned re-reading of histori-cal geometric evidence for causal spatial reasoning in streaming environments. 
+
+1. Introduction 
+
+Spatial question answering from live RGB streams re-quires vision–language models (VLMs) to reason over observations as they arrive, rather than after a com-plete video is available. As illustrated in Fig. 1(a), rel-evant spatial evidence may precede a question, while later observations may no longer contain the corre-sponding view. Models must therefore construct spa-tial representations causally and preserve historical ev-idence for later reasoning. Recent 3D models, including DUSt3R [29], VGGT [26], CUT3R [27], and StreamVGGT [48], make geometric representations increasingly accessi-ble from RGB inputs. Geometry-enhanced VLMs, including VLM-3R [8], SpaceMind [45], Spatial-Stack [41], and GUIDE [25], explore visual–geometric integration; GeoWeaver [21], GeoThinker [14], and GeoReader [15] study geometry-grounded reasoning. Stream3D-VLM [40] and SpaTime [39] extend geomet-ric reasoning to sequential observations. However, inte-grating multilevel geometry into evolving visual repre-sentations across multiple language-model layers under causal streaming constraints remains challenging. Beyond online geometric integration, streaming models must also preserve historical evidence and retrieve its corresponding geometry for later ques-tions. VideoLLM-online [3] studies online video in-ference; ReKV [7], StreamKV [5], and MuKV [33] ex-plore historical representation retrieval. FluxMem [34], VLM 2 [20], and Q-GeoMem [10] investigate visual or geometric memory. As shown in Fig. 1(b), histori-cal spatial reasoning requires both evidence availability and question-dependent accessibility: evidence must be retained before a question is known and later accessed according to that question. This calls for separating question-agnostic evidence preservation from answer-time geometric retrieval while maintaining source cor-respondence between historical visual evidence and re-tained geometry. Long streams also increase mem-ory use in geometric and language-model KV caches. H2O [44], SnapKV [16], and IncVGGT [9] offer cache-management strategies, but the distinct KV structures and retention needs of geometry encoders and VLMs motivate separate policies. To address these challenges, we propose GeoRecall, a streaming spatial reasoning framework that couples observation-time multilevel geometric interaction with answer-time historical evidence re-reading. As illus-trated in Fig. 1(c) and Fig. 2, it comprises two comple-mentary mechanisms. Cross-Level Visual–Geometric Interaction (CVGI) aligns multilevel causal geometric features and injects them into evolving visual repre-sentations at multiple language-model layers during streaming observation. Question-Conditioned Histor-ical Evidence Re-reading (QHER) separates question-agnostic evidence preservation from answer-time geo-metric retrieval. The current question guides the con-struction of source-bound Evidence Tokens from re-tained observations, which direct Geometry Readers to progressively access corresponding multilevel geomet-ric features retained in memory, thereby refining the representation of historical spatial evidence without re-encoding past frames. We also introduce Bounded Dual-KV Management (BDKM) as a separately evalu-ated, training-free inference extension. It applies inde-pendent budgets to the geometry and Qwen KV caches, pruning geometry tokens by attention importance and evicting Qwen frame groups, while protecting jointly selected visual–geometric anchors only in the Qwen cache. Our contributions are summarized as follows: • We propose GeoRecall, coupling observation-time multilevel geometric interaction with answer-time historical evidence re-reading, and introduce BDKM as a separately evaluated, training-free extension for bounded management of the geometry and Qwen KV caches. • We develop CVGI and QHER as complementary mechanisms for multilevel visual–geometric fusion and question-conditioned historical geometry ac-cess. QHER combines question-agnostic evidence preservation, source-bound Evidence Tokens, and progressive retrieval through multilevel Geometry Readers. • We evaluate GeoRecall on four benchmarks, achiev-ing a state-of-the-art overall QA score of 71.4 on Stream3D-Bench and competitive results on VSI-Bench, OST-Bench, and MindCube-Tiny. 22. Related Work 
+
+Geometry-Augmented Spatial Reasoning. Geometry-enhanced VLMs incorporate geometric representations to support spatial understanding. SpatialStack [41] and GUIDE [25] progressively inject multilevel geom-etry into language-model layers, while GeoReader [15] learns to read latent geometric representations. For streaming applications, geometric integration must re-spect causal visibility while updating visual represen-tations as new observations arrive. Streaming Spatial Question Answering. Streaming video models process evolving observations and deter-mine when to respond. VideoLLM-online [3] stud-ies online video inference. Stream3D-VLM [40] com-bines incremental geometry, visual–spatial fusion, and response decisions, while SpaTime [39] investigates causal geometry and response-time supervision. When relevant observations precede a question, spatial rea-soning additionally requires access to evidence that is no longer visible in the current view. Question-Conditioned Historical Evidence Retrieval. Historical memory supports reasoning beyond the cur-rent observation. ReKV [7] retrieves historical video representations, while VLM 2 [20] investigates visual memory for spatial reasoning. Q-GeoMem [10] com-bines question relevance and bank-relative novelty to guide evidence replacement and reading in a semantic– geometric memory. A central consideration is how evidence can be preserved before future questions are known and later accessed according to their spatial re-quirements, while maintaining correspondence with its source observations. Memory-Efficient Streaming Video and Geometry. Long-stream inference requires controlling the growth of internal states. StreamingLLM [32] and H 2O [44] study KV retention, while IncVGGT [9] investigates memory-efficient streaming geometry. Combining geo-metric and language processing introduces caches with different structures and retention requirements, mak-ing resource control and preservation of useful histori-cal information a joint challenge. 
+
+3. Method 
+
+3.1. Overview 
+
+We consider streaming spatial question answering over sequential RGB observations I = {It}Tt=1 . A question 
+
+qτ arrives at observation time τ , and answer generation is triggered at ts ≥ τ according to the model’s response decision. At ts, only the available causal observation prefix is accessible, so relevant spatial evidence may originate from observations both before and after ques-tion arrival. We propose GeoRecall (Fig. 2), whose core con-sists of two complementary mechanisms: Cross-Level Visual–Geometric Interaction (CVGI) and Question-Conditioned Historical Evidence Re-reading (QHER). The frozen Qwen visual encoder [2] and causal StreamVGGT geometry encoder [48] provide comple-mentary representations. During observation, CVGI injects multilevel geometry into evolving visual repre-sentations, while Historical Evidence Memory MEt pre-serves bounded, source-indexed visual–geometric fea-tures. At answer time, QHER constructs source-bound Evidence Tokens and retrieves corresponding histor-ical geometry through multilevel Geometry Readers. Separately, Bounded Dual-KV Management (BDKM) serves as a training-free inference extension, indepen-dently managing Geometry KV CGt and Qwen KV CQt
+
+under separate capacity budgets, with representative anchors protected only in Qwen KV. Historical Evi-dence Memory remains independent of both runtime KV caches. 
+
+3.2. Cross-Level Visual–Geometric Interaction 
+
+Causal feature extraction and alignment. For each incoming observation It, the frozen Qwen visual en-coder and merger produce V 0 
+
+> t
+
+= Fvis (It). In paral-lel, StreamVGGT processes the observation using its causal KV state and extracts geometric features at three levels LG = {11 , 17 , 23 }:
+
+({G(ℓ) 
+
+> t
+
+}ℓ∈L G , CGt
+
+) = Fgeo (It, CGt−1). (1) Spatial patch features support visual–geometric inter-action, while camera and register tokens participate in geometry encoding. To align geometry with Qwen vi-sual tokens, spatially aligned 2×2 geometry patches are concatenated along the channel dimension and mapped into Qwen’s hidden space through a shared trainable projector: 
+
+Z(ℓ) 
+
+> t
+
+= P
+
+(
+
+Align 2×2(G(ℓ) 
+
+> t
+
+)
+
+)
+
+, ℓ ∈ L G. (2) Observation-time visual–geometric fusion. CVGI first augments the input visual embeddings with a gated residual from the final geometry level G23 :
+
+˜V 0 
+
+> t
+
+= V 0 
+
+> t
+
++ tanh( a) Z(23)  
+
+> t
+
+. (3) It then injects G11 , G17 , and G23 after Qwen blocks 
+
+KA = {0, 1, 2}, respectively. All block indices use zero-based indexing. Let H(k) 
+
+> t
+
+denote the visual hidden states immediately after block k and before geometric interaction: 
+
+˜H(k) 
+
+> t
+
+= H(k) 
+
+> t
+
++ tanh( αk) σ
+
+(
+
+gk(H(k) 
+
+> t
+
+)
+
+)
+
+⊙ Z(ℓ(k))  
+
+> t
+
+, (4) 3(a) Online CVGI (b) QHER 
+
+(c) BDKM  
+
+> RGB Stream
+> Qwen Vision Stream VGGT
+> Visual Tokens v
+
+Qwen Backbone 
+
+B0 B1 B2 
+
+> 2 × 2
+> Align
+> Shared projection P
+
+G17 
+
+v′ = v + gate(v) ⊙ P(g) (Cross-level Gated Injection) 
+
+Source-indexed Evidence Memory (Question-agnostic)   
+
+> Recent Historical Record for observation i
+
+[ : , ]i
+
+Vi0 Gi 
+
+> Question Query
+> Condition cτ
+> Latest Visual Summary
+
+Answer-time Evidence Construction 
+
+> Local
+> Context
+> Evidence Tokens
+
+i
+
+Qwen (Evidence-guided Progressive Reading) 
+
+B1 B3 B5Reader Reader Reader Answer 
+
+G11  
+
+> Geometry KV
+> Qwen KV
+> Importance-based Token Pruning
+> Frame-group Eviction
+> Joint Visual–Geometric
+> Anchor Selection
+> Optional Anchor Protection
+> (to Qwen KV only)
+> Historical Evidence
+> Memory is separate from both KV caches.
+
+G11 G23  
+
+> G23
+> input
+> pre-fusion pre-projection
+> Retained V ᵢ⁰
+> Visual–geometric features
+
+Source-bound attention (Question-conditioned)  
+
+> Evidence tokens (i) Source geometry (i)
+> ··· ···
+> QKV
+> Attention
+> ×
+
+γ
+
+> gate
+> +
+> Updated evidence
+> ···
+
+G17 G23 Figure 2. Overall architecture of GeoRecall. (a) CVGI integrates multilevel causal geometry into Qwen representations while retaining source-indexed evidence. (b) QHER constructs question-conditioned Evidence Tokens for source-bound geometry retrieval. (c) BDKM selects joint visual–geometric frame anchors and applies cache-specific retention across Geometry and Qwen KV caches. 
+
+where ℓ(0) = 11 , ℓ(1) = 17 , and ℓ(2) = 23 . Here, gk
+
+predicts a visual-token-level gate, while αk controls the overall residual strength. The input residual parameter 
+
+a and layer scales αk are initialized to zero; gate logits are also initialized to zero, yielding an initial sigmoid value of 0.5. Thus, geometric residual updates start at zero, while all associated parameters remain trainable. In parallel, Historical Evidence Memory MEt retains pre-fusion visual features and spatially aligned, pre-projection geometric patches from completed observa-tions, together with their source correspondence, for subsequent QHER retrieval. 
+
+3.3. Question-Conditioned Historical Evidence Re-reading 
+
+Question-agnostic historical evidence preservation. QHER separates question-agnostic evidence preser-vation from question-conditioned retrieval at answer time. For each completed observation f , MEt stores pre-fusion visual features, aligned multilevel geometric features before projection, spatial coordinates, validity masks, and source metadata. It retains up to eight re-cent and eight historical observations, with historical entries compressed into grids of at most 7 × 7, preserv-ing spatial correspondence between visual regions and geometry independently of future questions. Question-conditioned evidence construction. When a question qτ arrives, its representation hqτ is extracted from the final normalized Qwen hidden state at the last valid question token and retained during subsequent observations. At answer time ts, it is combined with the latest visual summary: 
+
+cτ = ϕq
+
+(hqτ , Pool( V 0 
+
+> ts
+
+)) . (5) This condition guides patch- and frame-level relevance estimation using visual relevance, pooled context, and temporal distance: 
+
+sf = Score frame (cτ , wf , ¯Vf , ∆tf ),πf = Softmax f ∈F t (sf ), (6) where wf = {wf,j }j and ¯Vf = Pool( V 0 
+
+> f
+
+). The priorities provide soft relevance estimates rather than hard frame selection: tokens are constructed for every nonempty region, while πf modulates subsequent geometric write gates. Each retained observation is divided into four spa-tial regions Rf,r . For each nonempty region, QHER constructs a question-weighted local token and a mean-pooled context token: 
+
+zloc  
+
+> f,r
+
+=
+
+∑ 
+
+> j∈R f,r
+
+wf,j V 0
+
+> f,j
+
+∑ 
+
+> j∈R f,r
+
+wf,j + ϵ ,zctx  
+
+> f,r
+
+= 1
+
+|R f,r |
+
+∑
+
+> j∈R f,r
+
+V 0 
+
+> f,j
+
+.
+
+(7) 4Token-type, region, and relative-time embeddings are then added: 
+
+esf,r = zsf,r + Etype (s)+ Eregion (r) + Etime (∆ tf ),s ∈ { loc , ctx }.
+
+(8) Each token retains its source-observation address for geometry retrieval. With four regions and at most two tokens per region, each observation contributes at most eight tokens, yielding at most 128 tokens for sixteen re-tained observations. They are appended after the com-pleted user message and before the assistant header, without re-encoding historical frames. Source-constrained progressive geometry reading. For each Evidence Token e, Geometry Readers retrieve fea-tures only from its associated source observation f (e).They operate after Qwen blocks KB = {1, 3, 5}, paired with G11 , G17 , and G23 , respectively (zero-based in-dexing). Unlike CVGI, they update Evidence Token states rather than current visual representations. Aquestion-conditioned query is formed as: 
+
+Q(k) 
+
+> e
+
+= W (k) 
+
+> Q
+
+LN( h(k) 
+
+> e
+
+)+ ρkW (k) 
+
+> c
+
+LN( cτ ). (9) Geometric keys and values are projected from the source observation, with spatial coordinates incorpo-rated into the keys. Source-constrained attention com-bines a validity mask and spatial prior: 
+
+S(k) 
+
+> e
+
+= Q(k) 
+
+> e
+
+(K(k) 
+
+> f(e)
+
+)⊤
+
+√dk
+
+,A(k) 
+
+> e
+
+= Softmax 
+
+(
+
+S(k) 
+
+> e
+
++ B(k) 
+
+> e
+
++ Mf (e)
+
+)
+
+.
+
+(10) Frame priority further modulates the geometric write gate: 
+
+ue,k = gwrite  
+
+> k
+
+(h(k) 
+
+> e
+
+, c τ , E type (e)) + log( N π f (e) + ϵ),βe,k = σ(ue,k ),
+
+(11) where N = |F t| is the number of retained observations. Retrieved geometry is projected into Qwen’s hidden space and integrated through a gated residual: 
+
+r(k) 
+
+> e
+
+= W (k)
+
+> O
+
+(
+
+A(k) 
+
+> e
+
+U (k) 
+
+> f(e)
+
+)
+
+,
+
+˜h(k) 
+
+> e
+
+= h(k) 
+
+> e
+
++ γkβe,k r(k) 
+
+> e
+
+.
+
+(12) The Reader output projection is zero-initialized, while 
+
+γk is initialized to 0.1.Within each source observation, local tokens use a smoothed spatial prior favoring their corresponding re-gions while allowing access to other valid locations; context tokens attend to all valid locations. Successive Readers and intervening Qwen blocks progressively re-fine historical evidence according to the current ques-tion, without re-encoding past frames. 
+
+3.4. Bounded Dual-KV Management 
+
+For long-stream inference, BDKM provides auxiliary, training-free cache management with independent ca-pacity budgets for StreamVGGT Geometry KV and Qwen KV. It applies attention-based token pruning to Geometry KV and frame-group eviction to Qwen KV. Representative anchors selected using joint visual– geometric features receive additional protection only in Qwen KV, within its fixed budget. Both caches remain separate from the Historical Evidence Memory used by QHER. Details of the cache policies and configuration are provided in Appendix C.1. 
+
+4. Experiments 
+
+4.1. Experimental Setup 
+
+4.1.1. Datasets 
+
+We evaluate GeoRecall on four benchmarks: Stream3D-Bench [40], VSI-Bench [35], OST-Bench [18], and MindCube-Tiny [28]. These benchmarks cover streaming spatial QA, spatial reasoning, online spatio-temporal understanding, and multi-view spatial reasoning. 
+
+4.1.2. Evaluation Metrics 
+
+For Stream3D-Bench, we report overall QA scores, nine subtask scores, and answer-timing accuracy (ATA). Stream3D-VLM and GeoRecall share the same item-level open-ended answer (OEA) scoring protocol; other reference results retain their published evaluation pro-tocols. For VSI-Bench, numerical and multiple-choice tasks are evaluated using mean relative ac-curacy and accuracy, respectively. For OST-Bench and MindCube-Tiny, we report task-wise and average scores following their public evaluation procedures. In-ference latency and GPU memory usage are reported in the corresponding experiments. Appendix B.4 de-tails the OEA scoring rules and resource measurement conventions. 
+
+4.1.3. Comparison Methods 
+
+We compare against four groups of methods: pro-prietary API models, including GPT-4o [22], GPT-5 [23], Gemini-1.5 Pro [11], and Gemini-2.5 Pro [6]; general-purpose VLMs, including LLaVA-Video [43], InternVL3 [47], InternVL3.5 [30], Qwen2.5-VL [2], Qwen3-VL [1], LongVILA [4], VILA-1.5 [17], LLaVA-OneVision [13], and LLaVA-NeXT-Video [42]; stream-ing VLMs, including VideoLLM-online [3], Spatial-5Table 1. Stream3D-Bench results at 1 FPS. NA, MCA, and OEA denote numerical, multiple-choice, and open-ended QA; ATA denotes answer-timing accuracy. Published results are reported from the respective papers; FT denotes fine-tuned. Best and second-best values per metric are bold and underlined, respectively. 
+
+Method Avg. ↑ Backward Tracing Realtime Perception Forward Response Answer- TTFT End2End Memory Image NA MCAOEA NA MCAOEA NA MCAOEA Timing Acc. ↑ Latency ↓ Latency ↓ Usage ↓ Resolution Proprietary Models (API) GPT-4o 28.0 10.5 36.3 24.9 31.1 34.8 51.1 10.2 29.9 23.0 55.9% – – – 1296 ×968 GPT-5 35.0 18.7 44.1 33.6 38.0 46.2 52.8 12.9 30.6 37.7 61.7% – – – 1296 ×968 Open-source Models LLaVA-Video-7B 20.4 12.7 34.6 11.4 21.6 28.6 38.0 10.2 20.3 6.5 55.9% 650 ms 2.84 s 25.8 G 1152 ×768 InternVL3-8B 24.1 22.1 34.4 6.8 30.7 31.2 40.0 18.3 27.2 5.9 19.8% 1034 ms 5.65 s 40.5 G 1024 ×765 InternVL3.5-8B 27.0 21.4 36.2 17.6 28.2 38.2 42.4 25.2 25.8 8.2 23.0% 1771 ms 6.72 s 43.1 G 1024 ×765 Qwen2.5-VL-7B 22.5 11.6 36.3 13.6 23.1 33.2 39.4 11.3 28.4 5.5 19.2% 325 ms 3.16 s 40.0 G 1008 ×784 Qwen2.5-VL-32B 29.3 14.1 40.3 35.7 28.7 37.6 43.2 22.4 30.2 11.5 35.2% 560 ms 5.87 s 91.6 G 1008 ×784 Qwen3-VL-8B 19.0 2.5 33.2 20.2 16.0 33.4 28.4 4.6 24.7 8.3 61.7% 150 ms 1.56 s 28.8 G 1024 ×768 Qwen3-VL-32B 23.1 4.9 34.2 35.9 19.4 32.0 31.8 7.3 29.2 13.5 66.4% 282 ms 3.22 s 65.5 G 1024 ×768 Streaming Dialogue VLMs VideoLLM-online-8B (FT) 34.6 28.8 40.9 27.8 31.3 37.9 44.6 38.2 32.7 29.2 70.2% 120 ms 1.29 s 28.4 G 384 ×384 Qwen2.5-VL-7B (FT) 47.8 45.6 56.6 45.4 45.7 44.6 48.7 46.6 57.4 39.8 73.1% 106 ms 0.53 s 36.8 G 504 ×392 Stream3D-VLM-4B 54.6 58.1 61.2 45.2 58.8 57.3 52.8 55.3 60.6 41.9 75.4% 43 ms 0.24 s 20.7 G 504 ×392 Stream3D-VLM-8B 58.8 59.8 67.9 50.5 61.4 61.5 54.3 58.1 66.7 49.4 86.7% 62 ms 0.39 s 36.6 G 504 ×392 GeoRecall-4B (Ours) 71.4 66.1 84.1 57.5 65.7 80.7 58.8 73.0 90.6 66.4 96.5% 124.0 ms 0.35 s 15.0 G 504 ×392 
+
+Table 2. VSI-Bench results. Numerical tasks use mean relative accuracy, while multiple-choice tasks use accuracy. Published task scores are taken from the cited evaluation sources. Best and second-best scores are bold and underlined, respectively. 
+
+Method Online Avg. ↑ Numerical Answer Multiple-Choice Answer Obj. Cnt. Abs. Dist. Obj. Size Room Size Rel. Dist. Rel. Dir. Route PlanAppr. Order Proprietary Models (API) GPT-4o × 34.0 46.2 5.3 43.8 38.2 37.0 41.3 31.5 28.5 Gemini-1.5 Pro × 45.4 56.2 30.9 64.1 43.6 51.3 46.3 36.0 34.6 Gemini-2.5 Pro × 51.5 43.8 34.9 64.3 42.8 61.1 47.8 45.9 71.3 Open-source Models LongVILA-8B × 21.7 29.1 9.1 16.7 0.0 29.6 30.7 32.5 25.5 VILA-1.5-40B × 31.2 22.4 24.8 48.7 22.7 40.5 25.7 31.5 32.9 Qwen2.5-VL-7B × 31.4 40.9 14.8 43.4 10.7 38.6 40.1 33.0 29.8 Qwen2.5-VL-72B × 34.4 25.1 29.3 57.9 29.4 41.7 39.3 23.2 29.0 LLaVA-OneVision-72B × 40.3 43.5 23.9 57.6 37.5 42.5 39.9 32.5 44.6 LLaVA-NeXT-Video-72B × 40.9 48.9 22.8 57.4 35.3 42.4 36.7 35.0 48.6 Spatial Reasoning Models SpaceR-7B × 45.5 57.8 28.2 59.9 47.1 40.1 45.4 33.5 52.1 Spatial-MLLM-4B × 47.0 65.3 34.8 63.1 45.1 41.3 46.9 33.5 46.3 VG LLM-8B × 50.7 67.9 37.7 58.6 62.0 46.6 40.7 32.4 59.2 VLM-3R-7B × 60.9 70.2 49.4 69.2 67.1 65.4 80.5 45.4 40.1 Stream3D-VLM-4B ✓ 55.2 68.6 38.4 65.9 56.4 49.9 54.3 42.3 66.0 Stream3D-VLM-8B ✓ 65.9 72.4 50.1 71.5 68.7 70.8 73.3 46.2 73.8 GeoRecall-4B (Ours) ✓ 62.0 70.1 42.7 69.3 60.1 61.3 69.2 39.4 83.5 
+
+Table 3. Comparison on OST-Bench and MindCube-Tiny with representative models up to 7B parameters. † denotes our independently retrained Stream3D-VLM-4B baseline. Best and second-best results are bold and underlined, respectively. 
+
+Method Size OST-Bench MindCube-Tiny Avg. ↑ State Info AO Avg. ↑ Rot. Among Around Offline Spatial MLLMs Cambrian-S-7B 7B 41.3 37.2 58.5 32.1 37.8 33.0 38.8 39.2 VST-7B 7B 43.7 43.0 58.1 33.5 39.0 36.5 37.8 44.0 Spatial-MLLM-4B 4B 15.7 24.3 23.6 12.7 33.0 40.0 29.2 36.8 VLM-3R-7B 7B 43.3 39.0 58.5 35.4 38.6 33.5 43.3 31.2 G2VLM-2B 2B 16.6 24.1 25.9 12.9 41.0 36.0 44.3 36.8 Cambrian-P-7B 7B 39.6 36.6 56.7 31.0 35.1 37.0 33.2 38.4 Streaming Spatial MLLMs Spatial-TTT-nano 2B 28.4 26.1 39.4 24.3 71.3 58.0 70.7 83.6 Stream3D-VLM-4B † 4B 19.9 27.1 28.0 16.8 33.1 27.5 30.0 44.8 GeoRecall-4B (Ours) 4B 30.6 31.3 38.6 26.2 45.0 37.5 44.3 52.8 
+
+TTT-nano [19], and Stream3D-VLM [40]; and of-fline spatial reasoning models, including SpaceR [24], Spatial-MLLM [31], VG-LLM [46], VLM-3R [8], VST [37], G2VLM [12], Cambrian-S [38], and Cambrian-P [36]. 64.1.4. Implementation Details 
+
+GeoRecall is built on Qwen2.5-VL-3B-Instruct and a pretrained causal StreamVGGT geometry encoder. The visual encoder, visual merger, and geometry en-coder are frozen, while the language-model backbone, geometric projector, and CVGI/QHER modules are trainable. Training uses BF16 precision on eight NVIDIA H200 GPUs. Stream3D-Bench and VSI-Bench use greedy decoding, while OST-Bench follows its official per-round evaluation protocol. MindCube-Tiny uses option-log-probability aggregation across cyclic permutations of answer options. Additional im-plementation details are provided in Appendix B. 
+
+4.2. Main Results 
+
+Table 1 reports the results on Stream3D-Bench. GeoRecall-4B achieves an overall QA score of 71 .4,exceeding Stream3D-VLM-8B ( 58 .8) by 12 .6 points. Its MCA gains extend across Backward Tracing, Re-altime Perception, and Forward Response, indicating improved answer accuracy under different temporal re-lationships between questions and observations. These settings require both incorporating newly arriving spa-tial information and accessing previously observed evi-dence. This requirement aligns with the roles of CVGI and QHER: CVGI integrates geometry during observa-tion, while QHER provides question-conditioned access to retained geometry when an answer is generated. Ad-ditional qualitative examples on Stream3D-Bench are provided in Appendix D. On VSI-Bench (Table 2), GeoRecall-4B achieves 
+
+62 .0, improving over Stream3D-VLM-4B ( 55 .2) by 6.8
+
+points. The gains are particularly pronounced in Rela-tive Distance ( +11 .4), Relative Direction ( +14 .9), and Appearance Order ( +17 .5). The first two tasks require reasoning about relationships between objects, while the third requires distinguishing their observations over time. This pattern is consistent with combining aligned geometric representations and source-indexed histori-cal evidence. However, Route Planning decreases from 
+
+42 .3 to 39 .4, suggesting that improved spatial evidence access does not automatically translate into stronger multi-step route reasoning. Table 3 extends the evaluation to online spatio-temporal understanding and multi-view spatial rea-soning. On OST-Bench, GeoRecall-4B obtains 30 .6,compared with 28 .4 for Spatial-TTT-nano and 19 .9 for Stream3D-VLM-4B, improving over the latter across State, Info, and AO. On MindCube-Tiny, it achieves 
+
+45 .0, exceeding the compared offline spatial VLMs and Stream3D-VLM-4B ( 33 .1), while remaining be-low Spatial-TTT-nano ( 71 .3). Its Among and Around scores ( 44 .3 and 52 .8) exceed its Rotation score ( 37 .5), showing that performance remains uneven across spa-tial tasks. These evaluations complement the stream-ing results. 
+
+4.3. Qualitative Analysis 
+
+Fig. 3 illustrates how GeoRecall handles spatial evi-dence that precedes a question. As shown in (a), the key observation appears at 17 s, whereas the question arrives at 21 s from a different view, making historical evidence necessary. During observation, CVGI pro-gressively integrates multilevel geometric features into visual representations at successive language-model blocks, while retaining source-aligned visual–geometric evidence for later access (b). After the question ar-rives, QHER evaluates the relevance of retained ob-servations according to the current query (c). Impor-tantly, low frame priority does not exclude a retained source, but instead modulates the Reader write gates. The Geometry Readers then progressively access multi-level geometry from the corresponding historical source to update its Evidence Tokens (d). In this example, GeoRecall provides more accurate estimates of the tar-get’s direction and distance than Stream3D-VLM, pro-ducing predictions closer to the reference. This illus-trates the complementary roles of CVGI and QHER: online visual–geometric integration during observation and question-conditioned retrieval of historical geome-try at answer time enable effective reasoning over spa-tial evidence that is no longer visible in the current view. 
+
+4.4. Architecture Comparison and Component Ab-lations 
+
+Table 4 compares full-benchmark architectures (Group A) and controlled ablations (Group B); Group A con-trasts GeoRecall with alternatives. Multi-Level Rout-ing (A2) predicts geometry-layer mixing weights and residual strengths from a learnable See-Query, injecting mixed features through attention-based Readers. Geo-Recall instead establishes layer-wise correspondence between geometric levels and Qwen blocks, using vi-sually conditioned gated residual injection. Question-Conditioned Routing (A3) uses question representa-tions to guide geometric routing during online observa-tion, whereas GeoRecall keeps online fusion question-agnostic and applies question conditioning only to his-torical reading at answer time. Historical Reading (A4) retrieves mixed geometry from a historical win-dow through Readers at blocks 4, 15, and 24. Geo-Recall instead applies CVGI at blocks 0, 1, and 2 and QHER at blocks 1, 3, and 5, constraining each Evi-dence Token to geometry from its corresponding source observation. 7(a) Scenario: Evidence before the Question    
+
+> Q: What are its clock position and distance from me?
+> 16 s earlier. 17 s key observation. 21 s question
+
+Geometry from 17 s   
+
+> Depth Normal Point Cloud
+
+(b) Online multilevel visual-geometric fusion 
+
+> on the same historical observation (17 s)
+
+Block 0 / G11    
+
+> RGB source Geometry Features Qwen feature GeoRecall fused
+
++ +
+
+Block 1 / G17    
+
+> RGB source Geometry Features Qwen feature GeoRecall fused
+
++ +
+
+Block 2 / G23    
+
+> RGB source Geometry Features Qwen feature GeoRecall fused
+
++ +
+
+(c) Retained observations & Frame Priority    
+
+> 15 s (22.59%) 16 s (20.88%) 17 s (2.62%) 19 s (20.23%)
+
+···                 
+
+> 0.00 0.10 0.20 0.30
+> Priority
+> Source (Time)
+> 02346912 13 14 15 16 17 18 19 20 21
+> Illustrated source:
+> 17 s (2.62%)
+
+(d) Historical Geometry Re-reading: Source 17         
+
+> Source-bound evidence update
+> Source 17 (t = 17 s) Reader 1 / G11 Reader 3 / G17 Reader 5 / G23
+> Mean gate g̃ = 0.494 Mean gate g̃ = 0.785 Mean gate g̃ = 0.316
+
+Answer: Reference: 11 o’clock, 1.2 m GeoRecall (ours): 11 o’clock, 1.3 m Stream3D-VLM: 9 o’clock, 0.8 m Figure 3. Qualitative illustration of GeoRecall. (a) Evidence precedes the question. (b) Online multilevel visual–geometric fusion. (c) Question-conditioned frame priorities. (d) Multilevel geometric re-reading from the same source. Final predictions are compared with the reference answer and Stream3D-VLM. 
+
+Group B evaluates component ablations using mod-els trained for 8,000 steps under matched training set-tings. All variants are evaluated on the same fixed sub-set of 500 questions, comprising 300 Stream3D-Bench and 200 VSI-Bench questions. The ablations remove online fusion (B2), replace multilevel online geometry with G23 alone (B4), remove historical Evidence To-kens and Readers (B3), or replace explicit question conditioning in the reading controller with a shared trainable vector (B5). These ablations examine the roles of online visual–geometric interaction, multilevel geometric diversity, historical evidence retrieval, and question-guided reading. The results indicate that on-line geometry integration and historical evidence ac-cess are complementary, while multilevel representa-tions and explicit question conditioning further support streaming spatial reasoning. 
+
+4.5. BDKM as a Training-Free Inference Extension 
+
+We evaluate BDKM through cache-policy diagnostics, resource measurements, and long-video QA. Cache-policy diagnostics identify joint visual–geometric an-chor protection in Qwen KV as the preferred config-uration among policies that bound both caches. In a streaming stress test with 5,000 distinct observations uniformly sampled from a single video, Full Cache runs 
+
+Table 4. Architecture comparison and component ablations of GeoRecall. Group A compares full-benchmark architec-tures; Group B evaluates controlled ablations on 500 ques-tions (300 Stream3D-Bench and 200 VSI-Bench). All is the arithmetic mean of the two benchmark scores.                                                 
+
+> ID Method Steps All ↑Stream3D-Bench ↑VSI-Bench ↑
+> A. Historical Architecture Comparison A1 GeoRecall 49,801 66.7 71.4 62.0 A2 Multi-Level Routing 49,801 62.2 65.8 58.6 A3 Question-Cond. Routing 49,801 61.1 64.9 57.2 A4 Historical Reading (4/15/24) 49,801 60.5 62.2 58.7 B. Component Ablation B1 GeoRecall 8,000 54.8 57.0 52.5 B2 w/o Online Fusion 8,000 48.3 46.9 49.7 B3 w/o Historical Reading 8,000 51.4 52.6 50.2 B4 G23-only 8,000 48.9 46.7 51.1 B5 w/o Explicit Query Conditioning 8,000 51.7 50.5 52.8
+
+out of memory at observation 794, whereas BDKM completes the entire sequence with a peak allocated memory of 19.9 GiB by independently bounding Geom-etry KV and Qwen KV. We further compare 32-frame sampling with native frame-wise processing on 80 ran-domly selected questions from 30 videos, grouped into three video-length ranges: 1,000–3,499, 3,500–6,499, and 6,500–12,000 frames. While frame-wise process-ing improves QA by 9.26 points in the intermediate-8length group, it decreases by 13.70 and 25.00 points in the shorter and longest groups, respectively, result-ing in lower overall performance than 32-frame sam-pling. This performance variation may be related to the mismatch between shorter training sequences and longer inference streams, although differences in question placement and processing granularity may also contribute. These results show that BDKM en-ables bounded long-stream inference, while maintain-ing effective spatial reasoning over extended videos re-mains challenging. Further analysis is provided in Ap-pendix C.1 and C.2. 
+
+5. Conclusion 
+
+GeoRecall addresses streaming spatial question an-swering by combining online multilevel visual– geometric integration with question-conditioned his-torical evidence retrieval. CVGI injects multilevel ge-ometric features into evolving visual representations during observation, while QHER constructs source-bound Evidence Tokens and retrieves their corre-sponding historical geometry at answer time, with-out re-encoding past frames. As a separately evalu-ated, training-free inference extension, BDKM inde-pendently manages Geometry and Qwen KV caches under separate capacity budgets to support bounded-memory streaming inference. Experiments across four benchmarks show that GeoRecall achieves an over-all QA score of 71.4 on Stream3D-Bench, the highest among compared methods, and competitive results on VSI-Bench, OST-Bench, and MindCube-Tiny. These results highlight the importance of combining online visual–geometric integration with source-grounded his-torical evidence retrieval for spatial reasoning over evolving RGB streams. 
+
+LLM Usage Statement 
+
+The research ideas and methodological design were de-veloped by the authors. ChatGPT (OpenAI) was used to assist with literature exploration and manuscript editing, primarily for language polishing and clarity refinement. ChatGPT’s image-generation and editing capabilities were also used for iterative layout refine-ment and visual improvement of selected figures. The LLM-based evaluator gpt-6.1-sol was used to identify and assess required information items in open-ended answers (OEA), using a consistent evaluator prompt across models and the item-level scoring protocol de-scribed in Appendix B. The authors designed the evaluation protocol, re-viewed the AI-assisted materials, and take full respon-sibility for the research methodology, experimental im-plementation, reported results, citations, and conclu-sions. 
+
+References 
+
+[1] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, et al. Qwen3-VL technical report, 2025. 5 [2] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin Ge, Sibo Song, Kai Dang, Peng Wang, Shi-jie Wang, Jun Tang, Humen Zhong, Yuanzhi Zhu, Mingkun Yang, Zhaohai Li, Jianqiang Wan, Pengfei Wang, Wei Ding, Zheren Fu, Yiheng Xu, Jiabo Ye, Xi Zhang, Tianbao Xie, Zesen Cheng, Hang Zhang, Zhibo Yang, Haiyang Xu, and Junyang Lin. Qwen2.5-VL technical report, 2025. 3, 5 [3] Joya Chen, Zhaoyang Lv, Shiwei Wu, Kevin Qinghong Lin, Chenan Song, Difei Gao, Jia-Wei Liu, Ziteng Gao, Dongxing Mao, and Mike Zheng Shou. VideoLLM-online: Online video large language model for stream-ing video. In CVPR, pages 18407–18418, 2024. 2, 3, 5[4] Yukang Chen, Fuzhao Xue, Dacheng Li, Qinghao Hu, Ligeng Zhu, Xiuyu Li, Yunhao Fang, Haotian Tang, Shang Yang, Zhijian Liu, Ethan He, Hongxu Yin, Pavlo Molchanov, Jan Kautz, Linxi Fan, Yuke Zhu, Yao Lu, and Song Han. LongVILA: Scaling long-context visual language models for long videos. In ICLR, 2025. 5 [5] Yilong Chen, Xiang Bai, Zhibin Wang, Chengyu Bai, Yuhan Dai, and Ming Lu. StreamKV: Streaming video question-answering with segment-based KV cache re-trieval and compression. Proceedings of the AAAI Conference on Artificial Intelligence, 40(4):3120–3128, 2026. 2 [6] Gheorghe Comanici, Eric Bieber, Mike Schaekermann, Ice Pasupat, Noveen Sachdeva, et al. Gemini 2.5: Pushing the frontier with advanced reasoning, mul-timodality, long context, and next generation agentic capabilities, 2025. 5 [7] Shangzhe Di, Zhelun Yu, Guanghao Zhang, Haoyuan Li, Tao Zhong, Hao Cheng, Bolin Li, Wanggui He, Fangxun Shu, and Hao Jiang. Streaming video question-answering with in-context video KV-cache re-trieval. In ICLR, 2025. 2, 3 [8] Zhiwen Fan, Jian Zhang, Renjie Li, Junge Zhang, Run-jin Chen, Hezhen Hu, Kevin Wang, Peihao Wang, Huaizhi Qu, Shijie Zhou, Dilin Wang, Zhicheng Yan, Hongyu Xu, Justin Theiss, Tianlong Chen, Jiachen Li, Zhengzhong Tu, Zhangyang Wang, and Rakesh Ranjan. VLM-3R: Vision-language models augmented with instruction-aligned 3d reconstruction. In CVPR, pages 31054–31065, 2026. 2, 6 [9] Keyu Fang, Changchun Zhou, Yuzhe Fu, Hai Li, and Yiran Chen. IncVGGT: Incremental VGGT for memory-bounded long-range 3d reconstruction. In ICLR, 2026. 2, 3 [10] Xianqiang Gao, Qizhi Chen, Delin Qu, Haoming Song, Zhigang Wang, Bin Zhao, Dong Wang, and Xuelong 
+
+9Li. Q-GeoMem: Question-guided geometric memory for video spatial reasoning, 2026. 2, 3 [11] Gemini Team. Gemini 1.5: Unlocking multimodal un-derstanding across millions of tokens of context, 2024. 5[12] Wenbo Hu, Jingli Lin, Yilin Long, Yunlong Ran, Li-han Jiang, Yifan Wang, Chenming Zhu, Runsen Xu, Tai Wang, and Jiangmiao Pang. G2VLM: Geometry grounded vision language model with unified 3D re-construction and spatial reasoning. In CVPR, pages 9535–9546, 2026. 6 [13] Bo Li, Yuanhan Zhang, Dong Guo, Renrui Zhang, Feng Li, Hao Zhang, Kaichen Zhang, Peiyuan Zhang, Yanwei Li, Ziwei Liu, and Chunyuan Li. LLaVA-OneVision: Easy visual task transfer. Transactions on Machine Learning Research, 2025. Also available as arXiv:2408.03326. 5 [14] Haoyuan Li, Qihang Cao, Tao Tang, Kun Xiang, Zi-han Guo, Jianhua Han, Jia-Wang Bian, Hang Xu, and Xiaodan Liang. Thinking with geometry: Active geom-etry integration for spatial reasoning. In ICML, pages 66083–66101, 2026. Proceedings of Machine Learning Research. 2 [15] Rong Li, Shijie Li, Jiangyong Huang, Lingdong Kong, Jiaming Zhou, Dongyue Lu, Zeying Gong, Baox-iong Jia, Junwei Liang, and Siyuan Huang. GeoRe-ader: Learning latent geometry for spatial reasoning in vision-language models, 2026. 2, 3 [16] Yuhong Li, Yingbing Huang, Bowen Yang, Bharat Venkitesh, Acyr Locatelli, Hanchen Ye, Tianle Cai, Patrick Lewis, and Deming Chen. SnapKV: LLM knows what you are looking for before generation. In NeurIPS, 2024. 2 [17] Ji Lin, Hongxu Yin, Wei Ping, Pavlo Molchanov, Mo-hammad Shoeybi, and Song Han. VILA: On pre-training for visual language models. In CVPR, pages 26689–26699, 2024. 5 [18] Jingli Lin, Chenming Zhu, Runsen Xu, Xiaohan Mao, Xihui Liu, Tai Wang, and Jiangmiao Pang. OST-Bench: Evaluating the capabilities of mllms in on-line spatio-temporal scene understanding. In NeurIPS, pages 12769–12805, 2025. 5 [19] Fangfu Liu, Diankun Wu, Jiawei Chi, Yimo Cai, Yi-Hsin Hung, Xumin Yu, Hao Li, Han Hu, Yongming Rao, and Yueqi Duan. Spatial-TTT: Streaming visual-based spatial intelligence with test-time training. In ECCV, pages 339–357, 2026. 6 [20] Zuntao Liu, Yi Du, Taimeng Fu, Shaoshu Su, Cherie Ho, and Chen Wang. Vision-language memory for spa-tial reasoning. In ECCV, pages 297–316, 2026. 2, 3 [21] Deshui Miao, Xingsen Huang, Yameng Gu, Xin Li, Haijun Zhang, and Ming-Hsuan Yang. GeoWeaver: Grounding visual tokens with geometric evidence be-fore scene reasoning, 2026. 2 [22] OpenAI. GPT-4o System Card, 2024. 5 [23] OpenAI. GPT-5 System Card, 2025. 5 [24] Kun Ouyang, Yuanxin Liu, Haoning Wu, Yi Liu, Hao Zhou, Jie Zhou, Fandong Meng, and Xu Sun. SpaceR: Reinforcing mllms in video spatial reasoning, 2025. 6 [25] Chongyu Wang, Ting Huang, Chunyu Sun, Xinyu Ning, Di Wang, and Hao Tang. Let geometry GUIDE: Layer-wise unrolling of geometric priors in multimodal LLMs, 2026. 2, 3 [26] Jianyuan Wang, Minghao Chen, Nikita Karaev, Andrea Vedaldi, Christian Rupprecht, and David Novotny. VGGT: Visual geometry grounded trans-former. In CVPR, pages 5294–5306, 2025. 2 [27] Qianqian Wang, Yifei Zhang, Aleksander Holynski, Alexei A. Efros, and Angjoo Kanazawa. Continuous 3d perception model with persistent state. In CVPR, pages 10510–10522, 2025. 2 [28] Qineng Wang, Baiqiao Yin, Pingyue Zhang, Jianshu Zhang, Kangrui Wang, Zihan Wang, Jieyu Zhang, Keshigeyan Chandrasegaran, Han Liu, Ranjay Kr-ishna, Saining Xie, Jiajun Wu, Li Fei-Fei, and Manling Li. MindCube: Spatial mental modeling from limited views. In ICLR, 2026. 5 [29] Shuzhe Wang, Vincent Leroy, Yohann Cabon, Boris Chidlovskii, and Jerome Revaud. DUSt3R: Geometric 3d vision made easy. In CVPR, pages 20697–20709, 2024. 2 [30] Weiyun Wang, Zhangwei Gao, Lixin Gu, Hengjun Pu, Long Cui, Xingguang Wei, Zhaoyang Liu, Linglin Jing, Shenglong Ye, Jie Shao, et al. InternVL3.5: Advancing open-source multimodal models in versatility, reason-ing, and efficiency, 2025. 5 [31] Diankun Wu, Fangfu Liu, Yi-Hsin Hung, and Yueqi Duan. Spatial-MLLM: Boosting mllm capabilities in visual-based spatial intelligence. In NeurIPS, pages 15211–15239, 2025. 6 [32] Guangxuan Xiao, Yuandong Tian, Beidi Chen, Song Han, and Mike Lewis. Efficient streaming language models with attention sinks. In ICLR, 2024. 3 [33] Junbin Xiao, Jiajun Chen, Tianxiang Sun, Xun Yang, and Angela Yao. MuKV: Multi-grained KV cache com-pression for long streaming video question-answering. In CVPR, pages 11381–11391, 2026. 2 [34] Yiweng Xie, Bo He, Junke Wang, Xiangyu Zheng, Ziyi Ye, and Zuxuan Wu. FluxMem: Adaptive hierarchical memory for streaming video understanding. In CVPR, pages 31272–31282, 2026. 2 [35] Jihan Yang, Shusheng Yang, Anjali W. Gupta, Rilyn Han, Li Fei-Fei, and Saining Xie. Thinking in space: How multimodal large language models see, remember, and recall spaces. In CVPR, pages 10632–10643, 2025. 5[36] Jihan Yang, Zifan Zhao, Xichen Pan, Shusheng Yang, Junyi Zhang, Hu Xu, Shang-Wen Li, and Saining Xie. Cambrian-P: Pose-grounded video understanding. In ECCV, pages 312–333, 2026. 6 [37] Rui Yang, Ziyu Zhu, Yanwei Li, Jingjia Huang, Shen Yan, Siyuan Zhou, Zhe Liu, Xiangtai Li, Shuangye Li, Wenqian Wang, Yi Lin, and Hengshuang Zhao. Visual Spatial Tuning, 2025. 6 
+
+10 [38] Shusheng Yang, Jihan Yang, Pinzhi Huang, Ellis Brown, Zihao Yang, Yue Yu, Shengbang Tong, Zihan Zheng, Yifan Xu, Muhan Wang, Rob Fergus, Yann LeCun, Li Fei-Fei, and Saining Xie. Cambrian-S: To-wards spatial supersensing in video. In ICLR, 2026. 6[39] Hairong Yin, Huangying Zhan, Shin-Fang Chng, Yi Xu, and Raymond A. Yeh. SpaTime: Streaming vision-language models for spatio-temporal reasoning, 2026. 2, 3 [40] Hanxun Yu, Xuan Qu, Lei Ke, Boqiang Zhang, Yuxin Wang, Jianke Zhu, and Dong Yu. Stream3D-VLM: Online 3d spatial understanding with incremental ge-ometry priors. In ECCV, pages 130–148, 2026. 2, 3, 5, 6 [41] Jian Zhang, Shijie Zhou, Bangya Liu, Achuta Kadambi, and Zhiwen Fan. SpatialStack: Layered geometry-language fusion for 3d VLM spatial reason-ing. In CVPR, pages 38678–38688, 2026. 2, 3 [42] Yuanhan Zhang, Bo Li, Haotian Liu, Yong Jae Lee, Liangke Gui, Di Fu, Jiashi Feng, Ziwei Liu, and Chun-yuan Li. LLaVA-NeXT: A strong zero-shot video un-derstanding model, 2024. 5 [43] Yuanhan Zhang, Jinming Wu, Wei Li, Bo Li, Ze-jun Ma, Ziwei Liu, and Chunyuan Li. LLaVA-Video: Video instruction tuning with synthetic data. Trans-actions on Machine Learning Research, 2025. 5 [44] Zhenyu Zhang, Ying Sheng, Tianyi Zhou, Tianlong Chen, Lianmin Zheng, Ruisi Cai, Zhao Song, Yuan-dong Tian, Christopher Ré, Clark Barrett, Zhangyang Wang, and Beidi Chen. H2O: Heavy-hitter oracle for efficient generative inference of large language models. In NeurIPS, 2023. 2, 3 [45] Ruosen Zhao, Zhikang Zhang, Jialei Xu, Jiahao Chang, Dong Chen, Lingyun Li, Weijian Sun, and Zizhuang Wei. SpaceMind: Camera-guided modality fusion for spatial reasoning in vision-language models. In CVPR, pages 16811–16822, 2026. 2 [46] Duo Zheng, Shijia Huang, Yanyang Li, and Liwei Wang. Learning from videos for 3d world: Enhanc-ing mllms with 3d vision geometry priors. In NeurIPS, pages 23356–23382, 2025. 6 [47] Jinguo Zhu, Weiyun Wang, Zhe Chen, Zhaoyang Liu, Shenglong Ye, Lixin Gu, Hao Tian, Yuchen Duan, Wei-jie Su, Jie Shao, et al. InternVL3: Exploring advanced training and test-time recipes for open-source multi-modal models, 2025. 5 [48] Dong Zhuo, Wenzhao Zheng, Jiahe Guo, Yuqi Wu, Jie Zhou, and Jiwen Lu. Streaming visual geometry trans-former. In ICLR, 2026. Also circulated as Streaming 4D Visual Geometry Transformer (StreamVGGT). 2, 3
+
+11 GeoRecall: Streaming Spatial Reasoning through Cross-Level Geometry and Historical Evidence Re-reading Supplementary Material 
+
+A. Overview of Supplementary Material 
+
+Appendix B provides implementation, training, and evaluation settings. Appendix C reports auxiliary cache-management and long-video diagnostics. Ap-pendix D presents additional qualitative examples. 
+
+B. Implementation and Evaluation Details 
+
+B.1. Architecture Details 
+
+Backbone and feature alignment. GeoRecall uses Qwen2.5-VL-3B-Instruct and causal StreamVGGT. The visual encoder, visual merger, and geometry en-coder are frozen; the language model, geometric pro-jector, CVGI, and QHER are trainable. Geometry is aligned to the visual grid using a shared spatial-cropping convention, discarding incomplete bound-ary patch groups. Adjacent 2 × 2 geometry patches are concatenated along the channel dimension and passed through a shared RMSNorm–Linear–GELU– Linear projector into the Qwen hidden space. All block indices are zero-based. Historical evidence memory. The memory stores eight recent dense and eight historical compressed observa-tions, independently of both KV caches. When the recent bank overflows, its oldest observation is trans-ferred to the historical bank using shared masked mean pooling over non-overlapping bins, each containing at most 7 × 7 cells. Visual features and all three geometry levels retain aligned coordinates, validity masks, and source addresses. When multiple historical candidates compete for eight slots, the policy keeps the earliest and latest can-didates and fills the remaining slots by greedy farthest-point selection. The fixed distance metric equally weights normalized visual cosine distance, G17 geomet-ric cosine distance, and temporal separation normal-ized by the candidate span. Descriptors are normal-ized spatial means computed before compression; ties are broken in favor of the smaller source ID. Reten-tion is question-agnostic and cannot recover previously evicted observations. Historical reading. The controller concatenates sepa-rately normalized question and latest visual-summary states and linearly projects them to 256 dimensions. Scaled dot-product patch scores are normalized within each valid spatial quadrant to form local Evidence Tokens; context tokens use ordinary regional means. 
+
+Table S1. Main architecture and memory configuration of GeoRecall.                                                       
+
+> Configuration Setting Language model 36 blocks; hidden dimension 2,048 Geometric feature layers G11 ,G17 , and G23
+> Spatial alignment Align the geometry grid with the visual grid using a shared spatial-cropping convention; discard incomplete boundary regions without interpolation Patch grouping Concatenate each adjacent 2×
+> 2geometry patch group along the channel dimension ( C→
+> 4C)Shared projector RMSNorm →Linear →GELU
+> →Linear; maps features to the Qwen hidden dimension Online injection Apply agated G23 residual to the input visual embed-dings; after Qwen blocks 0, 1, and 2, respectively, update the aligned visual tokens using
+> G11 ,G17 , and G23
+> Answer-time Readers After Qwen blocks 1, 3, and 5, respectively, read G11 ,G17 ,and G23 from the source ob-servations associated with the Evidence Tokens, and update the Evidence Token represen-tations Reader width / attention heads 512 / 8 Retrieval-control dimension 256 Evidence Memory Up to 8recent dense and 8historical compressed observa-tions; historical grid up to 7×7
+> Evidence tokens Up to 8 per observation and 128 in total
+
+Empty regions are skipped. Frame scores combine local and global relevance with relative observation-position features. The resulting softmax priorities adjust Reader write gates without removing retained frames or changing their source bindings. Temporal features encode source–question, answer– source, and answer–question gaps in observation-index units rather than seconds, using signed-log values and their sine transforms. Readers attend only to each to-ken’s source observation. Local attention assigns 90% of the weight to the regional distribution and 10% to a uniform distribution over all valid locations in that source observation; context attention uses no regional bias. These soft regional preferences preserve access 12 beyond the token’s own quadrant while enforcing the source constraint. 
+
+B.2. Training Datasets 
+
+Training data. The training mixture contains 1,592,833 samples: 1,002,166 from Stream3D and 590,667 from VSI-590K. Stream3D contributes one CA-1M, five ScanNet, and four ScanNet++ subsets covering camera motion, environment measurement, object attributes, spatial relations, and observation ordering. VSI-590K covers 12 question types organized around size, direc-tion, count, distance, and appearance order. All archi-tecture variants use the same data mixture. 
+
+B.3. Architecture Comparison and Component Ab-lations 
+
+Group A: Historical architecture comparison. Group A compares complete architectures A1–A4 on the full Stream3D-Bench and VSI-Bench benchmarks, with all variants trained for 49,801 steps. A1 is the full GeoRe-call architecture, combining online CVGI with source-constrained historical reading through QHER. These comparisons evaluate alternative architectural designs rather than controlled single-component interventions. A2: Multi-Level Routing. A2 uses a learnable See-Query to predict geometry-layer mixing weights and residual strengths. Attention-based Readers then in-ject the resulting mixed geometric features into visual representations. In contrast, GeoRecall establishes ex-plicit layer-wise correspondence between geometric lev-els and Qwen blocks, using visually conditioned gated residual injection. Thus, A2 dynamically mixes geo-metric levels, whereas GeoRecall preserves their corre-spondence to different representation depths. A3: Question-Conditioned Routing. A3 uses ques-tion representations to modulate online geometric rout-ing. In GeoRecall, online CVGI remains question-agnostic, while explicit question conditioning is applied by QHER at answer time to guide historical evidence reading. The distinction is whether question infor-mation influences geometric fusion during observation or conditions historical geometry access during answer generation. A4: Historical Reading. A4 retrieves mixed geome-try from a historical window through Readers after Qwen blocks 4, 15, and 24. GeoRecall instead com-bines online CVGI after blocks 0, 1, and 2 with source-constrained QHER Readers after blocks 1, 3, and 5. Each Evidence Token accesses geometry from its asso-ciated source observation. A4 therefore differs in both the organization of online and historical processing and the source constraints imposed on historical geometry reading. Group B: Controlled component ablations. Group B evaluates component interventions on a fixed sub-set of 500 questions, comprising 300 Stream3D-Bench and 200 VSI-Bench questions. B1 represents the full GeoRecall architecture, while B2–B5 independently train the corresponding ablated architectures. All five variants are independently initialized from the same foundation-model weights and trained for 8,000 steps using the same data mixture, sampling order, effec-tive batch size, optimizer settings, learning-rate sched-ule, and random seed. No variant reuses intermediate states from another run. The fixed evaluation subset contains 100 questions from each of the three Stream3D temporal settings and 25 questions from each VSI task. Stratification ac-counts for answer type and observation length, with sample selection determined by fixed hashing without model predictions. Stream3D questions use the com-mon observation prefix ending at the annotated refer-ence Stop, where answering is forced. VSI questions use at most 32 uniformly sampled frames. All variants use greedy decoding, a 512-token limit, random seed 17, and no BDKM. The All score is the unweighted arithmetic mean of the two benchmark scores. Group A and Group B results use different evaluation scopes and are therefore not directly comparable. B2: Without online fusion. B2 bypasses the input-level G23 residual and the subsequent online geomet-ric updates after Qwen blocks 0, 1, and 2. Geometric encoding, historical Evidence Memory, Evidence con-struction, and answer-time Geometry Readers remain enabled. The current-question control pathway is also retained. This intervention removes online geometric interaction while preserving historical evidence access. B3: Without historical reading. B3 disables the in-sertion of historical Evidence Tokens and their corre-sponding Geometry Reader updates, while retaining online CVGI and the ordinary Qwen context. This intervention removes the answer-time historical re-reading pathway without removing online geometric fusion. B4: Single-level online geometry. B4 retains the orig-inal online injection positions, shared projector, and gated residual interfaces, but replaces the multilevel geometric inputs at all three online injection positions with G23 . The input-level G23 residual is also retained. Historical memory and QHER continue to use the orig-inal multilevel geometric sources. This intervention isolates the contribution of geometric-level diversity in online fusion. B5: Without explicit question conditioning. B5 re-places the explicit question state supplied to the read-ing controller with a shared trainable vector q0, yield-13 ing 
+
+c0 = ϕq (q0, Pool( Vlatest )) .
+
+The shared vector is optimized during training rather than fixed to an arbitrary constant. The controller’s operations remain active, including patch scoring, frame prioritization, Reader queries, spatial priors, and Reader write gates. The original question is still pro-vided to Qwen. Thus, B5 removes explicit semantic conditioning in the reading controller, not all question information from the model. The Reader write gates regulate how retrieved geometry updates Evidence To-ken representations; they do not control historical-memory retention or eviction. 
+
+B.4. Evaluation Protocol 
+
+Benchmark coverage and inputs. We evaluate on the full test sets: 10,037 Stream3D-Bench questions, 5,130 VSI-Bench questions, 1,386 OST-Bench scenes with 9,528 scored rounds, and 1,050 MindCube-Tiny ques-tions. All main evaluations use the same GeoRecall model with BDKM disabled. Stream3D follows the official 1-FPS sequence with Continue/Stop decisions. VSI uniformly samples at most 32 frames, including endpoints, and inserts the question before the last frame. Both use 504 × 392 inputs and greedy de-coding with a 512-token answer limit. OST follows the official per-round observations, retains previous an-swers, and uses a 4,096-token limit per round. OST and MindCube preserve the full field of view using aspect-ratio resizing and centered padding to 504 ×504 .MindCube uses all 2–4 supplied views and cyclically permutes answer options, averaging normalized option log-probabilities mapped back to the original choices across permutations. The OST adapter uses causal-prefix replay for protocol compatibility; its scores do not assess persistent-cache streaming efficiency. Scoring. NA and MCA follow the public benchmark scripts. Stream3D-VLM and GeoRecall share an item-level OEA protocol using gpt-6.1-sol with medium rea-soning effort. Required information items are fixed from the question and reference answer before examin-ing the prediction. Each question receives the fraction of correctly answered items. Equivalent wording and unit conversions are accepted. Scalar measurements use a 15% relative-error tolerance, rotation magnitudes an absolute 10 ◦ tolerance, and counts require exact matches; object identity, direction, rotation sense, and temporal order are checked separately. OEA is com-puted as the unweighted mean of per-question item-level scores within each temporal setting. The overall Stream3D-Bench Avg. equally averages the nine NA, MCA, and OEA scores across the three temporal set-tings. Other Stream3D reference results retain their 
+
+Table S2. Resource statistics of different methods on Stream3D-Bench.                                                          
+
+> Method TTFT (ms) Completion (s) Memory Resolution GPT-4o –––1296 ×968 GPT-5 –––1296 ×968 LLaVA-Video-7B 650 2.84 25.8 G 1152 ×768 InternVL3-8B 1034 5.65 40.5 G 1024 ×765 InternVL3.5-8B 1771 6.72 43.1 G 1024 ×765 Qwen2.5-VL-7B 325 3.16 40.0 G 1008 ×784 Qwen2.5-VL-32B 560 5.87 91.6 G 1008 ×784 Qwen3-VL-8B 150 1.56 28.8 G 1024 ×768 Qwen3-VL-32B 282 3.22 65.5 G 1024 ×768 VideoLLM-online-8B (FT) 120 1.29 28.4 G 384 ×384 Qwen2.5-VL-7B (FT) 106 0.53 36.8 G 504 ×392 Stream3D-VLM-4B 43 0.24 20.7 G 504 ×392 Stream3D-VLM-8B 62 0.39 36.6 G 504 ×392 GeoRecall-4B (Ours) 124.0 0.35 15.0 G 504 ×392
+
+published OEA protocols. OST follows its public hierarchical aggregation over eight subgroups; Overall is not the arithmetic mean of the displayed State, Info, and AO columns. MindCube computes Overall as the question-count-weighted ac-curacy across Rotation (200 questions), Among (600 questions), and Around (250 questions). Additional baseline results combine public reports and local evalu-ations; results obtained under different OEA protocols are not strictly protocol-matched. Resource measurements. For GeoRecall, the TTFT Latency and End2End Latency reported in the main results table correspond to answer-stage TTFT and answer-generation latency, respectively. Answer-stage TTFT is measured from the committed Stop token to the first answer token. Answer-generation latency uses the same starting point and ends at the final answer token. Both include Evidence construction and Geom-etry Readers but exclude preceding observation pro-cessing. Thus, the reported End2End Latency does not represent full video-level end-to-end latency. CUDA peak allocated-memory statistics are reset before each question and include resident model weights and in-ference states. Table S2 reports mean per-question resource measurements for GeoRecall alongside pub-lished baseline records, which retain their original mea-surement conventions. These records are not paired hardware measurements. Appendix C reports current allocated memory and per-observation latency during stress tests, excluding initial CPU preprocessing and answer generation. 
+
+C. BDKM Analysis and Frame-wise Evaluation 
+
+BDKM is a training-free cache-management extension applied during inference. It independently manages the Geometry KV and Qwen KV caches under separate ca-pacity budgets, without merging their cache tensors or replacing the independent Historical Evidence Mem-ory used by QHER. Since the two KV caches differ in representation and granularity, BDKM adopts differ-14 ent retention strategies for each. This section describes the cache-management mechanisms, the inference con-figuration and its resource and long-video diagnostics. 
+
+C.1. Cache Management and Anchor Selection 
+
+Geometry KV management. StreamVGGT maintains a causal Geometry KV cache as video observations ar-rive. BDKM applies attention-importance-based token pruning with a configured budget of 57,344 tokens, se-lectively retaining important historical geometric to-kens rather than evicting entire observations. In the selected configuration, no additional anchor protection is applied to Geometry KV. Therefore, protecting a representative frame in Qwen KV does not guarantee that all geometric tokens from the same frame remain in Geometry KV. Qwen KV management. BDKM manages Qwen KV at the visual-frame-group level, evicting eligible histor-ical frame groups while updating the associated cache positions and metadata. The configured total bud-get is 32,768 tokens, with a text quota of 4,096 to-kens. Frame-group eviction preserves the grouping of visual tokens from each retained observation. In the selected configuration, representative frames selected using joint visual–geometric descriptors receive addi-tional protection only in Qwen KV, changing retention priorities within the fixed budget rather than increas-ing cache capacity. The two KV caches are managed independently of the Historical Evidence Memory used by QHER. Pruning geometric KV tokens or evicting Qwen visual-frame groups does not, by itself, delete corresponding entries from this independently main-tained evidence memory. Joint visual-geometric anchor selection. To select rep-resentative frames for additional Qwen KV protec-tion, we combine visual and geometric descriptors. Vi-sual descriptors are obtained by spatially pooling and normalizing Qwen image embeddings, while geomet-ric descriptors are constructed from the corresponding pooled geometry features. Let dVf and dGf denote the normalized visual and geometric descriptors of frame 
+
+f , respectively. Their joint representation is defined as 
+
+dGV f =
+
+[√1 − λ d Gf ; √λ d Vf
+
+]
+
+, λ = 0 .5. (S1) Based on the joint descriptors, greedy farthest-point selection is performed using cosine distance over causally available candidates. The selected policy pro-tects the first frame and retains up to eight representa-tive anchors and four recent frames. Additional anchor protection is applied only to Qwen KV, while Geome-try KV continues to follow its independent importance-based pruning policy. 
+
+Table S3. Cache and anchor configuration results on the VSI-Bench diagnostic subset.                                                                          
+
+> ID Cache Configuration / Anchor Protection VSI QA ↑TTFT (ms) ↓E2E (s) ↓Peak Mem. (GiB) ↓
+> 1Full Cache 57.22 40.87 68.18 50.71 2Geometry KV Compression 62.22 40.76 52.35 20.62 3Qwen KV Compression 54.86 30.68 67.93 49.59 4Independent Dual-KV Compression 56.81 31.80 52.00 19.51 5Geometry Anchors / Geometry KV 58.89 34.10 57.53 19.49 6Geometry Anchors / Qwen KV 55.97 31.94 52.10 19.51 7Geometry Anchors / Both KV Caches 55.97 33.65 57.37 19.49 8Visual Anchors / Geometry KV 58.75 33.84 57.38 19.49 9Visual Anchors / Qwen KV 58.89 31.54 52.26 19.51 10 Visual Anchors / Both KV Caches 57.22 33.74 57.61 19.49 11 Joint Visual-Geometric Anchors / Geometry KV 58.19 33.82 58.10 19.49 12 Joint Visual-Geometric Anchors / Qwen KV (Selected) 60.86 31.87 52.81 19.51 13 Joint Visual-Geometric Anchors / Both KV Caches 57.92 33.78 57.90 19.49
+
+Cache-policy diagnostic. The 13-policy diagnostic uses a fixed Stream3D-VLM reference model, distinct from the GeoRecall evaluations below. It contains 80 VSI questions from 80 videos, with ten questions per task selected by fixed hashing without predictions. Each video supplies 256 uniformly sampled frames. Policies share weights, inputs, observation order, seed 17, and a 512-token answer limit, changing only the cache set-tings in Table S3. QA scores range from 0 to 100. TTFT and E2E are median latencies, with TTFT mea-sured from after Stop. E2E includes input loading, pre-processing, observations, question processing, and an-swering, excluding model loading and external scoring. Peak memory is the maximum single-question CUDA peak allocated memory. For Configurations 5–13, the first term specifies the descriptor type used for anchor selection, while the second identifies the KV cache re-ceiving additional anchor protection. Among policies bounding both caches, joint anchors protected only in Qwen KV obtain the highest diag-nostic QA score (60.86), compared with 56.81 for in-dependent dual compression at the same 19.51 GiB peak-memory level. Geometry-only compression scores 62.22 but leaves Qwen KV unbounded. This diagnostic compares retention policies; the GeoRecall tests below evaluate the chosen bounded configuration. 
+
+C.2. Resource Efficiency and Long-Video QA 
+
+Memory efficiency. We compare GeoRecall with Full Cache and BDKM on the same ordered sequence of 5,000 distinct observations uniformly sampled from a single video. This is a streaming stress test, not a sequence of 5,000 consecutive native frames. Both runs use identical model weights and inputs, differing only in cache policy. As shown in Figure S1, BDKM bounds Geometry KV and Qwen KV within their re-spective budgets of 57,344 and 32,768 tokens, whereas Full Cache exhibits continuous cache growth as obser-vations accumulate. Under Full Cache, Geometry KV and Qwen KV reach 825,513 and 202,228 tokens, respectively, at ob-servation 793, followed by an out-of-memory (OOM) failure at observation 794. BDKM completes all 5,000 observations with a peak allocated memory of 19.9 15 (a) Geometry KV occupancy                     
+
+> 01,000 2,000 3,000 4,000 5,000 0200,000 400,000 600,000 800,000
+> Processed frames Geometry KV length
+> (b) Qwen KV occupancy
+> 01,000 2,000 3,000 4,000 5,000 025,000 50,000 75,000 100,000 125,000 150,000 175,000 200,000
+> Processed frames Qwen KV length
+> (c) GPU memory allocation
+> 01,000 2,000 3,000 4,000 5,000 020 40 60 80 100 120 140
+> Processed frames Allocated GPU memory (GiB)
+> (d) Per-frame processing time
+> 01,000 2,000 3,000 4,000 5,000 0200 400 600 800 1,000 1,200 1,400
+> Processed frames Frame update time (ms/frame)
+> GeoRecall GeoRecall + BDKM Geometry budget
+> GeoRecall GeoRecall + BDKM Qwen budget
+> GeoRecall GeoRecall + BDKM OOM at frame 794
+> GeoRecall (smoothed) GeoRecall + BDKM (smoothed)
+> 825,513 at frame 793 Geometry budget = 57,344 202,228 at frame 793 Qwen budget = 32,768 Peak 138.3 GiB OOM at frame 794 Peak 19.9 GiB ≈1,200 ms/frame
+> Smoothed by trailing 25-frame median
+> ≈ 200 ms/frame
+
+Figure S1. Streaming stress test of GeoRecall with and without BDKM over 5,000 frames. (a,b) Geometry and Qwen KV occupancy; (c) GPU allocated memory; (d) per-frame processing time. Without BDKM, GeoRecall runs out of memory at frame 794, whereas GeoRecall with BDKM completes the 5,000-frame test. The processing-time curves use a trailing 25-frame median. 
+
+GiB, compared with 138.3 GiB for Full Cache before its failure. These are run-level peak measurements over different completed sequence lengths, rather than a matched same-prefix memory comparison. Process-ing latency also differs: Full Cache increases to ap-proximately 1,200 ms per observation near termina-tion, whereas BDKM maintains approximately 198– 200 ms per observation. Overall, these results show that BDKM bounds cache growth and enables sub-stantially longer stream processing under limited GPU memory. Long-video spatial QA evaluation. We compare 32-frame sampling and native frame-wise processing on a randomly sampled diagnostic subset of 80 questions from 30 videos. The three video-length groups contain 10 videos each and 27, 27, and 26 questions, respec-tively. Both settings use the same GeoRecall weights and selected BDKM configuration. The 32-frame inputs remain within both cache bud-gets and incur no frame eviction. This setting inserts the question before the last sampled frame and uses four-frame prefill blocks, whereas native frame-wise processing inserts the question after the video and uses one-frame blocks. Thus, the comparison changes not only observation density but also question placement and processing granularity. QA scores are mean per-question scores ranging from 0 to 100, including partial credit. The overall scores are question-count-weighted means computed from unrounded per-question scores. Table S4 reports the diagnostic results, with ∆ QA defined as frame-wise QA minus 32-frame QA. This subset is intended for diagnostic analysis and does not represent full-benchmark performance. 
+
+Table S4. Spatial QA comparison between 32-frame sam-pling and native frame-wise processing on a randomly sam-pled long-video diagnostic set. ∆QA is computed as Frame-wise QA minus 32-frame QA. 
+
+Video length (frames) Videos / Questions 32-frame QA Frame-wise QA ∆ QA 1,000–3,499 10 / 27 58.89 45.19 −13 .70 
+
+3,500–6,499 10 / 27 42.96 52.22 +9 .26 
+
+6,500–12,000 10 / 26 41.15 16.15 −25 .00 
+
+Overall 30 / 80 47.75 38.13 −9.62 
+
+Analysis. Frame-wise processing improves QA by 9.26 points in the intermediate-length group, but decreases by 13.70 and 25.00 points in the shorter and longest groups, respectively. Overall, frame-wise processing scores 38.13, compared with 47.75 for 32-frame sam-pling. Although the questions are randomly sampled, the two execution settings differ in question placement and prefill granularity, so this comparison does not iso-late the effects of frame density or processing strategy. Moreover, both settings use BDKM, so the QA results do not establish its contribution to answer accuracy. Together, the diagnostics show that BDKM enables bounded long-stream processing, but does not guar-antee improved spatial QA performance. 
+
+D. Additional Qualitative Results 
+
+These nine cases complement the aggregate results in the main paper by illustrating object identification, inter-object spatial relations, and object-to-camera di-rection and distance estimation. Each case compares the reference answer with predictions from Stream3D-VLM Release and GeoRecall, together with the source observations used by QHER. Only sources with at least 10% priority are displayed, without renormalization. Priority reflects evidence-reading weights rather than localization confidence or causal contribution. 16 01 Shelf beside the printer 
+
+Q. What is located slightly to the left of the printer? 
+
+Reference 
+
+shelf 
+
+Stream3D-VLM | Item score 0.0% 
+
+copier 
+
+GeoRecall | Item score 100.0% 
+
+shelf 
+
+At question arrival QHER source observations Priority >= 10% 
+
+Query: 3 s Source 1 | 1 s | 19.10% Source 2 | 2 s | 50.76% Source 3 | 3 s | 25.19% 
+
+> Answer time
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S2. Case 1: Shelf beside the printer. The highest-priority source (50.76%) shows the printer area. GeoRecall identifies the shelf, whereas Stream3D-VLM Release predicts a copier. 02 Office chair in the room corner 
+
+Q. What is in a corner of the room? 
+
+Reference 
+
+office chair 
+
+Stream3D-VLM | Item score 0.0% 
+
+whiteboard 
+
+GeoRecall | Item score 100.0% 
+
+chair 
+
+At question arrival QHER source observations Priority >= 10% 
+
+Query: 8 s Source 6 | 6 s | 56.28% Source 8 | 8 s | 19.13% 
+
+> Answer time
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S3. Case 2: Office chair in the room corner. Retained views show chairs beside the table and wall. GeoRecall identifies the office chair, whereas Stream3D-VLM Release predicts a whiteboard. 03 Identifying the armchair on the right 
+
+Q. What is the object on the right? 
+
+Reference 
+
+arm chairs 
+
+Stream3D-VLM | Item score 0.0% 
+
+coffee table 
+
+GeoRecall | Item score 100.0% 
+
+armchair 
+
+At question arrival QHER source observations Priority >= 10% 
+
+Query: 15 s Source 1 | 1 s | 22.39% Source 3 | 3 s | 15.87% Source 9 | 9 s | 12.66% Source 11 | 11 s | 10.51% 
+
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S4. Case 3: Identifying the armchair on the right. Source views show its curved back and armrests. GeoRecall identifies the armchair, whereas Stream3D-VLM Release predicts a coffee table. 
+
+17 04 Bathroom counter relative to the door 
+
+Q. Where is the bathroom counter located? 
+
+Reference 
+
+to right of door 
+
+Stream3D-VLM | Item score 0.0% 
+
+left of door 
+
+GeoRecall | Item score 100.0% 
+
+right of door 
+
+At question arrival QHER source observations Priority >= 10% 
+
+Query: 17 s Source 11 | 11 s | 11.34% Source 12 | 12 s | 30.46% Source 14 | 14 s | 11.71% Source 16 | 16 s | 24.32% 
+
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S5. Case 4: Bathroom counter relative to the door. Retained views show both objects. GeoRecall places the counter to the right of the door, whereas Stream3D-VLM Release predicts the opposite direction. 05 Chairs across from the table 
+
+Q. What is the table directly across from? 
+
+Reference 
+
+chair 
+
+Stream3D-VLM | Item score 0.0% 
+
+across from counter 
+
+GeoRecall | Item score 100.0% 
+
+chairs 
+
+At question arrival QHER source observations Priority >= 10% 
+
+Query: 21 s Source 16 | 16 s | 14.77% Source 17 | 17 s | 18.68% Source 18 | 18 s | 10.49% Source 20 | 20 s | 20.17% 
+
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S6. Case 5: Chairs across from the table. Later source views show the spatial arrangement. GeoRecall identifies the chairs, whereas Stream3D-VLM Release gives an incorrect spatial description. 06 Locating a projector screen 
+
+Q. I'm moving around the room but I can't see the projector screen yet. Please help me find it. I need to know its clock direction and distance when it appears. 
+
+Reference 
+
+I found the projector screen. It is 3.8 meters away at your 12 o'clock. 
+
+Stream3D-VLM | Item score 33.3% 
+
+I found the projector screen. It is 5.2 meters wide and 0.7 meters tall, located 1.1 meters away at your 11 o'clock. 
+
+GeoRecall | Item score 100.0% 
+
+I found the projector screen. It is 3.4 meters away at your 12 o'clock. 
+
+At question arrival QHER source observations Priority >= 10% 
+
+Query: 9 s Source 11 | 11 s | 11.85% Source 16 | 16 s | 16.93% Source 17 | 17 s | 14.15% 
+
+> Answer time
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S7. Case 6: Locating a projector screen. After question arrival, GeoRecall predicts 12 o’clock and 3.4 m, within the 15% relative-error tolerance of the 3.8 m reference distance. Stream3D-VLM Release predicts 11 o’clock and 1.1 m. 
+
+18 07 Recalling the refrigerator's distance 
+
+Q. Please provide both the clock direction and the distance of the refrigerator relative to me. Please answer in a concise sentence. 
+
+Reference 
+
+It is at your 3 o'clock, about 0.8 meters away. 
+
+Stream3D-VLM | Item score 50.0% 
+
+It is at your 3 o'clock, about 1.2 meters away. 
+
+GeoRecall | Item score 100.0% 
+
+It is at your 3 o'clock, about 0.9 meters away. 
+
+At question arrival QHER source observations Priority >= 10%    
+
+> Query: 8 s Source 1 | 1 s | 15.76% Source 2 | 2 s | 38.37% Source 3 | 3 s | 13.91%
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S8. Case 7: Recalling the refrigerator’s distance. Earlier views retain the refrigerator after the camera turns toward the sink. Both predict 3 o’clock; GeoRecall’s 0.9 m falls within the 15% tolerance of the 0.8 m reference, whereas Stream3D-VLM Release’s 1.2 m does not. 08 Estimating distance to the cabinet 
+
+Q. Please provide both the clock direction and the distance of the cabinet relative to me. Please answer in a concise sentence. 
+
+Reference 
+
+It is at your 9 o'clock, about 1.1 meters away. 
+
+Stream3D-VLM | Item score 50.0% 
+
+It is at your 9 o'clock, about 1.8 meters away. 
+
+GeoRecall | Item score 100.0% 
+
+It is at your 9 o'clock, about 1.0 meters away. 
+
+At question arrival QHER source observations Priority >= 10%    
+
+> Query: 11 s Source 8 | 8 s | 42.50% Source 9 | 9 s | 18.13% Source 11 | 11 s | 11.67%
+> Answer time
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S9. Case 8: Estimating distance to the cabinet. The highest-priority source receives 42.50% priority. Both predict 9 o’clock; GeoRecall’s 1.0 m falls within the 15% tolerance of the 1.1 m reference, whereas Stream3D-VLM Release’s 1.8 m does not. 09 Estimating distance to the office chair 
+
+Q. Tell me the clock direction and distance to the office chair relative to my current spot. Please answer in a concise sentence. 
+
+Reference 
+
+Located at your 1 o'clock, distance is 0.8m. 
+
+Stream3D-VLM | Item score 50.0% 
+
+Located at your 1 o'clock, distance is 1.0m. 
+
+GeoRecall | Item score 100.0% 
+
+Located at your 1 o'clock, distance is 0.8m. 
+
+At question arrival QHER source observations Priority >= 10%   
+
+> Query: 15 s Source 7 | 7 s | 12.27% Source 9 | 9 s | 63.30%
+> Source IDs > Evidence Tokens > Geometry Readers 1 / 3 / 5
+
+Figure S10. Case 9: Estimating distance to the office chair. The 9 s source receives 63.30% priority. Both predict 1 o’clock; GeoRecall predicts the reference distance of 0.8 m, whereas Stream3D-VLM Release’s 1.0 m exceeds the 15% tolerance. 
+
+19

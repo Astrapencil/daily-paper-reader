@@ -1,0 +1,2918 @@
+VisionSI: Do Self-Improving Vision-Language
+Agents Really Learn to See? Diagnosing and
+Mitigating Evidence Drift
+Ruinan Jin1,2, Gexin Huang1,2, Jiaqi Liu1, Qiong Zhang3, Xiaoxiao Li1,2
+1The University of British Columbia, 2Vector Institute,
+3Mohamed bin Zayed University of Artificial Intelligence (MBZUAI)
+Self-improvement (SI) and recursive self-improvement (RSI) enable vision-language agents
+to evolve their harnesses, including prompts, workflows, and reusable skills, without up-
+dating model weights. But do these agents learn to see better, or merely to answer bet-
+ter? We identify evidence drift: answer-only harness optimization can improve answer
+accuracy while degrading the localization of reported visual evidence. Across three vision-
+language models (VLMs), 3.8 percentage points of GEPA’s 7.3-point accuracy gain persist
+under whole-image blurring, suggesting that answer-only optimization can reward textual
+shortcuts rather than improved visual observation. To mitigate evidence drift, we intro-
+duce VisionSI, which integrates reliability-aware visual credit assignment into existing SI
+and RSI methods without bounding-box supervision. Whole-image and region-specific vi-
+sual interventions estimate the reliability of model-generated visual references, determining
+how much credit is assigned to reference agreement during harness selection. An auxil-
+iary Visual-Coherent Batch Sampler facilitates the learning of reusable visual instructions.
+Across four VLMs, five visual domains, and ten SI and RSI baselines, integrating VisionSI
+into GEPA and Hyperagents improves average answer accuracy by 8.3 and 12.3 percentage
+points, respectively, with corresponding gains of 10.8 and 8.3 points in mean evidence IoU.
+These findings highlight the importance of visual grounding beyond answer accuracy in
+self-improving multimodal agents.
+Contact: ruinanjin@alumni.ubc.ca
+Project page: https://github.com/Nanboy-Ronan/VISIONSI
+1
+Introduction
+Vision-language models can produce plausible text that conflicts with the image when learned textual
+shortcuts override visual evidence (Leng et al., 2024). Many hallucination methods therefore seek
+to restore the influence of visual evidence on a single prediction. Visual Contrastive Decoding, for
+example, contrasts predictions from original and perturbed images to suppress outputs that survive
+1
+arXiv:2611.39061v1  [cs.CV]  28 Nov 2026
+
+
+without reliable visual support (Leng et al., 2024). The same failure becomes more consequential
+when a VLM is embedded in a self-improving agent. A hallucinated answer affects one execution.
+A misguided visual instruction can be retained and reused across many later executions.
+0
+2
+4
+6
+8
+10
+Epoch
+0
+5
+10
+15
++4
++4
++15
++16
+Δ Answer accuracy
+0
+2
+4
+6
+8
+10
+Epoch
+−6
+0
+6
+12
+-6
+-3
++12
++14
+Δ Evidence gIoU
+Groundtruth
+GEPA vs.
+GEPA + VisionSI
+Hyperagents vs.
+Hyperagents + VisionSI
+SI:
+RSI:
+a
+b
+Q: "What would be the ideal venue to host swimming classes for a sizable
+group, ensuring both safety and easy access?"
+answer: swimming pool
+box IoU 0.43 → 0.83
+answer
+ → 
+box IoU 0.19 → 0.89
+answer
+ → 
+GEPA
+Hyperagents
+GEPA + VisionSI
+Hyperagents + VisionSI
+Figure 1
+Answer improvement can conceal ev-
+idence drift.
+(a) GEPA (SI) and Hyperagents
+(RSI) improve answer accuracy while the IoU of
+their reported evidence boxes decreases. Adding Vi-
+sionSI improves both accuracy and localization in
+this setting. (b) An EarthReason test example with
+Qwen3.5-2B. All four harnesses return the correct
+answer, but VisionSI localizes the swimming pool
+more accurately in both SI and RSI.
+Self-improving agents turn execution feedback
+into persistent changes around a frozen model.
+A task agent, which we call the executor, per-
+forms tasks using a frozen model and a har-
+ness comprising prompts, workflows, reusable
+skills, etc.
+A separate procedure, called the
+improver, revises this harness through prompt
+optimization, context construction, or harness
+search (Agrawal et al., 2026; Yuksekgonul et al.,
+2024; Zhang et al., 2026c; Ouyang et al., 2026;
+Yang et al., 2026b; Lee et al., 2026).
+In self-
+improvement (SI), the improver remains fixed
+while the executor’s harness changes.
+In re-
+cursive self-improvement (RSI), earlier revisions
+can also influence how later revisions are pro-
+duced, sometimes by modifying the improver
+itself (Xia et al., 2026; Zhang et al., 2026a,b).
+Both settings usually select revisions by answer
+correctness. However, a correct answer may re-
+sult from better visual observation, a learned
+textual shortcut, or a change in response style.
+Answer feedback distinguishes none of them. It
+can teach an agent what to answer while re-
+maining silent about which evidence the agent
+reports. This raises a question: Is answer cor-
+rectness a sufficient optimization signal for self-improving vision-language agents?
+To examine whether optimizing answer correctness also improves reported evidence localization,
+we study five domains with different visual evidence requirements: autonomous driving (Corbière
+et al., 2025), robot manipulation (Yang et al., 2026a), remote sensing (Li et al., 2025), controlled
+compositional reasoning (Li et al., 2023b), and mobile interface understanding (Hsiao et al., 2025).
+The relevant evidence ranges from small road signs and manipulation targets to large geographic
+regions, synthetic objects, and interface elements. For each question, the agent reports both an
+answer and bounding boxes identifying the image regions it considers relevant, allowing us to evaluate
+answer correctness and reported evidence localization separately. This diversity allows us to test
+whether reliability-aware visual credit can guide harness improvement across tasks requiring different
+types and scales of visual evidence.
+We first analyze GEPA because it explicitly selects candidate harness revisions by answer correctness.
+As shown in Figure 1, gains in answer accuracy are only weakly coupled with changes in evidence
+localization. We define evidence drift as a retained harness revision that improves answer accuracy
+while degrading the localization of its reported boxes. Figure 1 shows this failure. Evidence drift
+exposes a missing credit signal: answer feedback assigns equal credit to two correct revisions even
+when only one improves reported localization.
+We introduce VisionSI to mitigate evidence drift by integrating reliability-aware visual credit as-
+2
+
+
+signment into existing SI and RSI methods without box supervision. The visual credit assigned to
+agreement with a model-generated reference depends on two quantities: (i) how much the model’s
+support for the correct answer depends on the image, and (ii) how much of that dependence is
+captured by the reference. Blurring the entire image measures image reliance, while blurring only
+the reference measures how much of that reliance it captures. We combine these measurements
+into a reliability weight that controls how much reference overlap contributes when ranking harness
+revisions. An auxiliary Visual-Coherent Batch Sampler uses frozen image-question embeddings to
+group questions with compatible visual needs and restrict where each learned visual instruction is
+reused. The VLM remains frozen, annotated boxes are never used during optimization, and infer-
+ence requires no visual intervention. We apply this credit signal to GEPA for self-improvement (SI)
+and Hyperagents for recursive self-improvement (RSI), where earlier revisions can also change how
+later revisions are produced (Xia et al., 2026; Zhang et al., 2026a,b). Both hosts select among candi-
+date harness revisions, allowing us to directly evaluate visual credit without changing their proposal
+mechanisms.
+In the five-domain matched evaluation, VisionSI improves average answer accuracy and gIoU over
+both GEPA and the RSI host Hyperagents. Further analysis shows that visual credit drives the
+localization gain and that additional host compute alone does not reproduce it.
+Our contributions are threefold:
+• We identify evidence drift: optimizing answer correctness can improve answers while degrading
+reported evidence localization, revealing a limitation of answer correctness as an optimization
+signal.
+• We propose VisionSI, a credit-assignment method that supplements answer correctness with
+reliability-aware visual credit for harness selection, without bounding-box supervision.
+• We evaluate ten self-improvement methods with four VLMs across five visual domains. Adding
+VisionSI to GEPA and Hyperagents improves average answer accuracy and evidence localization
+over the corresponding hosts.
+2
+Related Work
+Self-Improving and Recursive Self-Improving Agents.
+A model harness is the prompts, workflow,
+memory, and skills around a frozen model. Harness self-improvement changes these components
+rather than the model weights. In self-improvement (SI), a fixed improver runs the current harness,
+uses feedback from its executions, and writes a revised harness for future tasks. Existing methods
+retain verbal feedback or revise instructions, skills, memories, contexts, and workflows (Shinn et al.,
+2023; Pryzant et al., 2023; Yuksekgonul et al., 2024; Agrawal et al., 2026; Yang et al., 2026b; Zhang
+et al., 2026c; Ouyang et al., 2026; Hu et al., 2025; Zhang et al., 2025).
+Recursive self-improvement (RSI) also lets an accepted harness and its execution history influence
+how later revisions are produced. RRSI carries this state across generations, while DGM and Hyper-
+agents can additionally change parts of the improver itself (Xia et al., 2026; Zhang et al., 2026a,b).
+Thus, SI changes the task agent with a fixed improver, whereas RSI allows earlier changes to shape
+how later agents are built. Both families were developed primarily for language and code tasks,
+where feedback checks an answer or program and retained experience is text or code. Applied to a
+vision-language agent, this feedback can select a better answer without showing whether the agent
+used the right image content. We therefore evaluate both answers and reported image regions under
+SI and RSI.
+3
+
+
+Hallucination and Textual Shortcut Learning in Vision-Language Models and Agents.
+Prior work
+shows that vision-language systems can learn textual shortcuts instead of using visual evidence. Stud-
+ies of VQA demonstrate that question-answer correlations can produce correct predictions without
+adequate image understanding (Goyal et al., 2017; Agrawal et al., 2018), reflecting the broader phe-
+nomenon of shortcut learning (Geirhos et al., 2020). For large vision-language models, POPE and
+HallusionBench evaluate object hallucinations and failures involving language and visual evidence (Li
+et al., 2023a; Guan et al., 2024). Methods such as Visual Contrastive Decoding and multimodal
+mutual-information decoding mitigate hallucinations by strengthening the influence of visual infor-
+mation during generation (Leng et al., 2024; Favero et al., 2024). Recent work also investigates
+whether VLMs can iteratively correct their own semantic grounding errors (Liao et al., 2025). These
+studies primarily examine individual predictions, decoding strategies, or inference-time corrections.
+In contrast, answer feedback can encode a textual shortcut into the persistent instructions and skills
+of a self-improving agent, allowing it to influence later predictions. We study whether such per-
+sistent adaptation improves reported visual evidence alongside answer accuracy. Our method uses
+image interventions to assign reliability-aware visual credit to harness revisions without annotated
+bounding-box supervision.
+3
+Method
+We first define the problem settings in Sec. 3.1, investigate why answer feedback can reward updates
+that lead to evidence drift in Sec. 3.2, and introduce reliability-aware visual credit to mitigate the
+evidence drift in Sec. 3.3.
+3.1
+Problem Setting
+We consider a visual agent built from a frozen VLM and a harness 𝐻. The harness contains the
+instructions, workflow, and skills that determine how the model is used. Given an image and question
+𝑥𝑖= (𝐼𝑖, 𝑞𝑖), the frozen VLM executes the harness to produce a response. We call this frozen task
+agent the executor. Self-improvement evolves the executor’s harness while keeping the VLM fixed.
+The harness is improved on a training set of image-question pairs with correct answers 𝑦𝑖. The
+improver proposes candidate harnesses, runs them on the training questions, and selects which
+revisions to retain. In SI, the improver remains fixed while the harness changes. In RSI, a retained
+harness and its execution history influence later revisions. Some RSI methods also revise the improver
+itself. In both settings, training experience is converted into a harness that can be reused on future
+questions. We call the underlying SI or RSI algorithm the host method. VisionSI integrates into
+its credit-assignment process to provide reliability-aware visual feedback.
+Existing SI and RSI methods were designed for language and code tasks, where a revision is useful
+when it produces a better answer or completes a task. On a visual task, answer feedback alone
+cannot reveal whether the reported evidence stays on the relevant regions. We make this distinction
+measurable through a shared output interface. For each question, the executor returns an answer
+𝑎𝐻(𝑥𝑖) and boxes 𝐵𝐻(𝑥𝑖) that report the relevant image regions. The fixed interface supports a
+one-call workflow that predicts both fields from the full image and a two-stage workflow that also
+supplies region crops when producing the answer. In this workflow, the reported boxes also select the
+crops the executor sees when it answers. Training still uses only the correct answer 𝑦𝑖. On held-out
+testing VQAs, we evaluate answer correctness 𝐴𝑖(𝐻) ∈{0, 1} and the mean per-question IoU of the
+reported boxes. A revision can therefore be evaluated by both what the agent answers and which
+image regions it reports. The next section shows that the two can move in opposite directions, a
+4
+
+
+failure we call evidence drift.
+3.2
+Diagnosing Evidence Drift under Answer-Only Optimization
+We next examine why answer-only credit assignment may lead to evidence drift. Answer-only credit
+may improve accuracy through better visual observation or through image-independent cues, includ-
+ing textual shortcuts retained in the harness. Such cues are not necessarily harmful, but answer
+feedback alone cannot determine whether an improvement is accompanied by better evidence lo-
+calization. Consequently, a harness may gain accuracy while its reported boxes drift away from
+ground-truth evidence regions. We examine this failure by comparing the initial harness with the
+harness returned by GEPA under progressively stronger whole-image blur. If an answer gain persists
+under severe visual degradation, it cannot be attributed solely to improved image observation. In
+this paper, ground-truth bounding boxes are used solely for evaluating the localization accuracy of
+the model-reported evidence using IoU.
+0
+0.5
+1
+2
+4
+8
+Blur strength (% of the longer image side)
+0
+5
+10
+Accuracy gain over
+initial harness (%)
+no gain
++7.2
+***
++5.2
+**
++4.8
+**
++4.5
+*
++6.1
+***
++7.1
+***
+IoU 0.00, answer metal
+GEPA's harness: “… link the encoding to the desired physical property
+(e.g., ‘metal’ if the color looks like a painted surface …)”
+metal
+metal
+metal
+metal
+metal
+metal
+a
+Q: What is the material of the articulated bus?
+Answer: metal
+Initial harness: the bus
+IoU 0.53, answer metal
+GEPA: the bicycle
+Ground-truth bbox
+Blur the whole image
+metal
+metal
+rubber
+plastic
+plastic
+plastic
+Initial
+GEPA
+b
+Figure 2 GEPA retains its answer gain under im-
+age blurring. (a) On the original image, both har-
+nesses correctly answer “metal”, but GEPA localizes
+the bicycle instead of the articulated bus. This is
+because the answer token “metal” directly appears
+in GEPA’s optimized harness.
+(b) GEPA consis-
+tently outperforms the initial harness in answer ac-
+curacy across all blur strengths, indicating that its
+accuracy gains persist even as visual evidence is
+blurred.
+Asterisks indicate the statistical signifi-
+cance of accuracy differences between GEPA and
+the initial harness at each blur strength, assessed
+using exact McNemar tests (∗𝑝< 0.05, ∗∗𝑝< 0.01,
+∗∗∗𝑝< 0.001).
+Answer gains persist under heavy blur.
+We blur
+the whole image to examine how much of GEPA’s
+answer gains depend on visual signals.
+For
+Qwen3.5-2B, GEPA’s accuracy gain over the ini-
+tial harness is 7.2 points on the original images
+and remains at 7.1 points under the strongest
+blur. Its advantage remains significant at every
+blur strength, as shown in Figure 2b. Across the
+three VLMs in this controlled analysis, 3.8 points
+of GEPA’s 7.3-point gain remain after whole-
+image blurring.
+These results show that part of the improvement
+selected by answer correctness persists even when
+visual information is heavily degraded. Together
+with the localization errors in Figure 2a, they ex-
+pose a limitation of answer-only credit: a higher
+answer score does not establish that a harness
+revision makes better use of the image.
+Textual shortcuts decouple answers from visual
+evidence.
+The example in Figure 2a shows how
+this happens. It asks for the material of an ar-
+ticulated bus, and both harnesses answer metal
+on the image. The initial harness (zero-shot the
+original agent) boxes the bus with IoU 0.53, while
+GEPA boxes the bicycle next to it with IoU
+0.00.
+Once the image is blurred beyond 0.5%,
+the initial harness answers rubber or plastic, and
+GEPA keeps answering metal at every strength.
+This is because GEPA’s optimized harness gives
+“metal” as an example answer for material ques-
+tions. Namely, it memorized the answer rather
+than learning the observation patterns. Answer
+5
+
+
+a
+Problem Formulation
+Domains
+Autonomous driving
+Embodied AI
+Remote sensing
+Compositional VQA
+Mobile GUI
+Visual agent
+Harness H
+Prompts
+Workflow
+Skills
+Frozen VLM
+Image I
+Question q
+Answer a
+Boxes B
+Self-improvement
+improver
+executor
+H + VLM
+score
+select
+edits H
+a, B
+next round
+edits itself
+training questions
+check y
+keep best
+SI (e.g., GEPA)
+RSI (e.g., Hyperagents)
+Supervision
+Training
+Answer y only
+Evaluation
+Answer +
+box IoU
+b
+VisionSI
+1
+Visual-Coherent
+Batch Sampler
+2
+Reference construction 
+& reliability estimation
+Original
+Blur all
+High coverage
+Low coverage
+3
+Reliability-aware
+visual credit
+Reported Bᵢ
+Reference Mᵢ
+H₁
+H₂
+Cᵢ= wᵢIoU(Bᵢ, Mᵢ)
+Q = meanᵢ(Aᵢ+ Cᵢ) / 2
+4
+Test-time inference
+wᵢ
+Test I, q
+Frozen VLM
+Answer a, boxes B
+2 3
+1
+1
+2
+3 VisionSI
+low IoU
+high IoU
+✓
+Reference Mᵢfrom answer yᵢ
+Answer support ℓᵢ
+…
+Optimized harness H
+“…speed limit signs”
+“…road signs”
+“…cars and lanes”
+H
+nearest training group
+batch S
+frozen embeddings
+Image reliance rᵢ
+mᵢrᵢ
+mᵢrᵢ
+wᵢ
+wᵢ
+wᵢ= tanh(rᵢ/ τ) · mᵢ
+τ = median positive rᵢ
+Answer Aᵢ
+Visual Cᵢ
+Figure 3 Overview of VisionSI. (a) A frozen VLM executes a harness to produce an answer and evidence
+boxes. An SI or RSI host evolves the harness using answer labels, while annotated boxes are reserved for
+analysis and evaluation. (b) VisionSI uses visual interventions to estimate image reliance and how much
+of that reliance a model-generated reference captures. These estimates determine a reliability weight that
+scales the visual credit assigned to reference agreement during harness improvement. The Visual-Coherent
+Batch Sampler groups image-question pairs with similar visual patterns to strengthen the learning signal for
+reusable visual instructions.
+reward assigns equal credit to this shortcut and
+to a revision that uses the image. It can therefore optimize a harness whose answers improve while
+its reported evidence drifts away from the regions relevant to the question. Answer accuracy is
+therefore an incomplete credit signal for a visual improver. It rewards a correct answer without
+checking whether its reported evidence stays on the correct regions.
+3.3
+VisionSI: Reliability-Aware Visual Credit
+6
+
+
+M
+0.1
+0.2
+0.3
+0.0
+0.2
+0.4
+0.6
+0%
+50%
+100%
+Evidence covered
+0
+0.25
+0.5
+1
+2
+4
+8
+Blur strength (% of the image side)
+Drop in confidence in the correct answer
+blur M
+whole image
+Figure 4 Visual interventions help evaluate predicted
+evidence boxes.
+We shift the blur window away
+from the annotated region (rows) and increase blur
+strength (columns). At 4% blur, masking the pre-
+dicted evidence box 𝑀(orange) reduces confidence
+in the correct answer by nearly as much as masking
+all annotated evidence.
+Evidence drift reveals a limitation of answer-only
+optimization: improved answer accuracy does not
+guarantee better localization of the reported visual
+evidence.
+Answer correctness alone therefore can-
+not determine whether a revision better aligns its
+answer with its reported visual evidence. VisionSI
+addresses this ambiguity by augmenting the im-
+prover’s credit-assignment process.
+We reuse the
+whole-image intervention from Sec. 3.2 not as an ob-
+jective, but to decide when a model-generated ref-
+erence is reliable enough to receive credit. A can-
+didate box receives credit only when it overlaps a
+region that carries image-dependent support for the
+correct answer. Figure 3b shows the procedure.
+Given the correct answer 𝑦𝑖, the frozen VLM pre-
+dicts an answer-conditioned reference region 𝑀𝑖for
+training example 𝑖.
+Since 𝑀𝑖is model-generated,
+overlap with it should not receive credit unconditionally. We first determine whether the answer
+depends on the image and whether 𝑀𝑖captures that dependence. Let ℓ𝑖(𝑉) denote the frozen VLM’s
+log-odds for 𝑦𝑖under image view 𝑉. We compare the original image 𝐼𝑖with a fully blurred image ¯𝐼𝑖
+and with 𝐼\𝑀𝑖
+𝑖
+, in which only 𝑀𝑖is blurred:
+𝑟𝑖=
+
+ℓ𝑖(𝐼𝑖) −ℓ𝑖(¯𝐼𝑖)
+
++ ,
+𝑚𝑖= clip[0,1]
+ 
+ℓ𝑖(𝐼𝑖) −ℓ𝑖(𝐼\𝑀𝑖
+𝑖
+)
+𝑟𝑖
+!
+for 𝑟𝑖> 0.
+(1)
+The image reliance 𝑟𝑖applies the whole-image intervention from Figure 2, which limits credit to
+answers that depend on the image. The reference coverage 𝑚𝑖measures the fraction of this reliance
+removed by blurring 𝑀𝑖.
+Figure 4 shows that this localized intervention tracks the removal of
+annotated evidence. We set 𝑚𝑖= 0 when 𝑟𝑖= 0 or 𝑀𝑖is empty.
+We combine image reliance and reference coverage into the reliability weight
+𝑤𝑖= tanh
+𝑟𝑖
+𝜏
+
+𝑚𝑖,
+(2)
+where 𝜏is the median positive 𝑟𝑖on the training set. The first factor suppresses visual credit when
+the answer has little dependence on the image. The second suppresses credit when 𝑀𝑖misses the
+visual support that remains. Agreement with 𝑀𝑖therefore matters only when both conditions hold.
+For candidate harness 𝐻, let 𝐴𝑖(𝐻) denote answer correctness and let 𝐵𝐻(𝑥𝑖) denote its boxes. We
+assign the candidate visual credit
+𝐶𝑖(𝐻) = 𝑤𝑖IoU(𝐵𝐻(𝑥𝑖), 𝑀𝑖) .
+(3)
+For a training batch S, the improver scores the candidate by
+𝑄(𝐻, S) = 1
+|S|
+∑︁
+𝑖∈S
+𝐴𝑖(𝐻) + 𝐶𝑖(𝐻)
+2
+.
+(4)
+When 𝑤𝑖= 0, the ranking is identical to answer-only credit. As 𝑤𝑖increases, candidates receive
+more credit for boxes that agree with a reliable reference. We integrate this credit function into
+7
+
+
+GEPA (Agrawal et al., 2026) and Hyperagents (Zhang et al., 2026b), augmenting their credit-
+assignment process with reliability-aware visual feedback.
+Their proposal mechanisms and opti-
+mization budgets remain unchanged.
+Visual credit is computed per example, but a reusable harness update must be learned from a batch.
+Mixing questions that require unrelated visual observations weakens their shared learning signal, as
+shown by the batch-composition analysis in the Appendix. We therefore use an auxiliary Visual-
+Coherent Batch Sampler. It groups training questions with frozen image-question embeddings and
+draws each batch from one group.
+Within each group, the improver proposes one short visual
+instruction and retains it only if visual credit improves without reducing answer correctness. This
+local acceptance rule applies to the group-specific instruction, whereas Eq. 4 scores complete harness
+revisions proposed by the host.
+The same groups determine where each retained instruction is
+reused. The sampler introduces no additional supervision. Implementation details are provided in
+the Appendix.
+At inference, the input receives the visual instruction of its nearest group, and the optimized harness
+runs once.
+4
+Experiments
+We first describe the experimental settings in Sec. 4.1, then evaluate VisionSI with GEPA for SI
+and Hyperagents for RSI in Sec. 4.2. Finally, we analyze the changes made during self-improvement
+and the contributions of our method’s components in Sec. 4.3.
+4.1
+Experimental Settings
+Datasets.
+We evaluate five visual domains where both answer correctness and visual evidence
+matter: robot manipulation in UMI-VQA (Yang et al., 2026a), compositional reasoning in Super-
+CLEVR (Li et al., 2023b), remote sensing in EarthReason (Li et al., 2025), autonomous driving in
+DrivingVQA (Corbière et al., 2025), and mobile interface understanding in ScreenQA (Hsiao et al.,
+2025). These domains require harnesses to prioritize different visual cues, from object attributes and
+spatial relations to geospatial structures, traffic scenes, and interface elements. This diversity allows
+us to test whether reliability-aware visual credit can guide harness optimization across distinct visual
+reasoning tasks. Representative images are provided in the supplementary material.
+Models and baselines.
+We evaluate four compact and open-weight VLMs: Qwen3VL-8B (Bai et al.,
+2025), Gemma4-E4B (Team et al., 2026), Qwen3.5-2B (Team, 2026), and InternVL3.5-8B (Wang
+et al., 2025). These models span different families and capacities, allowing us to examine whether
+visual credit improves harness optimization across model backbones. Their moderate inference costs
+also make repeated SI and RSI experiments computationally feasible.
+We compare with six SI
+baselines and four RSI baselines with details in Appendix. All methods use the same frozen VLM,
+training split, and agent interface. All methods are supervised only by answer labels, without ground-
+truth bounding boxes. As mentioned in Sec. 1, we instantiate VisionSI in GEPA (Agrawal et al.,
+2026) for SI and Hyperagents (Zhang et al., 2026b) for RSI to evaluate visual credit under both fixed
+and evolving improvement mechanisms. In both hosts, VisionSI augments the credit-assignment
+process without changing how candidate harness evolvements are proposed.
+Metrics.
+We report answer accuracy and two localization metrics. gIoU is the mean per-question
+IoU between the unions of predicted and annotated boxes. cIoU is the summed intersection divided
+8
+
+
+Table 1 Comparison with SI and RSI baselines across five visual domains. We compare VisionSI against
+six SI and four RSI baselines, using GEPA and Hyperagents as the respective host methods. We report
+answer accuracy (Acc.), mean per-question bounding-box IoU (gIoU), and cumulative bounding-box IoU
+(cIoU), all in percentage. The best and second-best results within each model and setting are highlighted in
+bold and underlined, respectively.
+UMI-VQA
+Super-CLEVR
+EarthReason
+DrivingVQA
+ScreenQA
+Method
+Acc.
+gIoU
+cIoU
+Acc.
+gIoU
+cIoU
+Acc.
+gIoU
+cIoU
+Acc.
+gIoU
+cIoU
+Acc.
+gIoU
+cIoU
+TextGrad
+7.6
+46.8
+49.3
+68.1
+40.4
+39.8
+85.2
+52.2
+48.8
+53.3
+53.6
+27.2
+95.7
+49.3
+44.0
+SkillOpt
+40.0
+44.0
+48.0
+73.8
+42.3
+41.4
+71.9
+49.4
+45.9
+54.8
+46.6
+17.3
+97.1
+50.8
+40.0
+ACE
+36.7
+46.1
+46.4
+61.9
+46.3
+46.2
+72.9
+55.6
+52.1
+55.7
+55.5
+33.2
+94.8
+43.9
+36.9
+ReasoningBank
+26.7
+37.1
+41.2
+56.7
+30.9
+32.3
+71.0
+42.8
+39.6
+45.7
+46.8
+20.9
+95.2
+42.9
+33.6
+ADAS
+26.7
+47.1
+46.8
+75.2
+42.3
+41.2
+68.6
+53.3
+49.3
+54.8
+54.6
+25.9
+95.2
+49.7
+43.0
+GEPA
+43.3
+43.5
+49.8
+70.5
+45.6
+42.1
+70.5
+36.4
+31.6
+61.0
+51.6
+34.1
+96.7
+52.2
+41.2
+si
+VisionSI
+41.9
+51.7
+56.7
+84.3
+58.4
+53.3
+94.3
+55.2
+54.0
+52.9
+52.9
+34.8
+96.2
+55.2
+45.0
+RRSI
+40.5
+47.0
+49.6
+80.5
+44.1
+43.5
+77.6
+55.3
+49.8
+53.8
+51.7
+30.0
+96.7
+52.6
+43.5
+RRSI w/o reg.
+36.2
+45.7
+45.0
+76.2
+42.4
+41.5
+72.4
+52.7
+51.9
+53.8
+53.1
+27.7
+97.1
+52.6
+45.8
+Hyperagents
+35.7
+41.4
+42.4
+61.0
+42.3
+40.2
+74.3
+53.1
+50.2
+52.9
+51.8
+13.3
+95.7
+49.4
+42.6
+DGM
+38.1
+48.7
+50.4
+64.3
+41.5
+41.0
+60.5
+50.0
+51.0
+56.7
+51.8
+31.9
+94.8
+51.0
+44.8
+Qwen3-VL-8B
+rsi
+VisionSI
+41.4
+52.0
+54.8
+84.8
+59.1
+55.5
+91.4
+54.6
+56.2
+58.6
+55.9
+37.5
+96.2
+53.2
+43.4
+TextGrad
+29.0
+34.8
+36.4
+41.9
+50.0
+47.6
+82.4
+46.1
+42.2
+46.7
+45.1
+21.1
+86.2
+37.4
+33.8
+SkillOpt
+18.6
+34.6
+34.5
+41.9
+48.6
+44.6
+49.0
+47.7
+44.3
+47.1
+40.5
+14.5
+87.6
+33.2
+29.2
+ACE
+10.0
+26.7
+27.4
+41.4
+45.5
+43.6
+66.2
+43.7
+38.7
+46.7
+42.6
+24.8
+83.8
+34.3
+27.7
+ReasoningBank
+9.5
+28.9
+17.8
+34.8
+49.0
+46.5
+59.0
+44.3
+37.6
+38.1
+39.4
+9.2
+82.9
+34.4
+27.9
+ADAS
+21.4
+34.1
+33.8
+27.1
+34.9
+31.2
+64.3
+43.4
+40.4
+44.3
+42.8
+16.3
+88.1
+33.3
+27.4
+GEPA
+29.0
+37.9
+40.1
+43.8
+54.2
+52.0
+61.4
+45.4
+40.4
+52.4
+38.7
+15.3
+90.5
+29.4
+24.0
+si
+VisionSI
+31.9
+38.3
+37.6
+49.5
+55.1
+52.3
+86.2
+47.2
+46.4
+53.8
+49.8
+25.8
+87.6
+41.3
+36.1
+RRSI
+16.7
+33.0
+34.2
+42.4
+48.5
+45.3
+65.2
+44.7
+42.3
+47.1
+42.8
+24.0
+86.7
+38.3
+34.0
+RRSI w/o reg.
+17.6
+33.4
+33.6
+44.3
+45.8
+40.9
+69.0
+45.9
+45.2
+54.3
+42.0
+25.0
+85.7
+37.4
+32.7
+Hyperagents
+17.1
+30.3
+31.1
+31.4
+48.3
+44.8
+53.3
+46.2
+42.1
+40.5
+44.0
+27.5
+88.1
+34.3
+29.9
+DGM
+17.6
+32.5
+32.0
+38.6
+43.3
+38.7
+66.7
+42.8
+40.0
+52.4
+41.7
+20.7
+68.6
+34.5
+25.2
+Gemma-4-E4B
+rsi
+VisionSI
+54.8
+35.8
+35.3
+45.2
+54.9
+52.4
+77.1
+50.0
+46.1
+50.5
+48.7
+30.2
+86.7
+35.6
+30.5
+TextGrad
+15.7
+13.2
+17.6
+49.5
+23.3
+26.7
+60.5
+39.3
+39.9
+46.2
+42.9
+27.7
+90.0
+36.5
+32.0
+SkillOpt
+20.5
+9.0
+12.5
+38.6
+14.4
+15.1
+68.1
+40.6
+45.2
+45.2
+44.8
+29.1
+91.9
+37.1
+33.3
+ACE
+16.7
+11.0
+16.1
+50.0
+28.5
+29.3
+61.9
+25.3
+30.9
+38.6
+44.5
+29.7
+84.8
+35.7
+22.6
+ReasoningBank
+22.4
+11.7
+17.3
+53.3
+17.7
+20.9
+54.3
+28.0
+31.5
+45.2
+40.4
+26.9
+88.6
+39.3
+36.3
+ADAS
+17.6
+13.8
+19.3
+54.8
+23.8
+25.7
+61.9
+49.9
+49.4
+46.2
+44.7
+26.6
+89.5
+39.4
+33.5
+GEPA
+29.0
+10.9
+14.2
+51.4
+8.3
+8.0
+50.5
+21.5
+29.9
+45.2
+36.0
+18.7
+81.9
+35.1
+30.2
+si
+VisionSI
+34.8
+37.3
+39.5
+55.2
+35.9
+31.3
+78.6
+44.5
+47.1
+50.5
+52.0
+33.4
+92.4
+50.9
+41.9
+RRSI
+15.2
+13.1
+17.4
+55.7
+35.1
+30.4
+65.2
+37.9
+43.3
+48.1
+46.4
+25.3
+89.5
+41.7
+34.7
+RRSI w/o reg.
+14.8
+10.6
+12.3
+57.1
+24.5
+26.9
+57.1
+37.7
+38.3
+47.1
+46.4
+24.6
+89.0
+38.1
+35.8
+Hyperagents
+17.6
+10.1
+12.0
+52.4
+18.0
+20.6
+61.0
+34.3
+38.7
+44.8
+48.9
+28.2
+89.0
+37.9
+33.2
+DGM
+17.1
+10.4
+13.1
+51.9
+21.8
+25.1
+49.0
+29.8
+34.9
+43.3
+45.6
+25.9
+86.2
+48.4
+41.8
+Qwen3.5-2B
+rsi
+VisionSI
+38.6
+37.0
+38.4
+55.2
+36.0
+31.6
+78.6
+44.4
+40.3
+48.6
+51.2
+31.5
+91.9
+51.5
+42.5
+TextGrad
+20.5
+27.7
+24.5
+80.5
+38.0
+37.1
+70.0
+26.5
+16.5
+49.5
+23.4
+17.2
+92.9
+50.8
+46.5
+SkillOpt
+37.6
+28.4
+26.3
+78.1
+45.4
+42.5
+73.3
+35.7
+27.1
+54.3
+33.3
+20.5
+94.8
+54.5
+48.1
+ACE
+17.6
+26.0
+21.6
+80.5
+45.1
+41.1
+68.6
+31.2
+22.7
+51.0
+28.3
+18.1
+91.4
+51.8
+40.6
+ReasoningBank
+16.7
+23.9
+19.9
+75.7
+46.7
+44.0
+52.9
+35.4
+28.0
+52.9
+24.0
+16.7
+94.8
+53.7
+49.8
+ADAS
+13.3
+20.4
+16.8
+78.1
+34.9
+33.1
+69.5
+24.9
+15.5
+52.9
+30.1
+20.1
+92.4
+33.3
+36.8
+GEPA
+4.8
+24.6
+25.0
+77.1
+48.3
+43.5
+73.3
+25.8
+15.1
+46.2
+29.9
+19.6
+94.8
+53.2
+48.5
+si
+VisionSI
+31.0
+33.0
+36.3
+87.1
+44.8
+45.2
+84.8
+39.0
+28.9
+51.4
+42.7
+27.0
+94.8
+58.9
+54.7
+RRSI
+16.7
+28.8
+29.0
+87.1
+34.9
+30.6
+64.8
+33.9
+23.5
+51.4
+34.9
+18.1
+91.0
+52.7
+47.4
+RRSI w/o reg.
+19.5
+28.5
+31.1
+86.2
+49.4
+47.0
+64.8
+40.4
+34.9
+52.4
+30.5
+18.1
+92.9
+55.1
+48.8
+Hyperagents
+18.6
+23.8
+21.9
+78.1
+51.6
+48.8
+62.9
+29.1
+18.9
+52.4
+30.2
+20.4
+93.8
+50.8
+45.8
+DGM
+16.7
+28.8
+29.0
+55.7
+36.3
+33.4
+60.5
+34.5
+25.1
+51.4
+27.0
+17.9
+91.0
+54.5
+48.4
+InternVL3.5-8B
+rsi
+VisionSI
+39.5
+32.4
+33.9
+88.6
+51.2
+49.3
+91.4
+36.5
+29.8
+51.4
+42.2
+27.4
+95.2
+58.9
+54.6
+by the summed union across questions.
+4.2
+Experimental Results
+VisionSI improves average answer accuracy and evidence localization.
+Table 1 reports the main
+comparison across all settings.
+In SI, GEPA averages 58.7 accuracy, 36.4 gIoU, and 31.2 cIoU.
+Adding VisionSI increases these scores to 67.0, 47.2, and 41.4, yielding gains of 8.3, 10.8, and 10.2
+9
+
+
+points, respectively. In RSI, Hyperagents averages 56.0 accuracy, 38.8 gIoU, and 32.6 cIoU, while
+VisionSI achieves 68.3, 47.1, and 41.1, corresponding to gains of 12.3, 8.3, and 8.4 points. Beyond
+these average improvements, VisionSI ranks among the top two methods on most reported metrics
+within its respective SI or RSI group. These gains span diverse visual domains.
+4.3
+Further Discussion
+Answer gains and evidence localization.
+On UMI-VQA with Qwen3.5-2B, GEPA raises test accu-
+racy from 17.1% to 29.0%, while mean box IoU (gIoU) changes only from 10.5 to 10.9. Hyperagents
+raises accuracy to 17.6%, while gIoU falls to 10.1. Thus, both hosts improve answer accuracy, but
+neither substantially improves the localization of its reported boxes. Adding VisionSI improves
+both metrics for both hosts. Across all four models and five domains, VisionSI improves gIoU in
+38 of the 40 matched host comparisons and improves both accuracy and gIoU in 31.
+Table 2 Ablation of visual credit and batch sampler. Results are on the UMI-VQA test set with Qwen3.5-2B,
+in percent.
+GEPA
+Hyperagents
+Setting
+Acc.
+gIoU
+cIoU
+Acc.
+gIoU
+cIoU
+Initial harness
+17.1
+10.5
+13.1
+17.1
+10.5
+13.1
+VisionSI
+34.8
+37.3
+39.5
+38.6
+37.0
+38.4
+w/o visual credit
+32.4
+16.6
+16.2
+34.3
+12.4
+15.1
+w/o batch sampler
+31.9
+31.7
+26.3
+31.4
+35.9
+34.9
+w/o both
+29.0
+10.9
+14.2
+17.6
+10.1
+12.0
+Component analysis.
+Table 2 shows how visual credit and visual coherent batch sampler affect
+performance on UMI-VQA with Qwen3.5-2B. Removing visual credit reduces gIoU from 37.3 to
+16.6 for GEPA and from 37.0 to 12.4 for Hyperagents, while accuracy falls by 2.4 and 4.3 points,
+respectively. Removing visual coherent batch sampler reduces accuracy by 2.9 points for GEPA and
+7.2 points for Hyperagents, and reduces cIoU by 13.2 and 3.5 points, respectively. For both hosts,
+removing visual credit causes the larger drop in gIoU, while removing visual-coherent batch sampler
+causes the larger drop in accuracy.
+0
+0.5
+1
+w threshold
+0
+10
+20
+gain of per-question w
+over w = 1 (points)
+a
+training questions
+gIoU +4.9***
+cIoU +6.2***
+0
+0.5
+1
+w threshold
+b
+test questions
+gIoU +2.8**
+cIoU +3.6*
+Figure 5 Effect of reliability weighting. Each
+point shows the gain from per-question weights
+𝑤𝑖over uniform weights 𝑤𝑖= 1, evaluated on
+(a) training and (b) test questions with 𝑤𝑖≤
+𝑡.
+The rightmost point includes all questions.
+Bottom ticks mark individual 𝑤𝑖values. Results
+are on UMI-VQA with Qwen3.5-2B, averaged
+over GEPA and Hyperagents with three seeds
+per host.
+Role of the reliability weight.
+The reliability weight
+is designed to reduce credit for inaccurate model-
+generated references.
+On the training set, 𝑤𝑖cor-
+relates with reference quality, measured by the IoU
+between 𝑀𝑖and the annotated region (Spearman’s
+𝜌= 0.71).
+To evaluate its effectiveness, we com-
+pare per-question weighting against uniform weight-
+ing (𝑤𝑖
+= 1 for all questions) in Fig. 5.
+Per-
+question weighting improves gIoU and cIoU by 4.9
+and 6.2 points on training questions (𝑝< 0.001 for
+both), and by 2.8 and 3.6 points on test questions
+(𝑝= 0.008 and 𝑝= 0.022). These 𝑝-values assess
+the significance of the improvement over uniform
+weighting for each metric. We further examine sub-
+sets of questions with 𝑤𝑖≤𝑡. The gains are largest
+for low-weight questions, reaching 4.6 gIoU and 6.1
+cIoU points on test questions with 𝑤𝑖= 0, and re-
+10
+
+
+main positive as the threshold increases to include
+all questions.
+Question
+What kind of infrastructure plays a vital role in regional development
+planning by providing a reliable electricity supply to surrounding
+homes and businesses?
+Reference
+The substation plays a vital role in changing high-voltage…
+Question
+What is the object that we need to pick up after the blackboard
+eraser as per the task?
+Reference
+marker
+GEPA
+Answer: substation
+Harness:“…extract the specific 
+infrastructure component (e.g., 
+transformer, substation) mentioned 
+in the provided evidence as the 
+answer; s2 question…”
+GEPA + VisionSI
+Answer: substation
+Harness: “…The visual cue is a
+dense cluster of electrical equipment
+(transformers, insulators, wiring)
+packed into a concrete rectangular
+foundation…”
+Hyperagents
+Answer: white pen with black cap held
+by robotic arm
+Harness: If the object is held, always
+specify the gripper type … and its state
+- whether in motion, stationary, or
+being adjusted. When describing held
+objects, ensure descriptors match the
+reference answer exactly - for
+example, “white pen with black cap
+held by robotic arm” instead of “holding
+something white”.
+Hyperagents + VisionSI
+Answer: a black marker
+Harness: Identify the object directly
+involved in the pen-handling
+Task-typically the writing instrument or
+its part being manipulated, removed, or
+exposed as per the task’s sequential
+requirement. Focus on the object the
+hand interacts with first or whose
+modification is essential for the next
+step.
+Grounded bbox
+Training-phrase reuse
+Visual-observation instruction
+IoU 0.00
+no box returned
+IoU 0.72
+IoU 0.18
+IoU 0.78
+Answer-matching instruction
+Figure 6 VisionSI evolves harnesses with more accurate evidence boxes. The left example uses GEPA
+on EarthReason, and the right uses Hyperagents on UMI-VQA. Dashed green boxes mark the annotated
+evidence. All four harnesses answer correctly, but their reported boxes differ. The baseline harnesses contain
+training answers highlighted in yellow. Hyperagents also instructs the executor to copy reference wording,
+highlighted in pink. Their answers repeat these phrases, while their boxes have IoUs of 0.00 and 0.18. The
+harnesses selected with VisionSI contain visual instructions highlighted in orange, and their reported boxes
+achieve IoUs of 0.72 and 0.78.
+Case study.
+Figure 6 illustrates how answer-oriented instructions in optimized harnesses can lead
+to poor evidence localization. On EarthReason, GEPA’s harness includes “substation” as an exam-
+ple answer and returns it without reporting an evidence box. With VisionSI, the harness instead
+describes visual cues of electrical infrastructure and achieves an IoU of 0.72. On UMI-VQA, Hyper-
+agents instructs the executor to match reference-answer wording, producing “white pen with black
+cap held by robotic arm” with an IoU of 0.18. With VisionSI, the harness focuses on identifying the
+task-relevant object, producing “a black marker” with an IoU of 0.78. These examples illustrate how
+reliability-aware visual credit favors harness revisions that report more accurate visual evidence.
+5
+Conclusion and Limitations
+We study evidence drift in self-improving vision-language agents. Our analysis shows that answer-
+only credit assignment can improve correctness without improving reported visual evidence, with
+retained textual shortcuts contributing to this mismatch. The resulting harness may improve its
+answers while moving its reported boxes away from relevant image regions.
+Motivated by this finding, we introduce VisionSI, which integrates reliability-aware visual credit
+assignment into existing SI and RSI methods. Visual interventions determine how much credit to
+assign to agreement with a model-generated reference, while frozen embeddings limit where the re-
+tained experience is reused. Across five visual domains and four frozen VLMs, applying VisionSI to
+GEPA and Hyperagents improves average answer accuracy and localization without box annotations
+11
+
+
+or model updates. These results show that persistent visual experience should be evaluated by both
+answer correctness and reported evidence localization.
+Limitations.
+First, VisionSI aims to mitigate evidence drift, not eliminate textual shortcuts. Tex-
+tual information can be useful for harness improvement, and our method is not designed to suppress
+them. Second, we evaluate whether the model correctly localizes the visual evidence it reports, but
+cannot determine whether it actually relies on that evidence to produce its answer. Third, our visual
+credit relies on Gaussian blur and model-generated reference regions, which may be unreliable when
+evidence is redundant or blurring introduces artifacts. Finally, although we illustrate evidence drift
+during optimization, we do not systematically quantify its frequency among retained revisions. Our
+evaluation primarily measures the performance of optimized harnesses, leaving revision-level analysis
+and longer recursive improvement processes for future work.
+LLM Usage Statement
+We used OpenAI ChatGPT to assist with drafting, editing, and restructuring the text. AI tools
+were also used to generate portions of the implementation and to assist with experimental analysis
+and figure refinement. The VLMs described in the paper also serve as backbones for the SI and RSI
+algorithms. All AI-assisted content was reviewed by the authors, who take full responsibility for the
+submitted work.
+References
+Aishwarya Agrawal, Dhruv Batra, Devi Parikh, and Aniruddha Kembhavi. Don’t just assume; look and
+answer: Overcoming priors for visual question answering. In 2018 IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 4971–4980. IEEE, 2018.
+Lakshya A Agrawal, Shangyin Tan, Dilara Soylu, Noah Ziems, Rishi Khare, Krista Opsahl-Ong, Arnav
+Singhvi, Herumb Shandilya, Michael J Ryan, Meng Jiang, et al. Gepa: Reflective prompt evolution can
+outperform reinforcement learning. In International Conference on Learning Representations, volume 2026,
+pages 8479–8565, 2026.
+Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui Chen, Zesen Cheng, Lianghao Deng, Wei Ding,
+Chang Gao, Chunjiang Ge, et al. Qwen3-vl technical report. arXiv preprint arXiv:2511.21631, 2025.
+Charles Corbière, Simon Roburin, Syrielle Montariol, Antoine Bosselut, and Alexandre Alahi. Retrieval-based
+interleaved visual chain-of-thought in real-world driving scenarios. arXiv preprint arXiv:2501.04671, 2025.
+Alessandro Favero, Luca Zancato, Matthew Trager, Siddharth Choudhary, Pramuditha Perera, Alessandro
+Achille, Ashwin Swaminathan, and Stefano Soatto. Multi-modal hallucination control by visual information
+grounding. In 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages
+14303–14312. IEEE, 2024.
+Robert Geirhos, Jörn-Henrik Jacobsen, Claudio Michaelis, Richard Zemel, Wieland Brendel, Matthias Bethge,
+and Felix A Wichmann. Shortcut learning in deep neural networks. Nature Machine Intelligence, 2(11):
+665–673, 2020.
+Yash Goyal, Tejas Khot, Douglas Summers-Stay, Dhruv Batra, and Devi Parikh.
+Making the v in vqa
+matter: Elevating the role of image understanding in visual question answering. In Proceedings of the
+IEEE conference on computer vision and pattern recognition, pages 6904–6913, 2017.
+Tianrui Guan, Fuxiao Liu, Xiyang Wu, Ruiqi Xian, Zongxia Li, Xiaoyu Liu, Xijun Wang, Lichang Chen,
+Furong Huang, Yaser Yacoob, et al. Hallusionbench: an advanced diagnostic suite for entangled language
+hallucination and visual illusion in large vision-language models.
+In 2024 IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), pages 14375–14385. IEEE, 2024.
+12
+
+
+Tanmay Gupta and Aniruddha Kembhavi. Visual programming: Compositional visual reasoning without
+training. In 2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages
+14953–14962. IEEE, 2023.
+Yu-Chung Hsiao, Fedir Zubach, Gilles Baechler, Srinivas Sunkara, Victor Cărbune, Jason Lin, Maria Wang,
+Yun Zhu, and Jindong Chen. Screenqa: Large-scale question-answer pairs over mobile app screenshots.
+In Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the Association for
+Computational Linguistics: Human Language Technologies (Volume 1: Long Papers), pages 9427–9452,
+2025.
+Shengran Hu, Cong Lu, and Jeff Clune. Automated design of agentic systems. In International Conference
+on Learning Representations, volume 2025, pages 21344–21377, 2025.
+Yoonho Lee, Roshen Nair, Qizheng Zhang, Kangwook Lee, Omar Khattab, and Chelsea Finn. Meta-harness:
+End-to-end optimization of model harnesses. arXiv preprint arXiv:2603.28052, 2026.
+Sicong Leng, Hang Zhang, Guanzheng Chen, Xin Li, Shijian Lu, Chunyan Miao, and Lidong Bing. Miti-
+gating object hallucinations in large vision-language models through visual contrastive decoding. In 2024
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 13872–13882. IEEE,
+2024.
+Kaiyu Li, Zepeng Xin, Li Pang, Chao Pang, Yupeng Deng, Jing Yao, Guisong Xia, Deyu Meng, Zhi Wang,
+and Xiangyong Cao. Segearth-r1: Geospatial pixel reasoning via large language model. arXiv preprint
+arXiv:2504.09644, 2025.
+Yifan Li, Yifan Du, Kun Zhou, Jinpeng Wang, Xin Zhao, and Ji-Rong Wen. Evaluating object hallucination
+in large vision-language models. In Proceedings of the 2023 conference on empirical methods in natural
+language processing, pages 292–305, 2023a.
+Zhuowan Li, Xingrui Wang, Elias Stengel-Eskin, Adam Kortylewski, Wufei Ma, Benjamin Van Durme, and
+Alan L Yuille. Super-clevr: A virtual benchmark to diagnose domain robustness in visual reasoning. In
+Proceedings of the IEEE/CVF conference on computer vision and pattern recognition, pages 14963–14973,
+2023b.
+Yuan-Hong Liao, Rafid Mahmood, Sanja Fidler, and David Acuna. Can large vision-language models correct
+semantic grounding errors by themselves?
+In 2025 IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pages 14667–14678. IEEE, 2025.
+Siru Ouyang, Jun Yan, I Hsu, Yanfei Chen, Ke Jiang, Zifeng Wang, Rujun Han, Long Le, Samira Daruki,
+Xiangru Tang, et al. Reasoningbank: Scaling agent self-evolving with reasoning memory. In International
+Conference on Learning Representations, volume 2026, pages 94327–94354, 2026.
+Reid Pryzant, Dan Iter, Jerry Li, Yin Lee, Chenguang Zhu, and Michael Zeng. Automatic prompt optimiza-
+tion with “gradient descent” and beam search. In Proceedings of the 2023 conference on empirical methods
+in natural language processing, pages 7957–7968, 2023.
+Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion: Lan-
+guage agents with verbal reinforcement learning. Advances in neural information processing systems, 36:
+8634–8652, 2023.
+Gemma Team, Sherif El Abd, Vaibhav Aggarwal, Robin Algayres, Alek Andreev, Olivier Bachem, Ian Bal-
+lantyne, Cormac Brick, Victor Cărbune, Michelle Casbon, et al. Gemma 4 technical report. arXiv preprint
+arXiv:2607.02770, 2026.
+Qwen Team. Qwen3. 5-omni technical report. arXiv preprint arXiv:2604.15804, 2026.
+Weiyun Wang, Zhangwei Gao, Lixin Gu, Hengjun Pu, Long Cui, Xingguang Wei, Zhaoyang Liu, Linglin
+Jing, Shenglong Ye, Jie Shao, et al. Internvl3. 5: Advancing open-source multimodal models in versatility,
+reasoning, and efficiency. arXiv preprint arXiv:2508.18265, 2025.
+Peng Xia, Rujun Han, Zifeng Wang, Yanfei Chen, Yufan Zhuang, Yoonho Lee, Chengsong Huang, Han Yu,
+Zhongying CuiZhu, Yifei Ming, et al. Rrsi: Regularized recursive self-improvement of agent harnesses.
+arXiv preprint arXiv:2609.24972, 2026.
+Siyuan Yang, Linzheng Guo, Ouyang Lu, Daoran Zhang, Xinmiao Wang, Ting Xiao, Fangzheng Yan, Zhijun
+13
+
+
+Chen, Yan Ding, Chao Yu, et al. Vista: Vision-grounded and physics-validated adaptation of umi data for
+vla training. arXiv preprint arXiv:2606.04708, 2026a.
+Yifan Yang, Ziyang Gong, Weiquan Huang, Qihao Yang, Ziwei Zhou, Zisu Huang, Yan Li, Xuemei Gao,
+Qi Dai, Bei Liu, et al.
+Skillopt:
+Executive strategy for self-evolving agent skills.
+arXiv preprint
+arXiv:2605.23904, 2026b.
+Mert Yuksekgonul, Federico Bianchi, Joseph Boen, Sheng Liu, Zhi Huang, Carlos Guestrin, and James Zou.
+Textgrad: Automatic" differentiation" via text. arXiv preprint arXiv:2406.07496, 2024.
+Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange, and Jeff Clune. Darwin gödel machine: Open-ended
+evolution of self-improving agents. In International Conference on Learning Representations, volume 2026,
+pages 104223–104294, 2026a.
+Jenny Zhang, Bingchen Zhao, Wannan Yang, Jakob Foerster, Jeff Clune, Minqi Jiang, Sam Devlin, and
+Tatiana Shavrina. Hyperagents. arXiv preprint arXiv:2603.19461, 2026b.
+Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng, Xionghui Chen, Jiaqi Chen, Mingchen Zhuge, Xin
+Cheng, Sirui Hong, Jinlin Wang, et al. Aflow: Automating agentic workflow generation. In International
+Conference on Learning Representations, volume 2025, pages 34040–34077, 2025.
+Qizheng Zhang, Changran Hu, Shubhangi Upasani, Boyuan Ma, Fenglu Hong, Vamsidhar Kamanuru, Jay
+Rainton, Chen Wu, Mengmeng Ji, Hanchen Li, et al. Agentic context engineering: Evolving contexts for
+self-improving language models. In International Conference on Learning Representations, volume 2026,
+pages 86069–86100, 2026c.
+14
+
+
+Appendix
+The Appendix is organized as follows:
+• Section A summarizes the notations used in the paper.
+• Section B reviews self-improvement and recursive self-improvement and situates VisionSI
+within their shared candidate evolution process.
+• Section C describes the data and evaluation protocol, the visual adaptations of the baselines,
+and the implementation of VisionSI, including the prompt templates.
+• Section D presents analyses of evidence drift, visual credit, and visual-coherent batch sampling,
+along with optimization costs and qualitative examples.
+• Section E discusses the interpretation and limitations of the findings in more detail to comple-
+ment the one in the main paper’s conclusion.
+A
+Notations
+Table 3 defines the symbols used in the main text and Algorithm 1.
+Table 3 Notation used in this paper.
+Symbol
+Meaning
+Inputs, outputs, and harnesses
+𝑥𝑖= (𝐼𝑖, 𝑞𝑖)
+Image and question for example 𝑖
+𝑦𝑖, 𝑎𝐻(𝑥𝑖)
+Reference answer and answer returned by harness 𝐻
+𝐵𝐻(𝑥𝑖)
+Evidence boxes reported by 𝐻for 𝑥𝑖
+D, 𝑁, S
+Training set, its size, and a batch used to score a candidate
+𝑓, H, 𝑇
+Frozen VLM, host improver, and host proposal budget
+𝐻0, 𝐻, 𝐻★
+Initial harness, candidate harness, and selected harness
+Visual feedback and candidate scores
+𝑀𝑖
+Region predicted by 𝑓given 𝑥𝑖and its correct answer 𝑦𝑖
+𝑉
+Image view supplied to the VLM
+¯𝐼𝑖, 𝐼\𝑀𝑖
+𝑖
+Views with the full image or only 𝑀𝑖blurred, respectively
+ℓ𝑖(𝑉)
+Log-odds of visual support for 𝑦𝑖under view 𝑉
+𝑟𝑖, 𝑚𝑖
+Image reliance and reference coverage
+𝜏, 𝑤𝑖
+Median positive training 𝑟𝑖and per-example reliability weight
+𝐴𝑖(𝐻), 𝐶𝑖(𝐻)
+Answer correctness indicator and visual credit for example 𝑖
+𝑄(𝐻, S)
+Mean combined answer and visual credit for 𝐻on S
+Grouping and instruction selection
+𝜙, 𝑒𝑖
+Frozen embedding model and concatenated representation for 𝑥𝑖
+G, 𝑔, 𝑔(𝑥)
+Training groups, a member group, and the group assigned to test input 𝑥
+𝜄, 𝜄𝑔
+Candidate instruction and current instruction for group 𝑔
+𝐻⊕𝜄
+Harness 𝐻run with instruction 𝜄
+Δ𝑉, Δ𝐴
+Changes in summed visual credit and correct answers on group 𝑔
+¯𝑤
+Mean reliability weight within the group
+Evaluation
+IoU
+Intersection area divided by union area for two regions
+gIoU, cIoU
+Mean per-question IoU and IoU pooled by area across questions
+𝑡, 𝜌
+Weight threshold in Figure 5 and Spearman rank correlation
+15
+
+
+B
+Extended Related Work
+B.1
+Self-Improvement
+Self-improvement (SI) algorithms iteratively refine an agent’s harness ( prompts, skills, memories,
+or workflows, etc) using feedback from previous executions. Their differences lie primarily in what
+is updated, how revisions are generated, and how successful revisions are retained.
+In SI, the
+improvement procedure itself remains fixed across iterations.
+TextGrad.
+TextGrad uses natural-language feedback as a textual gradient (Yuksekgonul et al.,
+2024).
+It identifies deficiencies in an execution and converts the resulting critique into prompt
+updates. The prompts evolve while the feedback-generation and update procedures remain fixed.
+SkillOpt.
+SkillOpt optimizes reusable agent skills through constrained textual patches (Yang et al.,
+2026b). It analyzes successful and failed executions, proposes localized modifications, and retains
+patches that improve validation performance. A persistent meta-skill summarizes previous revisions
+to guide subsequent updates, allowing improvements to accumulate across optimization rounds.
+Agentic Context Engineering (ACE).
+Agentic Context Engineering (ACE) maintains an evolving
+playbook through three components (Zhang et al., 2026c). The Generator executes tasks using the
+current playbook, the Reflector evaluates the usefulness of its entries, and the Curator incorporates
+feedback into subsequent playbook revisions. Improvement occurs through the curation of reusable
+instructions.
+ReasoningBank.
+ReasoningBank distills successful and failed execution trajectories into reusable
+reasoning memories (Ouyang et al., 2026). These memories provide guidance for subsequent tasks,
+allowing accumulated experience to influence future executions without modifying the underlying
+model.
+Automated Design of Agentic Systems (ADAS).
+Automated Design of Agentic Systems (ADAS)
+searches over agent designs using a fixed meta-agent (Hu et al., 2025). The meta-agent proposes
+workflows conditioned on an archive of previously evaluated designs, and candidates are retained
+according to task performance. Unlike prompt- or memory-level optimization, ADAS searches over
+the structure of the agent’s workflow.
+GEPA.
+GEPA performs reflective prompt evolution using execution traces and task feedback
+(Agrawal et al., 2026). It proposes targeted revisions, evaluates candidates on minibatches, and main-
+tains a Pareto frontier to guide subsequent search and selection. Its explicit candidate-evaluation
+procedure provides a suitable interface for studying how credit assignment affects the retention of
+harness revisions.
+B.2
+Recursive Self-Improvement
+Recursive self-improvement (RSI) allows retained improvements to influence subsequent improve-
+ment steps. Existing methods differ in the extent to which the improvement mechanism itself can
+evolve. Some propagate harness states and revision histories under a fixed outer procedure, while
+others permit modifications to the instructions or programs responsible for generating subsequent
+agents.
+16
+
+
+Regularized Recursive Self-Improvement (RRSI).
+Regularized Recursive Self-Improvement (RRSI)
+performs history-conditioned harness evolution (Xia et al., 2026).
+Accepted revisions and their
+edit histories are carried into subsequent generations, allowing earlier improvements to shape later
+proposals. The outer improvement procedure remains fixed, making RRSI a harness-level form of
+recursive improvement.
+Darwin Gödel Machine (DGM).
+The Darwin Gödel Machine (DGM) implements self-modification
+through editable agent code (Zhang et al., 2026a). Agents generate and evaluate modifications to
+their own programs, while an archive preserves previous variants for future branching. In our visual
+adaptation, task execution is formulated as a program that invokes visual functions and returns
+an answer and evidence boxes. The executable task logic and self-editing routines remain editable,
+preserving DGM’s code-level self-modification mechanism. This ensures the RSI nature of DGM
+itself.
+Hyperagents.
+Hyperagents extends self-improvement to the improvement mechanism itself (Zhang
+et al., 2026b). A parent agent can revise both its task harness and the meta-agent instruction respon-
+sible for proposing its child. An accepted child inherits the revised meta-agent instruction, which
+can govern the generation of subsequent descendants. The improvement procedure can therefore
+evolve across generations.
+B.3
+Positioning of VisionSI
+Existing SI and RSI methods differ in how they propose, retain, and propagate harness revisions, but
+commonly rely on task-level feedback for candidate selection. For visual tasks, answer correctness
+alone cannot distinguish revisions that produce correct answers while reporting different evidence
+regions. This limitation reflects the fact that existing SI and RSI methods were primarily developed
+for coding, reasoning, and other language-based tasks, where evaluation typically focuses on task
+outcomes rather than visual evidence localization. VisionSI addresses this limitation by integrating
+reliability-aware visual credit into the host’s credit-assignment process. We instantiate VisionSI with
+GEPA and Hyperagents to study this credit assignment under fixed and self-modifying improvers,
+respectively. GEPA provides minibatch evaluation and Pareto-based selection, whereas Hyperagents
+allows retained revisions to modify the meta-agent instruction governing subsequent generations.
+In both settings, VisionSI preserves the host’s native proposal and self-modification mechanisms.
+Its auxiliary Visual-Coherent Batch Sampler supports group-specific visual instructions without
+changing these mechanisms. Thus, although visual credit can change which revisions are selected
+and influence subsequent optimization trajectories, the resulting systems retain the original SI and
+RSI mechanisms of their respective hosts.
+C
+Implementation Details
+C.1
+Data and Evaluation
+Each domain contains 150 training and 210 test questions, with disjoint images across splits. UMI-
+VQA additionally uses disjoint episodes.
+Methods with a native validation stage share a fixed
+partition of 120 training and 30 validation questions, while methods without validation use all 150
+training questions. All optimizers receive the same input fields: images, questions, answer choices
+when available, and reference answers for training. Ground-truth bounding boxes are never available
+to the algorithms and are used only for localization evaluation and diagnostic analyses.
+17
+
+
+Question: What is the
+object that is being
+used to scrub the
+interior of the container
+during the cleaning
+task?
+Reference: brush with
+white bristles and pink
+handle
+Question: What is the
+object that will be used
+to scrub the interior of
+the cup?
+Reference:
+pink-handled brush
+Question: What is the
+object that contains the
+connection point for the
+white plug we need to
+complete the power
+setup?
+Reference: white power
+strip with blue sockets
+Question: What is the
+object that contains the
+connection point for the
+plug we need to
+complete the task?
+Reference: white power
+strip with multiple
+outlets
+Question: What is the
+object that contains the
+ingredient we need to
+scoop out for the task?
+Reference: seasoning
+jar
+Question: What is the
+object that contains the
+ingredient we need to
+scoop with a small
+spoon?
+Reference: transparent
+jar with seasoning
+UMI-VQA
+Group 1
+Group 2
+Group 3
+Question: Is there any
+other thing that has the
+same material as the
+purple thing?
+Reference: False
+Question: Is there
+anything else that is the
+same color as the large
+matte thing?
+Reference: False
+Question: How many
+small things are in front
+of the large road bike
+and behind the big
+metallic bicycle?
+Reference: 0
+Question: What number
+of things are biplanes or
+large green rubber
+mountain bikes?
+Reference: 1
+Question: What is the
+car made of?
+Reference: metal
+Question: What is the
+blue chopper made of?
+Reference: rubber
+Super-CLEVR
+Group 1
+Group 2
+Group 3
+Question: What
+infrastructure is
+provided in this region
+to ensure that planes
+can take off and land
+safely?
+Reference: The airport
+runway serves as a…
+Question: What is the
+ideal place for an
+aircraft needing a long,
+flat runway to safely
+take off and land?
+Reference: The airport
+runway serves as a…
+Question: If you were to
+organize a
+neighborhood sports
+day in need of ample
+outdoor space, which
+venue would be the best
+choice?
+Reference: The baseball
+field boasts a…
+Question: If you were to
+organize a community
+sports event, which
+venue would be the best
+choice for outdoor team
+competitions?
+Reference: The baseball
+field serves a…
+Question: In this
+landscape, which
+natural element would
+serve as the main
+resource for a
+designated fishing
+recreational area?
+Reference: The lake,
+with its shimmering…
+Question: What
+characteristics would
+suggest an ideal
+location for fishing if
+you were organizing a
+fishing trip?
+Reference: The lake
+serves as a reliable…
+EarthReason
+Group 1
+Group 2
+Group 3
+Question: By exiting to
+the right, will I leave the
+highway? (A) Yes (B) No
+Reference: (A) Yes
+Question: By taking the
+right lane, am I leaving
+the highway? (A) Yes
+(B) No
+Reference: (B) No
+Question: This sign
+prohibits parking on
+this street only. (A) Yes
+(B) No
+Reference: (B) No
+Question: Can I park :-
+just before the sign : (A)
+Yes (B) No
+Reference: (B) No
+Question: This marker
+indicates a hazard: (A)
+Yes (B) No
+Reference: (B) No
+Question: This sign is a
+sign of (A) danger (B)
+indication (C)
+prohibition (D)
+obligation
+Reference: (A) danger
+DrivingVQA
+Group 1
+Group 2
+Group 3
+Question: What is the
+time?
+Reference: 9:03 AM
+Question: What is the
+mentioned time?
+Reference: twenty-five
+minutes
+Question: Which option
+is selected in the
+dropdown?
+Reference: HomeWork
+Question: Which item
+has been selected?
+Reference: Shop
+Question: What is the
+phone number?
+Reference: 14153402255
+Question: What is the
+mobile number?
+Reference: 4155791638
+ScreenQA
+Group 1
+Group 2
+Group 3
+Grounded bbox
+Figure 7 Training examples grouped by the Visual-Coherent Batch Sampler. Each row shows the three
+largest groups that the batch sampler forms from the 150 training questions of one domain, with two questions
+per group. Questions in a group ask for the same kind of visual evidence, and each instruction-writing batch
+is drawn from one group. Dashed green boxes mark the annotated evidence, which no optimizer receives.
+18
+
+
+Figure 7 shows training examples from each domain, arranged by the groups of the Visual-Coherent
+Batch Sampler (Section C.4).
+Choice of data size.
+We use 150 questions for optimization and 210 for testing per domain, giving
+750 optimization and 1,050 test questions across five domains for each VLM. As summarized in
+Table 4, prior SI and RSI studies also optimize on tens to a few hundred examples per task. For
+example, GEPA uses 150 training examples for HotpotQA, IFBench, and HoVer (Agrawal et al.,
+2026), and Hyperagents uses 60 training tasks for Polyglot and 100 each for paper review and IMO
+grading (Zhang et al., 2026b). Although the tasks and evaluation protocols differ, these settings
+indicate that our data size falls within a comparable range.
+Repeated VLM execution during optimization also limits the number of questions we can use. Across
+models and domains, one VisionSI run averages approximately 65k VLM calls and 66M prompt
+tokens with GEPA, and 48k calls and 44M prompt tokens with Hyperagents (Appendix 9.4). The
+main comparison includes 240 optimization runs across 12 methods, four VLMs, and five domains.
+A pool of 150 questions per domain keeps this comparison computationally feasible, and all methods
+use the same splits, so answer accuracy and evidence localization are compared on identical data.
+Table 4 Data sizes in representative self-improvement settings. Train and Val. denote training (or search)
+and validation sets, respectively. Both may inform search. Test denotes held-out evaluation, except “Same,”
+which indicates reuse of the search tasks. N/A indicates no separate split.
+Method
+Tasks (examples)
+Train
+Val.
+Test
+TextGrad (Yuksekgonul et al., 2024) BBH object counting, word sorting
+50
+100
+100
+ADAS (Hu et al., 2025)
+ARC, DROP, MGSM, MMLU, GPQA
+N/A 20–128
+60–800
+GEPA (Agrawal et al., 2026)
+HotpotQA, IFBench, HoVer
+150
+300 294–300
+DGM (Zhang et al., 2026a)
+SWE-bench Verified (staged)
+10/60/200
+N/A
+Same
+Hyperagents (Zhang et al., 2026b)
+Paper review, IMO grading
+100
+100
+100
+Hyperagents (Zhang et al., 2026b)
+Polyglot
+60
+N/A
+165
+RRSI (Xia et al., 2026)
+Harvey LAB
+120
+N/A
+40
+VisionSI
+Five visual domains
+120
+30
+210
+Evaluation metrics.
+We report answer accuracy and two localization metrics. Mean per-question
+IoU (gIoU) averages the mask IoU between the unions of predicted and annotated boxes across
+questions. Cumulative IoU (cIoU) sums the intersection and union areas across questions before
+taking their ratio. Confidence intervals are computed using 4,000 paired bootstrap samples stratified
+by model and domain.
+C.2
+Shared Visual-Agent Interface
+All methods operate through a shared visual-agent interface. The task VLM, input format, and
+output contract remain fixed, while each method optimizes its own harness according to its native
+improvement procedure.
+We consider a harness comprising system and task prompts, workflow
+configuration, and reusable skills. These components govern how the frozen VLM processes visual
+inputs and how experience is retained across executions. Restricting harness adaptation to these
+components allows us to isolate the effect of reliability-aware visual credit on agent improvement,
+without conflating it with changes to model weights or the underlying execution environment (e.g.,
+visual tools). Methods may revise these components within the supported workflow options, but
+cannot modify the frozen VLM, access test answers, or use annotated evidence regions.
+The executor returns an answer and up to three bounding boxes with coordinates normalized to
+19
+
+
+[0, 1000]. We support two execution workflows. The one-call workflow predicts the answer and
+evidence boxes jointly from the full image. The two-stage workflow first localizes relevant regions
+and then produces the answer using the full image and, when enabled, crops selected by the reported
+boxes. Both workflows follow the same output contract, allowing answer correctness and reported
+evidence localization to be evaluated consistently across methods.
+The following template specifies the required output fields. Multiple-choice questions request an
+option letter, while open-ended questions request a short phrase. Each host supplies its task instruc-
+tions and retained experience through the corresponding placeholders.
+Executor output contract
+[system]
+You are a careful visual question answering assistant.
+[user]
+<image>
+{task instruction}
+{retained experience}
+Question: {question}
+{answer choices}
+First give the evidence in one line:
+EVIDENCE: [[x1, y1, x2, y2], ...]
+Use 1 to 3 boxes with coordinates normalized to 0-1000.
+Then give the answer in one line:
+ANSWER: {option letter or short phrase}
+C.3
+Baseline Adaptation to Visual Tasks
+We adapt the SI and RSI baselines to the shared visual-agent interface while retaining their native
+improvement procedures. The adaptations concern how visual tasks are executed and how the ed-
+itable harness is represented. The underlying proposal, selection, and self-modification mechanisms
+are preserved unless otherwise specified below.
+RRSI.
+RRSI alternates harness execution, trajectory analysis, proposal, critique, and selection (Xia
+et al., 2026).
+The accepted harness and edit history enter the next round, making the process
+recursive at the harness level. We retain its analyst, critic, edit budget, noise-aware admission rule,
+novelty regularizer, pruning, and stall recovery. We replace the original task specific harness with
+the shared visual harness. The frozen task VLM acts as proposer, analyst, and critic. Each run uses
+ten rounds with two proposals per round. The unregularized variant removes the cost and novelty
+terms while leaving the loop unchanged.
+DGM.
+We adapt DGM to VQA through visual programming (Gupta and Kembhavi, 2023). The
+frozen VLM writes an executable program that calls vision functions to answer the question and
+report boxes. For self-editing, it uses the same program writer and repair loop to produce a revised
+agent source. Both routines and their shared helpers live inside the editable source, so a selected
+child can inherit changes to the machinery it uses to produce its own edits. We retain DGM’s archive
+and parent selection and run ten generations with two children per generation.
+Hyperagents.
+We serialize the visual task harness and the editable meta-agent instruction in the
+same document. The fixed archive controller selects a parent. The frozen VLM receives that parent’s
+document and evaluation feedback, then proposes a child that can revise either part. When the child
+becomes a parent, its own meta instruction governs the next edit.
+20
+
+
+SI baselines.
+TextGrad, SkillOpt, ACE, ReasoningBank, ADAS, and GEPA use their native update
+procedures with the shared visual harness representation. They finish adaptation on the training
+split and hand over a fixed harness for testing. They can edit predefined workflow settings, includ-
+ing switching from a joint answer-and-box call to separate localization and answering calls. Our
+ReasoningBank port injects the most recently distilled experience into the system prompt in place
+of query-dependent retrieval.
+C.4
+VisionSI Implementation
+Reliability-aware visual credit.
+For each training question, the frozen task VLM generates up to
+three reference regions conditioned on the correct answer. These model-generated regions serve as
+references for harness selection, while ground-truth bounding boxes are used only for evaluation and
+diagnostic analyses. We apply Gaussian blur with a radius of 4% of the longer image side for both
+interventions. Whole-image blurring estimates image reliance, while blurring the reference regions
+estimates how much of that reliance they capture. The scale 𝜏in Eq. 2 is set to the median positive
+image-reliance value over the training pool. Reference regions and reliability weights are computed
+once and cached before harness optimization. GEPA and Hyperagents use 𝑄from Eq. 4 in place
+of their answer-only candidate score, preserving their native proposal mechanisms and optimization
+budgets.
+Visual-Coherent Batch Sampler.
+Before host search, the sampler groups training questions that
+require similar visual evidence. Each question is represented by two embeddings from Qwen3-VL-
+Embedding-2B: one encoding its question and answer options, and another encoding the image-
+question pair. The former captures similarities in the requested information, while the latter incor-
+porates the visual context. We normalize both embeddings, concatenate them with equal weight, and
+construct a mutual eight-nearest-neighbor graph. Leiden clustering with resolution one partitions
+the graph, and groups containing fewer than three examples are merged into the nearest centroid.
+We use up to eight training examples from each group to propose instructions for the single harness
+returned by host search.
+An instruction is retained if it improves reliability-aware visual credit
+without reducing training accuracy.
+The final harness stores the retained instructions.
+During
+evaluation, the nearest group centroid determines which instruction from that harness is shown to
+the executor. Group construction and assignment use the input embeddings.
+C.5
+Integrating VisionSI into a Host
+Algorithm 1 describes how VisionSI integrates reliability-aware visual credit into an existing SI
+or RSI host. Before host search, reference regions, reliability weights, and visual-coherent groups
+are computed from the training data using frozen models.
+During host search, 𝑄from Eq. (4)
+replaces the answer-only candidate score at the host’s evaluation and selection points. In GEPA,
+the evaluation adapter supplies these scores for minibatch acceptance and validation Pareto selection.
+In Hyperagents, the scores are used in staged and full evaluations that inform parent selection.
+Host search retains its native proposal, mutation, archive, and selection procedures and returns
+one harness 𝐻★. We use the training groups formed before search to propose instructions for this
+harness and apply the acceptance rule in Algorithm 1. The retained instructions are stored in the
+same harness. We will release the implementation code upon publication. Figure 8 provides the
+coding-agent integration prompt.
+21
+
+
+Algorithm 1 Integration of VisionSI into an SI or RSI host. Green stages are the two modules
+of VisionSI, and black stages show where they are used. Visual credit (Stage 1) scores candidate
+harnesses during host search (Stage 3) and decides which group instructions are accepted (Stage
+4). The Visual-Coherent Batch Sampler (Stage 2) only defines the groups on which Stage 4 learns
+instructions. Each module can be removed independently. The host retains its native improvement
+mechanism.
+Require: Training set D = {(𝑥𝑖, 𝑦𝑖)}𝑁
+𝑖=1 with 𝑥𝑖= (𝐼𝑖, 𝑞𝑖), frozen VLM 𝑓, host H with budget 𝑇, initial harness
+𝐻0
+Ensure: Selected harness 𝐻★and group-specific instructions {𝜄𝑔}𝑔∈G
+Stage 1: Reliability-Aware Visual Credit
+1: for 𝑖= 1, . . . , 𝑁do
+2:
+𝑀𝑖←𝑓(𝐼𝑖, 𝑞𝑖, 𝑦𝑖)
+⊲Answer-conditioned visual reference
+3:
+𝑟𝑖, 𝑚𝑖←Eq. (1)
+4: end for
+5: 𝜏←median{𝑟𝑖: 𝑟𝑖> 0}
+6: 𝑤𝑖←tanh(𝑟𝑖/𝜏)𝑚𝑖
+⊲Eq. (2)
+7: Cache {𝑀𝑖, 𝑤𝑖}𝑁
+𝑖=1
+Stage 2: Visual-Coherent Batch Sampler
+8: for 𝑖= 1, . . . , 𝑁do
+9:
+𝑒𝑖←[ ˆ𝜙(𝑞𝑖, options𝑖); ˆ𝜙(𝐼𝑖, 𝑞𝑖) ]
+10: end for
+11: G ←Cluster({𝑒𝑖}𝑁
+𝑖=1)
+⊲No answer or region supervision
+Stage 3: Host search
+12: ⊲Visual-credit hook: replace answer-only candidate scoring with 𝑄(𝐻, S) from Eq. (4)
+13: 𝐻★←H (𝐻0;𝑇)
+⊲Preserve native host search
+Stage 4: Group-specific instruction learning
+uses groups G from Stage 2 and {𝑀𝑖, 𝑤𝑖} from Stage 1
+14: for each group 𝑔∈G do
+⊲Groups from the batch sampler
+15:
+𝜄𝑔←∅
+16:
+for each instruction-update round do
+17:
+I𝑔←ProposeInstructions( 𝑓, 𝑔, 𝐻★, 𝜄𝑔)
+18:
+for each 𝜄∈I𝑔do
+19:
+Δ𝑉(𝜄) ←Í
+𝑖∈𝑔𝑤𝑖
+
+IoU(𝐵𝐻★⊕𝜄(𝑥𝑖), 𝑀𝑖) −IoU(𝐵𝐻★⊕𝜄𝑔(𝑥𝑖), 𝑀𝑖)
+
+⊲Visual credit
+20:
+Δ𝐴(𝜄) ←Í
+𝑖∈𝑔
+
+𝐴𝑖(𝐻★⊕𝜄) −𝐴𝑖(𝐻★⊕𝜄𝑔)
+
+21:
+end for
+22:
+I+
+𝑔←{𝜄∈I𝑔: Δ𝑉(𝜄) ≥𝛿𝑉, Δ𝐴(𝜄) ≥0}
+23:
+if I+
+𝑔≠∅then
+24:
+𝜄𝑔←arg max𝜄∈I+
+𝑔Δ𝑉(𝜄)
+25:
+end if
+26:
+end for
+27: end for
+22
+
+
+C.6
+Prompt Templates
+The frozen task VLM receives the training ques-
+tion and its correct answer, followed by the lo-
+calization contract from Section C.2.
+Reference-region prompt
+Question: {question}
+{answer choices}
+Correct answer: {answer and option text}
+The correct answer to this question is
+given above.
+Mark the image regions that show why this
+answer is correct.
+The same binary query is applied to the original
+and intervened image views. The log-odds of yes
+define the readout ℓ𝑖in Eq. 1.
+Visual-support prompt
+Question: {question}
+Proposed answer: {answer and option text}
+Does the visual evidence in the image(s)
+support this answer?
+Answer in one line
+ANSWER: yes or no
+Coding-agent integration prompt
+Implement VisionSI in the supplied SI or RSI host using Sec. 3 and Algorithm 1. You have the
+host source code and the VQA training split. Preserve the host's proposal, mutation, archive,
+parent-selection, self-editing, and budget rules. Reserve annotated boxes and test labels
+for evaluation.
+1. Output interface. Return ANSWER and EVIDENCE for each execution. EVIDENCE contains up to
+three [x1, y1, x2, y2] boxes with coordinates normalized to [0,1000]. Assign zero overlap
+when boxes are missing or unparsable.
+2. Precomputation. Before host search, form groups from the training questions and cache each
+training question's answer-conditioned reference M_i and reliability weight w_i. Use the
+same references and weights for every candidate.
+3. Candidate scoring. Identify where the host computes and uses candidate scores. Replace each
+per-example answer score with
+(A_i + w_i * IoU(B_i, M_i)) / 2
+Use the host's existing aggregation and proposer feedback. In GEPA, update the evaluation
+adapter used for minibatch acceptance and validation Pareto selection. In Hyperagents,
+update staged and full evaluations and the scores passed to the archive and meta-agent. Keep
+credit computation outside the editable meta-agent artifact.
+4. Final harness. Keep one harness from host search. Use the training groups from Step 2 to
+propose instructions for that harness and retain updates following Algorithm 1. Store the
+instructions in the same harness. At evaluation, select the instruction associated with the
+nearest training-group centroid.
+5. Verification. Check that setting all w_i to zero recovers the answer-only ranking. Verify
+that optimization reads neither annotated boxes nor test data. In a smoke test, report A_i,
+IoU(B_i,M_i), w_i, and the combined score for three candidates on ten training questions.
+Figure 8 Coding-agent integration prompt for integrating VisionSI with existing SI and RSI algorithms.
+The prompt follows Algorithm 1 and identifies the scoring interfaces in GEPA and Hyperagents.
+23
+
+
+D
+Additional Results
+D.1
+Further Analysis of Evidence Drift
+accuracy
+gIoU
+accuracy
+gIoU
+−5
+0
+5
+change from the
+initial harness (points)
+p = 2.3×10
+−12
+GEPA
+p = 3.2×10
+−15
+Hyperagents
+Figure 9 Changes in accuracy and evidence
+localization after harness optimization. Each
+change is measured against the initial har-
+ness and pooled over four VLMs on UMI-VQA
+and ScreenQA. Boxes span the middle 50% of
+the bootstrap estimates of the mean change,
+and whiskers span 95%.
+The bootstrap re-
+samples questions within each VLM and do-
+main. Brackets give a paired Wilcoxon test of
+whether, on the same questions, the accuracy
+change differs from the gIoU change.
+Accuracy can rise while localization worsens.
+We
+compare each host’s optimized harness with the ini-
+tial harness in all 20 combinations of four VLMs and
+five domains. After optimization, gIoU decreases in
+11 of the 20 settings for each host. In 7 GEPA set-
+tings and 6 Hyperagents settings, this decrease occurs
+despite higher answer accuracy. Figure 9 shows UMI-
+VQA and ScreenQA, where Hyperagents lowers gIoU
+for all four VLMs. Across these two domains, GEPA
+gains 3.8 accuracy points and loses 2.9 gIoU points
+relative to the initial harness. Hyperagents gains 2.0
+accuracy points and loses 4.0 gIoU points.
+Most of GEPA’s accuracy gain in this comparison
+comes from UMI-VQA, where its accuracy rises by 7.9
+points. On ScreenQA, its accuracy changes by −0.2
+points. EarthReason shows GEPA’s largest localiza-
+tion loss among the five domains, with gIoU falling
+by 7.6 points while accuracy rises by 2.1 points.
+Extending the blur diagnostic to RSI.
+The main pa-
+per uses whole-image blur to show that GEPA’s ac-
+curacy gains can persist when visual information is
+degraded. We extend this diagnostic to Hyperagents
+to examine whether the same pattern appears under
+RSI. Table 5 reports results with Qwen3.5-2B across five domains. At 4% blur, GEPA retains 6.1
+points of its 7.2 point accuracy gain, while Hyperagents retains 3.6 points of its 6.1 point gain. Thus,
+both hosts retain part of their answer improvements under visual degradation, consistent with the
+limitation of answer-only optimization discussed in Sec. 3.2.
+Table 5 Answer accuracy under whole-image blur. Results use Qwen3.5-2B and the blur radius is 4% of
+the longer image side. Parentheses show the gain over the initial harness.
+Harness
+Original image
+4% blur
+Initial harness
+41.7
+19.7
+GEPA
+48.9 (+7.2)
+25.9 (+6.1)
+Hyperagents
+47.9 (+6.1)
+23.3 (+3.6)
+24
+
+
+host
++ VisionSI
+host
++ VisionSI
+0
+20
+40
+60
+accuracy drop under
+blur (points)
+p = 0.009
+GEPA
+p < 0.001
+Hyperagents
+Figure 10
+Accuracy drop under whole-
+image blur on UMI-VQA with and with-
+out VisionSI. The drop is test accuracy
+on the original image minus accuracy at
+4% blur.
+Each box summarizes the four
+VLMs.
+The line marks the median, the
+box spans the quartiles, and the whiskers
+mark the minimum and maximum. Brack-
+ets give two-sided paired bootstrap tests
+that resample images within each VLM.
+Image dependence under visual degradation
+We compare
+the hosts and their VisionSI variants under whole-image
+blur on UMI-VQA across four VLMs. Figure 10 shows
+that VisionSI has a 4.9 point larger accuracy drop than
+GEPA and a 10.2 point larger drop than Hyperagents
+when the images are blurred by 4%.
+Greater image dependence does not require removing tex-
+tual information from the harness. A textual instruction
+that tells the agent to locate a drawer can help it identify
+relevant visual evidence, while an instruction that sim-
+ply supplies the answer may produce a correct prediction
+without locating the object. Both types of information
+can emerge during self-improvement, and the same tex-
+tual cue may be useful for some questions but misleading
+for others. VisionSI therefore preserves textual guidance
+and focuses on improving the localization of reported evi-
+dence, without attempting to distinguish or eliminate ev-
+ery textual shortcut. The blur results suggest increased
+sensitivity to visual information, while the localization
+experiments directly measure the evidence drift that Vi-
+sionSI is designed to mitigate.
+D.2
+Analysis of Reliability-Aware Visual Credit
+VisionSI improves localization on shared correct answers.
+We examine whether VisionSI reports
+more accurate evidence even when the host and its VisionSI variant both answer correctly. We
+evaluate gIoU on the shared set of correctly answered test questions, averaging equally across 15
+combinations of three VLMs and five domains (randomly sampled for computational efficiency).
+On these questions, mean gIoU improves from 42.0 to 54.3 for GEPA and from 45.8 to 53.8 for
+Hyperagents when combined with VisionSI. These results show that the localization gains cannot
+be explained by differences in answer correctness on the evaluated questions.
+Reliability weighting improves localization.
+We compare reliability-aware weighting with uniform
+weighting to evaluate the contribution of 𝑤𝑖. Both variants use the same model-generated refer-
+ences, but uniform weighting sets 𝑤𝑖= 1 for every question. On UMI-VQA with Qwen3.5-2B, the
+training-set weights correlate with reference quality, measured by IoU against annotated regions
+with Spearman’s 𝜌= 0.71. The ground-truth bounding boxes are used only for this analysis, not for
+optimization. Across three optimization seeds per host, reliability weighting improves test gIoU by
+2.8 points and cIoU by 3.6 points over uniform weighting. Figure 5 shows that the gains are largest
+on low-weight questions. For these questions, the visual interventions indicate either weak image
+reliance or limited coverage of the relevant visual evidence by the reference. Uniform weighting gives
+full visual credit to agreement with these references, while reliability-aware weighting reduces their
+influence on harness optimization.
+25
+
+
+D.3
+Motivation for the Visual-Coherent Batch Sampler
+−2
+0
+2
+4
+Δ IoU (pp)
+Qwen3.5-2B
+Gemma-4-E4B
+Qwen3-VL-8B
+IoU 0.87
+IoU 0.00
+drawer
+basket
+plate
+power strip
+clusters
+“…drawer…”
+“…object…”
+Figure 11
+Effect of batch composition on ev-
+idence localization.
+We progressively introduce
+questions from different visual groups into an eight-
+question instruction-writing batch. Lines show the
+change in held-out gIoU for three VLMs on UMI-
+VQA, and colored squares indicate batch composi-
+tion.
+The examples compare instructions and re-
+ported boxes generated from a visually coherent
+batch and a mixed batch.
+Visual instructions are more useful when they de-
+scribe what to look for in a particular type of ques-
+tion.
+We investigate whether mixing questions
+with different visual targets makes these instruc-
+tions less specific. Starting with eight questions
+from the same visual group, we progressively re-
+place questions with examples from other groups.
+We generate an instruction from each batch and
+evaluate it on held-out questions from the origi-
+nal group, keeping the answer prompt fixed. Fig-
+ure 11 shows that localization generally worsens
+as unrelated visual targets are introduced, with
+lower gIoU across all three tested VLMs on UMI-
+VQA. In the illustrated example, the single-group
+batch produces an instruction to look for the
+drawer, while the mixed batch produces a generic
+instruction referring to an object and reports an
+incorrect box. These results motivate the Visual-
+Coherent Batch Sampler, which groups questions
+with similar visual requirements to help preserve
+the specificity of learned instructions.
+D.4
+Optimization Cost
+Cost.
+VisionSI preserves the host’s native proposal budget, so host search proposes the same
+number of candidate harnesses with and without VisionSI. Additional computation occurs both
+before and after host search.
+Before search, VisionSI constructs visual-coherent groups, gener-
+ates answer-conditioned reference regions, and estimates their reliability using visual interventions.
+The references and weights are cached for candidate evaluation. After host search, an auxiliary
+instruction-learning stage generates and evaluates group-specific visual instructions for the selected
+harness. Averaged across model and domain settings, one VisionSI run uses approximately 65k
+VLM calls and 66M prompt tokens with GEPA, and 48k calls and 44M prompt tokens with Hyper-
+agents.
+D.5
+Qualitative Results
+Figures 12 to 14 show questions that both harnesses answer correctly but localize differently, together
+with the harness text behind each answer. On UMI-VQA and ScreenQA, the GEPA answer repeats
+a phrase stored in its harness.
+On Super-CLEVR, both harnesses first box the objects and can refine the boxes on a magnified view,
+but their instructions point the executor to different objects. Across these three cases, the GEPA
+boxes have an IoU of at most 0.25, and the boxes from VisionSI have an IoU of at least 0.5.
+Figure 15 shows more examples with the same pattern. In each, both harnesses answer correctly,
+and the boxes from VisionSI overlap the annotated evidence more closely.
+26
+
+
+Question
+What is the object that serves as the target destination for the
+disposal task?
+Reference
+yellow plastic trash can
+GEPA
+GEPA + VisionSI
+Answer: yellow trash can
+Harness: “…return the specific noun
+phrase identified in the context (e.g.,
+identifying the "container" as a
+"transparent graduated cylinder with
+spout" if the constraint implies visual
+properties, or "yellow trash can"…”
+Answer: yellow trash can
+Harness: “…Identify that a
+removable container (bucket/trough)
+in the scene aligns with the goal of
+receiving trash after objects are
+moved. Request the assistant to
+select…”
+Grounded bbox
+Training-phrase reuse
+Visual-observation instruction
+IoU 0.03
+IoU 0.86
+Figure 12
+Evidence localization on UMI-VQA.
+Both harnesses use Qwen3.5-2B with GEPA as the
+host, and both answer correctly. The GEPA harness
+holds the training phrase “yellow trash can”, high-
+lighted in yellow. Its answer repeats the phrase, and
+its boxes miss the annotated evidence. The harness
+optimized with VisionSI holds a visual-observation
+instruction, highlighted in orange, and boxes the
+trash can.
+Question
+Is there a motorbike of the same size as the cyan thing?
+Reference
+no
+GEPA
+GEPA + VisionSI
+Answer: no
+Harness: “…A “small” object is one
+whose bounding box has a smaller
+area compared to a “large” object …
+use position, not appearance, to
+answer questions unless explicitly
+required…”
+Answer: no
+Harness: “…Identify the reference
+object described in the question.
+Then find other objects sharing the
+same attribute (shape, material, size)
+as specified. Focus on spatial
+relationships…”
+Grounded bbox
+Visual-observation instruction
+IoU 0.00
+IoU 0.92
+Figure 13 Evidence localization on Super-CLEVR.
+Both harnesses use Qwen3-VL-8B with GEPA as the
+host, and both answer correctly. The GEPA harness
+tells the executor to judge size from box area and to
+use position rather than appearance. Its box falls on
+the van. The harness optimized with VisionSI in-
+structs the executor to identify the reference object
+in the question, and its box covers the cyan motor-
+bike.
+Question
+What is the status of "Profile Devices"?
+Reference
+off
+GEPA
+GEPA + VisionSI
+Answer: disabled
+Harness: “…If the question asks for a
+status (e.g., "What is the status of
+X?") … If any value indicates the
+status is not "specified" or "disabled",
+your final answer is 'disabled'…”
+Answer: disabled
+Harness: “…Box the specific
+structure or part that shows the
+answer, not the whole scene around
+it. One tight box per object; never
+box…”
+Grounded bbox
+Training-phrase reuse
+Visual-observation instruction
+IoU 0.00
+IoU 0.81
+Figure 14
+Evidence localization on ScreenQA. Both harnesses use Qwen3.5-2B with GEPA as the host,
+and both answer correctly. The GEPA harness maps status questions to the training answer “disabled”. Its
+box covers the setting’s description instead of its checkbox. The harness optimized with VisionSI instructs
+the executor to box the interface element that shows the answer. Its box covers the checkbox.
+27
+
+
+Super-CLEVR, Qwen3.5-2B
+Q: The motorbike is what color?
+A: purple
+GEPA
+IoU 0.00
++ VisionSI
+IoU 0.93
+DrivingVQA, Qwen3.5-2B
+Q: The signage indicates to me  (A) a 30 zone  (B) a pedestrian
+crossing  (C) a lane reserved for bicycles and pedestrians
+A: (C) a lane reserved for bicycles and pedestrians
+Hyperagents
+IoU 0.00
++ VisionSI
+IoU 0.97
+ScreenQA, Gemma-4-E4B
+Q: What language is shown here?
+A: English
+Hyperagents
+IoU 0.00
++ VisionSI
+IoU 0.80
+UMI, Qwen3.5-2B
+Q: What is the object that must be opened first to complete the
+task?
+A: green drawer with black knob
+GEPA
+IoU 0.00
++ VisionSI
+IoU 0.89
+UMI, Qwen3.5-2B
+Q: What is the object that contains the connection point for the
+plug as per the task context?
+A: white power strip with blue switches
+Hyperagents
+IoU 0.02
++ VisionSI
+IoU 0.87
+Super-CLEVR, Qwen3-VL-8B
+Q: Are there any other things of the same color as the aeroplane?
+A: no
+GEPA
+IoU 0.08
++ VisionSI
+IoU 0.75
+EarthReason, Qwen3.5-2B
+Q: What type of infrastructure is essential for ensuring airplanes
+can take off and land securely at a particular site?
+A: The airport runway is a meticulously crafted expanse, [...]
+GEPA
+IoU 0.02
++ VisionSI
+IoU 0.97
+DrivingVQA, Qwen3.5-2B
+Q: I pass: - after this car  (C) Yes  (D) No
+A: (C) Yes
+Hyperagents
+IoU 0.00
++ VisionSI
+IoU 0.85
+Grounded bbox
+magnified region
+box of the harness named above
+Figure 15
+Localization gains among correct answers. Both harnesses answer correctly in each example.
+Dashed green boxes mark annotations, and black boxes mark the magnified regions.
+E
+Discussion
+Self-improvement can turn textual shortcuts into persistent instructions. Unlike the language prior
+of a frozen VLM, an optimized harness can retain shortcuts learned from previous executions and
+reuse them on future questions. Our blur analysis and case studies show that improvements in
+answer accuracy can coexist with reported boxes that miss the relevant visual evidence. There are
+two limitations of answer-only selection. It does not evaluate the reported visual evidence, and
+it depends on the reliability of the answer scorer.
+In RSI, these problems can also affect later
+generations because retained harnesses influence subsequent improvement steps.
+Textual instructions can guide visual observation, but they can also introduce shortcuts. For example,
+an instruction to inspect a traffic sign’s shape and symbols helps the agent identify relevant image
+evidence. In contrast, storing a frequent answer in the harness may improve answer accuracy while
+leaving the reported evidence misplaced. The same textual cue can be useful for some questions
+and misleading for others, making it difficult to distinguish task-relevant guidance from spurious
+shortcuts. VisionSI therefore retains textual guidance as part of harness optimization and uses
+reliability-aware visual credit to evaluate the evidence reported by candidate harnesses.
+VisionSI thus addresses this problem by incorporating reliability-aware visual credit into harness
+selection.
+The localization gains on questions answered correctly by both methods in Sec. D.2
+show that these improvements cannot be explained by answer accuracy alone. Visual interventions
+estimate how much credit a model-generated reference should receive, and the benefit over uni-
+form weighting is largest on low-weight questions. However, a useful reference may receive a low
+weight when multiple regions contain similar evidence, since blurring one region may leave enough
+28
+
+
+information to answer correctly. The Visual-Coherent Batch Sampler addresses a separate problem
+by grouping questions with similar visual requirements. Our mixed-batch experiment shows that
+adding unrelated questions can turn a specific instruction, such as looking for a drawer, into a generic
+instruction that provides less useful visual guidance.
+Reported evidence gives an agent’s answer a location that can be checked against the image. Even
+when the answer is correct, a box pointing to an unrelated object provides misleading evidence.
+During self-improvement, such errors can persist when the harness is reused on later questions.
+VisionSI addresses this problem by improving the localization of reported evidence during harness
+optimization. A separate question is whether the reported regions also contribute to the model’s
+answers. This could be investigated in future studies.
+29

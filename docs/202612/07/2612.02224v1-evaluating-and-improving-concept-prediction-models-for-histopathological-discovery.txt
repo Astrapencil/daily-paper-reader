@@ -1,0 +1,1233 @@
+Evaluating and Improving Concept Prediction Models
+for Histopathological Discovery
+Julius Hense1,2,∗
+Daniel Coelho de Castro3
+Shruthi Bannur3
+Farnoush Rezaei Jafari1,2,∗
+Daniel Shao5,∗
+Eric Zimmermann4
+Kristen Severson4
+Drew Williamson6
+Stephanie Hyland3
+Tristan Lazard3,†
+Kenza Bouzid3,†
+1Berlin Institute for the Foundations of Learning and Data, Berlin, Germany
+2Machine Learning Group, Technische Universität Berlin, Berlin, Germany
+3Microsoft Research, Cambridge, UK
+4Microsoft Research, Cambridge, MA, USA
+5Harvard–MIT Division of Health Sciences and Technology, Cambridge, MA, USA
+6Department of Pathology & Laboratory Medicine, Emory University School of Medicine,
+Atlanta, GA, USA
+∗Work done during an internship at Microsoft Research.
+†Equal supervision.
+Corresponding authors: { kenza.bouzid, t-tlazard }@microsoft.com
+Abstract
+Histopathology models predict molecular alterations, patient outcomes, and treat-
+ment responses with remarkable accuracy. Although interpretability techniques
+can expose image regions relevant to the model predictions, translating such vi-
+sual information into human-interpretable biomarkers remains challenging. A
+promising approach is to use a contrastive vision–language model (VLM) with a
+pathology-specific concept bank to predict the presence of pre-defined concepts
+in relevant image patches. To evaluate this approach, we introduce a new concept
+prediction benchmark called HistoConceptBench and assess three VLMs. Our
+analysis suggests that concept co-activation connected to the geometry of the image
+embedding space is a major barrier to reliable discovery. We then explore methods
+to improve concept prediction and find that combining finetuning with sparsifica-
+tion enhances concept predictability at low co-activation. Finally, we demonstrate
+the potential of improved concept prediction models for (re-)discovering diag-
+nostic and survival-associated biomarkers. We make our benchmark available at:
+https://github.com/microsoft/HistoConceptBench.
+1
+Introduction
+Machine learning models have shown impressive capabilities at predicting difficult targets from
+whole-slide histopathology images, including molecular alterations [1–6], patient survival risk [7–
+10], and treatment response [11]. In many cases, these models outperform clinical baselines and
+(limited) human expert knowledge, suggesting they may have identified unknown connections
+between histopathological patterns and the prediction target. Exposing these connections and making
+them understandable to experts could lead to the discovery of novel histological biomarkers, which
+could inform better clinical decision rules or even hypotheses about targetable biological mechanisms.
+The challenge of making a model’s prediction strategy explicit is frequently approached via inter-
+pretability or explainable AI (XAI) techniques. The most common method is computing heatmaps
+that localize whole-slide image regions the model focuses on, derived from attention weights, post-hoc
+40th Conference on Neural Information Processing Systems (NeurIPS 2026). Workshop: (i) AIDaR: AI Data Readiness for
+Scientific Discovery (Oral) & (ii) XAI4Science: Knowledge Discovery and Trust through Interpretable Foundation Models.
+arXiv:2612.02224v1  [cs.CV]  1 Dec 2026
+
+
+attribution, or inherently interpretable model architectures [9, 12–20]. An alternative is to connect
+slide-level predictions to visual prototypes, i.e., groups of morphologically consistent image patches
+[21–23]. Recent works further employ sparse autoencoders to isolate prediction-relevant latent
+features, which are then visualized via image patches that activate these features the most [24–29].
+All of these approaches yield representative image patches for interpretation. Yet, to make the model
+strategy understandable to experts, and to derive testable hypotheses about potential biomarkers, such
+visual information still needs to be translated into human-interpretable histological descriptions.
+We argue that this translation is an important task that necessitates deeper attention. The most
+established approach is manual interpretation by pathologists via visual inspection [1, 7, 9, 10, 15,
+16, 18, 20, 23, 25–28], which is expensive and not scalable. Furthermore, even experts can be subject
+to biases and errors, and may struggle to handle the complexity of interpreting a large number of
+potentially diverse representative patches. Some works characterize relevant patches by computing
+cell-level features such as counts, interactions, or geometry [30–33]. However, such low-level features
+do not capture the rich language pathologists have developed to describe tissue properties on various
+levels, such as subcellular, cytoplasmic, microenvironmental, or architectural features.
+An alternative approach is to use a pre-trained CLIP-style vision–language model (VLM) [34] in
+combination with a pathology-specific concept bank to predict which pre-defined concepts are present
+in any given patch. The concept bank can capture a wide variety of histological features, ranging
+from low-level subcellular or cytoplasmic properties (e.g., “chromatin clearing”, “mucin production”)
+to high-level architectural descriptions (e.g., “sheet-like growth”, “cribriform pattern”). Originally
+proposed by Sun et al. [35], recent work has extended this idea to a large-scale, over-complete
+histopathology concept bank and shown its potential for discovery [36]. Importantly, this method is
+scalable and yields reproducible outcomes.
+Despite the apparent advantages of this VLM-based approach, its effectiveness depends on the VLM’s
+ability to accurately predict concept presence. Yet, existing pathology benchmarks for VLMs mostly
+focus on coarse-grained prediction targets like disease subtyping or tissue segmentation [37–42]. To
+the best of our knowledge, multi-level concept prediction capabilities have not been systematically
+investigated. To address this shortcoming, this work focuses on evaluating and improving concept
+prediction models for histopathological discovery. We make the following contributions:
+• Benchmark: We construct benchmark datasets to assess models on 278 pathological concepts
+across four tissue types and propose three complementary evaluation metrics. (Sec. 3)
+• Evaluation: We evaluate three pathology VLMs and identify structural co-activations as a major
+barrier to effective discovery. (Sec. 4)
+• Improvement: We empirically compare three improvement strategies for concept prediction
+models: sparsification, ensembling, and finetuning. We observe that combining finetuning with
+sparsification enhances concept predictability at low co-activation levels. (Sec. 5)
+• Discovery: We showcase the potential of concept prediction models to identify diagnosis- and
+survival-relevant histomorphological markers in three discovery settings. (Sec. 6)
+2
+Preliminaries: concept prediction with VLMs
+In this section, we describe how we predict concepts from pathology images using VLMs and a
+large-scale pathology-specific concept bank. Throughout this work, we use a concept bank that was
+extracted by Lazard et al. [36]. It contains 989 pathological concepts extracted from the captions
+of the QUILT-1M dataset [39]. The concepts cover various levels of granularity, such as nuclear,
+cytoplasmic, cellular, cell interaction, stromal, and architectural features.
+Let C = {c1, . . . , cK} be the concept bank. We call h : Rdimg →RK a concept prediction model:
+for a given patch image x, it predicts an activation score h(x)i for each concept ci ∈C. The higher
+h(x)i, the stronger the evidence for the presence of concept ci in x. We obtain a zero-shot concept
+prediction model from a CLIP-style VLM by computing the cosine similarities between the patch
+embedding f(x) and the text embeddings g(ci) of the concept bank atoms ci ∈C.
+We assume that in a discovery setting, we have two sets of patches representing classes of interest
+(e.g., subtype A vs. B, low-risk vs. high-risk, treatment response vs. no response). We call this a
+contrastive dataset D = {{xA
+1 , . . . , xA
+N}, {xB
+N+1, . . . , xB
+2N}}. We want to identify which concepts
+best explain the difference between the two sets. To do this, we obtain patch-level activation scores
+2
+
+
+b
+a
+c
+present 
+absent
+..
+foam cell
+pneumocyte
+clear cytoplasm
+keratinization
+cytoplasm
+solid growth
+..
+..
+clear cytoplasm [✓]
+clear cell [✓]
+tall cell [✘]
+small blood vessels [--]
+solid growth [✘]
+clear cell change [✘]
+ground glass [✘]
+AUROC
+1.0
+0.75
+0.5
+Target Concept
+AUROC
+# Implausible
+Concepts
+Margin@k
+Metrics
+PathGen
+Dataset
+clear
+cytoplasm
+present
+de-duplication
++ relevance filter
+Data Source
+Representative Concept Samples
+Activation Scores
+VLM
+Per-Concept
+Score Difference
+ (AUROC)
+Concept Predictions
+Evaluation
+absent
+..
+..
+LLM Concept
+Plausibility
+Labelling
+concept-caption
+matching
+(NLP + LLM)
+image-caption
+pairs (1.6M)
+Concept Bank
+(989 Atoms)
+Figure 1: Overview of the concept labeling and benchmark creation. a Benchmark dataset
+creation process. We process the captions of the PathGen dataset via a multi-stage NLP pipeline to
+identify representative concept patches for a large number of concepts from our concept bank. For
+benchmarking, we evaluate how well a VLM recovers the correct concept through its predictions.
+b Concept labeling statistics of the PathGen captions after applying our NLP pipeline. c Numbers
+of concept groups evaluated in our four tissue-specific benchmark datasets (lung, renal, breast,
+brain). Some concept groups are evaluated across multiple tissue types, while others are exclusively
+represented in one tissue type.
+for each concept using a concept prediction model. The extent to which the activation scores of a
+concept can distinguish the two sets of tiles is measured via the AUROC, which we use to identify
+the most relevant concepts. In the following, we refer to this AUROC as the concept prediction score
+ˆyi(D) for concept ci ∈C. A discussion of our concept prediction approach is provided in App. B.
+3
+HistoConceptBench: a benchmark for concept prediction models
+3.1
+Concept labeling pipeline
+To evaluate and improve concept prediction models, we obtain a dataset with extensive concept label
+annotations. For this, we compose a pipeline to automatically match the concepts of the QUILT-1M
+concept bank [36, 39] to the captions of an image–caption dataset using NLP and LLMs. Specifically,
+we use the PathGen dataset [38], which contains 1.6 million patches from TCGA with LLM-generated
+histological captions. Our pipeline consists of the following steps (details in App. C.1):
+1. Concept equivalence sets: We de-duplicate the concept bank to subsets of concepts ¯C1 . . . , ¯CK′ ⊂
+C with approximately equivalent semantics. This results in a partitioning of the K = 989 concepts
+into K′ = 605 equivalence sets (we refer to these sets as concept groups).
+2. Concept–caption matching: We extract noun-phrase atoms from all PathGen captions and drop
+negated atoms (e.g., “no evidence of {atom}”). We then match the concept groups to the PathGen
+atoms, resulting in 20.3 concepts per caption on average (Fig. 1b).
+We further compute a patient-level split of the PathGen samples, reserving 30% of the patients for
+concept benchmarking and 70% for concept model improvement.
+3.2
+Benchmark data and metrics
+Building on the concept-labeled PathGen dataset, we construct HistoConceptBench, a novel bench-
+mark to measure whether models can identify selected pathological concepts (overview in Fig. 1a,
+details in App. C.2).
+First, we select four tissue types accounting for diversity and data availability: lung, renal, breast, and
+brain. For each tissue type, we pick concept groups for which at least 200 representative patches are
+3
+
+
+available. We exclude concept groups that an LLM deems irrelevant or too generic in the context
+of the respective tissue type, e.g., “nucleus” or “stroma”. Per evaluated concept group ¯Ceval, we
+randomly sample 200 patches in which the concept is labeled present (positive samples) and 200
+patches in which the concept is labeled absent (negative samples), forming a contrastive dataset Deval.
+Although any of these patches may carry a range of different concepts, the key difference between the
+two patch sets should be the concepts from ¯Ceval, which a well-performing concept prediction model
+should be able to identify. In total, we extracted 83,877 patches to evaluate 278 concepts across the
+four tissue types (Fig. 1c).
+Per evaluated concept group ¯Ceval, we compute the concept prediction scores ˆyi(Deval) for each
+concept ci ∈C using a VLM. To assess the quality of these predictions, we label the predicted
+concepts as either correct, plausible, or implausible. A correct concept is any concept from ¯Ceval. A
+plausible concept is a distinct concept that is expected to almost always co-occur with the correct
+concepts (ci present ⇔cj present) due to an underlying biological connection according to an LLM
+(details in App. C.2). All other concepts are deemed implausible. Using this labeling and the concept
+prediction scores, we define three metrics that we compute per evaluated concept group ¯Ceval:
+• Target Concept AUROC: The highest AUROC ˆyi(Deval) of any correct concept ci ∈¯Ceval
+(optimal: 1.0). It represents the potential of the model to recognize concept presence “in isolation”,
+i.e., when only using the correct text prompts instead of the whole concept bank.
+• Number of Implausible Concepts: The number of implausible concepts with an AUROC
+ˆyi(Deval) > 0.65 (optimal: 0). It quantifies the overall noise level of the model’s predictions.
+• Margin@10: The difference between the Target Concept AUROC and the mean of the AUROC of
+the top-10 highest-scoring implausible concepts (optimal: 1.0 −0.5 = 0.5). It measures how well
+a correct concept can be recovered when using the full concept bank.
+3.3
+Discussion of the benchmark design
+Label noise. Since our LLM- and caption-based concept labeling is imperfect, we anticipate label
+noise in both positive and negative samples, which may vary across concept groups. However, the
+contrastive dataset design makes the benchmark relatively robust to label noise. Specifically, note
+that a good concept prediction model will score significantly better than random in Target Concept
+AUROC and Margin@10 even under medium to high noise levels (see App. C.3 for details).
+Plausibility labeling. Our definition of plausibility is quite strict, as it does not account for correlated
+or even causally related concepts that do not “almost always” co-occur. The motivation is that in a
+discovery setting, we argue a concept prediction model needs to be able to identify the “correct” or
+truly predictive concept and to separate it from correlated or even causally related concepts that are
+not equivalent and therefore not fully predictive.
+Metric definitions. For the Number of Implausible Concepts, we choose the threshold 0.65 to
+only capture implausible concepts with a concept prediction score that is significantly greater than
+what a random activation score distribution would yield (see App. C.3 for a simulation). For the
+Margin@k metric, we choose the number of compared implausible concepts (k = 10) greater than 1
+for robustness to outliers or mislabeled concepts (e.g., an actually plausible concept that was labeled
+implausible). At the same time, we keep k low since we anticipate that only the top-predicted
+concepts matter for interpretation. We note that other hyper-parameter choices for these metrics may
+also be reasonable.
+4
+Evaluating concept prediction models
+Our new benchmark enables us to systematically assess the concept prediction capabilities of VLMs.
+Specifically, we evaluate PathGen-CLIP-L [38], MUSK [40] and CONCH (V1) [37].
+Concept predictability. Figure 2a shows that many concepts are predictable “in isolation” with a
+Target Concept AUROC considerably higher than random. Yet, there is a consistently wide spread
+with AUROCs ranging from 0.5 (concept not recovered) to > 0.8 (highly predictable). Concepts in
+brain tissue appear generally harder to identify than in lung, renal, and breast tissue. Furthermore,
+the average Target Concept AUROCs of PathGen-CLIP-L and MUSK were much higher than those
+of CONCH. However, we note that PathGen-CLIP-L and MUSK have seen TCGA patches during
+pre-training, and the text encoder of PathGen-CLIP-L has been used in the concept labeling pipeline,
+4
+
+
+b
+c
+d
+a
+Concept Predictability
+Concept Co-Activation
+# Implausible Concepts
+Margin@10
+Predictions for "alveolar macrophage"
+Concept Directions
+All Predictions
+Top-15 Predictions
+alveolar macrophage
+macrophage
+Figure 2: Benchmark concept predictability and co-activation patterns. a Target Concept AUROC
+for all evaluated concepts across models and datasets (higher = better). b Co-activation metrics for the
+PathGen-CLIP-L on the renal benchmark (lower # Implausible Concepts = better; higher Margin@10
+= better). c Example concept predictions of the PathGen-CLIP-L model for the benchmark images for
+the concept “alveolar macrophage” in lung tissue (bold = correct; italic = LLM-labeled as plausible).
+d Visualization of the PCA-reduced image embedding space concept directions (difference between
+centroids of images with concept present vs. absent) and centroid distances, i.e., the length of the
+concept direction vectors (PathGen model, renal dataset).
+which makes fair comparisons between the VLMs difficult. A comprehensive overview of which
+concepts can be predicted by which model is provided in App. C.5, Figs. 5-8.
+Concept co-activation. Next, we analyze the other two metrics. As an example, we first consider the
+PathGen model on the renal dataset. Fig. 2b shows that concepts that PathGen predicts more reliably
+(higher Target Concept AUROC) tend to result in more “co-activated” implausible concepts; often
+more than 50. For many concepts, the prediction scores for correct concepts are not higher than those
+for the top-10 implausible ones (Margin@10 < 0). Consequently, although many concepts can be
+predicted in isolation, they are no longer uniquely identifiable against the full concept bank, as many
+incorrect concepts receive higher or similar prediction scores. We observe this co-activation issue
+across models and datasets (see App. C.5, Fig. 9).
+Examples of co-activation. To better understand what types of concepts co-activate, we inspect the
+concept prediction scores of the PathGen model for a selected lung tissue concept (Fig. 2c). The
+correct concept (“alveolar macrophage”) received the highest AUROC of 0.78. However, various other
+concepts were assigned similarly high prediction scores (78 concepts with AUROC > 0.65). Among
+the highest-scoring concepts, we observe different error categories: (i) concepts that are hierarchically
+related to alveolar macrophages (“lipofuscin pigment”, “macrophage”), (ii) separate concepts that are
+expected to be moderately correlated with alveolar macrophages due to frequent co-location (“air”,
+“pneumocyte”), (iii) and rather unrelated concepts (“platelets”, “lymphatics”). We emphasize that in all
+cases, the high prediction scores are surprising, as none of these concepts are strongly correlated with
+or defining for the presence of alveolar macrophages (ci present ⇔“alveolar macrophage” present;
+detailed analysis in App. C.4).
+5
+
+
+Image embedding space organization. To investigate the causes of co-activation, we analyzed
+how the concepts are encoded in the image embedding spaces. For each concept in our benchmark
+datasets, we compute a concept direction vector in image embedding space as the difference between
+the centroids of the positive and negative concept samples, as commonly done in the context of model
+steering [43, 44]. Strikingly, the concept directions are encoded in a low-dimensional manifold: their
+participation ratio [45] was below 6 for all models and datasets (see App. C.5, Fig. 10). This indicates
+that the visual concepts are encoded in superposition [46], i.e., most are not orthogonal to each other.
+Some of the concepts encoded in similar directions (visualized in Fig. 2d) are also semantically
+similar (e.g., “fibroblast”, “myofibroblasts”; cos_sim = 0.86), while others are different concepts that
+may co-occur only partly (e.g., “prominent vessel”, “alveolar pattern”; cos_sim = 0.93). There are
+also examples of completely unrelated concepts with similar concept directions (e.g., “fibrovascular
+core”, “big nucleolus”; cos_sim = 0.86). We further observe that the similarity between pairs of
+concept vectors and the concept separability in image space (measured by the length of the concept
+direction vector) are moderately to strongly correlated with co-activation (see App. C.5, Fig. 11).
+Our analyses show that using pathology VLMs with a large, over-complete concept bank results in
+structural co-activation patterns. We highlight that this limits the effectiveness of such a VLM in a
+real-world discovery setting, as its predictions are not trustworthy. Specifically, the VLM will likely
+predict a large number of concepts with comparably high prediction scores, of which only one (or
+a few) describe the real morphological biomarker. This makes it impossible to identify the correct
+concept(s) without further analysis.
+5
+Improving concept prediction models
+In this section, we explore some approaches for improving concept prediction models. Building
+on our benchmark results of the previous section, we aim to (i) increase concept predictability
+(maximize Target Concept AUROC) and simultaneously (ii) reduce co-activation (minimize Number
+of Implausible Concepts and maximize Margin@10).
+5.1
+Methods for model improvement
+We evaluate three approaches (implementation details in App. D.1):
+• Sparsification: Instead of scoring all concepts in the concept bank, we force the model to select
+a small number of concepts that best describe the image. Specifically, we express the image
+embedding as a sparse linear combination of concept embeddings using SpLiCE [36, 47].
+• Ensembling: Although all evaluated VLMs suffer from co-activations, the affected concepts may
+differ across models. Therefore, ensembling the predictions of various models may help to cancel
+out their errors. Given M VLMs, we compute the mean of their concept prediction scores.
+• Finetuning: We finetune the image encoder of the VLM to make the concept representations more
+separable and reduce superposition (see Sec. 4). For this, we sample up to 200 representative
+samples per concept group from the training split of the concept-labeled PathGen dataset (see
+Sec. 3.1). We add a multi-label classification head on top of the image encoder that predicts binary
+concept presence for each concept with available training samples. The prediction head is initialized
+with text embedding vectors of the respective concepts. We use a weighted BCE loss to propagate
+information about both concept presence and absence. Since we do not have a large amount of
+finetuning data for all concepts in the concept bank (including 27 concepts without representative
+images), we also adopt robust finetuning techniques to maintain the image-text geometry and
+zero-shot prediction capabilities. Specifically, we compare WiSE-FT [48], Lipsum-FT [49], and
+keeping the prediction head frozen at the concept text embeddings.
+5.2
+Results
+Fig. 3 shows averaged benchmark results of the best-performing methods. For sparsification and
+finetuning, we only present results on PathGen-CLIP-L as a representative model with a high base
+performance. The full numerical results together with bootstrapped confidence intervals are provided
+in App. D.2.
+Sparsification. Confirming previous observations [36], sparsification through SpLiCE almost com-
+pletely eliminates implausible predicted concepts (PathGen: −99.3% mean Number of Implausible
+6
+
+
+Benchmark Concept Prediction Performance Across 4 Datasets
+Figure 3: Benchmark performance of improved concept prediction models. We evaluate (i)
+sparsification through SpLiCE [36, 47], (ii) mean-ensembling of CONCH, MUSK, and PathGen, and
+(iii) the best-performing finetuned PathGen checkpoints with frozen and trainable concept prediction
+heads. We measure the Target Concept AUROC (higher = better) as well as co-activation in terms of
+Number of Implausible Concepts (lower = better) and Margin @ 10 (higher = better).
+Concepts), but damages concept predictability (PathGen: −17.6% mean Target Concept AUROC).
+Practically, this means that fewer concepts can be predicted in isolation, but those that can are
+distinguishable from implausible concepts.
+Ensembling. We observe that the different VLMs indeed have diverging co-activation patterns and
+therefore make different mistakes (see App. D.3, Fig. 12). Consequently, ensembling indeed results
+in a reduction of co-activation but does not fully eliminate it, indicating that either more (diverse)
+VLMs are needed or that some co-activation patterns are fundamentally shared across models. We
+further note that both concept predictability and margin between correct and incorrect predictions
+seem to be influenced considerably by the worst-performing models.
+Finetuning. During hyper-parameter optimization, we observe that substantial improvements in
+concept prediction performance can be achieved while maintaining the zero-shot capabilities of the
+VLM (see App. D.4, Fig. 13). When evaluating two of the best-performing checkpoints (one with
+trainable head, one with frozen head), we observe consistently improved concept predictability across
+all concepts and margins between correct and incorrect predictions (+11.4% Target Concept AUROC
+for the trainable head; also see App. C.5, Figs. 5-8), with the trainable head model outperforming the
+frozen head model. However, the Number of Implausible Concepts also increases (+66.1% for the
+trainable head), suggesting that the concept superposition in the image embedding space persists.
+Finetuning + sparsification. Finally, we assess whether the finetuned checkpoints benefit from
+sparsification. Applying SpLiCE to the frozen-head model results in improved concept predictability
+(+8.3% Target Concept AUROC compared to PathGen + SpLiCE) at low co-activation. However,
+the checkpoint with the trainable head did not show improvement. This suggests that the sparse
+decomposition of SpLiCE breaks down if the image-text geometry is excessively modified.
+Overall, we observe a trade-off between concept predictability and co-activation. Combining finetun-
+ing (concept predictability gains) and sparsification (co-activation reduction) allows us to escape this
+trade-off to some degree.
+6
+Application of concept prediction models for discovery
+In this section, we showcase how concept prediction models can be applied in discovery settings and
+what types of insights they can yield. Specifically, we identify morphologies predictive of clinical
+endpoints using only the heatmaps of trained slide-level models.
+6.1
+Experimental setup
+We adopt trained Attention-Based Multiple Instance Learning (ABMIL) models [12] from previous
+work [20] and consider three tasks:
+7
+
+
+b
+c
+a
+Metastasis Detection (Camelyon16)
+ABMIL (AUROC: 1.00 ± 0.00)
+Heatmap Patches 
+control
+metastasis
+HPV Status Prediction (TCGA-HNSC)
+Overall Survival (TCGA-BRCA)
+HPV-negative
+HPV-positive
+low risk
+high risk
+ABMIL (AUROC: 0.92 ± 0.04)
+Heatmap Patches 
+ABMIL (C-Index: 0.62 ± 0.05)
+Heatmap Patches 
+Figure 4: Concept predictions for MIL model heatmaps. We apply the “PathGen + FT (Frozen
+Head) + SpLiCE” model to the most relevant “Single” heatmap patches of ABMIL models for tumor
+detection (a), biomarker prediction (b), and survival prognosis (c). We display the 20 highest-scoring
+concept predictions per dataset (LLM-based evaluation in App. E.3).
+• Metastasis detection in breast lymph nodes (Camelyon16). MIL models excel at this task, and
+the underlying morphological patterns of metastases are well-known [50].
+• HPV prediction in head and neck squamous cell carcinoma (TCGA-HNSC). Human papillo-
+mavirus (HPV) infection is an important marker for prognosis and treatment of HNSC [51]. While
+some morphologies are associated with HPV-positivity or negativity, there are no established rules
+for diagnosing HPV status from histology alone.
+• Overall survival prediction in breast cancer (TCGA-BRCA). End-to-end survival prediction
+from WSIs is generally a difficult task, where known morphologies are frequently limited to patterns
+relevant to disease grading, which may have only moderate correlation with patient survival.
+While Camelyon16 serves as a validation for whether we can recover known morphologies from
+MIL model heatmaps, the other tasks represent challenging, exploratory settings where models may
+uncover previously unknown associations between histology and the prediction target.
+For each task, we compile a contrastive dataset D from “Single” patch perturbation heatmaps, which
+have proven particularly faithful to the model prediction [17, 20]. Specifically, we extract k = 10
+patches with the highest heatmap scores from the n = 40 correctly predicted slides with the highest
+MIL model prediction scores, and compare them to k = 10 randomly sampled patches from the
+same slides (Camelyon16) or the k = 10 lowest-scoring patches from the n = 40 correctly predicted
+slides with the lowest MIL model prediction scores (TCGA-HNSC, TCGA-BRCA). To obtain the
+concept prediction scores ˆyi(D), we apply three methods that performed well on our benchmark:
+“PathGen + FT (Trainable Head)”, “PathGen + FT (Frozen Head) + SpLiCE”, and “Ensemble”. To
+get an impression of how reasonable the predictions are in the context of the respective task, we
+use an LLM to assess the plausibility of the top-30 ranked concepts per model. Further details are
+provided in App. E.1.
+6.2
+Results
+We observe that the sparsified “PathGen + FT (Frozen Head) + SpLiCE” model yields the largest
+number of reasonable predictions across the three datasets according to the LLM judge (see App. E.3).
+This suggests that the reduction of co-activation is essential for applying concept prediction models
+in discovery settings. The top-20 predictions of the “PathGen + FT (Frozen Head) + SpLiCE” model
+are presented in (Fig. 4a-c), which we selected for review by a pathologist.
+The concept prediction model outputs known morphologies that metastatic breast cancer cells take in
+lymph node tissue (“epithelial component”, “cohesive cluster”, “solid nest”) as well as concepts spe-
+8
+
+
+cific to tumor subtypes (“ductal structure”, “signet”). It also identifies known markers of HPV-positive
+head and neck tumors, including the basaloid phenotype (“basaloid”, “scant cytoplasm”) and elevated
+proliferation (“many mitoses”). For breast cancer survival, it recovers the three components of the
+Nottingham histologic grade [52]: nuclear grade (“small nucleus” vs. “pleomorphic nucleus”), mitotic
+count (“many mitoses”), and tubule/gland formation (“small tubule” vs. “haphazard arrangement”),
+which is encouraging given that grade is one of the few validated histology-based prognostic markers
+in breast cancer (more detailed analyses in App. E.2).
+In addition, the model also produced some unexpected concept predictions. “Nuclear molding” and
+“rosette” are terms that are more established in neuroendocrine morphology than in HPV-positive
+head and neck tumors, while “yeast” has no known direct connection to HPV-negativity (Fig. 4b).
+“Epithelial proliferation” is predicted as a low-risk breast cancer morphology, though all breast
+carcinomas are epithelial proliferations regardless of subtype or grade, and “hypocellular area” is not
+an established high-grade marker (Fig. 4c). We note that these concepts are particularly interesting:
+while they could be the result of shortcuts learned by the ABMIL models or artifacts in the concept
+prediction model such as co-activation, they may also point to genuine connections in the data that
+were not previously known.
+Our proof-of-concept analysis shows that the finetuned and sparsified concept model can translate
+MIL model heatmaps into pathological concepts connected to the actual prediction targets. This may
+enable hypothesis generation about unknown connections between morphologies and endpoints.
+7
+Conclusion
+In this work, we have developed a benchmark to assess the abilities of VLMs to predict histopatho-
+logical concepts. While many concepts could be predicted with reasonable accuracy in isolation,
+we found that systematic co-activation patterns bury some of them in noise. We further observed a
+trade-off between concept predictability and co-activation, and identified finetuning in combination
+with sparsification as a promising pathway to escape this trade-off. Finally, we showcased how
+concept prediction models can recover diagnostically and prognostically relevant histological patterns
+from MIL model heatmaps.
+A core limitation of our work is the reliance on LLM-generated captions, NLP-based caption
+matching, and VLM/LLM assessments in the benchmark creation process. As a consequence, the
+Target Concept AUROCs for some concepts may be low because of the data quality, irrespective of
+the capabilities of the VLMs. Furthermore, our metrics may not always be comparable across concept
+groups due to differences in data quality. However, we argue that the benchmark is still useful. First,
+the contrastive dataset design yields some robustness to noise (see Sec. 3.3). Second, the fact that
+VLMs successfully predict many concepts is evidence for sufficient concept signal in the benchmark
+data. Third, even if the data quality is insufficient for some concepts, this does not invalidate the
+other concepts. Regardless, future data validation by pathologists could significantly improve the
+benchmark.
+Furthermore, the concept benchmark is derived from TCGA and PathGen data, and the text encoder
+of PathGen-CLIP-L is used in the benchmark creation process. This gives the PathGen-CLIP-L
+and VLMs pretrained on TCGA data an unfair advantage, which also extends to the TCGA-HNSC
+and TCGA-BRCA cohorts in the proof-of-concept discovery application. However, despite this
+advantage, we still observe co-activation issues in these models. Nevertheless, the generalization of
+concept predictions to independent cohorts has yet to be evaluated.
+We also highlight that the evaluated improvement methods were just an initial exploration, and there
+may be many better ways to enhance concept prediction performance. Another interesting future
+direction is to assess the impact of the concept bank, e.g., how modifying its composition affects the
+prediction outcomes. Beyond using a fixed concept bank, an intriguing question is how to discover
+novel relevant histomorphological concepts that are not covered by existing terminology.
+Ultimately, we anticipate that concept prediction models could become an important building block
+for histopathological discovery, e.g., in combination with MIL models or as part of agentic discovery
+frameworks [33, 53, 54]. We therefore believe that our benchmark and observations can provide
+useful guidance for the development of future vision–language models with better concept prediction
+capabilities and inherent sparsity.
+9
+
+
+References
+[1] Jakob Nikolas Kather, Lara R Heij, Heike I Grabsch, Chiara Loeffler, Amelie Echle, Hannah So-
+phie Muti, Jeremias Krause, Jan M Niehues, Kai AJ Sommer, Peter Bankhead, et al. Pan-cancer
+image-based detection of clinically actionable genetic alterations. Nature Cancer, 1(8):789–799,
+2020.
+[2] Amelie Echle, Niklas Timon Rindtorff, Titus Josef Brinker, Tom Luedde, Alexander Thomas
+Pearson, and Jakob Nikolas Kather. Deep learning in cancer pathology: a new generation of
+clinical biomarkers. British Journal of Cancer, 124(4):686–696, 2021.
+[3] Tristan Lazard, Guillaume Bataillon, Peter Naylor, Tatiana Popova, François-Clément Bidard,
+Dominique Stoppa-Lyonnet, Marc-Henri Stern, Etienne Decencière, Thomas Walter, and Anne
+Vincent-Salomon. Deep learning identifies morphological patterns of homologous recombi-
+nation deficiency in luminal breast cancers from whole slide images. Cell Reports Medicine,
+3(12):100872, December 2022.
+[4] Eugene Vorontsov, Alican Bozkurt, Adam Casson, George Shaikovski, Michal Zelechowski,
+Kristen Severson, Eric Zimmermann, James Hall, Neil Tenenholtz, Nicolo Fusi, et al. A
+foundation model for clinical-grade computational pathology and rare cancers detection. Nature
+Medicine, 30(10):2924–2935, 2024.
+[5] Salim Arslan, Julian Schmidt, Cher Bass, Debapriya Mehrotra, Andre Geraldes, Shikha Singhal,
+Julius Hense, Xiusi Li, Pandu Raharja-Liu, Oscar Maiques, et al. A systematic pan-cancer study
+on deep learning-based prediction of multi-omic biomarkers from routine pathology images.
+Communications Medicine, 4(1):48, 2024.
+[6] Gabriele Campanella, Neeraj Kumar, Swaraj Nanda, Siddharth Singi, Eugene Fluder, Ricky
+Kwan, Silke Muehlstedt, Nicole Pfarr, Peter J Schüffler, Ida Häggström, et al. Real-world
+deployment of a fine-tuned pathology foundation model for lung cancer biomarker detection.
+Nature Medicine, 31(9):3002–3010, 2025.
+[7] Charlie Saillard, Benoit Schmauch, Oumeima Laifa, Matahi Moarii, Sylvain Toldo, Mikhail
+Zaslavskiy, Elodie Pronier, Alexis Laurent, Giuliana Amaddeo, Hélène Regnault, Daniele
+Sommacale, Marianne Ziol, Jean-Michel Pawlotsky, Sébastien Mulé, Alain Luciani, Gilles
+Wainrib, Thomas Clozel, Pierre Courtiol, and Julien Calderaro. Predicting survival after
+hepatocellular carcinoma resection using deep learning on histological slides. Hepatology,
+72(6):2000–2013, December 2020.
+[8] Ole-Johan Skrede, Sepp De Raedt, Andreas Kleppe, Tarjei S Hveem, Knut Liestøl, John
+Maddison, Hanne A Askautrud, Manohar Pradhan, John Arne Nesheim, Fritz Albregtsen, et al.
+Deep learning for prediction of colorectal cancer outcome: a discovery and validation study.
+The Lancet, 395(10221):350–360, 2020.
+[9] Richard J. Chen, Ming Y. Lu, Drew F. K. Williamson, Tiffany Y. Chen, Jana Lipkova, Zahra
+Noor, Muhammad Shaban, Maha Shady, Mane Williams, Bumjin Joo, and Faisal Mahmood.
+Pan-cancer integrative histology-genomic analysis via multimodal deep learning. Cancer Cell,
+40(8):865–878.e6, August 2022.
+[10] Eugene Vorontsov, George Shaikovski, Adam Casson, Julian Viret, Eric Zimmermann, Neil
+Tenenholtz, Yi Kan Wang, Jan H Bernhard, Ran A Godrich, Juan A Retamero, Jinru Shia,
+Mithat Gonen, Martin R Weiser, David S Klimstra, Razik Yousfi, Nicolò Fusi, Thomas J Fuchs,
+Kristen Severson, and Siqi Liu. End-to-end multimodal pathology foundation model with
+clinical dialogue. Nature Medicine, 2026.
+[11] Anurag Vaidya, Andrew Zhang, Guillaume Jaume, Andrew H Song, Tong Ding, Sophia J
+Wagner, Ming Y Lu, Paul Doucet, Harry Robertson, Cristina Almagro-Perez, et al. Molecular-
+driven foundation model for oncologic pathology. arXiv preprint arXiv:2501.16652, 2025.
+[12] Maximilian Ilse, Jakub Tomczak, and Max Welling. Attention-based deep multiple instance
+learning. In International Conference on Machine Learning, pages 2127–2136. PMLR, 2018.
+10
+
+
+[13] Ming Y Lu, Drew FK Williamson, Tiffany Y Chen, Richard J Chen, Matteo Barbieri, and
+Faisal Mahmood. Data-efficient and weakly supervised computational pathology on whole-slide
+images. Nature Biomedical Engineering, 5(6):555–570, 2021.
+[14] Zhuchen Shao, Hao Bian, Yang Chen, Yifeng Wang, Jian Zhang, Xiangyang Ji, et al. TransMIL:
+Transformer based correlated multiple instance learning for whole slide image classification.
+Advances in Neural Information Processing Systems (NeurIPS), 34:2136–2147, 2021.
+[15] Yongju Lee, Jeong Hwan Park, Sohee Oh, Kyoungseob Shin, Jiyu Sun, Minsun Jung, Cheol
+Lee, Hyojin Kim, Jin-Haeng Chung, Kyung Chul Moon, and Sunghoon Kwon. Derivation of
+prognostic contextual histopathological features from whole-slide images of tumours via graph
+deep learning. Nature Biomedical Engineering, 6:1452–1466, 2022.
+[16] Syed Ashar Javed, Dinkar Juyal, Harshith Padigela, Amaro Taylor-Weiner, Limin Yu, and
+Aaditya Prakash. Additive MIL: Intrinsically interpretable multiple instance learning for
+pathology. Advances in Neural Information Processing Systems (NeurIPS), 35:20689–20702,
+2022.
+[17] Joseph Early, Christine Evers, and Sarvapali Ramchurn. Model agnostic interpretability for
+multiple instance learning. In International Conference on Learning Representations, 2022.
+[18] Julius Hense, Mina Jamshidi Idaji, Oliver Eberle, Thomas Schnake, Jonas Dippel, Laure
+Ciernik, Oliver Buchstab, Andreas Mock, Frederick Klauschen, and Klaus-Robert Müller. xmil:
+Insightful explanations for multiple instance learning in histopathology. Advances in Neural
+Information Processing Systems (NeurIPS), 37:8300–8328, 2024.
+[19] Kenza Bouzid, Harshita Sharma, Sarah Killcoyne, Daniel C Castro, Anton Schwaighofer, Max
+Ilse, Valentina Salvatelli, Ozan Oktay, Sumanth Murthy, Lucas Bordeaux, et al. Enabling large-
+scale screening of Barrett’s esophagus using weakly supervised deep learning in histopathology.
+Nature Communications, 15(1):2026, 2024.
+[20] Mina Jamshidi Idaji, Julius Hense, Tom Neuhäuser, Augustin Krause, Yanqing Luo, Oliver
+Eberle, Thomas Schnake, Laure Ciernik, Farnoush Rezaei Jafari, Reza Vahidimajd, Jonas
+Dippel, Christoph Walz, Frederick Klauschen, Andreas Mock, and Klaus-Robert Müller. Beyond
+attention heatmaps: How to get better explanations for multiple instance learning models in
+histopathology. Medical Image Analysis, 113:104148, September 2026.
+[21] Dawid Rymarczyk, Adam Pardyl, Jarosław Kraus, Aneta Kaczy´nska, Marek Skomorowski, and
+Bartosz Zieli´nski. ProtoMIL: Multiple instance learning with prototypical parts for whole-slide
+image classification. In Joint European Conference on Machine Learning and Knowledge
+Discovery in Databases, pages 421–436. Springer, 2022.
+[22] Quoc Dang Vu, Kashif Rajpoot, Shan E Ahmed Raza, and Nasir Rajpoot. Handcrafted histolog-
+ical transformer (H2T): Unsupervised representation of whole slide images. Medical Image
+Analysis, 85:102743, 2023.
+[23] Andrew H Song, Richard J Chen, Tong Ding, Drew FK Williamson, Guillaume Jaume, and
+Faisal Mahmood. Morphological prototyping for unsupervised slide representation learn-
+ing in computational pathology. In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 11566–11578. IEEE, 2024.
+[24] Nhat Minh Le, Ciyue Shen, Neel Patel, Chintan Shah, Darpan Sanghavi, Blake Martin, Al-
+fred Eng, Daniel Shenker, Harshith Padigela, Raymond Biju, et al. Learning biologically
+relevant features in a pathology foundation model using sparse autoencoders. arXiv preprint
+arXiv:2407.10785, 2024.
+[25] Susu Sun, Dominique van Midden, Geert Litjens, and Christian F Baumgartner. Prototype-
+based multiple instance learning for gigapixel whole slide image classification. In International
+Conference on Medical Image Computing and Computer-Assisted Intervention, pages 507–517.
+Springer, 2025.
+[26] Chanwoo Kim, Jakub R. Kaczmarzyk, Deepika Savant, Ziyang Zhao, Peter K. Koo, and Su-In
+Lee. Dissecting and directing pathology foundation models. bioRxiv, 2026.
+11
+
+
+[27] Tom Bisson, Davis Ingram, Samyukta Singh, Annie Li, Samantha Flynn, Wei-Lien Wang,
+Albert E. Kim, Christopher P. Bridge, Elizabeth G. Demicco, Antonio Sorrentino, Sizun Jiang,
+Yin P. Hung, Alexander J. Lazar, and A. John Iafrate. Unsupervised tissue concepts for
+explainable sarcoma subtype prediction from H&E. medRxiv, 2026.
+[28] Jan-Philipp Redlich, Friedrich Feuerhake, Stefan Nikolin, Nadine Sarah Schaadt, Sarah Teuber-
+Hanselmann, Joachim Weis, Sabine Luttmann, et al. Explainable histomorphology-based
+survival prediction of glioblastoma, IDH-wildtype. arXiv preprint arXiv:2601.11691, 2026.
+[29] Felix Meissen, Kenza Bouzid, Tristan Lazard, Shruthi Bannur, Daniel C. Castro, Javier Alvarez-
+Valle, and Stephanie Hyland. Automatic interpretation of visual concepts. In ICLR 2026
+Workshop on Unifying Concept Representation Learning, 2026.
+[30] James A Diao, Jason K Wang, Wan Fung Chui, Victoria Mountain, Sai Chowdary Gullapally,
+Ramprakash Srinivasan, Richard N Mitchell, Benjamin Glass, Sara Hoffman, Sudha K Rao,
+et al. Human-interpretable image features derived from densely mapped cancer pathology slides
+predict diverse molecular phenotypes. Nature Communications, 12(1):1613, 2021.
+[31] Saarthak Kapse, Pushpak Pati, Srijan Das, Jingwei Zhang, Chao Chen, Maria Vakalopoulou,
+Joel Saltz, Dimitris Samaras, Rajarsi R. Gupta, and Prateek Prasanna. SI-MIL: Taming deep
+MIL for self-interpretability in gigapixel histopathology. In IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), 2024.
+[32] Miles Markey, Juhyun Kim, Zvi Goldstein, Ylaine Gerardin, Jacqueline Brosnan-Cashman,
+Syed Ashar Javed, Dinkar Juyal, Harshith Pagidela, Limin Yu, Bahar Rahsepar, et al. Spatial
+mapping of gene signatures in hematoxylin and eosin-stained images: A proof of concept for
+interpretable predictions using additive multiple instance learning. Modern Pathology, 38(8),
+2025.
+[33] Florian Trost, Bide Zhang, Ines Aring, Marcus Bauer, Lennert Glamann, Michael Wessolly,
+Kyra Johnson, Heike Göbel, Tristan Lerbs, Taban Sangenne, et al. An agentic framework for
+autonomous scientific discovery in cancer pathology. Nature Medicine, 2026.
+[34] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal,
+Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, et al. Learning transferable visual
+models from natural language supervision. In International Conference on Machine Learning,
+pages 8748–8763. PMLR, 2021.
+[35] Susu Sun, Leslie Tessier, Frédérique Meeuwsen, Clément Grisi, Dominique van Midden, Geert
+Litjens, and Christian F. Baumgartner. Label-free concept based multiple instance learning for
+gigapixel histopathology. arXiv preprint arXiv:2501.02922, 2025.
+[36] Tristan Lazard, Kenza Bouzid, Julius Hense, Shruthi Bannur, Daniel Coelho de Castro, Daniel
+Shao, Rajesh Jena, Drew Williamson, and Stephanie Hyland. Sparse concept attribution
+for histomorphological hypothesis generation from whole-slide classifiers. arXiv preprint
+arXiv:2609.02985, 2026.
+[37] Ming Y Lu, Bowen Chen, Drew F K Williamson, Richard J Chen, Ivy Liang, Tong Ding,
+Guillaume Jaume, Igor Odintsov, Long Phi Le, Georg Gerber, Anil V Parwani, Andrew Zhang,
+and Faisal Mahmood. A visual-language foundation model for computational pathology. Nature
+Medicine, 30:863–874, 2024.
+[38] Yuxuan Sun, Yunlong Zhang, Yixuan Si, Chenglu Zhu, Kai Zhang, Zhongyi Shui, Jingxiong
+Li, Xuan Gong, Xinheng Lyu, Tao Lin, et al. Pathgen-1.6 m: 1.6 million pathology image-text
+pairs generation through multi-agent collaboration. In International Conference on Learning
+Representations, volume 2025, pages 94611–94653, 2025.
+[39] Wisdom Ikezogwo, Saygin Seyfioglu, Fatemeh Ghezloo, Dylan Geva, Fatwir Sheikh Mo-
+hammed, Pavan Kumar Anand, Ranjay Krishna, and Linda Shapiro. Quilt-1M: One million
+image-text pairs for histopathology. Advances in Neural Information Processing Systems
+(NeurIPS), 36:37995–38017, 2023.
+12
+
+
+[40] Jinxi Xiang, Xiyue Wang, Xiaoming Zhang, Yinghua Xi, Feyisope Eweje, Yijiang Chen,
+Yuchen Li, Colin Bergstrom, Matthew Gopaulchan, Ted Kim, Kun-Hsing Yu, Sierra Willens,
+Francesca Maria Olguin, Jeffrey J Nirschl, Joel Neal, Maximilian Diehn, Sen Yang, and Ruijiang
+Li. A vision–language foundation model for precision oncology. Nature, 638:769–778, 2025.
+[41] Xiao Zhou, Luoyi Sun, Dexuan He, Wenbin Guan, Ge Wang, Ruifen Wang, Lifeng Wang,
+Xiaojun Yuan, Xin Sun, Ya Zhang, et al. Knowledge-enhanced pretraining for vision-language
+pathology foundation model on cancer diagnosis. Cancer Cell, 44(4):777–791, 2026.
+[42] Rohan Bareja, Francisco Carrillo-Perez, Yuanning Zheng, Marija Pizurica, Tarak Nath Nandi,
+Lu Tian, Jeanne Shen, Ravi Madduri, and Olivier Gevaert. A benchmark study of vision and
+pathology foundation models for computational pathology. Nature Communications, 17(1):9012,
+2026.
+[43] Nina Rimsky, Nick Gabrieli, Julian Schulz, Meg Tong, Evan Hubinger, and Alexander Turner.
+Steering Llama 2 via contrastive activation addition. In Proceedings of the 62nd Annual Meeting
+of the Association for Computational Linguistics (Volume 1: Long Papers), pages 15504–15522,
+2024.
+[44] Zhengxuan Wu, Aryaman Arora, Atticus Geiger, Zheng Wang, Jing Huang, Dan Jurafsky,
+Christopher D Manning, and Christopher Potts. Axbench: Steering LLMs? even simple base-
+lines outperform sparse autoencoders. In Forty-second International Conference on Machine
+Learning, 2025.
+[45] Peiran Gao, Eric Trautmann, Byron Yu, Gopal Santhanam, Stephen Ryu, Krishna Shenoy, and
+Surya Ganguli. A theory of multineuronal dimensionality, dynamics and measurement. BioRxiv,
+2017.
+[46] Nelson Elhage, Tristan Hume, Catherine Olsson, Nicholas Schiefer, Tom Henighan, Shauna
+Kravec, Zac Hatfield-Dodds, Robert Lasenby, Dawn Drain, Carol Chen, et al. Toy models of
+superposition. arXiv preprint arXiv:2209.10652, 2022.
+[47] Usha Bhalla, Alex Oesterling, Suraj Srinivas, Flavio P. Calmon, and Himabindu Lakkaraju.
+Interpreting CLIP with sparse linear concept embeddings (SpLiCE). In Advances in Neural
+Information Processing Systems (NeurIPS), 2024.
+[48] Mitchell Wortsman, Gabriel Ilharco, Jong Wook Kim, Mike Li, Simon Kornblith, Rebecca
+Roelofs, Raphael Gontijo Lopes, Hannaneh Hajishirzi, Ali Farhadi, Hongseok Namkoong, et al.
+Robust fine-tuning of zero-shot models. In IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pages 7949–7961. IEEE, 2022.
+[49] Giung Nam, Byeongho Heo, and Juho Lee. Lipsum-FT: Robust fine-tuning of zero-shot models
+using random text guidance. In International Conference on Learning Representations, volume
+2024, pages 20654–20687, 2024.
+[50] Babak Ehteshami Bejnordi, Mitko Veta, Paul Johannes Van Diest, Bram Van Ginneken, Nico
+Karssemeijer, Geert Litjens, Jeroen AWM Van Der Laak, Meyke Hermsen, Quirine F Manson,
+Maschenka Balkenhol, et al. Diagnostic assessment of deep learning algorithms for detection
+of lymph node metastases in women with breast cancer. JAMA, 318(22):2199–2210, 2017.
+[51] Joshua D Campbell, Christina Yau, Reanne Bowlby, Yuexin Liu, Kevin Brennan, Huihui Fan,
+Alison M Taylor, Chen Wang, Vonn Walter, Rehan Akbani, et al. Genomic, pathway network,
+and immunologic features distinguishing squamous carcinomas. Cell Reports, 23(1):194–212,
+2018.
+[52] Emad A Rakha, Maysa E El-Sayed, Andrew HS Lee, Christopher W Elston, Matthew J Grainge,
+Zsolt Hodi, Roger W Blamey, and Ian O Ellis. Prognostic significance of nottingham histologic
+grade in invasive breast carcinoma. Journal of Clinical Oncology, 26(19):3153–3158, 2008.
+[53] Anurag J. Vaidya, Felix Meissen, Daniel C. Castro, Shruthi Bannur, Tristan Lazard, Drew
+F. K. Williamson, Faisal Mahmood, Javier Alvarez-Valle, Stephanie L. Hyland, and Kenza
+Bouzid. NOVA: An agentic framework for automated histopathology analysis and discovery. In
+Proceedings of the Fifth Machine Learning for Health Symposium, volume 297 of Proceedings
+of Machine Learning Research, pages 310–349. PMLR, 2026.
+13
+
+
+[54] Marie-Lisa Eich, Kai Standvoss, Timo Milbich, Alexander Möllers, Miriam Hägele, Philipp
+Anders, Lars Tharun, Hanna Kontradiuk, Sebastian Kons, Nader Aldoj, et al. Lucaid: Agentic
+multimodal ai for lung cancer precision pathology. arXiv preprint arXiv:2608.23803, 2026.
+[55] Oussama Bouanani, Jim Berend, Wojciech Samek, Sebastian Lapuschkin, and Maximilian
+Dreyer. Contrastive semantic projection: Faithful neuron labeling with contrastive examples.
+arXiv preprint arXiv:2604.22477, 2026.
+[56] Dmitry Nechaev, Alexey Pchelnikov, and Ekaterina Ivanova. SPIDER: a comprehensive multi-
+organ supervised pathology dataset and baseline models. arXiv preprint arXiv:2503.02876,
+2025.
+[57] Daisuke Komura, Akihiro Kawabe, Keisuke Fukuta, Kyohei Sano, Toshikazu Umezaki, Hiro-
+tomo Koda, Ryohei Suzuki, Ken Tominaga, Mieko Ochi, Hiroki Konishi, Fumiya Masakado,
+Noriyuki Saito, Yasuyoshi Sato, Takumi Onoyama, Shu Nishida, Genta Furuya, Hiroto Katoh,
+Hiroharu Yamashita, Kazuhiro Kakimi, Yasuyuki Seto, Tetsuo Ushiku, Masashi Fukayama, and
+Shumpei Ishikawa. Universal encoding of pan-cancer histology by deep texture representations.
+Cell Reports, 38:110424, 2022.
+[58] Eric Zimmermann, Eugene Vorontsov, Julian Viret, Adam Casson, Michal Zelechowski, George
+Shaikovski, Neil Tenenholtz, James Hall, David Klimstra, Razik Yousfi, Thomas Fuchs, Nicolo
+Fusi, Siqi Liu, and Kristen Severson. Virchow2: Scaling self-supervised mixed magnification
+models in pathology. arXiv preprint arXiv:2408.00738, 2024.
+14
+
+
+A
+Declarations
+A.1
+Declaration of LLM usage
+LLMs were used for writing the code and as tools within the pipelines (see below). In the process
+of writing the paper, we used LLMs to improve grammar and flow, sanity-check pathological
+interpretations, create and improve visualizations, and verbalize implementation details from the code.
+We did not use LLMs for creating or modifying references. All LLM generations were carefully
+checked and corrected, and we take full responsibility for every section of the paper.
+A.2
+Acknowledgments
+The results shown here are in part based upon data generated by the TCGA Research Network:
+https://www.cancer.gov/tcga.
+B
+Supplementary information: concept prediction with VLMs
+We highlight that our approach relies on having representative sets of patches to identify relevant
+concepts. A more strict formulation would require a concept prediction model to predict the binary
+presence or absence of a concept in a patch, i.e., h(x)i ∈{0, 1}. In this case, we could directly
+characterize individual patches and would not require such image sets for the activation scores to
+become meaningful. Yet, our approach comes with multiple advantages. First, we do not need
+to define binarization thresholds for activation scores, which is practically difficult for zero-shot
+models. Second, it enables us to surface subtle concepts: although a visually distinct concept like
+“procedural hemorrhage” (bleeding) may generally receive higher activation scores than a subtle
+concept like “perineural invasion” (tumor cells around nerve), the latter may be the one that shows
+consistent activation differences across groups. Note that this advantage of contrastive sets has also
+been reported in previous work [55]. Third, contrastive patch sets often naturally emerge in practical
+discovery settings: heatmaps of slide-level prediction models, prototype-based models, and sparse
+autoencoders all yield groups of relevant patches [12–14, 16, 18, 20, 23, 25–28].
+C
+Supplementary information: benchmark experiments
+For all LLM operations, we used GPT-5.2 (Azure OpenAI, API version 2024-12-01-preview).
+C.1
+Concept labeling pipeline
+Concept equivalence sets.
+To construct the concept equivalence sets, we begin with the 989 text
+atoms in the concept bank and encode each one with PathGen-CLIP-L [38]. For each anchor atom,
+we compute the full pairwise cosine-similarity matrix between all atom embeddings, normalize each
+row by subtracting the median off-diagonal similarity and dividing by 1 −median(off-diag), and
+retain only candidate atoms with normalized similarity above a threshold of 0.5. Candidates are
+then evaluated in batches of 50 using a pathology-specific prompt that defines equivalence as either
+direct synonymy or near-perfect co-occurrence. Each batch is processed with an LLM in randomized
+candidate order, and the resulting candidate-level assessments are parsed into a symmetric sparse
+graph. We then enforce transitivity by treating this graph as an undirected network and merging all
+atoms within each connected component into a single equivalence set, while leaving atoms with no
+equivalent neighbors as singleton groups. The final output is a disjoint partition of the full 989-atom
+concept bank into equivalence groups and singleton groups.
+Caption atomization.
+Following the concept bank creation in Lazard et al. [36], each PathGen cap-
+tion is first segmented into sentences and converted into affirmed noun-phrase atoms by lowercasing,
+tokenizing, lemmatizing, POS-tagging, and noun-phrase chunking, with sentence-scoped negation
+patterns removed so that only asserted visual entities are retained. The negation patterns are a list of
+LLM-generated phrases (e.g., “was lacking”, “no evidence of”, “no notable”). The resulting atom
+bank is then lexically filtered by removing LLM-generated implausible terms and generic stoplist
+entries (e.g., “tissue”, “finding”, “diagnosis”), yielding a cleaned set of atoms.
+15
+
+
+Concept-caption matching.
+Both the set of caption atoms and the 989 concept-bank atoms are
+encoded by the text encoder of PathGen-CLIP-L; before L2-normalization, the population mean of
+the atom and concept embeddings is subtracted to reduce embedding anisotropy. We then match the
+concept bank captions to the PathGen atoms. Specifically, concept-atom pairs with centered cosine
+similarity at or above an acceptance threshold of 0.99 are automatically accepted, whereas atoms
+in the referral band between a lower threshold of 0.8 and the acceptance cutoff are verified by an
+LLM per concept in batches of fixed prompt capacity using a pathology-specific equivalence prompt,
+with results parsed into confirmed and rejected atom-concept pairs. The accepted and confirmed
+assignments are merged, and each atom is expanded to all members of its concept group before final
+caption assignment, so that an atom matched to one concept propagates to all equivalent concepts in
+the same connected component. Final labeling is performed by exact matching of each caption atom
+against this verified, equivalence-expanded atom map, yielding a sparse binary caption-by-concept
+matrix in which each caption is associated with all matching concept labels.
+C.2
+Benchmark dataset creation
+Concept selection.
+For each candidate concept group per tissue type, we prompt an LLM to
+determine whether the concepts in this group are both plausible in that tissue and informative enough
+to show meaningful variation, rather than a near-universal feature with little differential value. This is
+repeated three times and the final verdict is the majority vote across repeats. Only concept groups
+that pass this tissue-specific relevance check are retained as the final evaluation set for that tissue.
+Plausibility labeling.
+For each tissue type, we evaluate whether pairs of distinct, tissue-relevant
+benchmark concepts are strongly biologically correlated within that tissue. Starting from the set
+of confirmed relevant concept groups for a given tissue, we consider all pairs of those concept
+groups and prompt an LLM to determine whether the presence of one concept would be expected to
+co-occur with the other in more than 80% of randomly sampled patches from that tissue because of a
+shared underlying biological or pathological process. This criterion is intentionally strict: pairs are
+considered correlated only when the association is near-deterministic, not merely common, weakly
+associated, or subtype-restricted. All pairs that are considered correlated are also considered plausible
+predictions for each other, whereas all other concepts are considered implausible.
+C.3
+Robustness to label noise
+In this section, we argue why the contrastive dataset design makes the benchmark robust to consider-
+able levels of label noise.
+First, notice that the label noise in the negative samples should generally be bounded by the overall
+prevalence of the concept in the data of the tissue type, which should be relatively low for most
+concepts.
+Say we have a perfect concept classifier for a concept, i.e., the activation score it assigns to any patch
+that has the concept is greater than the activation score it assigns to any patch that does not have it.
+If the contrastive dataset is perfectly labeled, it therefore predicts a concept prediction score of 1.0
+(AUROC) for this concept.
+Now, assume there is label noise in the contrastive dataset, specifically: a fraction of errneg of the
+negative samples are mislabeled, and errpos of the positive tiles are mislabeled. Then, note that
+the expected concept prediction score (AUROC) is 1.0 −0.5(errneg + errpos). For example, if a
+concept has 10% labeling noise in the negative samples (errneg = 0.1, e.g., due to overall prevalence
+of 10%), it can have a positive errpos of 50% and the concept prediction AUROC will still be 0.7.
+Now, assume that there are 988 random concept predictors (of 989 concepts in the concept bank),
+i.e., assigning an activation score sampled independently from a normal distribution N(0, 1) to each
+sample. Simulating this over 500 repetitions, we found that the mean concept prediction AUROC
+of the top-1 random predictor on a contrastive dataset with 200 positive and 200 negative samples
+is 0.593 (95% CI: [0.577, 0.613]). Therefore, in the above scenario, the correct concept predictor
+will achieve a considerably higher concept prediction AUROC than all random predictors even under
+relatively high label noise (say, errneg + errpos ≤0.7). Note that in this case, the Margin@10 is
+expected to be positive. Furthermore, the Number of Implausible Concepts (with the 0.65 AUROC
+threshold) is expected to be (close to) 0.
+16
+
+
+Therefore, we argue that the contrastive dataset design makes the benchmark useful even under
+significant label noise, as it can still distinguish a good concept prediction model from one that does
+not recognize a concept.
+C.4
+Interpretation of co-activation examples
+Some of the co-activated concepts for “alveolar macrophage” in lung tissue (Fig. 2c) are hierarchically
+related: “lipofuscin pigment” (contents), “macrophage” (superclass). Although correlations are
+expected in these cases, such concepts should still receive much lower prediction scores, since
+super-concepts are expected to also appear in negative samples without alveolar macrophages, while
+subtype concepts should be present in fewer positive samples. Note that “macrophage” was still
+considered strongly correlated to “alveolar macrophage” by the LLM and therefore “plausible” in
+this context. Other predictions are separate, not hierarchically related concepts that are expected to
+be only moderately correlated to the correct concept (“air”, “air space”, “pneumocytes”, “corpus
+amylacea”, “congestion”, “microcysts”, “vacuolar alteration”, ‘flattening”). Hence, their prediction
+scores close to the Target Concept AUROC are surprising. Finally, some concepts are at most weakly
+related: “platelets” and “lymphatics” typically occur in different tissue compartments than alveolar
+macrophages, and their co-activation seems to be an artifact.
+C.5
+Additional results
+17
+
+
+Figure 5: Benchmark results for the lung dataset.
+18
+
+
+Figure 6: Benchmark results for the renal dataset.
+19
+
+
+Figure 7: Benchmark results for the breast dataset.
+20
+
+
+Figure 8: Benchmark results for the brain dataset.
+PathGen
+CONCH
+MUSK
+Brain
+Breast
+Renal
+Lung
+Figure 9: Co-activation across all models and datasets. We report the Number of Implausible
+Concepts (lower = better) and the Target Concept AUROC (higher = better) per evaluated concept.
+Across models and datasets, we observe that high concept predictability tends to coincide with high
+co-activation noise.
+21
+
+
+Figure 10: Effective dimensionality of concepts in image and text embedding space. In image
+space, we compute a concept direction vector as the difference between the centroids of the image
+embeddings of the positive (concept present) and the negative samples (concept absent). We then
+compute the participation ratio (PR) [45] of the L2-normalized direction vectors of all evaluated
+concepts per tissue type. Specifically, to account for noise, we obtain the concept direction vectors
+from two independent random halves of each concept’s positive and negative patches, and then
+measure their cross-half similarity via the Gram matrix. The resulting PR is computed from the
+eigenvalues of the symmetrized cross-half Gram matrix, yielding a noise-corrected estimate of the
+effective number of active concept-direction dimensions. In text embedding space, we compute
+the text embeddings of one correct concept bank atom per evaluated concept and center it by the
+mean text embedding of the whole concept bank. Again, we compute the participation ratio of the
+L2-normalized direction vectors of all evaluated concepts per tissue type. Across models and datasets,
+concept directions in image space are encoded in a low-dimensional manifold.
+22
+
+
+a
+Co-Activation vs. Concept Centroid Distance
+Brain
+Breast
+Lung
+Renal
+Concept Centroid Distance (Euclidian)
+Mean Co-Activation AUROC
+(Abs. Distance to 0.5)
+b
+Co-Activation vs. Concept Direction Similarity
+Concept Direction Similarity (Cosine)
+Mean Co-Activation AUROC
+Brain
+Breast
+Lung
+Renal
+Figure 11: Co-activation correlations for the PathGen model. a Correlations between the similarity
+of concept directions in image space and co-activation prediction scores. For each dataset, we consider
+all possible pairs of evaluated concepts (let their concept groups be ¯C, ¯C′). For each pair, we compute
+the cosine similarity between their image-space concept direction vectors (x-axis) as well as the mean
+concept prediction AUROC of all text vectors from ¯C for evaluated concept ¯C′ and all text vectors
+from ¯C′ for evaluated concept ¯C (y-axis). We report Pearson (r) and Spearman (p) correlations. We
+find that the similarity of the concept encoding correlates moderately to strongly with co-activation.
+b Correlation between concept separability in image space and co-activation prediction scores. For
+each evaluated concept per dataset (let its concept group be ¯C), we compute the L2-distance between
+the centroid of the image embeddings of the positive and the negative samples (x-axis) as well as the
+mean concept prediction AUROC of all concept bank atoms not part of the concept group (c′ /∈¯C)
+for the evaluated concept (y-axis). We find that the concept separability in image space correlates
+strongly with co-activation.
+23
+
+
+D
+Supplementary information: model improvement
+D.1
+Implementation details
+Sparsification.
+We follow the implementation in Lazard et al. [36] and use an L1 penalty of
+1.24 · 10−4, leading to roughly 25 active concepts per image on average.
+Finetuning.
+We compose a pipeline for robust finetuning of VLM image encoders with various
+controllable components. In the following, we describe our design choices in detail:
+• Data. Per concept group, we randomly sample up to 200 representative patches for training and 50
+for validation from the 70% of the patients that were not used for benchmarking (see Sec. 3.1). If
+less than 250 patches are available for a concept, we use all available patches for training (up to
+200) and exclude the concept from the validation set.
+• Layer freezing. We explore three different layer freezing variants: training the last four encoder
+layers and the prediction head (“Trainable Head”), training the last four encoder layers but keeping
+the prediction head frozen (“Frozen Head”), and training only the prediction head (“Linear Probe”).
+Note that the prediction head is initialized with the text embeddings of the respective concepts,
+meaning that the Frozen Head can be viewed as a way to maintain image-text geometry.
+• Loss function. We create a one-hot target vector over the concept bank. As each sample represents
+a concept group, we set the labels for all concepts of this group to 1 (positive). All concepts that
+are co-present on the patch according to the concept labeling but not part of the target concept
+group are removed from the gradient computation. This is done for balancing: each concept should
+roughly be represented equally. All other concepts are labeled as 0 (negative). We then compute
+the BCE loss between the model prediction and these labels. We use dynamic positive weighting
+on each positively labeled dimension to maintain a target balance between positive and negative
+supervision. For sample i, we compute:
+per_pos_weighti = bce_pos_weight × num_negative_labelsi
+num_positive_labelsi
+where bce_pos_weight is a hyper-parameter that controls the ratio of positive-to-negative loss
+contribution. We evaluate bce_pos_weight = 1.0, which approximately balances the loss on
+concept presence and concept absence prediction, as well as bce_pos_weight = 0.5, which puts
+more emphasis on the model getting concept absence right. The logits are scaled by a learnable
+CLIP-style logit scale before sigmoid, which stabilizes BCE optimization because the cosine
+similarities of L2-normalized image/text embeddings are typically small in magnitude.
+• Robust finetuning / maintaining zero-shot capabilities. After fine-tuning, the models are
+evaluated under a WiSE-FT [48] alpha sweep with α ∈{0.0, 0.25, 0.5, 0.75, 1.0}. WiSE-FT
+performs a weighted average between the zero-shot and fine-tuned checkpoints: α = 0 corresponds
+to the weights of the zero-shot model, while α = 1 corresponds to the fully finetuned weights.
+Lipsum-FT [49] adds a regularization term during training to the BCE loss. The term minimizes the
+MSE between the cosine similarities between the text embeddings of random text probes to image
+embedding of (i) the frozen zero-shot encoder and (ii) the trained encoder. We follow the original
+paper and set the Lipsum-FT auxiliary loss weight to 1.0. Note that Lipsum-FT and WiSE-FT can
+be combined.
+• Zero-shot evaluation. For measuring the capabilities of a finetuned model to solve zero-shot tasks
+that it has not been finetuned for, we evaluate the final checkpoints on the four SPIDER datasets
+[56] and TCGA-UT [57]. Specifically, we sample 100 patches per class from the respective test
+sets, compute zero-shot predictions using the finetuned image and the frozen text encoder, and
+compute the balanced accuracy. Note that both SPIDER and TCGA-UT can be considered more
+coarse-grained tasks than concept prediction.
+• Training details. The model is trained for 10 epochs with AdamW, a learning rate of 3 · 10−5,
+weight decay of 0.1, and a linear warmup over 5% of training steps. The batch size is 64, and the
+prediction head is excluded from weight decay.
+D.2
+Numerical results and error margins
+We compute confidence intervals through bootstrapping for all methods evaluated in Fig. 3. The
+bootstrap is performed as follows: we redraw the concepts at random with replacement 10,000 times
+24
+
+
+Table 1: Numerical benchmark results with confidence intervals. For each metric, we present the
+average of the four per-tissue means with 95% confidence intervals computed through bootstrapping
+over the concepts.
+Method
+Target Concept AUROC
+# Implausible Concepts
+Margin@10
+PathGen + FT (Trainable Head)
+0.740 [0.728, 0.751]
+96.8 [85.6, 110.7]
+0.0074 [0.0030, 0.0114]
+PathGen + FT (Frozen Head)
+0.715 [0.702, 0.727]
+86.0 [74.4, 103.0]
+-0.0114 [-0.0175, -0.0062]
+PathGen
+0.664 [0.651, 0.676]
+58.3 [47.5, 76.9]
+-0.0280 [-0.0349, -0.0216]
+MUSK
+0.655 [0.644, 0.667]
+64.9 [54.8, 77.1]
+-0.0385 [-0.0456, -0.0316]
+CONCH
+0.606 [0.593, 0.618]
+53.3 [46.2, 61.4]
+-0.0870 [-0.0968, -0.0781]
+Ensemble (PathGen + MUSK + CONCH)
+0.635 [0.624, 0.646]
+29.6 [24.4, 37.7]
+-0.0313 [-0.0373, -0.0254]
+PathGen + FT (Frozen Head) + SpLiCE
+0.593 [0.583, 0.603]
+1.4 [1.2, 1.7]
+-0.0048 [-0.0127, 0.0034]
+PathGen + FT (Trainable Head) + SpLiCE
+0.532 [0.527, 0.539]
+0.2 [0.1, 0.2]
+-0.0144 [-0.0195, -0.0088]
+PathGen + SpLiCE
+0.547 [0.541, 0.554]
+0.4 [0.3, 0.6]
+-0.0233 [-0.0291, -0.0170]
+and recompute every mean on each redrawn set. The interval covers the range in which the result
+falls in 95% of these redraws. We use the standard bias-corrected and accelerated (BCa) bootstrap
+interval, which is more accurate than the simple percentile interval for potentially skewed quantities
+such as the count of implausible concepts. We note that concepts are redrawn within each tissue, so
+every redrawn set keeps the original number of concepts per tissue. Furthermore, the same concepts
+are used for all methods to preserve the paired structure of the evaluation. The pooled mean is the
+average of the four per-tissue means, so that each tissue contributes equally regardless of how many
+concepts it contains.
+The intervals are narrow: about ±0.01 for the pooled mean Target Concept AUROC. The finetuned
+checkpoints significantly increased the Target Concept AUROC (PathGen + FT (Trainable Head) >
+PathGen + FT (Frozen Head) > PathGen), reach a higher Margin@10 than PathGen, and have a higher
+Number of Implausible Concepts than PathGen. The Ensemble has markedly fewer implausible
+concepts than each of its three members. All SpLiCE variants have a significantly lower Target
+Concept AUROC than their non-SpLiCE counterparts, but PathGen + FT (Frozen Head) + SpLiCE
+has a significantly higher Target Concept AUROC than the other SpLiCE variants.
+D.3
+Additional ensembling results
+CONCH
+MUSK
+CONCH
+MUSK
+Pairwise AUROC Correlations
+(All Concepts, All Datasets)
+Example Concept Predictions
+(Dataset: Renal, Concept: “granular cell”)
+implausible
+plausible
+correct
+CONCH Predictions
+a
+b
+PathGen Predictions
+PathGen
+PathGen
+Figure 12: Error correlations between different VLMs. a Concept prediction AUROCs of the
+PathGen and CONCH models for an arbitrarily selected evaluated concept from the renal benchmark
+dataset. Many incorrectly predicted concepts receive high prediction scores from only one of the two
+models. b Pairwise Pearson correlations between the concept prediction scores of different VLMs,
+computed per concept and averaged across all concepts and datasets. Correlations between VLM
+predictions are weak to moderate.
+D.4
+Additional finetuning results
+25
+
+
+a
+b
+Figure 13: Finetuning of the PathGen model. a Concept prediction performance (measured via
+mean reciprocal target concept rank, higher = better) on the finetuning validation set compared to
+zero-shot balanced accuracy (higher = better) across five datasets not directly related to concept
+prediction (4xSPIDER [56], TCGA-UT [57]). We use the target concept rank as a performance
+measure as it combines concept predictability and co-activation. WiSE-FT interpolation allows
+maintaining zero-shot accuracy while incurring only a small loss in concept prediction performance.
+Lipsum-FT improves both concept prediction and zero-shot performance, but only when combined
+with a trainable prediction head. Keeping the prediction head frozen considerably reduces concept
+performance gains. b Effect of the BCE loss weighting. Putting more weight on getting the absent
+concepts right (BCE Positive Weight = 0.5) only slightly reduces absolute co-activation (# Copredicted
+Concepts, i.e., any predicted concept with AUROC > 0.65 not from the correct concept group; lower
+= better) compared to more focus on getting the present concepts right (BCE Positive Weight =
+1.0), but still increases absolute co-activation compared to the zero-shot model. We selected the two
+checkpoints with the following hyper-parameters for further evaluation: (i) Trainable Head + Lipsum-
+FT (α = 1.0, BCE Positive Weight = 1.0); (ii) Frozen Head (α = 0.5, BCE Positive Weight = 1.0).
+E
+Supplementary information: discovery experiments
+E.1
+Details of the experimental setup
+Parts of this section were adapted from Supplementary Section S.4 of Jamshidi Idaji et al. [20], where
+all relevant details regarding datasets and models can be found.
+Datasets.
+Camelyon16 [50] contains 400 sentinel lymph node slides, with 160 carrying metastatic
+lesions of different sizes. The goal is to distinguish tumor-containing slides from normal tissue. The
+TCGA-HNSC HPV dataset contains 433 slides of head and neck squamous cell carcinoma (HNSC)
+with 43 from patients who tested positive for human papillomavirus (HPV) infection [51]. The
+overall survival (OS) dataset of TCGA-BRCA (breast invasive carcinoma) contains 1,096 patients
+with available survival data. All datasets were split at the patient level into five cross-validation folds.
+Models and heatmaps.
+We used trained ABMIL models [12] with a Virchow2 backbone [58] from
+Jamshidi Idaji et al. [20]. For each dataset, we obtain five models from the different cross-validation
+folds, each coming with predictions on a different hold-out subset. For these hold-out predictions,
+we utilize the “Single” heatmaps, i.e., heatmaps created from observing the prediction score for
+individual tiles passed through the MIL model [17]. The models achieved the following performance
+levels (mean and std. of five models, each):
+• Camelyon16: 1.00 ± 0.00 AUROC
+• TCGA-HNSC HPV: 0.92 ± 0.04 AUROC
+• TCGA-BRCA OS: 0.62 ± 0.05 C-Index
+LLM evaluation.
+The top-30 ranked predicted concepts of all models are submitted to an LLM
+(GPT-5.2, Azure OpenAI, API version 2024-12-01-preview) that judges whether a concept provides
+specific evidence for the target class: a concept is labeled plausible only when it is both clinically
+reasonable for that class and sufficiently specific to reflect class-associated morphology, whereas
+broad descriptors such as nuclei, cytoplasm, or background tissue structure are marked implausible.
+26
+
+
+Each LLM concept evaluation batch contains up to five candidate concepts; the assessment is repeated
+twice to reduce stochasticity, and a concept is retained as plausible if it is judged plausible in at least
+one pass, with missing or malformed responses defaulting to false.
+E.2
+Interpretation of the predicted concepts
+In Camelyon16 (Fig. 4a), the concept prediction model identifies “epithelial component”, “cohesive
+cluster”, and “solid nest” as top morphologies for the metastasis class, capturing both cell-type
+(epithelial) and architectural (cohesive/nested growth) hallmarks of carcinoma in an otherwise non-
+epithelial lymphoid environment. “Large nucleus” and “irregular nucleus” reflect typical features
+of malignant cells relative to small lymphocytes. “Ductal structure” and “signet” may be subtype-
+specific tumor concepts (ductal and signet-ring carcinoma, respectively). “Numerous mitotic figure”
+is more ambiguous: while it reflects tumor proliferative activity, it could also be active in benign
+lymph node tissue. The regular lymph node tissue is adequately characterized by “small lymphocyte”,
+“mature fat”, “lymphatics”, and “blast cells” / “immunoblasts”.
+The model also recovers known features with established support in HNSC: the basaloid phenotype
+(“basaloid”, “scant cytoplasm”, “high nuclear cytoplasmic ratio”), “solid sheet” (consistent with
+non-keratinizing growth), and elevated proliferation (“many mitoses”, “numerous mitotic figure”).
+Some concepts were not expected in the HPV-positive class: “irregular nucleus” seems inconsistent
+with basaloid nuclei, while “nuclear molding” and “rosette” are terms that are more established neu-
+roendocrine morphology. Similarly, “yeast” has no known direct connection to HPV-negativity. For
+overall survival in breast cancer, the highest-scoring predictions largely reconstruct the three compo-
+nents of Nottingham histologic grade [52]: nuclear grade (low-risk: “uniform cell”, “small nucleus”;
+high-risk: “pleomorphic nucleus”), mitotic count (high-risk: “many mitoses”), and tubule/gland for-
+mation (low-risk: “lumen”, “small tubule”, “ductal structure”; high-risk: “haphazard arrangement”).
+“Myoepithelial cell” could reflect favorable invasion status (in situ rather than invasive disease).
+“Epithelial proliferation” is predicted for low risk, though proliferation is typically characteristic of
+all breast tumors. “Hypocellular area” is not an established high-grade marker, but it may correspond
+to necrosis or desmoplastic stromal reaction.
+E.3
+Additional results
+27
+
+
+Metastasis Detection (Camelyon16)
+PathGen + FT (Trainable Head)
+Ensemble (PathGen + MUSK + CONCH)
+PathGen + FT (Frozen Head) + SpLiCE
+Figure 14: Camelyon16 concept predictions. We compare the concept predictions of three models
+for metastasis detection. Concepts marked in green were deemed as “plausible predictions” in the
+context of the task by an LLM (see App. E.1 for details).
+HPV Status Prediction (TCGA-HNSC)
+PathGen + FT (Trainable Head)
+Ensemble (PathGen + MUSK + CONCH)
+PathGen + FT (Frozen Head) + SpLiCE
+Figure 15: TCGA-HNSC HPV concept predictions. We compare the concept predictions of three
+models for HPV status prediction. Concepts marked in green were deemed as “plausible predictions”
+in the context of the task by an LLM (see App. E.1 for details).
+Overall Survival (TCGA-BRCA)
+PathGen + FT (Trainable Head)
+Ensemble (PathGen + MUSK + CONCH)
+PathGen + FT (Frozen Head) + SpLiCE
+Figure 16: TCGA-BRCA overall survival concept predictions. We compare the concept predictions
+of three models for overall survival prediction. Concepts marked in green were deemed as “plausible
+predictions” in the context of the task by an LLM (see App. E.1 for details).
+28
