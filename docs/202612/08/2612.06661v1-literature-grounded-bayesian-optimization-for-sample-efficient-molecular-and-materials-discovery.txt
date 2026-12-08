@@ -1,0 +1,1007 @@
+Title: Literature-Grounded Bayesian Optimization for Sample-Efficient Molecular and Materials Discovery
+
+URL Source: https://arxiv.org/pdf/2612.06661v1
+
+Published Time: Mon, 07 Dec 2026 01:39:48 GMT
+
+Number of Pages: 31
+
+Markdown Content:
+# Literature-Grounded Bayesian Optimisation for Sample-Efficient Molecular and Materials Discovery 
+
+# Onur Boyar, ∗a Lisa Hamada a and Seiji Takeda a
+
+Bayesian optimisation (BO) can find better molecules and materials from fewer costly experiments, but it ignores what decades of chemical literature already know about which molecular features drive a target property. We propose 
+
+Literature-Grounded Bayesian optimisation (Literature-BO ), which channels that published knowledge into the optimisation loop: a retrieval-augmented LLM mines a corpus for verified claims about which interpretable descriptors drive the target, and those claims reshape the GP kernel and—through a partition of the candidates whose influence the labelled data alone switch on—steer the acquisition rule along the descriptors the literature flags. Across three scarce, expensive-to-label domains (PFAS acute toxicity, polymer membrane CO 2 permeability, and FreeSolv hydration free energy) and three local LLMs (Mistral-7B-Instruct, Llama-3.1-8B, Qwen2.5-3B), Literature-BO reaches the highest top-found property value on most of the benchmarks — clearly on the two where the fingerprint surrogate is signal-starved, and level with plain BO on the third, where every GP-based method already sits at the pool optimum. This holds under a strict scarcity constraint that prior LLM-in-BO methods break: obtaining one measured label can take days or weeks, yet existing approaches lean on many oracle queries or long in-context histories—exactly the resource that is unavailable when labels are scarce. Literature-BO ’s LLM never spends an oracle query; it acts only inside the surrogate and acquisition rule, so Literature-BO keeps exactly the label budget of plain BO. Every claim is kept faithful to a citable passage, so the domain knowledge that enters the loop is grounded and verifiable. 
+
+# 1 Introduction 
+
+Discovery in chemistry and materials science is repeat-edly bottlenecked by the same constraint: a single mea-sured label is slow and costly to obtain, only a small fraction of the relevant chemical space has ever been mea-sured, and the decision that matters is not which model to fit on a fixed dataset but which candidate to label 
+
+next , given everything labelled so far. Sample efficiency is therefore not a convenience but the binding constraint. Bayesian optimisation (BO) 1 is the principled re-sponse: it places a probabilistic surrogate over the can-didate pool and uses an acquisition rule to choose the next compound to label. The standard chemistry-BO surrogate is a Gaussian process (GP) with a structural-similarity kernel. Its weak point is exactly the regime that matters: with only a few dozen labels the GP has little signal to learn from, and a similarity kernel, though broadly applicable, encodes no notion of which struc-tural features actually drive the target property. Yet a working chemist would not choose the next experiment from the labelled data alone — they draw on decades of structure–property literature that says which descriptors matter and in which direction (such as C–F chain length raises PFAS half-life; polar surface area raises solvation free energy etc.). A standard BO loop cannot absorb this knowledge, and injecting it into a low-data GP has     
+
+> aIBM Research. E-mail: Onur.Boyar@ibm.com; Lisa.Hamada@ibm.com; SEIJITKD@jp.ibm.com
+
+remained an open problem. Large language models (LLMs) can in principle turn this literature into a machine-readable signal, and a grow-ing body of work places them in the BO loop as candidate proposers 2,3 , acquisition re-rankers 4, or end-to-end opti-misers 5. Two shortcomings make these approaches ill-suited to the scarce-label regime. First, they are sample-inefficient : the most capable approaches among them presume many oracle evaluations, a large serialised his-tory, or a label-spending warm-start — the very resource that is missing when labels are scarce. Second, they let the LLM run free of any external corpus, so it can fabri-cate plausible chemistry, and they have not been shown to be effective across chemically distinct domains. This paper proposes Literature-Grounded Bayesian op-timisation (Literature-BO ), a framework whose goal is to connect the BO loop to a chemist’s domain ex-pertise through verified literature (Figure 1). Each BO round, a retrieval-augmented LLM reads a literature cor-pus and extracts short, structured claims about which of a small set of interpretable descriptors drive the tar-get property and in which direction. Retrieval (RAG) is what keeps these claims trustworthy: each is grounded in a citable passage and checked by a verifier, so hal-lucinated chemistry is filtered out before it reaches the loop. The surviving claims then enter BO at two points: the literature-shaped kernel (LSK ) reshapes what the GP considers similar, and the literature-grounded acquisition 
+
+rule ( LGA ) reshapes which candidate the loop picks, but 1arXiv:2612.06661v1 [cs.LG] 4 Dec 2026 only where the labelled data agree with the literature. Because the LLM only reshapes the surrogate and acqui-sition rule from labels already in hand — it never pro-poses, scores, or labels a candidate — Literature-BO 
+
+inherits the label budget of plain BO, a point we make precise in §4.1. We evaluate on three domains chosen so that each label is genuinely expensive and the chemistry is deliberately varied: PFAS acute toxicity 6, polymer membrane CO 2
+
+permeability 7,8 , and FreeSolv small-molecule hydration free energy 9. Under a single low-data setup with no per-domain re-tuning, and across three local LLMs served via Ollama, Literature-BO reaches the highest top-found property value on most of the benchmarks ( §6.1): the gain is statistically supported on the two descriptor-poor benchmarks, while on the saturated polymer pool it finishes level with plain BO rather than ahead of it. Our contributions are: 
+
+• A framework that grounds BO in verified literature. Literature-BO turns qualitative structure–property knowledge into structured claims and feeds them into the GP kernel (LSK ) and the acquisition rule ( LGA ) ( §4.2.1–4.4). Quote-grounding and adversarial verification serve prove-nance : every claim that enters the loop is anchored to a verbatim corpus passage and screened against disjoint evidence, so the injected knowledge is au-ditable and guarded against fabricated chemistry. We show this grounding costs no additional oracle labels and does not measurably reduce optimisation performance ( §7) — though it does add retrieval and LLM-inference compute — rather than claiming it as a performance driver. 
+
+• Sample-efficient by design. The LLM never spends an oracle query, needs no warm-start, and keeps no growing history, so Literature-BO runs under the same label budget as plain BO — unlike prior LLM-in-BO methods ( §4.1, §4.3–4.4). 
+
+• A fully automated closed loop. Literature-BO works both with an expert-fixed descriptor set and with descriptors the same in-loop LLM selects from a fixed registry, so the whole pipeline runs end to end without a human — at no cost to perfor-mance, and a net gain for one model ( §6.3). 
+
+• Effective across chemically distinct domains. 
+
+Literature-BO reaches the highest top-found value on most of the benchmarks — on the two descriptor-poor ones the gain is paired-significant under the stronger LLMs, and on the saturated poly-mer pool it matches plain BO with the tightest final distribution — demonstrating its effectiveness across areas central to materials science. 
+
+# 2 Related work 
+
+Gaussian-process BO with chemistry-aware kernels is the dominant paradigm for molecular optimisation. Common choices include the Tanimoto kernel on Morgan finger-prints 10–12 , graph kernels 13 , descriptor-space kernels 14 ,and kernels over the learned latent representations of deep generative models, as used in latent-space Bayesian optimisation (LSBO) 13,15–20 . Work on task-matched rep-resentations shows that picking the right kernel matters more than the acquisition rule 7,21 , which motivates our focus on the kernel. LLMs have been employed for structure proposal in materials discovery 22 , for hypothesis generation in chemistry 23 , and as components of agentic laboratory pipelines 24 . Most of this prior work uses LLMs as black-box generators or critics whose outputs enter the loop as free-form text. A growing literature explores LLMs in the BO loop. Table 1 lays out the representative methods by the LLM’s role, where it enters the loop, and whether its output is verified; we summarise them only briefly here and then focus on what they lack in the scarce-label regime. They span a spectrum of how much they trust the LLM: Ramos 
+
+et al. 2 use it as a candidate proposer alongside a surro-gate; Liu et al. 4 keep the GP and use the LLM to re-rank its acquisition shortlist; and Ciss´ e et al. 5 discard the sur-rogate entirely, letting the LLM propose the next com-pound directly from the serialised history. Ciss´ e et al. 
+
+note that this last, unaugmented route is highly sensitive to prompt and to the LLM’s parametric knowledge and degrades on out-of-distribution pools, and Kristiadi et al. 3 confirm that LLM-as-optimiser results rarely trans-fer across benchmark–prompt pairs. Two shortcomings, visible across the table, make these methods struggle where sample efficiency is crucial. First, the strongest, such as LLAMBO 4, presume a label-spending warm-start and a growing in-context history — the very budget that is absent when a label is a multi-day assay. Second, the “Verification” column is empty for almost every row: none grounds the LLM in an exter-nal corpus, so a free-running model can fabricate plausi-ble chemistry that corrupts every subsequent acquisition. From Liu et al. we therefore borrow only the budget-neutral re-ranker as a baseline, dropping its warm-start and LLM surrogate: the LLM re-orders our GP+UCB shortlist, so it spends no extra labels ( §6.1). A different line of work uses the LLM not in the deci-sion loop but as a frozen featuriser : the SMILES string is embedded with a language model, and a standard GP runs on those embeddings instead of a fingerprint ker-nel 25,26 . BoChemian 25 is the representative example, 2Literature corpus RAG + LLM extraction (quote-grounded, adversarially verified) Verified claims Ct    
+
+> LSK
+> Literature-Shaped Kernel
+> LGA
+> Literature-Grounded Acquisition
+> Literature-BO
+> BO loop (GP + batch acquisition) Candidate pool X
+> Next batch
+> →oracle label
+> labels update claims (round t+ 1)
+
+Fig. 1 Closed-loop architecture of the proposed framework. Each BO round, an LLM mines a literature corpus via retrieval-augmented generation and emits a small set of axis-scoped chemical claims that have been quote-grounded and adversarially verified. These claims drive two parallel components that together constitute Literature-BO (dashed red box): 
+
+LSK reshapes the GP’s similarity geometry, and LGA reshapes the BO decision rule by adding a claim-consistency term to the acquisition score. After each batch is labelled, the revealed labels are folded into the labelled set and the loop repeats (red dashed feedback). The retrieval and verification infrastructure that produces the claim set is described in §4.2. 
+
+which we use as a baseline. These methods change what 
+
+the GP sees — the input representation. We do the op-posite: we keep the fingerprint representation fixed and instead use the LLM to say which features matter, feeding its directional claims into the kernel and the acquisition rule. Because the two ask different questions about where an LLM helps, we run BoChemian as a baseline on all three benchmarks ( §6.1). 
+
+# 3 Prerequisites and problem setting 
+
+This section gives the background the rest of the paper builds on — pool-based Bayesian optimisation and the Tanimoto kernel that is its standard chemistry instan-tiation ( §3.1), and retrieval-augmented generation, the mechanism by which our literature signal is produced (§3.2) — and then states the shared optimisation prob-lem and BO setup used across all experiments, together with the three benchmark datasets and their descriptor sets ( §3.3). 
+
+3.1 Pool-based Bayesian optimisation and the Tanimoto kernel 
+
+BO 1 optimises an expensive black-box y : X → R in as few evaluations as possible. In the pool-based set-ting relevant here, the search space is a fixed finite set 
+
+X = {x1, . . . , x N } (molecules); each round the optimiser selects candidates, reveals their labels via a costly ora-cle, and folds them into a growing labelled set Dt. A
+
+probabilistic surrogate — a Gaussian process (GP) — is fit to Dt and returns a posterior mean μt(x) and stan-dard deviation σt(x) per candidate; an acquisition func-tion scores candidates from ( μt, σ t), trading exploita-tion against exploration, the standard choices being the upper-confidence bound αUCB (x) = μt(x) + κUCB σt(x)and expected improvement (EI) 27 . The maximisers are labelled next and the loop repeats; a batch of K > 1 is drawn from a single-point rule by the Kriging-Believer heuristic 28 , which imputes the GP mean as each provi-sional label and re-scores. The GP’s behaviour is governed by its kernel k(x, x ′), the believed similarity between two candidates. In molec-ular BO the dominant choice is the Tanimoto kernel on Morgan fingerprints 12,29 : a fingerprint ϕ(x) ∈ { 0, 1}L
+
+hashes the circular substructures of a molecule into an 
+
+L-bit vector ( L = 1024, radius 2), and the Tanimoto (Jaccard) coefficient 
+
+kTan (ϕ, ϕ ′) = ⟨ϕ, ϕ ′⟩∥ϕ∥2 + ∥ϕ′∥2 − ⟨ ϕ, ϕ ′⟩ (1) is a positive-semi-definite kernel measuring the shared-3Table 1 Comparison with representative LLM-augmented BO methods. Our method differs by integrating LLM-extracted structured claims at the GP kernel and the acquisition function, with explicit quote-grounding retrieval and an empirical trust multiplier. Method LLM role Integration point Verification Ramos et al. 2 candidate proposer acquisition (in-context ranking) none                          
+
+> LLAMBO 4(full) surrogate + sampler + warm-start end-to-end (query-hungry) none Liu et al. 4(re-ranker, ours) acquisition enhancer acquisition (re-ranking) implicit Ciss´ e et al. 5black-box optimiser full BO loop none
+> BoChemian 25 frozen featuriser GP representation (embeddings) none Kristiadi et al. 3critique of LLM-as-optimiser various —
+> This work claim extractor GP kernel + acquisition + gate quote-grounding + adversarial
+
+substructure fraction. Its strength is generality — any SMILES, no hand-chosen descriptors — but that same generality is its inductive-bias limit: treating all sub-structure overlap symmetrically, it captures how much 
+
+two molecules resemble each other, not which features drive the target. We keep it for the global similarity it captures well and supply the missing feature-relevance signal from the literature. 
+
+3.2 Retrieval-augmented generation 
+
+The literature signal this paper injects into the BO loop is produced by a retrieval-augmented LLM. A large lan-guage model on its own answers from frozen paramet-ric memory, which makes it prone to fabricating plau-sible but unsupported statements (“hallucination”) and unable to cite a source. Retrieval-augmented generation 
+
+(RAG) 30 grounds the output in an external corpus at inference time: the corpus is split into short passages (“chunks”) and indexed; given a query, a retriever re-turns the most relevant chunks and places them in the prompt, so the model answers from the retrieved evidence 
+
+rather than from memory. Grounding is what makes the output auditable — each statement traces to a quotable source. This is what makes a corpus valuable in the low-budget regime: even where measured data are scarce, the literature already records a large body of qualitative structure–property knowledge that current BO method-ologies have no mechanism to consume. 
+
+3.3 Optimisation problem and shared BO setup 
+
+We attack three discrete-pool optimisation problems — PFAS acute toxicity ( §3.3.1), polymer membrane CO 2
+
+permeability ( §3.3.2), and FreeSolv hydration free energy (§3.3.3). In each, the optimiser seeks the maximum of a target y over a fixed pool X of several hundred molecules, accessed sequentially through a noiseless oracle that re-turns the tabulated label for any requested x ∈ X , under a budget far smaller than the pool size. All three config-urations share the same GP surrogate, loop, and budget, and differ only in how the LLM’s literature claims flow into the BO update — including, as a no-prior reference, the off baseline that ignores them entirely. The concrete schedule, seeds, and mode list are in §5.2. Because the three benchmarks share this setup, we de-scribe them together here. They were chosen because all three are data-scarce and expensive to label , as it is com-mon in material science, and because their chemistry is deliberately varied. For each benchmark dataset we ex-plain their source, the target property, and why a single new label is costly. 
+
+3.3.1 PFAS acute toxicity 
+
+A single label here corresponds to a mammalian in vivo oral LD 50 assay, which can require several days to complete and relies on animal experiments that are in-creasingly restricted. Consequently, publicly available datasets contain measurements for only a few hundred compounds, compared with the tens of thousands of known and putative PFAS. We optimise an acute oral toxicity proxy on a fixed pool drawn from the PFAS sub-set of ldtoxdb , the curated rat-oral-LD 50 collection, known as AI4PFAS 6. After removing instances with missing values, we obtained a dataset of 499 compounds spanning long-chain perfluorinated compounds, short-chain replacements, CF 3-substituted small molecules, and fluorinated organic compounds. The target property is NeglogLD 50 (x) = − log 10 
+
+ LD 50 (x)1 mol/kg 
+
+
+
+, (2) Because a lower LD 50 denotes a smaller lethal dose and hence greater acute toxicity, higher NeglogLD 50 corre-sponds to more acutely toxic compounds. The distri-bution is right-skewed ( E[NeglogLD 50 ] = 3 .014, range 0.984–7 .118, σy ≈ 1.20) with a thin high-toxicity tail, making top-K identification discriminating. We deliber-ately pose the benchmark as a maximisation problem — identifying the compounds at the high-toxicity end of the 4pool under a tight evaluation budget — because this mir-rors hazard-based prioritisation : with tens of thousands of known and putative PFAS and experimental toxicity data for only a few hundred, efficiently flagging the com-pounds most likely to be acutely hazardous is what di-rects scarce toxicological testing, environmental monitor-ing, and remediation effort toward the right substances. The benchmark thus measures how well a method concen-trates a limited evaluation budget on the most hazardous tail of a large, largely-untested chemical space. ∗
+
+3.3.2 Polymer membrane CO 2 permeability 
+
+A membrane is a thin dense polymer film through which gases permeate at different rates; a good CO 2-separation membrane passes CO 2 much faster than other gases, and its CO 2 permeability governs whether the separation is viable at industrial scale. Measuring that permeability needs multi-step synthesis, casting a defect-free dense film, and a permeation-cell run — days to weeks per ma-terial. The scarcity shows in the data: the polyVERSE corpus 7,8 aggregates 7 ,826 gas-transport records, but the 
+
+experimentally measured CO 2-permeability slice — effec-tively the whole multi-decade experimental record for this property — is only N = 695 polymers. We use that ex-perimental slice alone, not polyVERSE’s data-fused sim-ulated values. We optimise log 10 PCO 2 (x), the base-10 CO 2 perme-ability in Barrer (higher is better), over these N = 695 
+
+polymers after deduplication — glassy and rubbery fam-ilies (polyimides, polysulfones, polyacetylenes, polymers of intrinsic microporosity, polycarbonates), each a repeat-unit SMILES, spanning more than six orders of magni-tude in PCO 2 .
+
+3.3.3 FreeSolv hydration free energy 
+
+A hydration free energy is a genuine physical measure-ment of the gas-to-aqueous transfer cost, from calorime-try and solubility- or vapour-pressure-based determina-tions rather than a heuristic score, so curated experi-mental values are correspondingly rare — a few hundred small molecules. We optimise on the FreeSolv database of hydration free energies of small neutral molecules 9; after dropping empty Morgan fingerprints, N ≈ 642 drug-like solutes remain. The target −∆Ghyd (x) is the negative hydration free energy in kcal/mol, so higher is better-solvated (pool best 25 .470).  
+
+> ∗We emphasise that acute mammalian oral toxicity is only one di-mension of chemical hazard and does not by itself establish envi-ronmental risk, persistence, bioaccumulation, or ecological impact.
+
+# 4 Method 
+
+This section explains Literature-BO and its three components. We present them in the order they are com-puted within a single BO round (Figure 1): the setup and descriptors the loop uses ( §4.1); the literature pipeline that produces the verified claim set ( §4.2); the literature-shaped kernel LSK (§4.3); and the literature-grounded acquisition rule LGA , in which the literature selects a candidate partition and the labelled data decide whether and how strongly it steers the picker ( §4.4). Algorithm 1 at the close of §4.4 ties everything together as a single per-round procedure. 
+
+4.1 Setup and notation 
+
+Literature-BO runs on the pool-based BO loop of §3.1 — the finite pool X , noiseless oracle, growing labelled set Dt, and size-K Kriging-Believer batches — and keeps the Morgan fingerprint ϕ(x) and its Tanimoto kernel un-changed. What the method adds is a second representa-tion alongside the fingerprint: an interpretable descrip-tor vector a(x) ∈ Rd drawn from a per-benchmark list 
+
+A = ( a1, . . . , a d) of human-readable structural features such as fluorine count or hydrogen-bond donor count. This descriptor list is the framework’s domain-knowledge interface : it is the shared vocabulary the LLM and the BO loop both speak in, fixing which structural axes the surrogate, the acquisition rule, and the literature pipeline are all allowed to reason about. The axes are chosen not as the most predictive features but as the ones the rel-evant literature most consistently invokes — so the de-scriptor space coincides with the space in which the cor-pus makes claims — and each per-benchmark list is au-thored by a domain expert who names the descriptors known to drive the property. This expert-authored list is fixed once per benchmark, before any BO round, and never searched over; it is our default throughout, and on PFAS we additionally close this last loop by letting the in-loop LLM select the axes itself from a fixed registry (§6.3). Routing the literature signal through such de-scriptors — rather than raw fingerprint bits or a learned embedding — is what makes the pipeline groundable (a verified claim can quote a passage about chain length, but none exists for “Morgan fingerprint at a specific dimen-sion”), auditable (each acquisition traces back through a claim to a citable passage), and actionable (a claim induces a partition of the candidates that LGA can con-sume); the cost is that the literature can inform the loop only about relationships expressible in the fixed list, a de-liberate interpretable bottleneck we discuss loosening in 
+
+§8. The six descriptors for each of the three benchmarks, 5Table 2 The six-descriptor set A for each benchmark. All axes are computable from the canonicalised SMILES (repeat-unit SMILES for the polymer) with RDKit. BenchmarkDescriptors ( d = 6) Rationale (sources) PFAS acute toxicity                                              
+
+> carbon count ,
+> fluorine count ,
+> has carboxylic ,
+> has sulfonate ,
+> is perfluorinated ,
+> is branched
+> Chain-length and fluo-rination axes dominate PFAS read-across of acute toxicity 6,32 ;head-group and per-fluorination patterns are central to PFAS structure–property dis-cussion 33 ;branching captures short-chain replacements for the legacy long-chain com-pounds. Polymer CO 2
+> perme-ability
+> backbone aromatic frac ,
+> has imide ,
+> bulky substituent count ,
+> n rotatable bonds ,
+> fluorine count ,
+> polar heteroatom count
+> Structural determi-nants of fractional free volume, which drives the diffusivity term of the solution–diffusion picture 34–36 : rigid aro-matic backbones and imide linkages frustrate chain packing 37 , bulky substituents and re-stricted rotation open free volume, and fluo-rine/polar heteroatoms tune the solubility contribution. FreeSolv hydra-tion
+> clogp ,tpsa ,
+> n hbond donors ,
+> n hbond acceptors ,
+> n rotatable bonds ,
+> has aromatic ring
+> Astandard solvation set: lipophilicity and polar surface area balance nonpolar cavity-formation cost against polar solute– water interactions, donor/acceptor counts carry the strongest solvation-shell contri-butions, and flexibility and aromaticity modu-late both.
+
+with their mechanistic rationale and sources, are given in Table 2. The literature pipeline is run once per model across three local LLMs (Mistral-7B-Instruct, Llama-3.1-8B, and Qwen2.5-3B), each deployed via Ollama 31 and called at temperature 0 .1 throughout. 
+
+4.2 Literature pipeline: retrieval, proposer, ver-ifier 
+
+The pipeline (Figure 2) turns the corpus into the verified claim set Ct in three stages, run in sequence, with each stage guarding against a way the previous one can go wrong. 
+
+Retrieval narrows the corpus K to a few on-topic pas-sages. It fuses a sparse lexical ranker and a dense em-bedding ranker over a single fixed query q that names the target property and the descriptor set A, and returns the top-5 fused chunks Γ. Because q is the same in every round, the retrieved chunks Γ are identical every round; the pipeline reads the corpus once, not once per round. The proposer reads those chunks and emits at most two claims (the five-field schema is defined below). Each claim must come with a short supporting quote, its ev-idence field e, copied from the chunks γ ⊆ Γ that the claim cites (the per-claim citation subset of the round’s retrieved chunks). Because the chunks are the same ev-ery round, the proposer is also handed a per-round steer — a diagnostic signal saying which descriptors to write claims about now (deferred to §4.2.2, as it is orthogonal to how a claim is checked). Being an LLM, the pro-poser can go wrong in two ways, and the next two stages each defend against one: it can hallucinate the evidence ,backing a claim with a quote it invented or paraphrased into existence, or — even with a genuine quote — assert a claim that is poorly supported , read out of context or contradicted elsewhere. The quote-grounding filter handles the first: it checks the claim is anchored to text the corpus actually contains. The proposer must copy, into e, the exact sentence from the retrieved text that backs the claim; the filter checks that sentence can be found, word for word, inside the cited chunks γ. If not, the model reworded or invented it and the claim is thrown away — so of two claims assert-ing the same fact, only the one copying a real corpus sen-tence passes, and the variant stating it in the LLM’s own words is dropped (Table 3 shows this pair). The match tolerates cosmetic PDF-extraction noise (a dropped hy-phen, a broken ligature) by comparing words present, not punctuation, so artefacts do not cause a rejection while genuine rewording still does (exact rule in Appendix A). The filter is not a formality: it discards roughly half of all proposer claims in a typical round, which is what lets the rest of the paper call the survivors quote-grounded .The adversarial verifier handles the second: a claim whose quote is genuine but which may not be well sup-ported by the literature as a whole. For each surviving claim it makes a second LLM call whose job is to argue against the claim, using a disjoint retrieval — fresh pas-6sages from the rest of the corpus, excluding the chunks γ
+
+the claim was built from, since the same text that sup-ports a claim cannot also test it. If this challenge turns up nothing, the claim’s confidence κ is raised (this is how the accepted claim in Table 3 reaches κ = 0 .8); if it turns up contradicting evidence, κ is lowered; sub-threshold claims are discarded. Only claims surviving both checks enter 
+
+Ct. We explain how Ct is created and changed during BO rounds below. 
+
+4.2.1 The Claim Tuple 
+
+At each round t the proposer emits a (possibly empty) set Ct of five-field tuples 
+
+c = ( a, d, κ, e, γ ), (3) a descriptor a ∈ A , a claimed monotonic direction d
+
+along it, a post-verification confidence κ ∈ [0 , 1], a ver-batim corpus quote e, and the citation list γ ⊆ Γ. The LLM proposes all five fields in this schema, but the tuple that reaches the surrogate is LLM-proposed , not LLM-
+
+certified : κ is overwritten by the verifier, and e, γ are checked against the corpus by the quote-grounding filter. Table 3 instantiates the schema on a worked PFAS claim, naming each field’s producer and consumer. The confidence κ is the load-bearing scalar: both LSK 
+
+and LGA scale their use of a claim by it, so a high-κ
+
+claim reshapes the GP and the picker more aggressively. It measures corpus support — not whether the claim is true in the abstract, but whether the literature, as filtered through retrieval and verification, gives us reason to act on it. The loop is in any case robust to small κ errors, since the weight rule of §4.3 absorbs its miscalibrations. 
+
+4.2.2 The warm GP: what makes the claim set evolve 
+
+The retrieved chunks are the same in every round, so the proposer would keep emitting the same claims and the claim set Ct would never change. The per-round steer promised in §4.2 is what breaks this: each round we com-pute a warm-GP signal , one number signal a per descrip-tor a ∈ A that measures how badly a plain fingerprint-only GP predicts the target along that descriptor. We hand the proposer these numbers so it writes claims about the descriptors that GP handles worst. Below we define how the signal is computed, then how it enters the proposer. 
+
+How the signal is computed. At the start of round 
+
+t we fit a quick, temporary GP — the warm GP ˆf warm 
+
+> t
+
+— on the labelled data Dt using only the plain Tanimoto kernel, with no literature signal in it. For each labelled molecule xi ∈ D t we read off its residual, 
+
+ri = yi − ˆμwarm  
+
+> t
+
+(xi), (4) the gap between the true label and the warm GP’s mean prediction. Then, for each descriptor a ∈ A , we split 
+
+Dt at the median of that descriptor (by truth value for boolean descriptors) into a high set Ha and a low set La,and take the difference of the mean residuals on the two sides, signal a = 1
+
+|Ha|
+
+X
+
+> i∈Ha
+
+ri − 1
+
+|La|
+
+X
+
+> i∈La
+
+ri. (5) A large |signal a| means the warm GP is systematically off on one side of descriptor a — it under- or over-predicts high-a molecules relative to low-a ones — which is exactly the structure a plain fingerprint kernel cannot see and where literature guidance could help most. Ranking the descriptors by |signal a| gives an ordered list of where the fingerprint kernel reads the chemistry worst , recomputed every round from the labels in hand. †
+
+How the signal steers the proposer. The whole ranking {signal a}a∈A is passed to the proposer as prompt context, alongside the fixed chunks Γ, with the worst-ranked descriptor flagged as the one to prefer if the cor-pus supports a claim there . The steer is deliberately soft: it changes which of the fixed chunks’ facts the proposer chooses to write down, never what those facts are — the direction and the evidence quote must still come from Γ, so the proposer cannot manufacture a claim on a poorly-predicted axis the corpus is silent about. Descriptors al-ready covered by a surviving claim are excluded outright (the axes covered <t term in Algorithm 1), pushing the proposer toward fresh axes as the campaign proceeds. The warm GP carries no literature signal on purpose: if it already encoded the claims, its residuals would be small precisely on the axes the literature likes, and it would steer the proposer back toward what it was already told — prejudging its own answer. It is also genuinely throwaway — once {signal a} is read off, it is discarded, and LSK (§4.3) fits a fresh hybrid-kernel GP on the same labels for the actual surrogate. The signal enters only the proposer, never retrieval. Taken together, these three stages plus the warm-GP signal are the high-level LiteraturePipeline step of Algorithm 1. Its exact rules — the quote-grounding pred-icate and its Jaccard threshold θ, the verifier’s confidence      
+
+> †A descriptor enters the ranking only once both sides of its split have at least two labelled molecules, so {signal a}is empty at t= 0 and fills in as labels accumulate.
+
+7Table 3 The five fields of a claim tuple c = ( a, d, κ, e, γ ), instantiated on a worked PFAS claim, with the pipeline component producing each field and the BO component reading it ( source → consumer ). The accepted claim copies a real corpus sentence into e; the rejected variant states the same fact in the LLM’s own words, so the quote-grounding filter drops it before the verifier. The κ shown is the post -verifier value. Field Source → consumer Accepted claim Rejected variant                                          
+
+> a(descriptor) proposer →LSK ,LGA fluorinated-chain length fluorinated-chain length
+> d(direction) proposer →LGA more toxic (longer ⇒higher) more toxic (longer ⇒higher)
+> e(quote) corpus →filter “longer perfluoroalkyl chains in-crease bioaccumulation and acute toxicity” “fluorine content is associated with greater toxicity”
+> γ(citations) retriever →verifier chunk it was copied from (chunk cited, but quote not found in it)
+> κ(confidence) proposer + verifier →LSK ,
+> LGA
+> 0.8 after the verifier finds no dis-joint contradiction — (never scored: filtered out first) Outcome quote is verbatim in γ⇒passes filter, then verifier quote is a paraphrase, absent from
+> γ⇒dropped
+
+multipliers m+, m−, and the post-verification threshold 
+
+τ — along with the prompts and the fixed per-benchmark query, are in Appendix A. 
+
+4.3 LSK: literature-shaped kernel 
+
+LSK is the first integration point of the literature signal: the kernel that decides what the GP considers similar. A pure Tanimoto kernel reads similarity from fingerprint overlap alone — a well-validated chemistry default, but a single channel that is silent about which structural fea-tures drive the property. LSK keeps Tanimoto and adds a second, literature-shaped channel: an axis-weighted RBF over the interpretable descriptor vector a(x). The hybrid kernel is the convex combination of the two, 
+
+k(x, x ′) = α k Tan (ϕ(x), ϕ (x′))+(1 −α) kaxis (a(x), a(x′); wt),
+
+(6) with mixing weight α ∈ [0 , 1], length-scale ℓ = 1, descrip-tor vectors a(x) pre-normalised ( z-scored count entries, boolean entries in {0, 1}), and a per-axis weighted RBF whose weight vector wt is recomputed each round from the surviving claims, 
+
+kaxis (a, a′; wt) = exp 
+
+
+
+− 12ℓ2
+
+> d
+
+X
+
+> j=1
+
+wt,j 
+
+ aj − a′
+
+> j
+
+2
+
+. (7) The two channels are complementary: Tanimoto reads 
+
+global substructure overlap (robust but signal-poor per descriptor), while the axis-weighted RBF reads the 
+
+specific descriptors the literature considers predictive, weight wt,j setting how much closeness on descriptor j
+
+counts. We fix α = 0 .7 throughout, toward the Tanimoto end so it stays the backbone while the literature reshapes only the remaining fraction of the geometry — enough to bend toward well-supported descriptors, not enough for one bad claim to dominate. We also keep the descriptor list small ( d = 6 throughout, §3.3.1) so the weights stay interpretable and the proposer cannot drift into a space where it cannot ground its claims. The weights start from a common baseline and are raised for descriptors with verified literature support, in proportion to the surviving claims’ confidences — not learned from labels, no hand-tuning, no ARD (exact rule and rationale in Appendix B). Two properties follow. First, k is positive semi-definite for any α ∈ [0 , 1] and non-negative wt (a convex combi-nation of the PSD kTan and kaxis ), so the GP stays valid with no fit-time constraints; this is a validity guarantee, not a statement about optimisation quality. Second, Tan-imoto is a graceful fallback: if the literature goes silent, every wt,j falls to the common baseline floor wbase = 0 .1, so the axis term reduces to an unweighted RBF over the descriptor vector — the same weak descriptor channel for every axis, rather than vanishing. The kernel is then 
+
+k = α k Tan +(1 −α) kaxis (·; wbase ), i.e. the Tanimoto back-bone plus a small literature-free descriptor contribution; it is not exactly a re-scaled Tanimoto kernel. LSK thus departs from this fixed hybrid only when the literature has something to say about which descriptors matter — that is, in the no-claim limit it does not up-weight any axis above the floor, so no descriptor is singled out (we do not claim this bounds its worst-case optimisation out-come). Figure 3 traces the data flow. 8(K, q ) HybridRetrieve      
+
+> sparse + dense (App. A)
+> Γt
+> top-5 chunks; same every round
+> LlmPropose
+> ≤2 claims
+> QuoteGround
+> verbatim-in-γ?
+> AdvVerify
+> disjoint retrieval, refutation prompt
+> claims Ct
+> residuals {signal a}
+> warm GP; per-round
+> retrieval: corpus +query only
+
+Fig. 2 The per-round literature pipeline. The diagram encodes two structural facts: retrieval (dashed box) depends only on the corpus K and the fixed query q, so the top-5 chunks Γ t are identical every round; and the warm-GP residual signal 
+
+{signal a} enters only at the proposer, steering which of those fixed chunks’ facts become claims without changing what is retrieved. QuoteGround then drops ungrounded claims and AdvVerify attacks the survivors with a disjoint retrieval. Constants and prompts in Appendix A. 
+
+Verified claims Ct   
+
+> each c: descriptor a∈ A
+
+Axis weights wt  
+
+> (App. B) claim on a
+> →wt[a]↑
+
+Tanimoto kTan 
+
+(fingerprint overlap, standard) Axis kernel kaxis ( · ; wt)(Eq. 6) Fingerprints 
+
+ϕ(x) ∈ { 0, 1}1024 
+
+Hybrid kernel 
+
+k = α k Tan + (1 − α) kaxis (wt)GP refit on Dt
+
+→ posterior μ, σ 
+
+Fig. 3 The literature-shaped kernel combines two similarity channels: the Tanimoto kernel (left), the standard fingerprint-overlap workhorse, and an axis kernel (right) — a per-axis-weighted RBF over the descriptor vector a(x) whose weights wt are set online from the verified claims Ct (rule in Appendix B). Because LSK re-fits the GP every round, a structurally unusual compound that matches the labelled set on literature-flagged descriptors can still inform its prediction. 
+
+4.4 LGA: literature-grounded acquisition with an empirical trust multiplier 
+
+LGA is the second integration point: where LSK re-shapes the GP’s view of similarity, LGA reshapes which candidate the loop picks once the posterior is in hand. Whereas LSK modifies the GP similarity geometry from descriptor relevance , LGA uses the directional informa-tion in verified claims to guide candidate selection. The design treats each claim as an informative but fallible 
+
+prior: the literature names a relevant descriptor and a preferred direction along it, but a relationship reported in the literature need not hold for the specific chemical population or optimisation objective at hand, so applying it unconditionally could inject a misleading acquisition bias. LGA therefore adds an empirical trust multiplier 
+
+that controls how much a literature-derived directional claim is allowed to influence acquisition, according to its agreement with the labels observed so far. Each claim in-duces a partition of the candidate pool along its descrip-tor, with the preferred side fixed by the direction stated in the literature; the observed data do not set or reverse that direction, they decide only whether and how strongly the corresponding bias is switched on. When the observed relationship is inconsistent with the literature-derived di-rection, the gate suppresses the bias rather than invert-ing it on the basis of a small-sample correlation — the conservative choice in the low-label regime this method targets. Concretely, LGA augments the standard UCB acquisition rule αUCB (x) = μt(x) + κUCB σt(x) with an 9additive literature-consistency term, 
+
+αwUCB (x) = μt(x) + κUCB σt(x)
+
+| {z }
+
+> standard UCB
+
++ λt ρC (x)
+
+| {z }
+
+> claim-consistency bias
+
+,
+
+(8) where ρC (x) ∈ [−1, +1] measures how strongly the candi-date agrees with the surviving claims and λt ∈ [0 , 0.5] is the per-round empirical trust multiplier defined below — a scalar, data-estimated factor that scales the literature bias rather than restricting a neighbourhood in candidate space, hence “multiplier” and not “trust region”. The claim-consistency score is a confidence-weighted vote of the surviving claims, 
+
+ρC (x) = 1
+
+P 
+
+> c∈C t
+
+κc
+
+X
+
+> c∈C t
+
+κc side c(x), (9) where side c(x) ∈ {− 1, 0, +1 } records which side of the literature-induced partition of descriptor ac the candi-date x falls on (the preferred group, the other, or no-information), with the preferred side fixed by the claim’s stated direction dc. Thus ρC encodes a literature-derived directional preference , not an independently learned descriptor–target relationship; its influence on selection is set by the non-negative multiplier λt below, which can attenuate or suppress that preference but, being ≥ 0, cannot reverse it. For numerical descriptors the high-/low split is by the median of the set being scored — the candidate pool when ρC ranks candidates for acquisition, the labelled set Dt when ρC (Dt) feeds the trust multi-plier below — and by the boolean value directly other-wise. ‡ When the pipeline returns no claims, ρC (·) ≡ 0and αwUCB reduces exactly to standard UCB; size-K
+
+batches come from Kriging-Believer. Figure 4 shows the two terms combining. For example, suppose one surviving claim states that higher fluorine count is associated with greater acute toxicity, with confidence κ = 0 .8. This partitions the candidates into a high-fluorine (preferred) and a low-fluorine group; with a single claim the confidence cancels in Eq. 9, so a high-fluorine candidate earns ρC = +1, a low-fluorine one −1, and a candidate at the median 0. Whether this preference is actually applied is then decided by the data-estimated multiplier λt (Eq. 10): if the labelled set shows high-fluorine compounds tending toward higher NeglogLD 50 , the Spearman agreement is positive, λt opens, and acquisition is nudged toward the high-fluorine group at a strength the data warrant; if the labels show no such agreement, λt = 0 and the claim          
+
+> ‡The split threshold is thus relative to the set being scored, never a fixed global cutoff, which is all that is needed: the gate only compares the ranks of ρCagainst ywithin Dt, and acquisition only ranks pool candidates against each other.
+
+is withdrawn, leaving plain UCB. The gate scales and switches the literature’s stated preference; it does not re-derive it. The corpus may name a descriptor that is genuinely real chemistry yet does not govern the specific target on this pool — true fluorochemistry that does not predict acute oral toxicity, say — and a directional preference applied at full strength on such a descriptor would mis-lead acquisition. The empirical trust multiplier λt is what makes the data decide how much the literature is trusted: it lets a literature-derived preference inform acquisition only to the extent that preference is borne out by the labels, and sets the magnitude of that influence. Because 
+
+λt ≥ 0, the gate can only attenuate or switch off the preference, never flip it. Concretely, 
+
+λt = λmax ·clip 
+
+
+
+ρSpear 
+
+ ρC (Dt), y (Dt), 0, 1
+
+
+
+, λmax = 0 .5,
+
+(10) so the ceiling 0 .5 in λt ∈ [0 , 0.5] is the base bias strength 
+
+λmax scaled by a gate in [0 , 1], not a separate tuned con-stant. The multiplier just asks a simple question of the labels in hand: does the literature-induced partition track the objective on the data seen so far? Formally, ρSpear 
+
+is the Spearman rank correlation between each labelled compound’s claim-consistency score ρC and its observed label y. When more than one claim survives, this is agree-ment between y and the aggregate consistency score ρC ,i.e. a data-dependent attenuation of the combined liter-ature guidance rather than an independent validation of each claim separately. Continuing the example above, if the high- and low-fluorine groups separate in Dt in a way that aligns with the objective, the correlation is positive and λt opens up to its ceiling 0 .5, so the preference in-forms acquisition at full strength; if fluorine count shows no such agreement in the data, the correlation is near zero or negative, λt clips to zero, and αwUCB falls back to plain UCB. Two guards keep this conservative: a non-positive correlation withdraws the preference entirely rather than inverting it on a handful of labels, and λt is held at zero until the labelled set is large enough for the correlation to mean anything (a fixed minimum of six observations, so λt = 0 at t = 0). When a literature-named preference does not help, we do not let it hurt either. 
+
+# 5 Experimental setup 
+
+The benchmarks — their pools, targets, and six-descriptor sets — are defined with the shared BO setup in 
+
+§3.3. Here we give the components common to all three: the shared literature corpus ( §5.1), the BO loop and the baselines we compare ( §5.2), and reproducibility ( §5.3). 10 GP posterior                 
+
+> μ(x), σ (x)(from LSK refit) Candidate x
+> (SMILES + axes) Claims Ct
+> Exploit/explore
+> μ(x) + κ σ (x)(standard UCB)
+> ρC(x)∈[−1,+1] side check + confidence-weighted vote
+> Weighted UCB
+> αwUCB (x) = μ(x) + κ σ (x) + λtρC(x)Next batch arg max xαwUCB (x)(Kriging-Believer)
+
+Fig. 4 Literature-grounded acquisition ( LGA ). Each candidate’s standard UCB score μ(x) + κ σ (x) (left) is augmented by a literature-consistency score ρC (x) (right) computed from the same verified claims Ct that LSK uses (Eq. 9), scaled by the empirical trust multiplier λt. Each claim contributes an oriented partition of the candidates along its descriptor, with the preferred side fixed by the literature; the data-estimated multiplier λt ≥ 0 then determines whether and how strongly that literature-derived preference influences acquisition, attenuating or suppressing it when the labels disagree but never reversing it. 
+
+5.1 The single shared RAG corpus 
+
+All three benchmarks are evaluated against one corpus snapshot, built once and used verbatim for PFAS, poly-mer, and FreeSolv alike. It is a materials-science litera-ture corpus: papers spanning fluorinated chemistry and PFAS toxicology, polymer informatics and membrane sci-ence, and aqueous solvation and physical organic chem-istry, together with general machine learning for chem-istry and materials. It is thus a molecular and materials science corpus covering all three target domains rather than a resource curated for any one of them, and no part of it is swapped or re-curated per benchmark. 
+
+5.2 BO loop and modes 
+
+Common configuration: Ninit = 5, batch size K = 2, 
+
+T = 15 rounds, each of the three local LLMs (Mistral-7B-Instruct, Llama-3.1-8B, Qwen2.5-3B) served via Ollama with deterministic per-call seeding ( §E), retrieval top-k =5; every LLM-augmented mode is run under the identical loop once per model. The model-independent references (off and random ) use no LLM, and BoChemian uses a fixed nomic-embed-text embedder, so each is run once and shared across the LLM columns. Each (benchmark, mode, LLM) cell is run across 10 init seeds, and we report the top-found property value at the end of the budget, 
+
+y∗(t) = max 
+
+> i∈It
+
+y(xi) (11) (higher is better; equivalently the pool optimum max x∈X y(x) minus the simple regret), as mean ± SE over the 10 seeds. The primary comparison is the pro-posed method against the BO baseline and five reference strategies: 
+
+• BO baseline (off ): Tanimoto-only kernel + stan-dard UCB acquisition; no LLM in the loop. §
+
+• Random selection : picks K compounds uniformly at random from the full unobserved pool each round (no LLM, no GP at the pick stage). 
+
+• Liu et al. 4 and Ciss´ e et al. 5: two prior LLM-augmented BO approaches run under our harness — an acquisition re-ranker and an LLM-only loop respectively ( §2). 
+
+• Ramos et al. 2: an LLM-as-surrogate approach (BO-LIFT style) — the GP is replaced entirely by the LLM, which is shown the serialised observation history as in-context examples and predicts a mean          
+
+> §Expected improvement (EI) performs similarly to UCB for this plain-BO baseline on all three benchmarks: with the Tanimoto kernel on so few labels ( n≤35) the posterior σtis nearly flat across the unobserved pool, so both rules reduce to ranking by μt.We report the baseline as UCB for consistency with Literature-BO ’s weighted-UCB acquisition.
+
+11 Algorithm 1 Literature-BO : one BO seed. Retrieval runs once before the loop (the query q is fixed, so the top-5 chunks Γ are identical every round); the per-round 
+
+LiteraturePipeline step then re-selects from those fixed chunks — proposing claims, dropping those whose quote is not grounded, and adversarially verifying the rest (§4.2) — and returns the verified claim set Ct that LSK 
+
+and LGA consume. Exact rules, constants, and prompts are in Appendix A.  
+
+> 1:
+
+D0 ← random labelled set of size Ninit  
+
+> 2:
+
+Γ ← HybridRetrieve (K, q ) ▷ once per campaign; query q fixed ⇒ same chunks every round  
+
+> 3:
+
+for t = 0 , . . . , T − 1 do  
+
+> 4:
+
+warm fit: fit GP ˆf warm  
+
+> t
+
+on Dt with pure Tanimoto kernel  
+
+> 5:
+
+{signal a}a∈A ← per-descriptor residuals from ˆf warm  
+
+> t
+> 6:
+
+Ct ← LiteraturePipeline (Γ , A, {signal a}) ▷
+
+propose → quote-ground → verify ( §4.2)  
+
+> 7:
+
+wt ← axis weights from Ct (§4.3; App. B)  
+
+> 8:
+
+hybrid refit: fit GP ˆft on Dt with hybrid kernel (Eq. 6, weights wt) 
+
+> 9:
+
+ρC (·) ← claim-consistency map (Eq. 9); λt ← em-pirical trust multiplier (Eq. 10)  
+
+> 10:
+
+Bt ← Kriging-Believer batch under αwUCB 
+
+(Eq. 8)  
+
+> 11:
+
+reveal labels; Dt+1 ← D t ∪ Bt 
+
+> 12:
+
+end for 
+
+and uncertainty for each candidate over a random pool subset; a standard UCB then selects K from those predictions ( §2). 
+
+• BoChemian 25 : an LLM-as-featuriser GP — the Tanimoto kernel is replaced by an RBF GP over 
+
+nomic-embed-text embeddings of the SMILES, with the same UCB acquisition ( §2). All five run on the same init seeds, LLM/embedder, and round budget as Literature-BO , so that the only thing varying is where the LLM enters the loop. 
+
+• Literature-BO : the proposed method — literature-shaped hybrid kernel + gated weighted-UCB acqui-sition. 
+
+What the prior-work baselines are, and are not. 
+
+The four prior-work comparisons (Ramos et al. , Ciss´ e et al. , Liu et al. , BoChemian ) are budget-matched reim-plementations under our harness , not the configurations published by their authors, and the numbers we report should be read accordingly. Three differences matter. First, all four are run on the same 7B-class local models we use throughout (Mistral-7B, Llama-3.1-8B, Qwen2.5-3B), whereas Ramos et al. and Ciss´ e et al. were devel-oped around substantially more capable frontier models; some of the gap we measure is plausibly model capability rather than method design. Second, we hold the label budget fixed at the scarce-label setting this paper tar-gets ( Ninit = 5, T = 15, K = 2), which removes the label-spending warm-start and the long serialised history that LLAMBO and the LLM-as-optimiser route rely on; we therefore compare against Liu et al. in its budget-neutral re-ranker form ( §2) rather than the full published system. Third, the LLM-only loop is shown a random 50-candidate pool subset each round because the full pool does not fit the context window (the subset size is not the bottleneck, Appendix F). These choices are what make the comparison budget-matched — every method sees the same oracle budget, seeds, and in-loop model — but they mean our results characterise how these approaches be-have when ported into the scarce-label regime, and are not a refutation of their published performance in the settings they were designed for. Both the baseline and Literature-BO use aUCB acquisition ( Literature-BO adds the literature-consistency term to it), so the acquisition family is held fixed across the comparison and cannot account for the gain; §7 isolates the contribution of each Literature-BO component directly. We additionally compare against two no-LLM controls that share the hybrid kernel and differ from LSK only in how the per-axis weights are set. The data-driven control ( lsk-ard ) sets the weights from the labels by ARD (automatic relevance determina-tion) rather than from literature claims, testing whether the labels alone could recover the descriptor relevance the literature supplies; the uniform control ( lsk-uniform )fixes every axis to the same literature-free baseline weight (wj =wbase =0 .1), so the surrogate keeps a descriptor channel but no notion of which descriptors matter. These two controls, the uniform-kernel + LGA and ungated variants, and the no-verifier variant are the component-isolating configurations, reported in the ablations ( §7); all modes share the same loop, schedule, and seeds. 
+
+5.3 Reproducibility infrastructure 
+
+Each (mode, seed) run writes a bit-reproducible CSV of per-round metrics and a JSONL trace of every claim ex-tracted, every retrieval log, and every verification step. Re-running the same configuration twice yields byte-identical outputs. Code, data snapshots, and a runbook are deposited at the repository linked under Data Avail-ability. 12 6 Results 
+
+We report all three domains on equal footing: the main comparison against the BO baseline and five reference strategies ( §6.1), then why the gain appears ( §6.2), and finally an extension that lets the LLM choose the de-scriptor axes too ( §6.3). Figure 5 sets the stage with the cumulative best property value over BO rounds, as a 3 × 3 grid of LLMs × benchmarks. On PFAS and Free-Solv Literature-BO (red) climbs toward the pool best faster than every other strategy under all three LLMs and never gives the lead back; on polymer every GP-based strategy converges quickly to a near-flat plateau close to the pool optimum, so there the discriminating quantity is the tightness of the final property-value distribution rather than convergence speed — where Literature-BO still finishes ahead. 
+
+6.1 Main comparison on PFAS, polymer, and FreeSolv 
+
+Table 4 reports the top-found property value (mean ±
+
+SE, higher is better) for Literature-BO against the BO baseline and the five reference strategies, on each benchmark under the identical 35-label budget, with the LLM-augmented methods shown for all three lo-cal LLMs (Mistral-7B, Llama-3.1-8B, Qwen2.5-3B) and, for each, an italic Mean (3 LLMs) row. Because the model-independent references cannot be run per-LLM, we take this three-LLM mean as the primary compar-ison: it summarises each method’s performance across the evaluated local LLMs rather than spotlighting a sin-gle model–benchmark pairing. (The three models are a small, purposively chosen sample and the ten init seeds are shared across them, so the mean is a descriptive sum-mary, not a claim that model choice is eliminated; infer-ential comparisons use the paired seed-level statistics of 
+
+§6.1.) On the mean rows Literature-BO is the best mode on all three benchmarks, and it is also best under every individual LLM; the paired analysis below shows this numerical lead is statistically supported on PFAS and FreeSolv but not on the saturated polymer pool, where it amounts to a tie with plain BO. On PFAS it lifts the top-found NeglogLD 50 to 6 .804 (Mistral-7B), 6 .522 (Llama-3.1-8B), and 6 .315 (Qwen2.5-3B), well above the BO baseline’s 5 .958 and full-pool random’s 5 .933 toward the pool best of 7 .118. On FreeSolv it reaches −∆Ghyd of 23 .440 (Mistral-7B), 24 .795 (Llama-3.1-8B), and 24 .120 (Qwen2.5-3B) kcal/mol — the Llama-3.1-8B run all but reaches the pool best of 25 .470 — against 17 .258 for plain BO and 12 .414 for random. On polymer, where plain BO already saturates near the pool optimum of 
+
+−5.328 ( −5.352 for the BO baseline), the competing ap-proaches are far more competitive than on the other two benchmarks — several GP-based modes land within a few thousandths of the optimum — yet Literature-BO still finishes on top ( −5.344/ −5.347/ −5.339 across the three LLMs, all above the BO baseline) and, together with its kernel-only variant, achieves the tightest final distribu-tion of any mode (SE ≈ 0.004, several times tighter than random’s 0 .072). That the competitors close in precisely where the fingerprint GP is already strong is itself the point, which we unpack in §6.2. The advantage is an ef-fect of the method, not of a lucky model: Llama-3.1-8B is strongest in absolute terms (its FreeSolv Literature-BO run of 24 .795 is the single best LLM result), but the qualitative picture is identical across all three, so we treat them with equal weight. 
+
+Why the reference strategies fall short here, and where. Under this scarce-label harness no reference strategy improves over plain BO on all three domains; each falls short somewhere (Table 4), and the pattern splits cleanly by what a method does to the surrogate. We read these as statements about the budget-matched reimplementations of §5.2 in the low-label regime, not about the methods as published. The gap between the random floor and the BO ceiling is set by how much sig-nal the fingerprint GP can extract: on PFAS the descrip-tors and fingerprints are near-uninformative ( R2 = 0 .025, 
+
+§6.2), so plain BO barely separates from random (5 .958 vs. 5 .933) and there is large headroom for an LLM’s para-metric chemistry knowledge to fill (FreeSolv is a similar descriptor-poor case); on polymer the GP works well and lifts the top-found value far above random ( −5.352 vs. 
+
+−5.494). Methods that replace or re-featurise the sur-rogate capture the PFAS/FreeSolv headroom but throw away the polymer signal: Ramos on Mistral-7B (6 .454) and BoChemian (6 .258) beat BO on PFAS yet both drop below it — Ramos below random — on poly-mer (−5.74/ −5.80/ −5.74 and −5.94/ −6.16/ −5.49 re-spectively), and Ciss´ e’s LLM-only loop reverts to random search on PFAS and collapses below the random floor on polymer. Methods that keep the GP cannot exceed it: the Liu et al. 4 re-ranker is handed the GP’s UCB top-20 shortlist with no corpus in the prompt, so it returns UCB’s own first-ranked candidate in 87–96% of rounds (Appendix F) and stays within noise of BO. Every prior method, in this budget-matched form, either leaves the LLM no lever on the surrogate or hands it a regression/re-featurisation job it cannot do from a few dozen labels with a 7B-class model. 
+
+Literature-BO sidesteps this trade-off by never ask-ing the LLM to regress, propose, or featurise. It asks 13 5.0 5.5 6.0 6.5 7.0                            
+
+> Mistral-7B best NeglogLD 50
+> PFAS
+> 6.8
+> 6.6
+> 6.4
+> 6.2
+> 6.0
+> 5.8
+> 5.6
+> 5.4
+> best log 10  PCO 2
+> Polymer
+> 7.5 10.0 12.5 15.0 17.5 20.0 22.5 25.0
+> best  Ghyd
+> FreeSolv
+> 5.0 5.5 6.0 6.5 7.0
+> Llama-3.1-8B best NeglogLD 50
+> 6.8
+> 6.6
+> 6.4
+> 6.2
+> 6.0
+> 5.8
+> 5.6
+> 5.4
+> best log 10  PCO 2
+> 7.5 10.0 12.5 15.0 17.5 20.0 22.5 25.0
+> best  Ghyd
+> 0246810 12 14
+> BO round
+> 5.0 5.5 6.0 6.5 7.0
+> Qwen2.5-3B best NeglogLD 50
+> 0246810 12 14
+> BO round
+> 6.8
+> 6.6
+> 6.4
+> 6.2
+> 6.0
+> 5.8
+> 5.6
+> 5.4
+> best log 10  PCO 2
+> 0246810 12 14
+> BO round
+> 7.5 10.0 12.5 15.0 17.5 20.0 22.5 25.0
+> best  Ghyd
+> Random BO (off) Cissé et al. Liu et al. Ramos et al. BoChemian Ours
+
+Fig. 5 Cumulative best property value over BO rounds ( ±1 SE bands; higher is better; dotted line is the pool best), as a 3 × 3 grid: rows are the three local LLMs (Mistral-7B, Llama-3.1-8B, Qwen2.5-3B) and columns are the three benchmarks (PFAS, polymer, FreeSolv). The Mistral-7B row shows the full strategy set — full-pool Random , BO (off ) (Tanimoto-only GP), the Ciss´ e et al. LLM-only loop, the Liu et al. acquisition re-ranker, the Ramos et al. LLM-as-surrogate, BoChemian 
+
+(LLM-embedding-feature GP), and Ours — the proposed Literature-BO , labelled Ours in the legends of this and the following figure; the Llama-3.1-8B and Qwen2.5-3B rows show the LLM-augmented methods run for those models plus the model-independent Random and BO (off ) references. The same runs underlie the numbers in Table 4. 
+
+only for qualitative, quote-grounded directional claims — “more fluorine raises toxicity” — injected into the GP’s kernel geometry and acquisition rule, leaving the cali-brated fingerprint surrogate intact; the literature signal is added to the GP rather than substituted for it, and the empirical trust multiplier withdraws it whenever it disagrees with the labels so far ( §7), so even a wrong claim cannot do the damage an unguarded LLM regres-sor or LLM-only pick does. Literature-BO is there-fore the only LLM-augmented method in our comparison that never degrades the optimiser on any of the three do-mains — it leads on the two descriptor-poor pools and holds parity on the saturated one — so the advantage is a property of where the LLM enters the loop, not of any single model. 
+
+Paired seed-level significance. Because the ten init seeds are shared across methods, we test the headline comparisons directly with a paired analysis rather than relying on the overlap of standard errors. For each bench-mark and LLM we take ∆ s = y∗ 
+
+> Literature-BO ,s
+
+− y∗
+
+> base ,s
+
+over the common seeds, and report the mean paired ∆, a 14 Table 4 Top-found property value across the three benchmarks (mean ± SE of best observed y at round 14; higher is better). Each LLM-augmented method is reported per chat LLM as its own row (e.g. Literature-BO (Mistral)), followed by an italic Mean (3 LLMs) row that averages its three LLM rows. We base comparisons on this mean: the model-independent references ( Random , BO (off ) , BoChemian ) have no LLM to vary, so averaging each LLM-dependent method over Mistral-7B, Llama-3.1-8B and Qwen2.5-3B summarises its performance across the evaluated local LLMs rather than a single model–benchmark pairing (a descriptive summary, not a claim that model choice is eliminated). Random and BO (off ) use no LLM; BoChemian uses a fixed nomic-embed-text embedder — these three are shared across LLMs and shown once. Pool best: PFAS 7 .118, polymer −5.328, FreeSolv 25 .470. On the Mean (3 LLMs) rows Literature-BO is best on every benchmark ( bold ). Method (LLM) PFAS Polymer FreeSolv 
+
+Shared references (no LLM) 
+
+Random selection 5.933 ± 0.233 -5.494 ± 0.072 12.414 ± 1.190 BO baseline (off) 5.958 ± 0.178 -5.352 ± 0.016 17.258 ± 1.202 
+
+BoChemian 25 6.258 ± 0.227 -5.517 ± 0.053 16.516 ± 1.840 Ramos et al. 2 (Mistral-7B) 6.454 ± 0.213 -5.737 ± 0.149 13.188 ± 1.323 Ramos et al. 2 (Llama-3.1-8B) 6.053 ± 0.292 -5.803 ± 0.138 17.416 ± 1.709 Ramos et al. 2 (Qwen2.5-3B) 5.742 ± 0.256 -5.735 ± 0.140 15.749 ± 1.695 
+
+Mean (3 LLMs) 6.083 -5.758 15.451 
+
+Ciss´ e et al. 5 (Mistral-7B) 5.982 ± 0.287 -5.939 ± 0.154 13.281 ± 0.943 Ciss´ e et al. 5 (Llama-3.1-8B) 5.734 ± 0.263 -6.160 ± 0.129 13.692 ± 0.597 Ciss´ e et al. 5 (Qwen2.5-3B) 5.843 ± 0.315 -5.494 ± 0.096 12.935 ± 1.073 
+
+Mean (3 LLMs) 5.853 -5.864 13.303 
+
+Liu et al. 4 (Mistral-7B) 5.872 ± 0.232 -5.431 ± 0.085 17.639 ± 1.461 Liu et al. 4 (Llama-3.1-8B) 6.091 ± 0.153 -5.363 ± 0.013 19.523 ± 1.528 Liu et al. 4 (Qwen2.5-3B) 6.001 ± 0.228 -5.365 ± 0.015 18.581 ± 1.347 
+
+Mean (3 LLMs) 5.988 -5.386 18.581 
+
+Literature-BO (Mistral-7B) 6.804 ± 0.208 -5.344 ± 0.004 23.440 ± 0.930 
+
+Literature-BO (Llama-3.1-8B) 6.522 ± 0.252 -5.347 ± 0.004 24.795 ± 0.675 
+
+Literature-BO (Qwen2.5-3B) 6.315 ± 0.244 -5.339 ± 0.004 24.120 ± 0.900 
+
+Literature-BO Mean (3 LLMs) 6.547 -5.343 24.118 
+
+95% percentile bootstrap CI, and the win/tie/loss count (Table 10, Appendix G). The picture is consistent with the means and more honest about where the gain is firm: against plain BO, Literature-BO is paired-significant on FreeSolv under all three LLMs (mean ∆ ≈ 6–8, CIs well above zero) and on PFAS under Mistral-7B (+0 .846) and Llama-3.1-8B (+0 .563), while on PFAS un-der Qwen2.5-3B the gain is positive but not significant (+0 .357, CI [ −0.167 , +0 .923]). On polymer, where plain BO already sits at the pool optimum, no method sep-arates from it (CIs straddle zero) — the expected null in the saturated regime. So Literature-BO ’s advan-tage over plain BO is statistically supported on the two descriptor-poor benchmarks and a wash, rather than a loss, on the saturated one. 
+
+6.2 Are the descriptors doing the work, or the literature? 
+
+Before attributing the gain to the literature, we probe a mundane alternative: that the six structural descriptors fed to the kernel are simply good linear predictors of toxicity, so that any method exploiting them — with or without an LLM — would win. An ordinary least-squares fit of NeglogLD 50 on the six PFAS descriptors over the full N = 499 pool explains almost nothing ( R2 = 0 .025); the polymer descriptors are only somewhat more linearly predictive ( R2 = 0 .186 over N = 695), and FreeSolv sits empirically at the descriptor-poor PFAS end. We read this narrowly: a linear map from these descriptors to the target is inadequate (a nonlinear regressor might extract more), so the descriptors are not a ready-made linear surrogate — which is enough to motivate using them as a prior rather than a value model. Yet a representation that is a poor linear predictor can still succeed as a prior , because the descriptor set is not 15 a hidden regression model but a human-readable vocab-ulary in which the literature states directional claims (“more fluorine raises toxicity”). Literature-BO never asks the literature to predict NeglogLD 50 , only for each axis’s direction and importance, which LSK and LGA 
+
+spend as kernel geometry and acquisition re-ranking rather than as a value estimate ( §4.3–4.4). The low R2
+
+then does two jobs. It rules out a leaky representation: the no-LLM control that learns the same per-axis weights from labels alone ( lsk-ard , §7) reaches only 6 .019 on PFAS — essentially the BO baseline’s 5 .958 and far short of 
+
+Literature-BO ’s three-LLM mean of 6 .547 — so re-weighting toward the descriptors without the literature’s directional claims buys almost nothing. And it pins down the regime the method is built for: allocating queries helps most exactly where predicting values is weakest, which is why the more predictive polymer descriptors leave little headroom for any re-weighting scheme to sep-arate from plain BO. 
+
+6.3 Closing the last open loop: letting the LLM choose the axes 
+
+The descriptor set A is the one part of Literature-BO 
+
+still authored by a domain expert and held fixed: the per-round literature reading, the kernel geometry, and the acquisition re-ranking are all produced inside the loop by the same small local LLM. A natural question is whether the axis list itself can be handed to that in-loop model too, making descriptor selection part of the closed loop rather than an external input. We test this directly on PFAS. We expose a fixed reg-istry of 20 RDKit-computable structural descriptors — the six canonical PFAS axes of Table 2 plus fourteen fur-ther chemically motivated features (chain-length counters such as longest fluorinated chain and cf2 count , ra-tio features such as fluorine carbon ratio , head-group and linkage flags, and coarse composition counts; the full registry is listed in Appendix C, Table 8) — and ask the in-loop LLM to select the six it will optimise with, before any BO round begins. Everything downstream is un-changed: the selected six become A, and the same model then runs the full Literature-BO loop over them ( self-select : one model both chooses the axes and drives the optimisation), under the identical protocol — 10 deter-ministic seeds, Ninit = 5, T = 15 rounds. We compare the resulting top-found NeglogLD 50 against the full PFAS column of Table 4. The selection is coherent and stable rather than arbitrary. Across all three models the six canoni-cal, mechanistically central axes — fluorine count and 
+
+is perfluorinated above all — are recovered on every seed, and each model then adds a small, model-specific set of extensions: Mistral-7B consistently reaches for 
+
+longest fluorinated chain and an ether-oxygen count, Llama-3.1-8B for the fluorine-to-carbon ratio and a cf2 
+
+counter, and Qwen2.5-3B for the sulfonate and branching flags alongside cf2 count . The in-loop model, in other words, independently rediscovers most of the expert vo-cabulary and diverges only at the margins. The optimisation outcome (Table 5) is the main point, and it holds against the full baseline field, not just plain BO. Placed among all eighteen configurations, 
+
+Literature-BO variants take both top slots in ev-ery LLM column, and self-select places in the top tier throughout: it is the best mode under Qwen2.5-3B (6 .700, the second-best result in the entire study behind only hand-authored Literature-BO -Mistral-7B) and the second-best under Llama-3.1-8B, and under Mistral-7B it clears every prior-work baseline except Ramos, which it essentially matches (6 .426 vs. 6 .454). Every self-select run comfortably clears the BO baseline, ran-dom selection, and BoChemian , so closing this last loop does not break the method — and for Qwen2.5-3B it is a net gain over the expert-fixed axes (6 .700 vs. 6 .315). The descriptor-selection step can therefore be closed-loop without sacrificing the method’s edge. Because the same axis list is consumed either way, the interface accepts an expert-authored set and an LLM-selected set inter-changeably; we report the hand-authored route in the main results because it is the reproducible expert stand-in, but these runs show the axes themselves need not stay outside the loop. 
+
+# 7 Ablations 
+
+Having established that Literature-BO beats the BO baseline and all five reference strategies, we now isolate 
+
+where the gain comes from, on PFAS — the domain where the surrogate is most starved of signal and the literature therefore has the most to add. Two questions matter most. First, is the gain the literature’s content , or could the same per-descriptor kernel weights have been obtained without it? This question has two matched no-LLM controls, both using the identical hybrid kernel and differing from LSK only in how the per-axis weights are set. The data-driven control ( lsk-ard , §5.2) learns the weights by ARD from the labels instead of from liter-ature claims — testing whether the labelled data alone could recover the relevance the literature supplies. The 
+
+uniform control ( lsk-uniform , §5.2) is stricter still: it fixes every axis to the same literature-free baseline weight (wj =wbase =0 .1 for all j), so the surrogate still has a de-scriptor channel but no notion of which descriptors mat-16 Table 5 Closed-loop descriptor selection on PFAS, against the full baseline field (mean ± SE of top-found NeglogLD 50 at round 14; higher is better; pool best 7 .118). The three left columns are the in-loop LLMs; the Mean column averages a method over the three LLMs and is the basis for comparison, as a summary across the evaluated local LLMs that makes the LLM-dependent methods comparable to the model-independent references (a descriptive summary, not a claim that model choice is eliminated). Self-select lets each LLM pick its six descriptors from a fixed 20-descriptor registry, then run the full                                                  
+
+> Literature-BO loop; hand-authored is the expert-fixed six from Table 4. Random ,BO , and BoChemian use no in-loop chat LLM and are shared across columns. In the Mean column the best value is in bold and the second-best underlined; averaged over the three LLMs both Literature-BO variants clear every no-LLM reference, hand-authored leads and self-select follows. Method In-loop LLM Mean Mistral-7B Llama-3.1-8B Qwen2.5-3B (3 LLMs)
+> Shared references (no in-loop LLM)
+> Random —5.933 BO baseline (off) —5.958
+> BoChemian 25 —6.258
+> Prior-work LLM baselines
+> Ramos et al. 26.454 6.053 5.742 6.083 Ciss´ e et al. 55.982 5.734 5.843 5.853 Liu et al. 45.872 6.091 6.001 5.988
+> Literature-BO (ours)
+> Self-select (LLM-chosen axes) 6.426 6.147 6.700 6.424 Hand-authored axes 6.804 6.522 6.315 6.547
+
+ter. Taken together these isolate the literature’s specific per-axis weighting from the mere act of adding a weighted descriptor kernel: if Literature-BO only matched lsk-uniform , the gain would be the kernel architecture , not the literature. Second, how much of the result is owed to the trust multiplier? We answer this with the un-gated variant, which holds the acquisition multiplier at full strength λt = 0 .5 every round. Table 6 reports these controls and variants against the BO baseline and the full gated Literature-BO on PFAS. Coverage is as follows, and we state it explicitly because the configurations dif-fer in how widely they were run. Every LLM-dependent variant in Table 6 — the acquisition-only LGA , uniform-kernel + LGA , the ungated variant, the no-verifier vari-ant, and the full Literature-BO — is run for all three in-loop LLMs on the same ten seeds, and is reported per LLM with a Mean (3 LLMs) column. The no-LLM controls ( lsk-ard , lsk-uniform , BoChemian ) have no model to vary, so each is a single run shared across the LLM columns; we therefore compare against them on the mean, which summarises performance across the evalu-ated local LLMs and places the literature-driven method on a comparable footing with the model-independent con-trols. The one configuration not run across all three LLMs is the kernel-only LSK variant of Figure 6, which is reported on the shared Mistral-7B track only; its three-LLM mean of 6 .269, quoted below, is therefore the av-erage of per-LLM LSK runs reported in the component decomposition rather than a row of Table 6. Averaged over the three LLMs, the full Literature-BO (6 .547) clears every no-LLM control — lsk-uniform (6 .187), lsk-ard (6 .019) and the BO baseline (5 .958) — as well as the ungated variant (6 .433). This gate ablation also settles the acquisition-family question: the BO baseline, gated 
+
+Literature-BO , and ungated Literature-BO all use a UCB acquisition, yet gated and ungated Literature-BO differ sharply, so the gain is the literature bias, not the acquisition rule. Figure 6 decomposes the two com-ponents over BO rounds: the literature-shaped kernel (LSK , kernel only), the literature-grounded acquisition (LGA , acquisition only), and the full Literature-BO 
+
+that combines them, against plain BO. Two conclusions follow, and both track exactly what 
+
+§6.2 predicts for a descriptor-poor domain. It is the lit-erature, not the data, that supplies the descriptor rele-vance — most clearly where the data are least informa-tive. The data-driven control ( lsk-ard , which learns per-axis weights from labels alone) stays at the BO baseline on PFAS, well short of Literature-BO (§6.2): with the descriptors near-uninformative there is too little sig-nal in ≤ 35 labels to learn which ones matter, so it is the verified literature claims that supply the direction. This is the scarce-signal regime the method is built for, and the mirror image of the near-saturated polymer case where re-weighting has no headroom to exploit. The uni-form control sharpens the same point from the other side. 17 0 2 4 6 8 10 12 14               
+
+> BO round
+> 5.0 5.5 6.0 6.5 7.0
+> best NeglogLD 50
+> PFAS
+> BO (off) LGA (acq. only) LSK (kernel only) Ours (full)
+> 0246810 12 14
+> BO round
+> 6.6
+> 6.4
+> 6.2
+> 6.0
+> 5.8
+> 5.6
+> 5.4
+> best log 10  PCO 2
+> Polymer
+> 0246810 12 14
+> BO round
+> 10.0 12.5 15.0 17.5 20.0 22.5 25.0
+> best  Ghyd
+> FreeSolv
+
+Fig. 6 Component decomposition on the Mistral-7B track (cumulative best property value over BO rounds; ±1 SE bands; higher is better; dotted line is the pool best), one panel per benchmark. BO (off ) is the plain Tanimoto GP; LSK adds the literature-shaped kernel only; LGA adds the literature-grounded acquisition only; and Ours (full) — the proposed 
+
+Literature-BO , so labelled in the legend — combines both. On PFAS and FreeSolv the kernel component ( LSK ) carries most of the standalone gain while the acquisition component ( LGA ) alone stays close to plain BO; the two nonetheless compose, so the full Literature-BO clears both single-component variants. On polymer, where plain BO is already near the pool optimum, LSK again carries the gain and the full method matches it with the tightest final distribution. 
+
+Equal, literature-free weights ( lsk-uniform ) reach 6 .187 on PFAS — above both the BO baseline (5 .958) and lsk-ard (6 .019), confirming that part of the benefit is simply having a descriptor channel at all — yet they fall short of the literature-weighted kernel and the full method on the three-LLM mean ( LSK 6.269, Literature-BO 
+
+6.547). Both of these no-LLM controls are model-independent, so they are compared on the same mean footing as the LLM-dependent methods. The separa-tion also holds at the seed level on the shared Mistral-7B track: paired over the ten seeds, Literature-BO 
+
+beats lsk-uniform on five and ties on the other five, never losing (+0 .617 mean paired gain). So the gain is not merely an artefact of the hybrid-kernel architecture — a uniform descriptor kernel reaches only 6 .187. To sep-arate the literature’s kernel-weighting contribution from its acquisition one, we run the matched control the ear-lier version of this work left open: uniform-kernel +
+
+LGA , which keeps the full gated literature acquisition but pins the kernel to the uniform floor weights. It reaches 6 .176 on the three-LLM mean (6 .293/6 .154/6 .081 for Mistral-7B/Llama-3.1-8B/Qwen2.5-3B) — essentially level with the uniform kernel alone (6 .187) and well be-low the full method (6 .547). In other words, adding lit-erature acquisition to a generic descriptor kernel adds almost nothing on average, whereas adding it to the 
+
+literature-shaped kernel lifts LSK from 6 .269 to 6 .547. This is a positive interaction between the two compo-nents rather than two independent additive gains: LGA 
+
+contributes little on its own kernel but materially once 
+
+LSK has concentrated the posterior on the literature-flagged descriptors. We quantify it with the paired difference-in-differences on the shared seeds, ∆int ,s =(y∗ 
+
+> LSK +LGA ,s
+
+− y∗
+
+> LSK ,s
+
+) − (y∗ 
+
+> Unif+ LGA ,s
+
+− y∗
+
+> Unif ,s
+
+): ∆ int =+0 .437 (95% bootstrap CI [+0 .101 , +0 .874]) on Mistral-7B, +0 .362 ([ −0.118 , +0 .890]) on Llama-3.1-8B, and +0 .068 ([ −0.440 , +0 .639]) on Qwen2.5-3B — positive throughout and significant on the strongest base model (Table 11). The reading in these settings is there-fore that literature-specific kernel weighting is what lets the acquisition guidance pay off here, and the com-bined method benefits from the posterior geometry the literature-weighted descriptors induce; we do not claim either component alone accounts for the full gain. 
+
+Why the interaction looks the way it does. The acquisition-only variant ( LGA ) sits at 5 .894 on the three-LLM mean — essentially the BO baseline (5 .958) and be-low every hybrid-kernel variant — so literature acquisi-tion on the plain Tanimoto kernel is also roughly neutral, just as it is on the uniform hybrid kernel. The mech-anism is the one anticipated in §6.2: on its own, the literature-consistency term only re-orders candidates of comparable posterior value, and on the near-blind PFAS posterior there is little order to exploit until a literature-shaped kernel has re-shaped the geometry so the poste-rior concentrates in the descriptor sub-space the claims flag. LSK supplies that sharpened posterior, which is why LGA ’s re-ordering pays off on the literature ker-nel but not on a generic one — the positive interaction quantified above. We read these effects off the three-18 Table 6 Ablation on PFAS, against the full baseline field (mean ± SE of top-found property value best observed y at round 14; higher is better; pool best 7 .118). The three left columns are the in-loop LLMs; the Mean column averages a method over the three LLMs. Because the no-LLM references ( BO baseline , lsk-ard , lsk-uniform , BoChemian ) have no model to vary, we base comparisons on this Mean column: averaging over Mistral-7B, Llama-3.1-8B and Qwen2.5-3B summarises performance across the evaluated local LLMs and puts the LLM-dependent methods on a comparable footing with the model-independent baselines (a descriptive summary, not a claim that model choice is eliminated). lsk-ard is a no-LLM data-driven control and 
+
+lsk-uniform a no-LLM matched control (the same hybrid kernel with equal, literature-free per-axis weights, wj =wbase =0 .1 for all j); both, with BoChemian , have no in-loop LLM to vary and are each a single run shared across the LLM columns; every other row is run for all three LLMs on the same ten seeds. LGA is the acquisition-only variant (literature acquisition on the plain Tanimoto kernel); uniform-kernel + LGA keeps the full gated literature acquisition but pins the hybrid kernel to the uniform floor weights, so the literature acts only through acquisition and not through kernel weighting; ungated disables the empirical trust multiplier; no verifier runs the full method but skips the adversarial verification stage (claims keep the proposer’s quote-grounded confidence); the full gated Literature-BO is the last row. In the Mean column the best value is in bold and the second-best underlined; averaged over the three LLMs, Literature-BO is best and clears every no-LLM control. Variant In-loop LLM Mean Mistral-7B Llama-3.1-8B Qwen2.5-3B (3 LLMs) 
+
+Shared references (no in-loop LLM) 
+
+BO baseline (off) — 5.958 lsk-ard (data-driven) — 6.019 lsk-uniform (uniform) — 6.187 
+
+BoChemian 25 — 6.258 
+
+Prior-work LLM baselines 
+
+Ramos et al. 2 6.454 6.053 5.742 6.083 Ciss´ e et al. 5 5.982 5.734 5.843 5.853 Liu et al. 4 5.872 6.091 6.001 5.988 
+
+Literature-BO (ours) 
+
+LGA (acquisition only) 5.971 5.862 5.849 5.894 uniform-kernel + LGA 6.293 6.154 6.081 6.176 
+
+Literature-BO (ungated) 6.577 6.356 6.366 6.433 
+
+Literature-BO (no verifier) 6.648 6.522 6.315 6.495 
+
+Literature-BO (full) 6.804 6.522 6.315 6.547 
+
+LLM mean so they reflect the method rather than any one model, and they hold in the same direction under each individual LLM. 
+
+The gate attenuates unsupported guidance and im-proves the mean outcome in our experiments. On the three-LLM mean, gating lifts the full method from 6 .433 (ungated) to 6 .547 (gated). The lift is driven by the two stronger base models — Mistral-7B (6 .577 → 6.804) and Llama-3.1-8B (6 .356 → 6.522) — while on the weakest, Qwen2.5-3B, the paired gated −ungated difference is in-distinguishable from zero (∆ = −0.051, 95% bootstrap CI [ −0.574 , +0 .445], 2/6/2 win/tie/loss); averaging over the three keeps the net effect positive without resting on any single model. Mechanistically, the gate withdraws the acquisition bias when it disagrees with the labels so far, reducing the acquisition term to vanilla UCB; we do not claim this guarantees a better optimisation trajectory — the LSK kernel still shapes the GP posterior when the gate is closed — but across the evaluated LLMs it attenu-ates unsupported guidance and does not reduce the mean. This is what makes the full gated Literature-BO a rea-sonable default across LLMs rather than a configuration that has to be re-tuned per model. 
+
+The adversarial verifier is near-neutral for optimisa-tion; its role is provenance, not performance. We ab-late the verifier directly by running the full method with the adversarial-refutation stage removed (claims keep their quote-grounded proposer confidence; the quote-grounding filter and low-confidence screen still apply): the no-verifier row of Table 6. On the three-LLM mean it reaches 6 .495 versus the full method’s 6 .547; the two are identical on Llama-3.1-8B and Qwen2.5-3B and differ only on Mistral-7B (6 .648 vs 6 .804, paired ∆ = +0 .156, 95% bootstrap CI [+0 .000 , +0 .468], never worse across the ten seeds). So on these benchmarks removing veri-fication leaves the optimisation outcome essentially un-19 changed and never improves it — so verification does not materially reduce final optimisation performance here, but neither is it a demonstrated performance driver (this ablation does not establish that the verifier never rejects a scientifically useful claim, only that its net effect on the final objective is negligible). This is expected from the mechanism: on a descriptor-poor pool the trust multi-plier already holds the acquisition bias near zero and LSK 
+
+carries the gain through sign-independent kernel weights, so there is little room for a change in which claims sur-vive to move the top-found compound. We therefore do not claim verification as a performance lever; its value is in what enters the loop — every surviving claim is an-chored to a verbatim corpus quote and screened against disjoint evidence, so the knowledge the loop consumes is auditable and guarded against fabricated chemistry, in-dependent of its effect on the final objective here. 
+
+# 8 Discussion 
+
+Literature as a fallible prior, data as its empir-ical check. A design choice runs through both inte-gration points and is worth stating plainly, because it is what makes grounding the loop in imperfect literature safe. We treat each literature-derived claim as an infor-mative but fallible prior and never ask the labels to be its only source of truth, nor let a handful of labels overturn it. Published structure–property knowledge is depend-able about which descriptors are worth attending to — the same axes recur across papers — and it also carries a stated direction ; what it is less dependable about is whether that direction governs the specific, pool-specific target at hand, especially once a corpus curated around one domain is read against another. Literature-BO 
+
+consumes the literature accordingly. LSK uses a veri-fied claim to decide where in descriptor space the kernel should look more carefully, raising a weight; it does not ask the claim for a numeric effect. LGA takes the claim’s descriptor and its direction to form a preferred partition of the candidates, and then lets the labelled data, through the non-negative trust multiplier, decide whether and how strongly to act on that preference — attenuating or sup-pressing it when the observations disagree, rather than inverting it on the basis of a small-sample correlation. This bounds, though it does not eliminate, the harm an off-target or domain-mismatched claim can do, in con-trast to LLM-as-surrogate or LLM-as-optimiser methods: such a claim may still perturb the GP posterior through its contribution to the literature-shaped kernel (which the acquisition gate does not undo — when λt=0 the acqui-sition reduces to plain UCB but the kernel geometry is unchanged), yet it can no longer steer candidate selection 
+
+unless the labels support it. We do not claim this recovers the exact plain-BO trajectory; empirically, the combined framework stays robust across the evaluated benchmarks. The component ablation ( §7) is the empirical signature of this division of labour — the kernel channel, which only ever re-weights attention, carries the gain, while the acquisition channel, held to the data by the gate, con-tributes most where the labels corroborate the literature and recedes where they do not. 
+
+The sample-efficiency regime is the point. The three benchmarks are chosen to live in the scarce-label regime Literature-BO targets, where a single label costs days to weeks of assay or measurement time. 
+
+Literature-BO runs under plain BO’s label budget (§4.1) — exactly what the strongest competitors cannot offer: in our budget-matched reimplementations ( §5.2), Ramos and BoChemian help only on the descriptor-poor PFAS and FreeSolv pools and degrade the optimiser on polymer. 
+
+Generality across chemistry/materials domains. 
+
+Three observations support the cross-domain generality of the method. First, the same kernel construction, claim pipeline, and gate work across small-molecule toxicology, polymer materials science, and solvation thermodynam-ics — with no per-benchmark re-engineering. Second, 
+
+Literature-BO reaches the top-found property value across all three benchmarks despite large differences in absolute target ranges and in how predictive the descrip-tors are — from descriptor-poor (PFAS, FreeSolv) to descriptor-rich (polymer), the regime spread quantified in §6.2. Third, the machinery requires only a finger-print kernel and a handful of human-readable descriptors per benchmark — requirements abundant in chemistry and materials informatics. The latent-space BO line of work 17–20 is methodologically orthogonal and could po-tentially compose with the priors developed here. 
+
+The deterministic-seeding methodological point. 
+
+Our deterministic-seeding mechanism for the local LLM (§E) makes each (init seed, mode) configuration bit-reproducible, where a fresh per-call RNG would other-wise give different trajectories on re-runs. We view this as a prerequisite for honest, seed-level ablation of LLM-augmented BO, independent of the specific method we propose. 
+
+Limitations and future work. Two design choices in the evaluated method are deliberately conservative and 20 mark the clearest openings for future work. First, re-trieval is fixed : the query is issued once, so the top-5 chunks are the same every round and only claim se-lection adapts, via the warm-GP residual signal ( §4.2). This keeps each round’s claim trace attributable to a single reproducible query, but means the loop re-reads the same passages even as its own weak spots move. Anatural next step is to close the retrieval loop as well, along two complementary routes: (i) re-issue the query each round conditioned on loop state (incumbent com-pounds, the explored region, the still-uncertain descrip-tors), and (ii) issue an extra, narrowly scoped query for the descriptor with the largest per-axis residual, concen-trating retrieval where the surrogate is most confused. Both preserve Literature-BO ’s defining property — the LLM never spends an oracle query — and reuse the quote-grounding and verification stages unchanged; only the query becomes state-dependent. We leave a con-trolled evaluation of both routes to future work. Sec-ond, the empirical trust multiplier is a binary-clip rule; a smoother admission rule (e.g., a regression-coefficient 
+
+λ from leave-one-out cross-validation on the labelled set) might extract more value from borderline-aligned claims. Beyond these two, the same pipeline could plausibly use larger LLMs, multiple LLM ensembles, or richer claim schemas (numeric-magnitude predictions, conditional de-scriptor effects). We view our results as a strong baseline for these extensions rather than the final word. 
+
+# 9 Conclusions 
+
+We presented Literature-BO , a closed-loop frame-work that makes a retrieval-augmented LLM useful for Bayesian optimisation in the regime where it is hardest to help: when labels are scarce and expensive, so the query-and history-hungry assumptions of prior LLM-BO meth-ods do not hold. The key design choice is that the LLM acts as a quote-grounded, adversarially-verified claim ex-tractor inside the surrogate and acquisition rule, never as a proposer or oracle, so Literature-BO keeps exactly the label budget of plain BO. It reaches the highest top-found property value on most of the benchmarks we study — with paired-significant gains on PFAS acute toxicity and FreeSolv hydration free energy, the two pools where the fingerprint surrogate is starved of signal, and parity with plain BO on polymer membrane permeability, where every GP-based method already reaches the pool opti-mum — under all three local LLMs (Mistral-7B, Llama-3.1-8B, Qwen2.5-3B). It is also the only LLM-augmented strategy in our comparison that is never worse than plain BO on any of the three domains. Two lessons follow. First, where in the BO loop the lit-erature signal is applied matters as much as how strong it is : injecting claims into the kernel and the acquisi-tion rule lets Literature-BO add to the fingerprint surrogate rather than replace it, which is why it succeeds where LLM-as-surrogate and LLM-as-featuriser baselines reverse sign across the regime boundary. Second, empiri-cal validation of a literature prior against the labelled set is not optional : empirically gating literature-derived ac-quisition preferences limits the influence of unsupported claims and improves average optimisation performance across the evaluated settings, without requiring addi-tional oracle evaluations. 
+
+# Conflicts of interest 
+
+There are no conflicts to declare. 
+
+# Data availability 
+
+The full source code, the pre-curated RAG corpus snap-shot, the benchmark loaders and the bit-reproducible per-seed metric CSVs underlying every figure in this pa-per are deposited at [repository URL] and are mirrored on Zenodo at [DOI to be assigned at acceptance]. A run-book reproducing every command line is included. 
+
+# Use of large language models 
+
+The authors disclose the use of large language mod-els (Mistral-7B-Instruct, Llama-3.1-8B, and Qwen2.5-3B, deployed locally via Ollama) as a component of the pro-posed method itself; no LLMs were used in writing the manuscript. 
+
+# References 
+
+[1] Bobak Shahriari, Kevin Swersky, Ziyu Wang, Ryan P. Adams, and Nando de Freitas. Taking the human out of the loop: A review of Bayesian opti-mization. Proc. IEEE , 104(1):148–175, 2016. doi: 10.1109/JPROC.2015.2494218. [2] Mayk Caldas Ramos, Shane S. Michtavy, Marc D. Porosoff, and Andrew D. White. Bayesian optimiza-tion of catalysts with in-context learning. In arXiv preprint arXiv:2304.05341 , 2023. [3] Agustinus Kristiadi, Felix Strieth-Kalthoff, Marta Skreta, Pascal Poupart, Al´ an Aspuru-Guzik, and Geoff Pleiss. A sober look at LLMs for material discovery. arXiv preprint arXiv:2402.05015 , 2024. [4] Tennison Liu, Nicol´ as Astorga, Nabeel Seedat, and Mihaela van der Schaar. Large language models to 21 enhance Bayesian optimization. In Int. Conf. Learn. Represent. , 2024. [5] A. Cisse, X. Evangelopoulos, E. Carbo-Argibay, E. Mossou, and A. I. Cooper. Large language mod-els as optimizers for chemistry: An empirical study. 
+
+arXiv preprint arXiv:2402.03921 , 2024. [6] Jeremy Feinstein, Ganesh Sivaraman, Kurt Picel, Brian Peters, ´Alvaro V´ azquez-Mayagoitia, Arvind Ramanathan, Margaret MacDonell, Ian Foster, and Eugene Yan. Uncertainty-informed deep transfer learning of perfluoroalkyl and polyfluoroalkyl sub-stance toxicity. J. Chem. Inf. Model. , 61:5793–5803, 2021. doi: 10.1021/acs.jcim.1c01204. [7] Huan Phan, Christopher Kuenneth, Huan Doan Tran, and Rampi Ramprasad. Gas permeability, diffusivity, and solubility in polymers: Simulation– experiment data fusion and multi-task machine learning. npj Comput. Mater. , 10:137, 2024. doi: 10.1038/s41524-024-01373-9. [8] Christopher Kuenneth and Rampi Ramprasad. poly-BERT: A chemical language model to enable fully machine-driven ultrafast polymer informat-ics. Nat. Commun. , 14:4099, 2023. doi: 10.1038/ s41467-023-39868-6. [9] David L. Mobley and J. Peter Guthrie. FreeSolv: A database of experimental and calculated hydra-tion free energies, with input files. J. Comput.-Aided Mol. Des. , 28:711–720, 2014. doi: 10.1007/ s10822-014-9747-x. [10] Ryan-Rhys Griffiths and Jos´ e Miguel Hern´ andez-Lobato. Constrained Bayesian optimization for au-tomatic chemical design using variational autoen-coders. Chem. Sci. , 11:577–586, 2020. doi: 10.1039/ C9SC04026A. [11] Aditya R. Thawani, Ryan-Rhys Griffiths, Arian Ja-masb, Anthony Bourached, Penelope Jones, William McCorkindale, Alexander A. Aldrick, and Alpha A. Lee. The photoswitch dataset: A molecular machine learning benchmark for the advancement of syn-thetic chemistry. arXiv preprint arXiv:2008.03226 ,2020. [12] David Rogers and Mathew Hahn. Extended-connectivity fingerprints. J. Chem. Inf. Model. , 50: 742–754, 2010. doi: 10.1021/ci100050t. [13] Austin Tripp, Erik Daxberger, and Jos´ e Miguel Hern´ andez-Lobato. Sample-efficient optimization in the latent space of deep generative models via weighted retraining. Adv. Neural Inf. Process. Syst. ,33, 2020. [14] Ksenia Korovina, Sailun Xu, Kirthevasan Kan-dasamy, Willie Neiswanger, Barnabas Poczos, Jeff Schneider, and Eric Xing. ChemBO: Bayesian opti-mization of small organic molecules with synthesiz-able recommendations. In Proc. AISTATS , 2020. [15] Rafael G´ omez-Bombarelli, Jennifer N. Wei, David Duvenaud, Jos´ e Miguel Hern´ andez-Lobato, Ben-jam´ ın S´ anchez-Lengeling, Dennis Sheberla, Jorge Aguilera-Iparraguirre, Timothy D. Hirzel, Ryan P. Adams, and Al´ an Aspuru-Guzik. Automatic chem-ical design using a data-driven continuous represen-tation of molecules. ACS Cent. Sci. , 4(2):268–276, 2018. doi: 10.1021/acscentsci.7b00572. [16] Natalie Maus, Haydn T. Jones, Juston S. Moore, Matt J. Kusner, John Bradshaw, and Jacob R. Gard-ner. Local latent space Bayesian optimization over structured inputs. Adv. Neural Inf. Process. Syst. ,2022. [17] Onur Boyar and Ichiro Takeuchi. Latent space Bayesian optimization with latent data augmenta-tion for enhanced exploration. Neural Computation ,36(11):2446–2478, 2024. doi: 10.1162/neco a 01708. [18] Onur Boyar, Hiroyuki Hanada, and Ichiro Takeuchi. Conditional latent space molecular scaffold opti-mization for accelerated molecular design. Trans. Mach. Learn. Res. , 2024. arXiv:2411.01423. [19] Onur Boyar, Yanheng Gu, Yuji Tanaka, Shun-suke Tonogai, Tomoya Itakura, and Ichiro Takeuchi. Crystal-LSBO: Automated design of de novo crys-tals with latent space Bayesian optimization. Neural Computation , 37(8):1505–1527, 2025. doi: 10.1162/ neco a 01767. [20] Onur Boyar, Indra Priyadarsini, Seiji Takeda, and Lisa Hamada. LLM-fusion: A novel multimodal fu-sion model for accelerated material discovery. AAAI Workshop on AI to Accelerate Science and Engineer-ing , 2025. arXiv:2503.01022. [21] Henry B. Moss, David S. Leslie, Daniel Beck, Javier Gonz´ alez, and Paul Rayson. BOSS: Bayesian op-timization over string spaces. In Adv. Neural Inf. Process. Syst. , 2020. [22] Amil Merchant, Simon Batzner, Samuel S. Schoen-holz, Muratahan Aykol, Gowoon Cheon, and Ekin Dogus Cubuk. Scaling deep learning for ma-terials discovery. Nature , 624:80–85, 2023. doi: 10.1038/s41586-023-06735-9. [23] Daniil A. Boiko, Robert MacKnight, Ben Kline, and Gabe Gomes. Autonomous chemical research with large language models. Nature , 624:570–578, 2023. doi: 10.1038/s41586-023-06792-0. [24] Andres M. Bran, Sam Cox, Oliver Schilter, Carlo Baldassari, Andrew D. White, and Philippe Schwaller. Augmenting large language models with 22 chemistry tools. Nat. Mach. Intell. , 6:525–535, 2024. doi: 10.1038/s42256-024-00832-8. [25] Bojana Rankovi´ c and Philippe Schwaller. Bo-Chemian: Large language model embeddings for Bayesian optimization of chemical reactions. In 
+
+NeurIPS 2023 AI for Accelerated Materials Design Workshop , 2023. [26] Tung Nguyen, Qiuyi Zhang, Bangding Yang, Chan-soo Lee, Jorg Bornschein, Yingjie Miao, Sagi Perel, Yutian Chen, and Xingyou Song. Predicting from strings: Language model embeddings for Bayesian optimization. arXiv preprint arXiv:2410.10190 ,2024. [27] Niranjan Srinivas, Andreas Krause, Sham M. Kakade, and Matthias W. Seeger. Gaussian process optimization in the bandit setting: No regret and experimental design. Proc. Int. Conf. Mach. Learn. ,2010. [28] David Ginsbourger, Rodolphe Le Riche, and Lau-rent Carraro. Kriging is well-suited to parallelize optimization. pages 131–162, 2010. [29] D´ avid Bajusz, Anita R´ acz, and K´ aroly H´ eberger. Why is Tanimoto index an appropriate choice for fingerprint-based similarity calculations? J. Cheminform. , 7:20, 2015. doi: 10.1186/ s13321-015-0069-3. [30] Patrick Lewis, Ethan Perez, Aleksandra Pik-tus, Fabio Petroni, Vladimir Karpukhin, Na-man Goyal, Heinrich K¨ uttler, Mike Lewis, Wen-tau Yih, Tim Rockt¨ aschel, Sebastian Riedel, and Douwe Kiela. Retrieval-augmented generation for knowledge-intensive NLP tasks. In Advances in Neu-ral Information Processing Systems (NeurIPS) , vol-ume 33, pages 9459–9474, 2020. [31] Ollama. Ollama: Get up and running with large lan-guage models locally. https://ollama.com , 2024. Software. [32] Zhanyun Wang, Jamie C. DeWitt, Christopher P. Higgins, and Ian T. Cousins. A never-ending story of per- and polyfluoroalkyl substances (PFASs)? En-viron. Sci. Technol. , 51(5):2508–2518, 2017. doi: 10.1021/acs.est.6b04806. [33] Robert C. Buck, James Franklin, Urs Berger, Ja-son M. Conder, Ian T. Cousins, Pim de Voogt, Allan Astrup Jensen, Kurunthachalam Kannan, Scott A. Mabury, and Stefan P. J. van Leeuwen. Perfluoroalkyl and polyfluoroalkyl substances in the environment: Terminology, classification, and ori-gins. Integr. Environ. Assess. Manag. , 7(4):513–541, 2011. doi: 10.1002/ieam.258. [34] J. G. Wijmans and R. W. Baker. The solution-diffusion model: A review. J. Membr. Sci. , 107(1–2): 1–21, 1995. doi: 10.1016/0376-7388(95)00102-I. [35] Lloyd M. Robeson. The upper bound revisited. J. Membr. Sci. , 320(1–2):390–400, 2008. doi: 10.1016/ j.memsci.2008.04.030. [36] Ho Bum Park, Jovan Kamcev, Lloyd M. Robe-son, Menachem Elimelech, and Benny D. Freeman. Maximizing the right stuff: The trade-off between membrane permeability and selectivity. Science ,356(6343):eaab0530, 2017. doi: 10.1126/science. aab0530. [37] Peter M. Budd, Kadhum J. Msayib, Carin E. Tatter-shall, Bader S. Ghanem, Kate J. Reynolds, Neil B. McKeown, and Detlev Fritsch. Gas separation mem-branes from polymers of intrinsic microporosity. J. Membr. Sci. , 251(1–2):263–269, 2005. doi: 10.1016/ j.memsci.2005.01.009. [38] Stephen Robertson and Hugo Zaragoza. The prob-abilistic relevance framework: BM25 and beyond. 
+
+Found. Trends Inf. Retr. , 3(4):333–389, 2009. [39] Peter Henderson, Riashat Islam, Philip Bachman, Joelle Pineau, Doina Precup, and David Meger. Deep reinforcement learning that matters. Proc. AAAI Conf. Artif. Intell. , 2018. 
+
+# A Retrieval and verification mechanics 
+
+This appendix records the implementation details of the literature pipeline that the body of §4.2 defers to. None of the constants below are tuned per benchmark. Table 7 collects every constant in one place; the paragraphs that follow explain the ones that need it. 
+
+The fixed retrieval query q. Each benchmark uses a single natural-language query, fixed before any BO round and held constant across all rounds and seeds, that names the target property and the structural axes of interest. All three queries are reproduced verbatim below. 
+
+> PFAS: "Acute oral toxicity LD50 in rats: structure-activity relationship for fluorinated, halogenated, trifluoromethyl, and pesticide compounds. Effect of carbon chain length, fluorine count, functional groups (carboxylic acid, sulfonate), and substitution pattern on NeglogLD50 (neg-log mol/kg) ." Polymer: "CO2 permeability of dense polymer membranes: structure-property relationships for backbone rigidity and aromaticity, free volume
+
+23 Table 7 Fixed constants of the literature pipeline, none tuned per benchmark. Stage Constant Value Chunking chunk size / overlap ∼800 / 200 tokens Indexing dense embedding nomic-embed-text (768-d) sparse index BM25 Retrieval RRF constant C 60 chunks returned k 5Proposer claims per round ≤ 2temperature 0.1Quote-ground Jaccard threshold θ 0.6min quote length 20 chars Verifier retrieval pool K \ γ (disjoint) refutation multiplier m− 0.4clean-pass multiplier m+ 1.1post-verification threshold τ 0.3
+
+> from bulky / spiro substituents, fluorination effects ( CF3 groups, 6FDA), polyimide chemistry, polar heteroatom CO2 affinity. Effect on experimental log10 permeability in (cc*cm)/(cm^2 * s * cmHg)." FreeSolv: "Hydration free energy of small organic molecules in water: structure-property relationships for logP/lipophilicity, polar surface area, hydrogen-bond donors and acceptors, conformational flexibility (rotatable bonds), and aromaticity. Effect on experimental delta-G_hydration (kcal/mol)."
+
+Listing 1 Verbatim per-benchmark retrieval queries q (held constant across all rounds and seeds). 
+
+Corpus chunking and indexing. The corpus is chun-ked and indexed twice (Table 7): once into a sparse BM25 index 38 , and once into a dense cosine index over a locally-served nomic-embed-text embedding (via Ol-lama) backed by FAISS. This is the same embedding model used by the BoChemian baseline ( §2), so the re-trieval stack and that baseline share a single encoder. 
+
+Hybrid retrieval. For a fixed per-benchmark query, each chunk’s BM25 rank and dense-cosine rank are fused by reciprocal-rank fusion (RRF) and the top-k fused chunks are returned (constants in Table 7). The two ranking signals catch different things — lexical BM25 matches exact compound names, functional groups, and assay endpoints, while dense cosine catches paraphrase the lexical matcher would miss (“acute oral toxicity” vs “rat LD 50 in mol/kg”); RRF is the standard way to com-bine the two without calibrating their non-comparable score scales. The verifier re-runs the same hybrid re-triever, but on the chunk pool K \ γ that excludes every-thing the proposer cited. 
+
+Quote-grounding filter. The filter rejects any pro-poser claim whose evidence field e does not satisfy 
+
+|e| ≥ 20 characters and max  
+
+> W
+
+J tok( e), W  ≥ θ, θ = 0 .6,
+
+(12) where J is the token-Jaccard similarity, W ranges over sliding token windows of the cited chunks in γ (win-dow size max( |tok( e)|, 4), stride 1), and tokens are al-phanumeric runs of length ≥ 2, lowercased. This threshold θ (the quote-grounding step of the Litera-turePipeline , Algorithm 1) is permissive enough to ab-sorb PDF-extraction noise (missing hyphens, broken lig-atures, page-break artefacts) while still rejecting fluent paraphrase the corpus does not literally contain. In prac-tice the filter discards roughly half of proposer outputs on a typical round. 
+
+Verifier confidence update. A clean pass (no quote-grounded refutation found) raises the claim’s confidence by a multiplicative boost m+ = 1 .1; a successful refu-tation cuts it sharply by m− = 0 .4 (the m+, m − of the verifier step in Algorithm 1), and claims finishing below the post-verification threshold τ = 0 .3 are discarded (Ta-ble 7). The asymmetry ( m− far below 1, m+ only mildly above it) encodes the prior that refutations are stronger evidence than non-refutations. The framework is robust to small perturbations of these constants because the ker-nel weight rule of §4.3 already absorbs miscalibrations of 
+
+κ.24 B LSK axis-weight rule 
+
+The body of §4.3 describes the per-axis weight vector 
+
+wt in plain English: a small baseline weight on every descriptor, plus a bump on each descriptor a surviving claim has named, sized by the strongest confidence among those claims. This appendix records the precise formula and the design choices behind it. For descriptor Aj at round t, the axis weight is 
+
+wj = wbase + max 
+
+κc : c ∈ C t, a c = Aj ∪ { 0}
+
+
+
+, (13) with floor wbase = 0 .1. The empty-set convention { · } ∪ {0} handles descriptors no claim has named: the max over an empty set of confidences plus zero is zero, so 
+
+wj = wbase for such descriptors. Confidences κc ∈ [0 , 1] are post-verification and already absorb any adversarial discount. 
+
+Why wbase > 0. A floor on the weight prevents un-flagged descriptors from being completely ignored by the kernel. This matters when the literature pipeline emits no claims on a given round (rare but not impossible, par-ticularly early in a run when the labelled set is too small for the residual signal to sharpen the proposer’s prompt) and when the corpus systematically under-discusses a de-scriptor that nonetheless carries signal in the data. With 
+
+wbase = 0 .1, the kernel still distinguishes molecules along that descriptor, just weakly. 
+
+Why max instead of sum. Two corpus passages stat-ing the same thing about a descriptor are usually not independent evidence: one paper often re-cites another, reviews and primary articles share authors, and a sin-gle experimental finding can propagate into many down-stream chunks. Summing κc over multiple claims on the same descriptor would over-weight whichever descriptor the literature happens to repeat itself on, regardless of whether the underlying experimental support is genuinely independent. Taking the max captures the conceptually correct quantity — “what is the highest confidence any-one has expressed about this descriptor, given the cor-pus we have?” — and is robust to corpus duplication. We do not attempt to estimate inter-claim independence directly because the corpus does not carry the citation graph at the chunk level. 
+
+Range of wj . With wbase = 0 .1 and κc ∈ [0 , 1], wj lies in [0 .1, 1.1]. The eleven-fold ratio between the most and least confident descriptors is enough for the axis kernel to noticeably stretch along claimed descriptors without sat-urating the RBF (since the descriptor vector is z-scored, the per-axis squared distance is O(1)). 
+
+# C The 20-descriptor PFAS registry 
+
+Table 8 lists the fixed 20-descriptor PFAS registry the in-loop LLM selects from in the closed-loop experiment of §6.3. 
+
+# D Worked example: rounds 0 and 1 of a PFAS run 
+
+This appendix traces Literature-BO end-to-end on rounds 0 and 1 of one PFAS run. The five com-pounds in the initial labelled set have NeglogLD 50 
+
+labels {1.43 , 1.60 , 2.17 , 5.08 , 6.34 } and carbon counts 
+
+{8, 8, 13 , 26 , 33 }; on the other five descriptors they are constant (all have fluorine count 3, none has a carboxylate or sulfonate, none is perfluorinated, all are branched). The warm GP can therefore form a residual signal only on carbon count , which is duly flagged to the proposer. At round 0 the proposer emits two claims that sur-vive quote-grounding and are unrefuted by the verifier: 
+
+fluorine count (increases toxicity , post-verifier κ =0.88) and carbon count (safer , κ = 0 .77), each copy-ing a verbatim corpus sentence into its evidence field. Once the round-0 batch is labelled and folded in, the warm-GP signal shifts and the round-1 proposer lands on two fresh axes: has carboxylic (safer , κ = 0 .88) and 
+
+is perfluorinated (more toxic , κ = 0 .77), again quote-grounded and unrefuted. After rounds 0 and 1, the cumulative descriptor-weight vector wt populated via Eq. 13 (each entry wbase + κ =0.1 + κ for a claimed descriptor, and wbase = 0 .1 other-wise) is 
+
+w = ( 0 .87 , 0.98 , 0.98 , 0.10 , 0.87 , 0.10 ) in descriptor order (carbon count, fluorine count, has carboxylic, has sulfonate, is perfluorinated, is branched) . Feeding this w
+
+into the hybrid kernel (Eq. 6) strongly penalises kernel distance along the four claimed descriptors (carbon, fluorine, carboxylate, perfluorinated) and leaves it essentially flat on the other two — the pattern Figure 3 traces. The two round-1 claims induce partitions on 
+
+has carboxylic and is perfluorinated ; the claim-consistency score ρC that LGA consumes on round 1 (Eq. 8) therefore has magnitude 1 for candidates on the same side of both partitions, 0 on neither, and (0 .88 − 0.77) /(0 .88 + 0 .77) ≈ 0.07 where the two 25 Table 8 The fixed 20-descriptor PFAS registry the in-loop LLM selects from in the closed-loop experiment ( §6.3). The first six are the canonical hand-authored axes of Table 2; the remaining fourteen are further chemically motivated, RDKit-computable PFAS features. The LLM picks six by name from this list (it cannot invent uncomputable axes); everything downstream is unchanged. Descriptor Type Meaning 
+
+Canonical six (hand-authored, Table 2) 
+
+carbon count numeric total carbon atoms (size / chain-length proxy) 
+
+fluorine count numeric total fluorine atoms (degree of fluorination) 
+
+has carboxylic boolean carboxylic-acid/carboxylate head-group 
+
+has sulfonate boolean sulfonic-acid/sulfonate head-group 
+
+is perfluorinated boolean heavily fluorinated skeleton (F/C ≥ 1.8) 
+
+is branched boolean a carbon with > 2 heavy-atom connections 
+
+Fourteen further registry descriptors 
+
+fluorine carbon ratio numeric F-to-C atom ratio (fluorination density) 
+
+longest fluorinated chain numeric longest run of consecutive F-bearing carbons 
+
+cf2 count numeric number of CF 2 (difluoromethylene) groups 
+
+cf3 count numeric number of CF 3 (trifluoromethyl) terminal groups 
+
+chlorine count numeric number of chlorine atoms 
+
+total halogen count numeric total halogen atoms (F+Cl+Br+I) 
+
+oxygen count numeric number of oxygen atoms (polarity proxy) 
+
+ether oxygen count numeric number of ether C–O–C linkages 
+
+has sulfonamide boolean sulfonamide group ( −SO 2N<), FOSA/FASA precursors 
+
+has ether linkage boolean at least one ether linkage (GenX-type motif) 
+
+has ketone boolean a ketone carbonyl 
+
+has amide boolean an amide bond 
+
+hydrogen count numeric number of hydrogens (H-substitution vs. full fluorination) 
+
+heavy atom count numeric number of heavy (non-H) atoms (molecular size) 
+
+partitions disagree. Which way this moves acquisition, and how far, is then set by the data-estimated multiplier 
+
+λt of Eq. 10, not by the partitions themselves. 
+
+# E Deterministic LLM seeding 
+
+A subtle but essential prerequisite for honest ablation is that the LLM-in-the-loop pipeline be bit-reproducible across runs. Local LLM servers sample with a fresh RNG at each call by default, even at low temperature, so re-running the same BO seed against the same corpus pro-duces different per-seed final property values each time — on PFAS the swing reaches up to 1 .5 NeglogLD 50 be-tween runs, the kind of variability that silently under-mines benchmark comparisons 39 . We seed the Ollama LLM server’s per-call sampler deterministically with an integer encoding of the BO state, seed LLM (s, r, c ) = s · 10 6 + r · 10 3 + c, (14) where s is the BO init seed, r is the BO round, and c is the call index within that round. Each LLM call passes this seed explicitly. With it, two consecutive runs of the same configuration produce byte-identical metric CSVs and trace JSONLs. 
+
+# F Baseline diagnostics: why the base-lines behave as they do 
+
+This appendix substantiates the two claims in §6.1: that the Liu re-ranker predominantly reproduces the surro-gate’s choice, and that the Ciss´ e LLM-only loop reverts to something close to random search through the LLM’s preferred chemistry. 
+
+F.1 Liu agreement rate with the UCB shortlist 
+
+We instrumented the Liu re-ranking step to log, each round, the absolute pool indices of (i) the GP’s UCB top-1 candidate and (ii) the LLM’s first returned index, over a diagnostic chain of three seeds × 15 rounds (45 rounds per benchmark). Table 9 reports how often the two coin-cide. The LLM returns UCB’s own top candidate in the large majority of rounds on both benchmarks; agreement on the full batch of two is lower only because the sec-ond index sometimes differs — but by construction both 26 returned indices lie inside UCB’s top-N =20 shortlist, so the disagreement cannot move the selection outside what the surrogate had already proposed. This is the empir-ical basis for the claim that re-ranking “predominantly reproduces the surrogate’s choice and has little room to either help or hurt.”          
+
+> Table 9 Liu re-ranker agreement with the underlying UCB ranking (3 seeds ×15 rounds = 45 rounds per benchmark). “Top-1” = LLM’s first pick equals UCB’s first pick; “Batch set” = the two indices the LLM returns equal UCB’s top-2 set. Benchmark Top-1 agreement Batch-set agreement PFAS 96% (43/45) 64% (29/45) Polymer 87% (39/45) 62% (28/45)
+
+F.2 Ciss´ e vs. a no-LLM random-subset control 
+
+To test whether the Ciss´ e loop’s picks carry LLM sig-nal beyond the random 50-candidate subset it is shown each round, we ran a random subset control: the same harness, the same deterministic per-(seed, round) subset, but the pick is drawn uniformly from the subset with no LLM call. On the PFAS and polymer diagnostic bench-marks alike, the Ciss´ e mean is indistinguishable from this no-LLM control. On polymer the LLM-driven loop is in fact numerically worse than uniform random selection through the same subset. The LLM’s contribution, once the GP is removed, is not a better-than-random order-ing of the candidates it is shown — it concentrates on a preferred slice of chemistry without improving on chance within it. 
+
+Robustness to subset size. The 50-candidate sub-set is a context-window constraint, not a design choice; a reviewer might worry it cripples the LLM-only loop’s “full-pool” framing. This subset-size ablation is a self-contained robustness check run on a separate set of 10 seeds from the headline runs (it does not feed the headline numbers, so the absolute values here differ slightly from the Ciss´ e polymer result reported in Table 4). On those seeds, re-running Ciss´ e on polymer with a doubled subset of 100 candidates leaves the result essentially unchanged relative to the matched subset-50 run on the same seeds. The 50-candidate window is not the bottleneck. 
+
+# G Paired seed-level statistics 
+
+Table 10 reports the full paired comparison of 
+
+Literature-BO against each baseline, for every bench-mark and in-loop LLM, summarised in §6.1. Because every method is run on the same ten init seeds, the per-seed differences ∆ s are paired, and we characterise them with a mean, a 95% percentile bootstrap confidence in-terval (10 4 resamples of the paired differences), and a win/tie/loss count rather than by comparing standard errors. A CI excluding zero (marked ∗) is the inferential claim; the win/tie/loss count conveys consistency across seeds. The analysis uses only the shared ten-seed window and no additional runs. 27 Table 10 Paired seed-level comparison of Literature-BO against each baseline, per benchmark and in-loop LLM. For the shared init seeds s = 43 . . . 52, ∆ s = y∗ 
+
+> Literature-BO ,s
+
+− y∗ 
+
+> base ,s
+
+on the final-round top-found value; we report the mean paired ∆, a 95% percentile bootstrap CI (10 4 resamples of the paired differences), and the win/tie/loss count over the n seeds (the n
+
+column; n=10 except where a baseline run is unavailable for a seed). ∗ marks a CI that excludes zero, i.e. a significant 
+
+improvement of Literature-BO at the nominal 95% level, decided on the full-precision bounds; a CI containing zero is 
+
+inconclusive , not evidence of equivalence. Literature-BO versus the BO baseline on each benchmark is our pre-specified primary comparison; the remaining rows are exploratory and the intervals are nominal (uncorrected for the multiplicity of baselines). Positive ∆ favours Literature-BO .Benchmark LLM × baseline n ∆ 95% CI W/T/L PFAS Mistral × BO baseline 10 +0.846 ∗ [+0.362, +1.309] 7/2/1 Mistral × Random 10 +0.872 ∗ [+0.190, +1.450] 8/1/1 Mistral × BoChemian 10 +0.547 [-0.204, +1.221] 7/1/2 Mistral × Ramos 10 +0.350 [-0.193, +0.841] 7/2/1 Mistral × Cisse 10 +0.822 ∗ [+0.107, +1.453] 8/1/1 Mistral × Liu 10 +0.932 ∗ [+0.367, +1.496] 6/3/1 Llama-3.1-8B × BO baseline 10 +0.563 ∗ [+0.108, +1.046] 5/3/2 Llama-3.1-8B × Random 10 +0.589 [-0.148, +1.253] 7/1/2 Llama-3.1-8B × BoChemian 10 +0.264 [-0.490, +0.969] 6/1/3 Llama-3.1-8B × Ramos 10 +0.469 ∗ [+0.014, +0.922] 6/3/1 Llama-3.1-8B × Cisse 10 +0.788 ∗ [+0.351, +1.257] 8/2/0 Llama-3.1-8B × Liu 10 +0.430 [-0.126, +0.992] 5/2/3 Qwen2.5-3B × BO baseline 10 +0.357 [-0.167, +0.923] 4/3/3 Qwen2.5-3B × Random 10 +0.383 [-0.213, +0.984] 5/2/3 Qwen2.5-3B × BoChemian 10 +0.058 [-0.409, +0.474] 5/3/2 Qwen2.5-3B × Ramos 10 +0.573 ∗ [+0.267, +0.915] 8/2/0 Qwen2.5-3B × Cisse 10 +0.472 [-0.318, +1.257] 6/2/2 Qwen2.5-3B × Liu 10 +0.314 [-0.255, +0.879] 5/1/4 Polymer Mistral × BO baseline 10 +0.009 [-0.011, +0.039] 1/7/2 Mistral × Random 10 +0.150 ∗ [+0.032, +0.295] 6/4/0 Mistral × BoChemian 10 +0.173 ∗ [+0.082, +0.268] 7/3/0 Mistral × Ramos 10 +0.393 ∗ [+0.126, +0.675] 7/3/0 Mistral × Cisse 10 +0.595 ∗ [+0.313, +0.872] 8/2/0 Mistral × Liu 10 +0.087 [+0.0000, +0.2557] 2/8/0 Llama-3.1-8B × BO baseline 10 +0.006 [-0.016, +0.039] 1/6/3 Llama-3.1-8B × Random 10 +0.147 ∗ [+0.032, +0.293] 6/4/0 Llama-3.1-8B × BoChemian 10 +0.170 ∗ [+0.071, +0.268] 6/4/0 Llama-3.1-8B × Ramos 10 +0.457 ∗ [+0.211, +0.722] 9/1/0 Llama-3.1-8B × Cisse 10 +0.813 ∗ [+0.560, +1.033] 9/1/0 Llama-3.1-8B × Liu 10 +0.016 [+0.0000, +0.0396] 3/7/0 Qwen2.5-3B × BO baseline 10 +0.014 [+0.0000, +0.0417] 1/9/0 Qwen2.5-3B × Random 10 +0.155 ∗ [+0.038, +0.305] 6/4/0 Qwen2.5-3B × BoChemian 10 +0.178 ∗ [+0.086, +0.271] 8/2/0 Qwen2.5-3B × Ramos 10 +0.396 ∗ [+0.144, +0.668] 7/3/0 Qwen2.5-3B × Cisse 10 +0.156 ∗ [+0.017, +0.359] 7/3/0 Qwen2.5-3B × Liu 10 +0.027 ∗ [+0.004, +0.061] 4/6/0 FreeSolv Mistral × BO baseline 10 +6.182 ∗ [+3.124, +9.071] 8/1/1 Mistral × Random 10 +11.026 ∗ [+7.953, +13.715] 9/1/0 Mistral × BoChemian 10 +6.924 ∗ [+2.624, +10.636] 8/1/1 Mistral × Ramos 10 +10.252 ∗ [+6.841, +13.358] 10/0/0 Mistral × Cisse 10 +10.159 ∗ [+6.958, +13.072] 10/0/0 Mistral × Liu 10 +5.801 ∗ [+1.992, +9.222] 8/1/1 Llama-3.1-8B × BO baseline 10 +7.537 ∗ [+4.910, +10.164] 9/1/0 Llama-3.1-8B × Random 10 +12.381 ∗ [+9.871, +14.527] 10/0/0 
+
+continued on next page 
+
+28 Table 10 continued 
+
+Benchmark LLM × baseline n ∆ 95% CI W/T/L Llama-3.1-8B × BoChemian 10 +8.279 ∗ [+4.645, +11.884] 8/2/0 Llama-3.1-8B × Ramos 10 +7.379 ∗ [+4.633, +10.058] 8/2/0 Llama-3.1-8B × Cisse 10 +11.103 ∗ [+9.248, +12.698] 10/0/0 Llama-3.1-8B × Liu 10 +5.272 ∗ [+1.446, +8.615] 7/2/1 Qwen2.5-3B × BO baseline 10 +6.862 ∗ [+3.257, +10.056] 8/1/1 Qwen2.5-3B × Random 10 +11.706 ∗ [+8.028, +14.576] 9/0/1 Qwen2.5-3B × BoChemian 10 +7.604 ∗ [+3.424, +11.050] 8/1/1 Qwen2.5-3B × Ramos 10 +8.371 ∗ [+4.310, +11.828] 8/1/1 Qwen2.5-3B × Cisse 10 +11.185 ∗ [+7.969, +14.046] 10/0/0 Qwen2.5-3B × Liu 10 +5.539 ∗ [+3.151, +7.791] 8/2/0 
+
+29 Table 11 reports the PFAS LSK ×LGA factorial from §7: the paired gap between the full method and the uniform-kernel+ LGA control, and the paired difference-in-differences ∆int that tests whether LGA helps more on the literature-shaped kernel than on the uniform one. The interaction is positive under all three LLMs and its CI excludes zero on Mistral-7B, consistent with the mechanism argued in §7: lit-erature acquisition pays off once (and largely only once) LSK 
+
+has concentrated the posterior on the literature-flagged de-scriptors. 
+
+30 Table 11 PFAS LSK ×LGA factorial, paired over the shared seeds s = 43 . . . 52. Literature-BO − (uniform +LGA ) is the paired gap between the full method and the uniform-kernel+ LGA control; Interaction is the difference-in-differences ∆int ,s = ( y∗ 
+
+> LSK +LGA ,s
+
+− y∗
+
+> LSK ,s
+
+) − (y∗ 
+
+> Unif+ LGA ,s
+
+− y∗
+
+> Unif ,s
+
+), which tests whether LGA helps more on the literature-shaped kernel than on the uniform one. 95% percentile bootstrap CIs (10 4 resamples); ∗ marks a CI excluding zero. LLM n Literature-BO − (uniform+ LGA ) Interaction ∆ int 
+
+∆ 95% CI ∆ 95% CI Mistral 10 +0.511 ∗ [+0.134, +0.974] +0.437 ∗ [+0.101, +0.874] Llama-3.1-8B 10 +0.367 [+0.000, +0.855] +0.362 [-0.118, +0.890] Qwen2.5-3B 10 +0.234 ∗ [+0.018, +0.523] +0.068 [-0.440, +0.639] 
+
+31

@@ -1,0 +1,963 @@
+Title: Steering Flexible-Size Molecular Generation via RL on Trans-Dimensional Flows
+
+URL Source: https://arxiv.org/pdf/2612.07744v1
+
+Published Time: Mon, 07 Dec 2026 03:20:01 GMT
+
+Number of Pages: 26
+
+Markdown Content:
+Preprint 
+
+# STEERING FLEXIBLE -S IZE MOLECULAR GENERATION VIA RL ON TRANS -D IMENSIONAL FLOWS 
+
+Adrien Goldszal 1,2 ∗ Malte Franke 3,4 Andreas Krause 3,4 
+
+> 1
+
+Ecole Polytechnique 2Universit´ e Paris Sciences et Lettres 3ETH Z¨ urich 4NCCR Catalysis 
+
+## ABSTRACT 
+
+Flexible-size generative models for structure-based molecular design allow size to adapt to the target objective, opening opportunities to out-of-distribution scientific discovery. However, steering such trans-dimensional processes with reinforce-ment learning (RL) requires accounting for actions that can change the state’s dimension along the generative trajectory, such as insertions and deletions. We introduce Transdimensional Flow Policy Optimization (TFPO), formulating RL finetuning of flexible-size generative models as a parameterized-action Markov decision process, in which discrete structural decisions select an action-space component and where variables such as continuous positions and discrete atom types and bonds are sampled conditionally within it. We instantiate TFPO on Morph, a trans-dimensional 3D molecular generator, and derive its corresponding per-step policy density. Across three settings, we evaluate TFPO and show through controlled ablations that directly optimizing dimension-changing deci-sions benefits both explicit size control and downstream property optimization. On QM9, we steer the model far beyond the pretraining size support, generating viable structures 4× larger than the training support mean. On GEOM-Drugs, RL with verifiable rewards increases strict validity from 93.1% to 98.2% while decreasing the strain energy and preserving the pretrained distribution. For pocket-conditioned ligand generation, fine-tuning the structural policy improves binding efficiency and successfully adapts ligand size to the target protein pocket. 
+
+## 1 INTRODUCTION 
+
+Figure 1: Reinforcement learning guided trans-dimensional generation of geometric graphs. From a prior graph ( g0), the generator updates molecular structure and atom count along a trajectory by sampling insertion, deletion, and substitution decisions while moving atoms in Euclidean space. TFPO uses group-relative advantages to shift the base distribution towards higher-reward molecules. 
+
+> ∗
+
+Corresponding author: adrien.goldszal@polytechnique.edu. Work conducted during an internship at ETH Z¨ urich. 
+
+1arXiv:2612.07744v1 [cs.LG] 4 Dec 2026 Preprint Generative models play a key role in accelerating molecular and materials design, but their practical value lies beyond matching the data distribution: most applications require steering the generation toward downstream objectives such as binding affinities, structural validity, or synthesizability. Re-inforcement Learning (RL) provides a principled framework to optimize such objectives, with recent work showing how to cast diffusion and flow-matching trajectories as Markov Decision Processes (MDPs) amenable to policy-gradient methods (Black et al., 2024; Liu et al., 2025). Recent approaches to structure-based molecular design operate on geometric graphs — multi-modal states that combine continuous geometry with discrete attributes. After drawing the number of atoms from the empirical distribution, most models generate molecules in a fixed-size space. Modeling insertion and deletion events that move the trajectory between state-space components of different dimensionality increases the model’s exploration capabilities. Morph (Franke et al., 2026) realizes this construction by coupling a coordinate flow, discrete graph edits, and dimension-changing jumps to generate variable-size 3D molecular graphs. Existing reward-guided methods address fixed-cardinality continuous, discrete, or multi-modal gen-erators, as well as variable-length categorical processes (Zhu et al., 2026; Wang et al., 2026a; Tang et al., 2026). Yet, RL policies for geometric graph generators that couple continuous coordinates and discrete attributes with dimension-changing jumps remain unexplored. Steering these genera-tors could enable out-of-distribution scientific discovery: by controlling insertion and deletion, RL can adapt molecular size to the target property without requiring a predefined target size distribution, potentially reaching sizes beyond those observed during pretraining. This raises a central question: 
+
+How can reinforcement learning jointly optimize molecular structure and size along a generative trajectory, and how does this flexibility benefit molecular design? 
+
+We introduce Transdimensional Flow Policy Optimization (TFPO), applying policy-gradient meth-ods to flexible-size geometric generators through an explicit trans-dimensional policy formulation. Our contributions are: 1. We cast the trans-dimensional multimodal generative trajectory as an MDP using the parameterized-action-space formalism and derive a tractable per-step policy density, jointly ac-counting for coordinate flows, discrete graph edits, and insertion/deletion jumps. 2. We demonstrate the capabilities of TFPO through size extrapolation beyond the pretraining sup-port, molecular quality improvement while preserving the pretrained size distribution, and im-proved protein-pocket binding efficiency with bidirectional ligand size adaptation. 3. Through controlled ablations we show the benefit of directly optimizing insertion and deletion decisions. Direct structural gradients substantially improve cardinality extrapolation on QM9 and improve pocket-binding affinity under a reward without an explicit size target on CrossDocked. 
+
+## 2 TRANS -DIMENSIONAL MDP S FOR FLEXIBLE -S IZE GEOMETRIC GRAPH 
+
+## GENERATION 
+
+Flexible-size generative models jointly model the number of atoms and the molecule’s geometry, allowing molecular size to respond to the target objective. For policy-gradient fine-tuning, the ac-tion can therefore vary in dimension and composition across steps: at each step the policy samples a structural decision that determines the successor’s cardinality (e.g. by inserting, substituting or deleting an atom) and, depending on the decision, also determines the change of continuous and dis-crete variables. The per-step density must therefore be defined on a state-dependent action space. We formalize this structure for general trans-dimensional processes before instantiating it for molecular generation with Morph (Franke et al., 2026). 2.1 TRANS -D IMENSIONAL GENERATIVE MDP S
+
+We cast a time-discretized generative process as a finite-horizon MDP defined by the tuple 
+
+(S, A, ρ 0, P, R ) where S is the state space, A is the action space, ρ0 is the initial-state distribu-tion, P is the transition kernel, and R is the reward. We call the current object being generated the 2Preprint generative state and denote its state space by 
+
+X = G
+
+> n≥1
+
+Xn (1) where Xn contains states with n elements. At integration step k, the generative state is xk ∈ X nk ,and enters the MDP as sk = ( xk, t k) ∈ S . Dimension-changing events may move the process between state-space components, such that nk+1 ̸ = nk and the dimensions of the generative state and action may vary along a trajectory. We model the state-dependent action space using the parameterized-action-space formalism (Mas-son et al., 2016; Hausknecht & Stone, 2016). We define A(s) ⊆ A as the set of actions admissible at state s, and Γ( s) the set of possible discrete structural decisions. Then let γ ∈ Γ( s) be a discrete structural decision, and Aγ (s) be the space of content variables available under that decision. An action is a pair a = ( γ, η ) with η ∈ A γ (s), such that 
+
+A(s) = G
+
+> γ∈Γ( s)
+
+({γ} × A γ (s)) . (2) The action-space components may differ both in dimension and in the continuous and discrete vari-ables they contain. A policy on this space can be viewed as a mixture over these components (Eise-nach et al., 2019, App. B.5). Its density at a = ( γ, η ) factorizes as πθ (a | s) = πθ (γ | s) πθ (η | s, γ ).Here, the first factor is the probability of selecting the structural decision and hence the correspond-ing action-space component, and the second is the conditional density of its content variables. In our trans-dimensional setting, γ specifies which elements of xk persist, are deleted, or are created, while η contains the continuous and discrete content defined for that structural decision. Because 
+
+γ is sampled by the policy rather than supplied by the transition kernel, its probability contributes to log πθ (ak | sk). Thus, every realized structural decision, including choosing not to perform an action (no-op), contributes to the policy score, whereas a content variable is scored only when it is present in Aγ (s).In this work, we consider terminal rewards r(xT ), and assume ρ0 and P do not depend on θ. Writing 
+
+T for the number of integration steps, let τ = ( s0, a 0, . . . , s T ) denote a trajectory with induced distribution pθ (τ ), the objective and its policy gradient are: 
+
+J(θ) = Eτ ∼pθ
+
+r(xT ), ∇θ J(θ) = Eτ ∼pθ
+
+h
+
+r(xT ) 
+
+> T−1
+
+X
+
+> k=0
+
+∇θ log πθ (ak | sk)
+
+i
+
+(3) The action enters the estimator only through the scalar log πθ (ak | sk) so neither its varying dimen-sion nor its mix of continuous and discrete channels need estimator-specific treatment. 2.2 GENERATOR AND TRAJECTORY MDP ON MOLECULAR GRAPHS 
+
+Molecular state space. Let A, B, and C be the sets of atom types, bond types and formal charges. A molecule with n atoms is represented as an indexed geometric graph g = ( n, V, E ) where V =(pi)ni=1 , pi = ( ai, x i) ∈ A × R3, and E = [ eij ]ni,j =1 ∈ S n(B), with Sn(B) the set of symmetric 
+
+n × n bond-type matrices. Writing Rn×30 for the zero-center-of-mass coordinate space and nmax for the maximum atom count used in practice, the indexed, centered MDP generative state space is: 
+
+g ∈ G =
+
+> nmax
+
+G
+
+> n=1
+
+An × Rn×30 × S n(B). (4) This is an instance of equation 1, with Xn = An × Rn×30 × S n(B). At integration step k, let 
+
+gk ∈ G denote the generative state and nk its number of atoms with the corresponding MDP state 
+
+sk = ( gk, t k). Formal charges are terminal readouts and are not part of the evolving state space. 
+
+Action. At each step, Morph may substitute or delete existing atoms, substitute bonds, and insert new atoms. Let d = ( di)nk 
+
+> i=1
+
+denote the node-edit decisions, with di ∈ { NO -OP , SUB , DEL }, and let 
+
+z = ( zi)nk 
+
+> i=1
+
+denote the insertion decisions, with zi ∈ { 0, 1}. We define S the set of surviving atoms, 
+
+I the set of sites inserting new atoms, and ES (d) the set of unordered pairs of surviving atoms: 
+
+S = {i : di̸ = DEL }, I = {i : zi = 1 } ES (d) = {(i, j ) : i < j, i, j ∈ S}
+
+3Preprint 
+
+Figure 2: A trans-dimensional action ak = ( γk, η k) in Morph. The structural decision γk selects the action-space component, while the conditional content ηk specifies updated coordinates, substituted atom and bond types, and the position, type, and incident bonds of inserted atoms, yielding gk+1 .Non-highlighted structural decisions are no-ops. Movement is not shown for simplicity. Conditional on d, let b = ( bij )(i,j )∈ES denote the bond-edit decisions, with bij ∈ { NO -OP , SUB }.The structural decision γ = ( d, b, z ) is therefore: 
+
+γ = ( d, b, z ) ∈ Γnk := G
+
+> d∈{ NO -OP ,SUB ,DEL }nk
+
+{d} × { NO -OP , SUB }ES (d) × { 0, 1}nk . (5) A node i may simultaneously satisfy di = DEL and zi = 1 , where the existing atom is deleted and the new atom inserted at that site remains in the successor. The structural decision γ then selects the action-space component: 
+
+Aγ (sk) = R3|S|
+
+| {z } 
+
+> surviving positions
+
+× A |{ i:di=SUB }| 
+
+| {z }
+
+> substituted atom types
+
+× B |{ (i,j )∈ES :bij =SUB }| 
+
+| {z }
+
+> substituted bond types
+
+× (R3 × A)|I|
+
+| {z }
+
+> inserted atoms
+
+× B |I|| S|
+
+| {z } 
+
+> inserted–existing edges
+
+× B (|I| 
+
+> 2
+
+)
+
+| {z } 
+
+> inserted–inserted edges
+
+. (6) Here B includes the no-bond type, so every new atom pair carries one bond-type variable. The successor contains nk+1 = |S| + |I| atoms. At the terminal step, the component additionally contains C nk+1 for the final formal charges; intermediate charge predictions are not action variables because they are neither observed by the model nor retained in the generated output. 2.3 PER -S TEP POLICY DENSITY 
+
+For an action ak = ( γk, η k), we separate the conditional content ηk into the coordinate updates of surviving atoms and the remaining content variables. The policy factorization then yields: 
+
+log πθ (ak | sk) = log πstruct  
+
+> θ
+
++ log πcoord  
+
+> θ
+
++ log πcontent  
+
+> θ
+
+(7) where log πstruct  
+
+> θ
+
+scores γk, log πcoord  
+
+> θ
+
+scores the stochastic coordinate updates of surviving atoms, and log πcontent  
+
+> θ
+
+scores the remaining variables sampled conditionally on γk, including substitutions, inserted atoms and edges, and, at the terminal step, charges. Per-channel scoring domains and explicit distributions are given in Appendix C. 
+
+Positions. Following RL finetuning of continuous flow-based policies (Liu et al., 2025; Zhang et al., 2025), we add stochastic noise to the deterministic coordinate update to enable spatial explo-ration, here with a fixed variance Gaussian kernel σexplore . Using ∆t = tk+1 − tk and defining ˆx1,i 
+
+the predicted clean position, for each surviving atom i ∈ S:
+
+xi,t +∆ t ∼ N  xi,t + ˆ vi ∆t, σ 2explore I, ˆvi = ˆx1,i − xi,t 
+
+1 − t , (8) 4Preprint 
+
+Structural decisions and conditional content. Morph’s continuous-time edit rates are discretized into categorical or Bernoulli distributions over the structural decisions d, b, and z (Appendix C). Every realized decision contributes to log πstruct  
+
+> θ
+
+, including no-op’s and non-selected insertions. The conditional-content term contains only variables present in the selected component Aγ (sk).Importantly, the policy action is defined only in terms of the realized structural decision and the molecular content. We therefore marginalize out latent auxiliary variables not contained in the final policy action. For example, inserting an atom requires sampling the joint of position and type from a typed Gaussian mixture ( K components indexed by ℓ, weights wℓ), where the mixture component is marginalized out: 
+
+log πins  
+
+> θ
+
+(x, a ) = logsumexp ℓ
+
+h
+
+log wℓ + log N (x | μℓ, σ 2 
+
+> ℓ
+
+I) + log patom ,ℓ [a]
+
+i
+
+, (9) with an additional term log pcharge ,ℓ [c] at the terminal step, where charges enter gT . Bonds involving inserted atoms are scored analogously under their marginal mixture distributions (Appendix C). 2.4 RL A LGORITHM INSTANTIATION 
+
+We instantiate TFPO using Group-Relative Policy Optimization (GRPO) (Shao et al., 2024) with a clipped surrogate objective and a reference-policy penalty toward the pretrained model πref . At each update, we sample a batch of B trajectories under the rollout policy πold , partitioned into groups of 
+
+G trajectories sharing the same prior graph g0 ∼ ρ0. For each realized action aik, we define the group-relative advantage and per-step importance ratio: 
+
+ˆAi = r(giT ) − μi
+
+σi + δ , (μi, σ i) = mean , std r(gi′ 
+
+> T
+
+) i′∈grp( i), ρik(θ) = πθ (aik | sik)
+
+πold (aik | sik) . (10) We use δ = 10 −6 for numerical stability. When all rewards within a group are identical, ˆAi = 0 , and the group contributes no reward-driven policy-gradient signal. We optimize the clipped objective: 
+
+L(θ) = − 1
+
+B
+
+> B
+
+X
+
+> i=1
+
+1
+
+T 
+
+> T−1
+
+X
+
+> k=0
+
+min 
+
+
+
+ρik(θ) ˆAi, clip  ρik(θ), 1 − ϵ, 1 + ϵ ˆAi
+
++ β bDKL (πθ ∥ πref ) , (11) where ϵ is the clipping threshold and β controls the strength of reference regularization. The log den-sities entering the importance ratio in equation 10 are computed using the factorization in equation 7. Re-scoring evaluates the numerator and denominator at the same realized action ak = ( γ, η k). Both densities therefore lie on the same action-space component selected by γ. The construction of the reference-policy penalty is detailed in Appendix D. 
+
+## 3 EXPERIMENTS 
+
+We investigate three complementary aspects of reward-guided flexible-size generation, both when size is an explicit optimization objective and an adaptive degree of freedom for property-driven molecular design. (1) We study whether directly optimizing dimension-changing decisions enables cardinality extrapolation beyond the pretraining support. (2) We examine whether verifiable rewards can improve molecular quality while preserving the pretrained distribution (3) We assess whether learning dimension-changing decisions benefits downstream molecular optimization when the desired size is not known beforehand. 3.1 CARDINALITY EXTRAPOLATION BEYOND THE TRAINING SUPPORT 
+
+We first investigate whether direct reward supervision of dimension-changing decisions enables the generator to reach molecular sizes substantially beyond those observed during pretraining. 
+
+Setup. We pretrain Morph on QM9 (Ramakrishnan et al., 2014), a dataset of more than 100k small organic molecules, containing at most 29 atoms, and optimize final atom count, assigning zero reward to RDKit invalid molecules. We apply a canonical-SMILES diversity penalty by adopting the occurrence-bucketed penalization strategy introduced by REINVENT (Loeffler et al., 2024) to 5Preprint 10 20 30 40 50 60 70 80 90                                                                             
+
+> Atom count (heavy + hydrogen)
+> 020 40 60 80 100
+> Valid molecules per 1000 sampled  Base (QM9) Round 1 Round 2 Round 3
+> Mean Atoms Max Validity ↑POSE BUSTERS ↑Div. ↑
+> Base (QM9) 17.6 27 0.990 0.936 0.897 TFPO, R1 44 .4±2.753 0.905 ±0.033 0.900 ±0.038 0.779 TFPO, R2 59 .5±4.771 0.871 ±0.095 0.859 ±0.108 0.739 TFPO, R3 77 .7±3.886 0.866 ±0.035 0.823 ±0.049 0.714 A1: stop-grad, R3 36 .8±4.350 0.976 ±0.004 0.974 ±0.005 0.821 A2: ref. rates, R3 31 .5±1.841 0.952 ±0.018 0.947 ±0.018 0.842 SemlaFlow + bandit, R3 13 .4±2.421 0.001 ±0.001 0.000 0.708
+
+Figure 3: Steering QM9 beyond the training size support. Top: atom-count distributions across the size curriculum. RDKit-valid molecules only, 1000 generated per seed. Line is the mean density over 3 training seeds, band ±1 std. Unit-width bins are convolved with a Gaussian of σ = 1 .6 atoms. Bottom: corresponding metrics averaged over seeds including final-round structural ablations and the SemlaFlow baseline. discourage mode collapse onto a single large scaffold. We repeat this finetuning process multiple times in a curriculum fashion, each model being KL-anchored to its previously trained version. To isolate the contribution of trans dimensional policy optimization, we compare full TFPO against two same-backbone ablations: (A1) stopping insertion/deletion gradients through the structural pol-icy score, and (A2) sampling insertion/deletion decisions from the frozen reference policy. We additionally evaluate a fixed-cardinality SemlaFlow (Irwin et al., 2025) baseline with an externally optimized size distribution using a Thompson-sampling bandit based on (Wang et al., 2026b). All experiments use the same reward and RL fine-tuning budget, with three independent training seeds on 600 RL updates. Further details are provided in Appendix E. 
+
+Insight 1. Directly optimizing insertion and deletion enables molecular size extrapolation far beyond the pretraining support while retaining substantial geometric validity. 
+
+Results. Figure 3 shows the atom-count distribution of the QM9-pretrained base model and of each curriculum round, and reports the corresponding metrics. The pretrained model is concentrated between 13 and 23 atoms, while the curriculum rounds move the distribution to a mean of 77 .7 ±
+
+3.8 atoms — 4.4× the training mean and entirely outside the training support. This confirms that the trans-dimensional policy gradient propagates reward through insertion and deletion decisions, enabling extrapolation to molecular sizes beyond those represented in the training data. Chemical validity remains high across rounds ( 0.905 to 0.866 ), while PoseBusters (Buttenschoen et al., 2024)validity decreases from 0.900 to 0.823 . Despite the QM9 reward containing no geo-metric term and geometry not being directly optimized, the results showcase substantial size and geometry extrapolation. The ablations highlight the importance of structural policy optimization and the benefit of directly optimizing dimension-changing decisions: after three rounds, A1 and A2 reach only 36 .8 and 31 .5
+
+atoms, respectively, compared with 77 .7 for full TFPO, with the gap widening across rounds. Sem-laFlow initially grows to 28 .5 atoms in round 1, but subsequently collapses to 13 .4 atoms at only 
+
+0.001 validity by round 3. Full ablations are reported in Appendix E. 6Preprint Table 1: GEOM-Drugs. Literature numbers from Vonessen et al. (2026); ours are mean over 3 seeds 
+
+× 1000 molecules. Strain is aggregated as the median, matching their protocol. Method #Params Validity ↑ Novelty ↑ Diversity ↑ POSE BUSTERS ↑ Strain ↓
+
+TABASCO-spicy 59M 0.97 0.90 0.89 0.92 15.07 + guidance 59M 0.97 0.92 0.89 0.94 19.23 Morph (base) 40.8M 0.96 0.99 0.88 0.91 16.61 Morph + TFPO 40.8M 0.99 0.99 0.88 0.94 13.38 base 1 2       
+
+> curriculum round
+> 0.92 0.93 0.94 0.95 0.96 0.97 0.98
+> strict validity ↑
+> 0.931
+> 0.982
+> (a) Optimized reward
+> 13 14 15 16 17 18 19
+> PoseCheck strain ↓ (median, kcal/mol)
+> 0.88 0.90 0.92 0.94 0.96
+> PoseBusters validity ↑
+> GEOM-Drugs
+> (b) Emergent physical quality
+> SemlaFlow TABASCO spicy
+> TABASCO + guidance
+> 1
+> Morph (base)
+> Morph + TFPO
+
+Figure 4: Validity optimization induces emergent physical quality. (a) Strict validity, the opti-mized RL reward, across two GEOM curriculum rounds (base = pretrained Morph). (b) The cor-responding curriculum in the PoseBusters–PoseCheck strain plane. Morph points are means over 3 training seeds; bands and shaded regions indicate ±1 std. Literature points comprise TABASCO variants and baselines re-evaluated by Vonessen et al. (2026); lower-performing methods outside the axis ranges are omitted for readability. The dashed line marks the GEOM-Drugs PoseBusters level. 3.2 IMPROVING MOLECULAR QUALITY WITH VERIFIABLE REWARDS 
+
+Having demonstrated that TFPO can substantially shift the molecular size distribution, we next investigate whether it can improve molecular quality when size itself is not a design objective. 
+
+Setup. We pretrain a Morph model on GEOM-Drugs (Axelrod & G´ omez-Bombarelli, 2022), then fine-tune it using a strict binary validity reward (RDKit sanitizable, single fragment, radical-free) on the final generated molecule. Fine-tuning proceeds over two curriculum rounds, each KL-anchored to the previous checkpoint (Table 9). As in Section 3.1, we include an occurrence-bucketed canonical-SMILES diversity wrapper. 
+
+Insight 2. A simple chemical validity reward can improve 3D molecular quality while preserv-ing the pretrained size distribution and diversity. 
+
+Results. RL-steering successfully increases the rewarded strict-validity rate from 93 .1% to 
+
+98 .2% , as well as the broader RDKit-sanitizable validity ( 96 .3% → 99 .2% ). PoseBusters validity, despite not being optimized directly through the reward, rises from 90 .6% to 94 .2% , matching the GEOM-Drugs training set itself ( 0.94 ). Similarly PoseCheck (Harris et al., 2023) strain energy falls from 16 .6 ± 0.4 to 13 .4 ± 0.5 kcal/mol. Details on the geometric PoseBusters checks are in Appendix Table 11. 
+
+Comparison to test-time guidance. Figure 4 places the curriculum trajectory on the PoseBusters-strain plane against TABASCO (Vonessen et al., 2026), a strong baseline for physical validity, and its distance-bounds guidance. Both methods reach the 0.94 reference-data level. While TABASCO’s 7Preprint guidance is a per-sample correction, raising PoseBusters by 0.02 at a 7× increase in sampling cost and converging to higher strain ( 15 .07 → 19 .23 ), our reward fine-tuning is amortized and delivers a larger +0 .035 PoseBusters gain and moves strain in the opposite direction ( 16 .61 → 13 .38 ). There-fore guidance satisfies a distance constraint at the price of strain, whereas validity RL improves both. 
+
+Distributional fidelity. The gains are accompanied by minimal change in molecular coverage. Uniqueness remains at 100% , novelty is unchanged ( 99 .7% → 99 .6% ), and mean pairwise ECFP6 Tanimoto distance is flat ( 0.884 → 0.884 ). Mean molecule size falls slightly, from 45 .4 to 42 .8
+
+atoms, raising the atom-count KL to GEOM from 0.053 to 0.106 (Appendix Fig. 6); atom-, bond-and charge-type distributions are unchanged. 3.3 ADAPTIVE -S IZE POCKET -C ONDITIONED LIGAND GENERATION 
+
+We finally investigate whether learning dimension-changing decisions can benefit a downstream design objective by allowing molecular size to adapt to the target. We study TFPO in the setting of pocket-conditioned ligand generation. Given a protein pocket, the model generates a ligand and its 3D pose while balancing binding affinity, drug-likeness, synthesiz-ability, and geometric validity. Existing pocket-conditioned generators such as DiffSBDD (Schneu-ing et al., 2024) and MolPilot (Qiu et al., 2025a), as well as DePPA (Xue et al., 2026) which simi-larly fine-tunes a pocket-conditioned diffusion model with reinforcement learning, sample the ligand atom count before denoising and hold it fixed throughout the trajectory. Morph instead allows the per-pocket reward optimization to adapt ligand size to the target. 
+
+Setup. We pretrain a pocket-conditional Morph model on CrossDocked2020 (Francoeur et al., 2020) and evaluate on the standard 100 -pocket test split. Unlike Section 3.2, we perform per-pocket test-time optimization and run a fixed number of TFPO updates against each target. To isolate the contribution of structural policy optimization, we compare full TFPO against the A2 reference insertion/deletion rate ablations. Following DePPA, we map property ranks within each gated roll-out group to standard-normal quantiles and combine them into a weighted reward combining size-normalized affinity, QED, SA, geometry, and diversity. Unless stated, all TFPO experiments use a PoseBusters geometry reward gate. For comparison with DePPA, which does not reward molecular geometry, we additionally evaluate TFPO without it, ex-amining the affinity–geometry trade-off. We report Vina Score on generated poses and PoseBusters validity using the metric definitions of MolPilot (Qiu et al., 2025a); details are in Appendix G.2. 
+
+Insight 3. Learning insertion and deletion decisions improves binding affinity, with ligand size adapting to the protein pockets. 
+
+Results. TFPO improves Vina Score from −5.72 to −7.40 ± 0.05 kcal/mol, while increasing QED ( 0.55 → 0.60 ), SA ( 0.71 → 0.82 ), and diversity ( 0.726 → 0.754 ). The structural ablations isolate an additional contribution beyond ordinary molecular RL: A2 reaches a Vina Score of 
+
+−6.80 compared with −7.40 for full TFPO. Thus, directly scoring structural decisions and allowing insertion/deletion rates to adapt contribute to affinity optimization even without an explicit cardinality reward. For a more direct comparison with DePPA, we remove the PoseBusters geometry gate. Under this setting, TFPO further improves Vina Score to −8.85 ± 0.09 , surpassing DePPA ( −8.50 ), while matching or improving their conformational quality (median strain energy 199 vs. 299 and redocking RMSD < 2 ˚A in 51 .3% vs. 51 .8% of cases). Although PoseBusters validity decreases from 0.88 to 
+
+0.61 , the gated configuration achieves substantially lower strain energy (median 53 .0), illustrating the affinity–geometry trade-off. Detailed results are provided in Appendix G. 
+
+Ligand size adaptation across pockets. While rewarding raw Vina encourages ligand growth, our size-normalized affinity reward instead encourages binding efficiency (Figure 5a). Affinity im-proves in 94 /100 pockets, with mean Vina Score improving by 1.68 kcal/mol while mean ligand size decreases from 22 .8 to 20 .6 heavy atoms. The policy adapts size bidirectionally, growing ligands in 
+
+34 pockets and shrinking them in 66 (Figure 5b), improving affinity in both directions. 8Preprint Table 2: Pocket-conditioned ligand generation on CrossDocked2020 , 100 test pockets × 100 
+
+ligands. TFPO results are averaged over 3 training seeds. Structural policy optimization improves binding affinity beyond the ablations, while removing the geometry gate surpasses DePPA in affinity. Baselines from Xue et al. (2026): AliDiff (Gu et al., 2024), MolJO (Qiu et al., 2025b). 
+
+Vina Score ↓ Vina Min ↓ QED ↑ SA ↑ Div ↑ Size Complete ↑ PB-Valid ↑
+
+Reference ligands −6.36 −6.71 0.48 0.73 — 22.8 1.000 0.950 
+
+Generative — Amortized pocket-conditioned generation 
+
+DiffSBDD −1.44 −4.52 0.47 0.58 0.73 24.4 0.932 0.376 MolPilot −6.88 −7.23 0.56 0.74 0.69 22.6 0.979 0.959 
+
+Morph (base) −5.72 −6.83 0.55 0.71 0.73 22.8 0.974 0.81 
+
+Optimization — Per-pocket reward optimization 
+
+AliDiff −7.07 −8.09 0.50 0.57 0.73 24.4 0.926 —MolJO −7.52 −8.33 0.56 0.78 0.66 22.8 0.973 —DePPA −8.50 −8.91 0.57 0.69 0.78 21.2 0.953 —TFPO, A2 ref. rates −6.80 −7.72 0.61 0.82 0.77 19.7 0.975 0.88 TFPO, gate ON −7.40 −8.28 0.60 0.82 0.75 20.6 0.978 0.88 TFPO, gate OFF −8.85 −9.65 0.57 0.73 0.71 23.4 0.950 0.61 10 20 30 40 50 
+
+heavy atoms 
+
+> 0246810 12
+> binding score −Vina ↑  (kcal/mol)
+> Morph (base), LE 0.251 crystal ligands, LE 0.279 Morph + TFPO (ours), LE 0.359
+
+(a) Rays show aggregate ligand efficiency (LE), 
+
+−Vina /HAC where HAC denotes heavy-atom count. Small points are per-pocket means and large markers are pooled ligand means. −15 −10 −5 0 5 10 
+
+Δ heavy atoms (RL − base) 
+
+> 01234
+> affinity gained ↑  (kcal/mol vs base)
+
+(b) Change in per-pocket mean heavy-atom count against affinity gained over the base generator, all 100 
+
+pockets. Four pockets fall outside the plotted range and are clipped to the nearest edge as hollow trian-gles. 
+
+Figure 5: Binding affinity and ligand size after fine-tuning. (a) The fine-tuned policy moves up and to the left: more binding from fewer atoms. (b) It gains affinity as ligand size shifts in both directions. 
+
+## 4 RELATED WORK 
+
+Multimodal and trans-dimensional generators. Multimodal molecular generators couple con-tinuous coordinates with discrete attributes, for example through coordinate flows and CTMCs over atom and bond types (Campbell et al., 2024; Dunn & Koes, 2026). Separately, trans-dimensional generative models allow cardinality to change during sampling through operations such as inser-tion, deletion, or splitting (Campbell et al., 2023; Havasi et al., 2025; Billera et al., 2026). Morph (Franke et al., 2026) combines these two directions, coupling coordinate flow, discrete graph ed-its, and insertion-deletion jumps over variable-size 3D molecular graphs. We give a more detailed comparison of these generators under the parameterized-action-space formalism in Appendix A. 9Preprint 
+
+Reward-guided steering. Policy-gradient methods have been used to fine-tune continuous diffu-sion and flow models (Black et al., 2024; Liu et al., 2025; Zhang et al., 2025), as well as discrete CTMC and graph generators (Zekri & Boull´ e, 2025; Wang et al., 2026a; Zhu et al., 2026). Exist-ing approaches largely operate at fixed cardinality. In Graph-GRPO (Zhu et al., 2026), graph size is sampled before denoising and remains fixed within a trajectory; an adaptive prior can reweight sizes across rollouts, but size is not itself a scored policy decision. Fixed-dimensional multimodal generators have been steered using guidance or preference optimization (Lin et al., 2025; Huang & Zhang, 2025). A2D2 (Tang et al., 2026) addresses variable-length discrete diffusion, but uses trajectory weighting rather than a per-step action density, and inserted positions are initially masked rather than generated jointly with their content. Our setting instead requires scoring decisions that change dimensionality and determine the continuous and discrete variables in the resulting action. 
+
+## 5 LIMITATIONS & F URTHER WORK 
+
+Scaling to broader discovery objectives. As with reward-guided fine-tuning more generally, the effectiveness of TFPO depends on the capabilities of the pretrained generator and its ability to sam-ple informative candidates. While our QM9 experiment demonstrates substantial cardinality extrap-olation, scaling TFPO to stronger pretrained generators and more complex chemical objectives could enable broader out-of-distribution molecular discovery. Applying and extending our formulation to other trans-dimensional generators is another promising direction. 
+
+Learning and computational efficiency. Credit assignment from terminal rewards and the cost of long generative trajectories and expensive reward oracles are shared challenges of reward-guided generative modeling. While our ablations demonstrate effective credit assignment to dimension-changing decisions, learned critics and intermediate reward shaping could provide finer-grained su-pervision. Moreover, we show in our pocket-conditioned experiments that scoring insertion/deletion decisions introduces negligible computational overhead. Promising directions for scaling reward-guided molecular design could therefore come from reducing trajectory length through few-step modeling approaches and amortizing optimization across targets. 
+
+## 6 CONCLUSION 
+
+We introduced Transdimensional Flow Policy Optimization (TFPO), a framework for applying policy-gradient fine-tuning to flexible-size geometric generators. By formulating structural deci-sions as part of a parameterized action space, we derive a per-step policy density that jointly scores changes in cardinality and molecular content in Morph. Controlled ablations show that directly optimizing insertion and deletion decisions enables substantially stronger cardinality extrapolation on QM9 and improves pocket-conditioned binding affinity even without an explicit size reward. Complementary experiments on GEOM-Drugs demonstrate effective sparse-reward validity opti-mization. Together, these findings establish structural policy optimization as a practical mechanism for steering molecular size jointly with geometry and chemical composition, rather than fixing car-dinality before generation. 
+
+## 7 ACKNOWLEDGEMENTS 
+
+This publication was created as part of NCCR Catalysis (grant numbers 180544 and 225147), a National Centre of Competence in Research funded by the Swiss National Science Foundation. A.G. acknowledges financial support from the Zeno Karl Schindler Foundation through its Master Thesis Grant. 10 Preprint AI USE STATEMENT 
+
+In this work, generative AI was used for providing feedback on research framing and methodology as well as implementing certain methods and experiments through code. All AI-assisted work was reviewed and checked and we take responsibility for the final content of this work, including text, claims or artifacts produced with the aid of generative AI. 
+
+## REFERENCES 
+
+Simon Axelrod and Rafael G´ omez-Bombarelli. GEOM, energy-annotated molecular conformations for property prediction and molecular generation. Scientific Data , 9(1):185, 2022. doi: 10.1038/ s41597-022-01288-4. URL https://doi.org/10.1038/s41597-022-01288-4 .Lukas Billera, Hedwig Nora Nordlinder, Jack Collier Ryder, Anton Oresten, Aron St˚ almarck, Theodor Mosetti Bj¨ ork, and Ben Murrell. Branching flows: Discrete, continuous, and mani-fold flow matching with splits and deletions. In Advances in Neural Information Processing Sys-tems 39 (NeurIPS 2026) , volume 39, 2026. URL https://arxiv.org/abs/2511.09465 .arXiv:2511.09465. Kevin Black, Michael Janner, Yilun Du, Ilya Kostrikov, and Sergey Levine. Training diffusion models with reinforcement learning. In International Conference on Learning Representations (ICLR) , 2024. URL https://arxiv.org/abs/2305.13301 .Martin Buttenschoen, Garrett M. Morris, and Charlotte M. Deane. PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences. Chemical Sci-ence , 15(9):3130–3139, 2024. doi: 10.1039/D3SC04185A. URL https://doi.org/10. 1039/D3SC04185A .Andrew Campbell, William Harvey, Christian Weilbach, Valentin De Bortoli, Tom Rainforth, and Arnaud Doucet. Trans-dimensional generative modeling via jump diffusion models. In Advances in Neural Information Processing Systems 36 (NeurIPS 2023) , volume 36, 2023. URL https: //arxiv.org/abs/2305.16261 .Andrew Campbell, Jason Yim, Regina Barzilay, Tom Rainforth, and Tommi Jaakkola. Genera-tive flows on discrete state-spaces: Enabling multimodal flows with applications to protein co-design. In Ruslan Salakhutdinov, Zico Kolter, Katherine Heller, Adrian Weller, Nuria Oliver, Jonathan Scarlett, and Felix Berkenkamp (eds.), Proceedings of the 41st International Confer-ence on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 5453–5512. PMLR, 21–27 Jul 2024. URL https://proceedings.mlr.press/v235/ campbell24a.html .Ian Dunn and David R. Koes. FlowMol3: flow matching for 3D de novo small-molecule generation. 
+
+Digital Discovery , 5(5):2052–2066, 2026. doi: 10.1039/D5DD00363F. URL https://doi. org/10.1039/D5DD00363F .J´ erˆ ome Eberhardt, Diogo Santos-Martins, Andreas F. Tillack, and Stefano Forli. AutoDock Vina 1.2.0: New docking methods, expanded force field, and Python bindings. Journal of Chemical Information and Modeling , 61(8):3891–3898, 2021. doi: 10.1021/acs.jcim.1c00203. Carson Eisenach, Haichuan Yang, Ji Liu, and Han Liu. Marginal policy gradients: A unified family of estimators for bounded action spaces with applications. In Proceedings of the 7th International Conference on Learning Representations (ICLR) , New Orleans, LA, USA, May 2019. OpenRe-view.net. URL https://openreview.net/forum?id=HkgqFiAcFm .Paul G. Francoeur, Tomohide Masuda, Jocelyn Sunseri, Andrew Jia, Richard B. Iovanisci, Ian Snyder, and David R. Koes. Three-dimensional convolutional neural networks and a cross-docked data set for structure-based drug design. Journal of Chemical Information and Mod-eling , 60(9):4200–4215, September 2020. doi: 10.1021/acs.jcim.0c00411. URL https: //doi.org/10.1021/acs.jcim.0c00411 .11 Preprint Malte Franke, Stefan P. Schmid, ˇ Zarko Ivkovi´ c, Kjell Jorner, and Andreas Krause. Generative molecular morphing for flexible-size design via unbalanced optimal transport. In Advances in Neural Information Processing Systems 39 (NeurIPS 2026) , volume 39, 2026. URL https: //arxiv.org/abs/2606.07239 . arXiv:2606.07239. Siyi Gu, Minkai Xu, Alexander Powers, Weili Nie, Tomas Geffner, Karsten Kreis, Jure Leskovec, Arash Vahdat, and Stefano Ermon. Aligning target-aware molecule diffusion models with exact energy optimization. In Advances in Neural Information Processing Systems 37 (NeurIPS 2024) ,volume 37, 2024. Charles Harris, Kieran Didi, Arian R. Jamasb, Chaitanya K. Joshi, Simon V. Mathis, Pietro Li` o, and Tom L. Blundell. PoseCheck: Generative models for 3D structure-based drug design produce unrealistic poses. In Machine Learning for Structural Biology Workshop at NeurIPS 2023 , 2023. URL https://www.mlsb.io/papers_2023/PoseCheck_Generative_Models_ for_3D_Structure-based_Drug_Design_Produce_Unrealistic_Poses.pdf .Matthew Hausknecht and Peter Stone. Deep reinforcement learning in parameterized action space. In Proceedings of the International Conference on Learning Representations (ICLR) , San Juan, Puerto Rico, May 2016. URL https://arxiv.org/abs/1511.04143 .Marton Havasi, Brian Karrer, Itai Gat, and Ricky T. Q. Chen. Edit flows: Variable length discrete flow matching with sequence-level edit operations. In Advances in Neural Information Processing Systems 38 (NeurIPS 2025) , volume 38, 2025. Peter Holderrieth, Marton Havasi, Jason Yim, Neta Shaul, Itai Gat, Tommi Jaakkola, Brian Karrer, Ricky T. Q. Chen, and Yaron Lipman. Generator matching: Generative modeling with arbitrary Markov processes. In International Conference on Learning Representations (ICLR) , 2025. URL 
+
+https://arxiv.org/abs/2410.20587 .Jie Huang and Daiheng Zhang. MolFORM: Multi-modal flow matching for structure-based drug design. In 2nd Generative AI for Biology Workshop at the 42nd International Conference on Machine Learning , 2025. URL https://openreview.net/forum?id=kylXbRzdD6 .Ross Irwin, Alessandro Tibo, Jon Paul Janet, and Simon Olsson. SemlaFlow – efficient 3D molec-ular generation with latent attention and equivariant flow matching. In Yingzhen Li, Stephan Mandt, Shipra Agrawal, and Emtiyaz Khan (eds.), Proceedings of the 28th International Con-ference on Artificial Intelligence and Statistics , volume 258 of Proceedings of Machine Learn-ing Research , pp. 3772–3780. PMLR, 2025. URL https://proceedings.mlr.press/ v258/irwin25a.html .Haowei Lin, Shanda Li, Haotian Ye, Yiming Yang, Stefano Ermon, Yitao Liang, and Jianzhu Ma. TFG-Flow: Training-free guidance in multimodal generative flow. In The Thirteenth International Conference on Learning Representations , 2025. URL https://openreview.net/forum? id=GK5ni7tIHp .Jie Liu, Gongye Liu, Jiajun Liang, Yangguang Li, Jiaheng Liu, Xintao Wang, Pengfei Wan, Di Zhang, and Wanli Ouyang. Flow-GRPO: Training flow matching models via online RL. In 
+
+Advances in Neural Information Processing Systems 38 (NeurIPS 2025) , volume 38, 2025. URL 
+
+https://arxiv.org/abs/2505.05470 .Hannes H. Loeffler, Jiazhen He, Alessandro Tibo, Jon Paul Janet, Alexey Voronov, Lewis H. Mervin, and Ola Engkvist. Reinvent 4: Modern AI–driven generative molecule design. Jour-nal of Cheminformatics , 16(1):20, 2024. doi: 10.1186/s13321-024-00812-5. URL https: //doi.org/10.1186/s13321-024-00812-5 .Warwick Masson, Pravesh Ranchod, and George Konidaris. Reinforcement learning with pa-rameterized actions. In Proceedings of the Thirtieth AAAI Conference on Artificial Intelli-gence , pp. 1934–1940. AAAI Press, 2016. doi: 10.1609/aaai.v30i1.10226. URL https: //doi.org/10.1609/aaai.v30i1.10226 .Keyue Qiu, Yuxuan Song, Zhehuan Fan, Peidong Liu, Zhe Zhang, Mingyue Zheng, Hao Zhou, and Wei-Ying Ma. Piloting structure-based drug design via modality-specific optimal sched-ule. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of 12 Preprint 
+
+Proceedings of Machine Learning Research , pp. 50619–50644. PMLR, 2025a. URL https: //proceedings.mlr.press/v267/qiu25g.html .Keyue Qiu, Yuxuan Song, Jie Yu, Hongbo Ma, Ziyao Cao, Zhilong Zhang, Yushuai Wu, Mingyue Zheng, Hao Zhou, and Wei-Ying Ma. Empower structure-based molecule optimization with gra-dient guided Bayesian flow networks. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pp. 50645–50671. PMLR, 2025b. URL https://proceedings.mlr.press/v267/qiu25h.html .Yanru Qu, Keyue Qiu, Yuxuan Song, Jingjing Gong, Jiawei Han, Mingyue Zheng, Hao Zhou, and Wei-Ying Ma. MolCRAFT: Structure-based drug design in continuous parameter space. In Inter-national Conference on Machine Learning (ICML) , 2024. Raghunathan Ramakrishnan, Pavlo O. Dral, Matthias Rupp, and O. Anatole von Lilienfeld. Quan-tum chemistry structures and properties of 134 kilo molecules. Scientific Data , 1(1):140022, 2014. doi: 10.1038/sdata.2014.22. Arne Schneuing, Charles Harris, Yuanqi Du, Kieran Didi, Arian Jamasb, Ilia Igashov, Weitao Du, Carla Gomes, Tom L. Blundell, Pietro Li` o, Max Welling, Michael Bronstein, and Bruno Correia. Structure-based drug design with equivariant diffusion models. Nature Computational Science ,4(12):899–909, December 2024. doi: 10.1038/s43588-024-00737-x. URL https://doi. org/10.1038/s43588-024-00737-x .John Schulman. Approximating KL divergence. http://joschu.net/blog/kl-approx. html , 2020. Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. doi: 10.48550/arXiv.2402.03300. URL https://arxiv.org/abs/2402.03300 .Tony Shen, Seonghwan Seo, Grayson Lee, Mohit Pandey, Jason R. Smith, Artem Cherkasov, Woo Youn Kim, and Martin Ester. TacoGFN: Target-conditioned GFlowNet for structure-based drug design. Transactions on Machine Learning Research , 2024. ISSN 2835-8856. URL 
+
+https://openreview.net/forum?id=N8cPv95zOU .Sophia Tang, Yuchen Zhu, Molei Tao, and Pranam Chatterjee. A2D2: Fine-tuning any-length dis-crete diffusion for adaptive decoding. arXiv preprint arXiv:2606.13565 , 2026. URL https: //arxiv.org/abs/2606.13565 .Carlos Vonessen, Charles Harris, Miruna Cretu, and Pietro Li` o. TABASCO: A fast, simplified model for molecular generation with improved physical quality. Transactions on Machine Learn-ing Research , 2026. ISSN 2835-8856. URL https://openreview.net/forum?id= Kg6CSrbXl4 .Guanghan Wang, Gilad Turok, Yair Schiff, Marianne Arriola, and Volodymyr Kuleshov. d2: Im-proving reasoning in diffusion language models via trajectory likelihood estimation. In Proceed-ings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research . PMLR, 2026a. URL https://arxiv.org/abs/2509. 21474 .Kunyu Wang, Jon Paul Janet, and Alessandro Tibo. Controllable molecular generation with fine-tuned flow-matching model. Communications Chemistry , 9:291, 2026b. doi: 10.1038/ s42004-026-02188-z. URL https://doi.org/10.1038/s42004-026-02188-z .Yuan Xue, Daniel Kudenko, and Megha Khosla. Fine-tuning pocket-aware diffusion models via denoising policy optimization. Transactions on Machine Learning Research , 2026. ISSN 2835-8856. URL https://openreview.net/forum?id=5sjQt9I2mt . arXiv:2605.17693. Oussama Zekri and Nicolas Boull´ e. Fine-tuning discrete diffusion models with policy gradient methods. In Advances in Neural Information Processing Systems 38 (NeurIPS 2025) , volume 38, 2025. URL https://arxiv.org/abs/2502.01384 . arXiv:2502.01384. 13 Preprint Tonghe Zhang, Chao Yu, Sichang Su, and Yu Wang. ReinFlow: Fine-tuning flow matching policy with online reinforcement learning. In Advances in Neural Information Processing Systems 38 (NeurIPS 2025) , volume 38, 2025. doi: 10.48550/arXiv.2505.22094. URL https://arxiv. org/abs/2505.22094 . arXiv:2505.22094. Siyan Zhao, Devaansh Gupta, Qinqing Zheng, and Aditya Grover. d1: Scaling reasoning in diffusion large language models via reinforcement learning. In Advances in Neural Information Processing Systems 38 (NeurIPS 2025) , volume 38, pp. 56729–56762, 2025. doi: 10.52202/085713-1898. Baoheng Zhu, Deyu Bo, Delvin Ce Zhang, and Xiao Wang. Graph-GRPO: Training graph flow models with reinforcement learning. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research . PMLR, 2026. URL https://arxiv.org/abs/2603.10395 .14 Preprint 
+
+## APPENDIX 
+
+## CONTENTS 
+
+A Generators in the Common Formalism 16 B The Morph Trans-Dimensional Jump-Flow Process 17 
+
+B.1 Continuous-Time Dynamics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 B.2 Policy-Channel Domains . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 
+
+C Discrete Channel Details 17 D GRPO Objective and Reference Regularization 18 E QM9 Experiment Details 19 
+
+E.1 Training Details and Parameters . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 E.2 Results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 E.3 Training Stability and Intermediate Rewards . . . . . . . . . . . . . . . . . . . . . 20 
+
+F GEOM Experiment Details 22 
+
+F.1 Hyperparameter Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22 F.2 Metrics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22 F.3 Detailed Results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22 
+
+G CrossDocked Experiment Details 24 
+
+G.1 Hyperparameters . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 G.2 Metrics & Pocket Scoring . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 G.3 Reward for pocket fine-tuning . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 G.4 Results. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 G.5 Computational Cost . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 15 Preprint 
+
+## A GENERATORS IN THE COMMON FORMALISM 
+
+We present here additional details and examples on parameterized-action control problems in the formalism of Section 2.1, as well as recasting representative generators in this setting. In Table 3 we present examples from the literature. In Table 4, we give examples of trans-dimensional generative models who fit the parameterized action setting. For each we give the state space X , the discrete decision element γ ∈ Γ( s) of the action and the content variables available under that decision 
+
+Aγ (s).Table 3: Classical parameterized action spaces                                 
+
+> Setting XΓ( s)Aγ(s)
+> HFO (Hausknecht & Stone, 2016)
+> ⊆R58 {DASH ,TURN ,TACKLE ,KICK }[0 ,100] ×[−180 ,180] for DASH ,
+> KICK ;[−180 ,180] otherwise King of Glory (Eisenach et al., 2019)
+> R2775 {NOOP ,MOVE ,ATTACK ,
+> SKILL 1,SKILL 2,SKILL 3,
+> RECOVERY }
+> R2for MOVE and SKILL 1–3; singleton otherwise
+
+In HFO, γ selects one of four high-level actions, with the selected action requiring either a power-direction pair ( DASH , KICK ) or only a direction ( TURN , TACKLE ). In King of Glory, γ selects one of seven high-level actions, four of which require a two-dimensional directional parameter while the remaining three have no additional parameter and therefore a singleton content space. Table 4: Trans-dimensional generative models in the parameterized action space formalism. Spaces are written for one integration step of the discretized sampler at a state with n elements.                           
+
+> Setting XΓ( s)Aγ(s)
+> Edit Flows (Havasi et al., 2025)
+> FNn=0 Tn{NO -OP ,SUB ,DEL }n×{0,1}n
+> T#{SUB }+# {INS }
+> Jump diffusion (Campbell et al., 2023)
+> FNn=1 {n} × Rnd {0,1}R(n+γ)d× Rd×[n+1] γ
+> Morph equation 4 equation 5 equation 6
+
+In Edit Flows, γ specifies the substitution/deletion decision and insertion gate at every current token, and the selected content space contains one vocabulary-valued content variable for every substitution and every firing insertion. In jump diffusion, γ specifies whether a new component is inserted; the content space contains the diffusion update of all n + γ components and, when γ = 1 , additionally the new d-dimensional component and its insertion index. Beyond the examples in Table 4, several neighbouring constructions can also be viewed through this lens. We mention a few informally to illustrate related action structures rather than provide an exhaustive classification. Fixed-cardinality continuous and discrete denoisers (Black et al., 2024; Liu et al., 2025; Zekri & Boull´ e, 2025; Zhao et al., 2025; Wang et al., 2026a; Zhu et al., 2026) do not move between cardinality-indexed state-space components. At the coarsest MDP level, they can be represented by taking Γ( s) to be a singleton and the action to be the next iterate, although particular samplers may admit finer action decompositions. Other trans-dimensional models place the dimension-changing decision and the generation of new content differently. In A2D2 (Tang et al., 2026), insertion adds masked slots whose token values are subsequently resolved by the unmasking process. In Branching Flows (Billera et al., 2026), a split increases cardinality by duplicating an existing element in place; the two copies are subsequently evolved by the base process, rather than sampling new element content at the split itself. 16 Preprint 
+
+## B THE MORPH TRANS -D IMENSIONAL JUMP -F LOW PROCESS 
+
+B.1 CONTINUOUS -T IME DYNAMICS 
+
+Morph couples a coordinate flow with atom insertion, deletion and substitution, and bond substi-tution to evolve the indexed, centered graph state gt ∈ G defined in equation 4. Within a fixed-cardinality component Gnt , atom coordinates evolve according to the learned ODE 
+
+dxt
+
+dt = vt(gt), vt : Gnt → Rnt×3. (12) The discrete process comprises atom insertion, atom deletion, atom substitution, and bond substi-tution: ut = uins  
+
+> t
+
++ udel  
+
+> t
+
++ usub ,a t + usub ,e t . The transition rate density for each edit family can be written in terms of sitewise edit rates and conditional edit distributions: 
+
+uαt (g′ | g) = X
+
+> i
+
+λαt,i (g) Qαt,i (g′ | g), λαt,i (g) = ∆ αi (g) ˙καt
+
+1 − καt
+
+. (13) Here, λαt,i (g) is the rate of an edit of family α at site i, and Qαt,i (· | g) is the conditional distribution of the resulting graph given that edit. Under time discretization, the rates determine the edit proba-bilities, while the conditional distributions specify the sampled edit attributes. These give the policy channels with their discrete-time probabilities and distributions, which are detailed in Appendix C. The underlying continuous-time construction and pretraining objective are unchanged from Morph; we refer to Franke et al. (2026) and Holderrieth et al. (2025) for their full derivation. B.2 POLICY -C HANNEL DOMAINS 
+
+Using the notation of Section 2.2, let S = S(d) be the surviving pre-step atoms and I = I(z) the inserted atoms, indexed by their spawn sites. Existing-atom pairs are indexed by  S
+
+> 2
+
+, insertion-to-existing pairs by I × S, and insertion-to-insertion pairs by  I
+
+> 2
+
+. Table 5 gives the scoring domain of every policy channel. Table 5: Policy channels and their scoring domains. Edit decisions are scored over their stated domains, conditional edit attributes are scored only when the corresponding edit is selected.                                                               
+
+> Channel Domain Distribution Scored when
+> Existing positions SN(μi, σ 2explore I)atom survives Node edit decision di[nk]Cat( NO -OP ,SUB ,DEL )every pre-step atom substituted atom type {i:di=SUB }Cat( πi
+> atom )di=SUB
+> Bond substitution decision bij
+>  S
+> 2
+> Bern( pij
+> sub ,e )both endpoints survive substituted bond type {(i, j )∈ S
+> 2
+> :bij =SUB }Cat( πij
+> edge )bij =SUB
+> Existing-atom charge SCat( πi
+> charge )terminal step only Insertion decision zi[nk]Bern( pi
+> ins )every pre-step atom Inserted atom Ityped GMM over (x, a )zi= 1
+> Insertion →existing edge I×Sedge-type mixture insertion exists and target survives Insertion →insertion edge  I
+> 2
+> edge-type mixture both atoms are inserted
+
+## C DISCRETE CHANNEL DETAILS 
+
+We give the mapping from Morph’s model outputs to the per-step edit probabilities and conditional edit distributions. 
+
+Model outputs. At each step, the model outputs sitewise rate factors 
+
+∆sub ,a i , ∆DEL  
+
+> i
+
+, ∆sub ,e ij ∈ (0 , 1) , ∆ins  
+
+> i
+
+≥ 0,
+
+together with categorical distributions for atom types, charges and bond types 
+
+πi 
+
+> atom
+
+∈ △ |A|− 1, πi 
+
+> charge
+
+∈ △ |C|− 1, πij  
+
+> edge
+
+∈ △ |B|− 1.
+
+17 Preprint The insertion head additionally outputs, for each spawning node i, mixture weights πi ∈ △ K−1,means μiℓ ∈ R3, scales σiℓ, and component-wise atom-type and charge distributions pi
+
+> atom ,ℓ
+
+and pi
+
+> charge ,ℓ
+
+. A separate insertion-edge predictor supplies categorical edge-type distributions for inserted–existing and inserted–inserted pairs. Charge distributions are produced throughout sam-pling, but charge draws are scored only at the terminal step; intermediate values are not observed by the model and are overwritten. 
+
+Edit-probabilities. For an Euler step ∆t, each edit rate is converted to a per-step probability by 
+
+pα = ∆ α ˙καt
+
+1 − καt
+
+∆t, (14) with the appropriate node or edge index understood. Probabilities are clipped to the valid numerical range before sampling and scoring. Substitution and deletion compete at each existing atom. Writing 
+
+mi = psub  
+
+> i
+
++ pDEL  
+
+> i
+
+, qi = pDEL 
+
+> i
+
+mi
+
+,
+
+and ¯mi for the corresponding clipped edit probability, the realised node decision has distribution 
+
+πact  
+
+> θ
+
+(di) =  1 − ¯mi, ¯mi(1 − qi), ¯miqi
+
+, di ∈ { NO -OP , SUB , DEL }. (15) When di = SUB , the sampled atom type is additionally scored under πi
+
+> atom
+
+. Existing-edge substi-tution decisions are Bernoulli with probability psub ,e ij , with the new bond type scored under πij 
+
+> edge
+
+when the substitution is selected. Insertion decisions are likewise a Bernoulli with probability pins  
+
+> i
+
+.Every realised edit decision is scored, including no-ops and decisions not to insert. At the terminal step, surviving-atom charges are additionally scored under πi
+
+> charge
+
+.
+
+Insertions. Conditional on zi = 1 at spawning node i, the inserted position and atom type are sampled jointly from the typed Gaussian mixture: 
+
+log πins ,i θ (x, a ) = logsumexp ℓ
+
+h
+
+log πiℓ + log N (x | μiℓ, (σiℓ)2I) + log pi
+
+> atom ,ℓ
+
+[a]
+
+i
+
+. (16) At the terminal step, the term log pi
+
+> charge ,ℓ
+
+[c] is included inside the logsumexp . The mixture-component label is latent and is therefore marginalised rather than treated as part of the action. For each bond involving an inserted atom, the insertion-edge predictor gives a clean edge-type dis-tribution πnew . The realised bond type at time t + ∆ t is scored under the marginal distribution 
+
+pnew = (1 − κsub ,e t+∆ t) pe 
+
+> prior
+
++ κsub ,e t+∆ t πnew , (17) for both inserted–existing and inserted–inserted pairs. 
+
+## D GRPO O BJECTIVE AND REFERENCE REGULARIZATION 
+
+Reference-policy regularization. We regularize the policy toward the frozen pretrained model 
+
+πref using the non-negative k3 estimator (Schulman, 2020), as in GRPO (Shao et al., 2024). For policy channel c at step k of trajectory i, with corresponding log densities ℓiθ,k,c and ℓi
+
+> ref ,k,c
+
+, define 
+
+ri 
+
+> ref ,k,c
+
+= πref ,c (aik | sik)
+
+πθ,c (aik | sik) = exp  ℓi 
+
+> ref ,k,c
+
+− ℓiθ,k,c 
+
+ , (18) and 
+
+k3(r) = ( r − 1) − log r. (19) The sample-based reference penalty used in equation 11 is 
+
+bDKL (πθ ∥ πref ) = 1
+
+B
+
+> B
+
+X
+
+> i=1
+
+1
+
+T 
+
+> T−1
+
+X
+
+> k=0
+
+X
+
+> c∈C ik
+
+k3
+
+ ri
+
+> ref ,k,c
+
+ , (20) where Cik denotes the policy-density contributions defined for the realized action at that step. Thus, contributions that are absent from the realized action-space component are not included. This keeps the reference regularization well defined when the action dimension varies across steps and trajec-tories. 18 Preprint 
+
+Optimization. Rollouts are generated once under πold and may be reused for multiple clipped optimization passes. During re-scoring, the realized action ak = ( γ, η k) is held fixed while its density is evaluated under the updated policy. The reference policy remains frozen throughout each fine-tuning run. 
+
+## E QM9 E XPERIMENT DETAILS 
+
+E.1 TRAINING DETAILS AND PARAMETERS 
+
+Reward. The reward is the final molecule’s total atom count, gated on chemical validity and penalised for repetition. Writing gT for the terminal graph of a rollout, the base reward is 
+
+ratoms (gT ) = Natoms (gT ), the number of nodes, which includes explicit hydrogens since the QM9 vocabulary carries H as its own atom token. A validity gate multiplies it by 1[gT is RDKit-valid ], where validity requires successful sanitization, a single fragment and no radical electrons, so an invalid molecule scores exactly zero regardless of size. Finally we apply the occurrence-bucketed diversity penalty of REINVENT (Loeffler et al., 2024): each valid molecule is keyed by its canonical SMILES, and a rolling window of the last W = 50 
+
+batches records how many times each key has been accepted. Within a batch, up to Bmax = 10 
+
+occurrences of a key are accepted; any further occurrence has its reward multiplied by ρ = 0 .5. The complete per-rollout reward is therefore 
+
+r(gT ) = Natoms (gT ) · 1[valid ] ·  ρ 1[bucket over-full ] + 1[otherwise ].
+
+Curriculum procedure. Each curriculum round is a separate TFPO run, and rounds are chained through checkpoint selection. Within a round we track an exponential moving average of the batch mean reward with coefficient 0.9 and write a checkpoint whenever that average exceeds its own running maximum. We retain the best-EMA snapshot. Round k + 1 is then initialized from round 
+
+k’s snapshot, and the KL reference is re-anchored to those same weights. Table 6: Hyperparameters for the QM9 atom-count experiment. 
+
+Hyperparameter Value 
+
+Batch size B 128 Group size G 8Integration steps T 100 
+
+σexplore 0.05 Learning rate 10 −4
+
+Clipped passes μ 2KL coefficient β 0.02 Clip threshold ϵ 0.2 Training rounds 600 Diversity bucketing SMILES Maximum bucket size Bmax 10 Bucketing threshold ρ 0.5 Window size W 50 Curriculum rounds 319 Preprint E.2 RESULTS 
+
+Baselines & Ablations 
+
+• A1 — structural stop-gradient. A1 samples from the current policy and uses the full joint importance ratio. Gradients are stopped through the insertion and deletion rates and through the positions, types, charges, and incident bonds of inserted atoms. Gradients still flow through atom- and bond-substitution decisions and their type predictions, as well as through the coordinate updates and terminal charges of surviving atoms. • A2 — reference insertion/deletion rates. At every integration step the two dimension-changing rates are read from the frozen pretrained policy, at rollout and at evaluation alike, while the substitution rates and every content head remain trained. • SemlaFlow + size bandit. SemlaFlow is fixed-cardinality, so molecule size is chosen before generation instead of discovered during it: a context-free Beta bandit holds one arm per size, Thompson sampling draws n0 for each update, the generator produces a batch at that size, and the drawn arm receives a conjugate update from the batch’s mean reward. The generator is then updated by advantage-weighted flow-matching regression on its own samples. This places size optimisation in an external marginal over n0, against per-step state-conditioned insertion, and so isolates where credit for cardinality is assigned. 
+
+Uniqueness, novelty, diversity. Uniqueness is the fraction of distinct canonical SMILES among molecules convertible to SMILES. Novelty is the fraction of those canonical SMILES absent from the training set. Diversity is the mean pairwise Tanimoto distance ( 1− similarity) over ECFP finger-prints with radius 3 (ECFP6) and 2048 bits.                                                                                                                                                                      
+
+> Method Round Mean Atoms Max Validity ↑POSE BUSTERS ↑Diversity ↑
+> Full TFPO 144 .4±2.753 0.905 ±0.033 0.900 ±0.038 0.779 ±0.027
+> 259 .5±4.771 0.871 ±0.095 0.859 ±0.108 0.739 ±0.002
+> 377 .7±3.886 0.866 ±0.035 0.823 ±0.049 0.714 ±0.004
+> A1: structural stop-grad 130 .5±0.141 0.959 ±0.008 0.953 ±0.008 0.842 ±0.005
+> 234 .4±3.347 0.971 ±0.009 0.968 ±0.008 0.834 ±0.013
+> 336 .8±4.350 0.976 ±0.004 0.974 ±0.005 0.821 ±0.028
+> A2: reference ins/del rates 128 .5±0.235 0.929 ±0.028 0.919 ±0.030 0.851 ±0.001
+> 230 .3±1.639 0.952 ±0.013 0.945 ±0.015 0.844 ±0.006
+> 331 .5±1.841 0.952 ±0.018 0.947 ±0.018 0.842 ±0.002
+> SemlaFlow + size bandit 128 .5±2.841 0.932 ±0.016 0.824 ±0.152 0.838 ±0.006
+> 214 .9±1.722 0.004 ±0.004 0.000 0.862 ±0.022
+> 313 .4±2.421 0.001 ±0.001 0.000 0.708 ±0.073
+
+Table 7: QM9 cardinality extrapolation and structural policy ablations. Results across three curriculum rounds, reported as mean ± standard deviation over three independent training seeds. PoseBusters is evaluated on raw generated coordinates without force-field relaxation. A1 and A2 use the same Morph backbone as full TFPO; SemlaFlow is a separate fixed-cardinality baseline with externally optimized size selection. E.3 TRAINING STABILITY AND INTERMEDIATE REWARDS 
+
+Across three independent training seeds, TFPO exhibits stable cardinality growth, with standard deviations of 2.7–4.7 atoms across curriculum rounds. Mean importance-sampling ratios remain close to unity ( 0.99989 –0.99998 ), with low PPO clipping fractions ( 0.082% –0.420% ), indicating conservative policy updates. To investigate intermediate reward shaping, we measure RDKit validity along the generation trajec-tory. (Single round-3 policy, 512 trajectories at one sampling seed) While atom count stabilizes rel-atively early, chemical validity is resolved much later. In round 3, validity is only 0.098 at t = 0 .88 
+
+and 0.355 at t = 0 .96 , reaching 0.812 at t = 1 . This suggests that naive intermediate validity rewards may provide limited information before molecular chemistry is resolved, motivating more specialized reward shaping for partially generated structures. 20 Preprint 
+
+Exploration-noise sensitivity. We evaluate fixed exploration standard deviations σexplore ∈{0.01 , 0.05 , 0.10 }, as well as a linear decay schedule and a learned variance, on the third QM9 curriculum round. Table 8 shows that performance remains robust across configurations, with the default σexplore = 0 .05 providing a favorable trade-off between cardinality growth and validity. 
+
+σexplore Schedule Mean Atoms Max Validity ↑ Diversity ↑ POSE BUSTERS ↑
+
+0.01 Fixed 68 .2 ± 3.0 77 0.896 ± 0.014 0.723 ± 0.006 0.795 ± 0.102 
+
+0.05 (ours) Fixed 75 .3 ± 4.3 86 0.867 ± 0.031 0.722 ± 0.008 0.835 ± 0.066 
+
+0.10 Fixed 72 .1 ± 5.1 83 0.903 ± 0.046 0.720 ± 0.004 0.896 ± 0.040 
+
+0.05 Linear decay 70 .2 ± 5.0 80 0.891 ± 0.027 0.731 ± 0.009 0.854 ± 0.068 
+
+Learned Fixed 76 .7 ± 4.0 86 0.885 ± 0.049 0.716 ± 0.008 0.814 ± 0.107 
+
+Table 8: Exploration-noise sensitivity on QM9. Results for curriculum round 3, reported as mean 
+
+± standard deviation over three independent training seeds. PoseBusters is evaluated on raw gen-erated coordinates without force-field relaxation. The σ = 0 .05 row is an independent rerun of the main round-3 configuration. 21 Preprint 
+
+## F GEOM E XPERIMENT DETAILS 
+
+F.1 HYPERPARAMETER DETAILS 
+
+Table 9: Hyperparameters for the GEOM validity experiment. 
+
+Hyperparameter Value 
+
+Batch size B 160 Group size G 40 Integration steps T 100 
+
+σexplore 0.02 Learning rate 3 × 10 −6
+
+Clipped passes μ 1KL coefficient β 0.1 Clip threshold ϵ 0.2 Training rounds 1400 Diversity bucketing SMILES Maximum bucket size Bmax 10 Bucketing threshold ρ 0.5 Window size W 50 Curriculum rounds 2F.2 METRICS 
+
+Validity. Strict validity is the RL reward as defined in Section 3.2: RDKit sanitisation succeeds on 
+
+gT , the molecule is a single connected fragment and it carries no radical electrons. RDKit-parseable is sanitisation alone. This is the quantity Vonessen et al. (2026) report as “Validity”, and is what we use in Table 1 for comparability. 
+
+POSE BUSTERS . From Buttenschoen et al. (2024); a molecule passes only if it passes all of them. We report two denominators: Of generated divides by all 1000 ; of parseable divides by the molecules that could be loaded. Per-check rates are given in Table 11. 
+
+PoseCheck strain energy. The metric of Harris et al. (2023), also used by Vonessen et al. (2026). We aggregate with the median, matching their default, and use force-field minimisation of 200 
+
+iterations. 
+
+Uniqueness, novelty, diversity. Uniqueness is the fraction of distinct canonical SMILES among molecules convertible to SMILES. Novelty is the fraction of those canonical SMILES absent from the training set. Diversity is the mean pairwise Tanimoto distance over ECFP fingerprints with radius 
+
+3 (ECFP6) and 2048 bits, formed across the whole accumulated sample. Radius, bit count and the distance convention all follow Vonessen et al. (2026). 
+
+Distributional KLs. For atom counts, atom types, bond types and formal charges we bin the gen-erated sample into the same histogram as the training marginal and report DKL (generated ∥ target ).F.3 DETAILED RESULTS 
+
+22 Preprint Table 10: GEOM-Drugs results across two curriculum rounds. Fine-tuned results are mean ±
+
+standard deviation over 3 training seeds, each averaged over 3 sampling seeds × 1000 attempts. PoseCheck strain is the median per sampling seed, in kcal/mol. 
+
+Metric Base Round 1 Round 2 Strict validity 0.931 ± 0.011 0.966 ± 0.005 0.982 ± 0.001 
+
+RDKit-parseable 0.963 ± 0.012 0.985 ± 0.002 0.992 ± 0.001 
+
+PoseBusters (of generated) 0.906 ± 0.004 0.933 ± 0.004 0.942 ± 0.004 
+
+PoseBusters (of parseable) 0.941 ± 0.010 0.947 ± 0.003 0.950 ± 0.005 
+
+PoseCheck strain (median) 16 .61 ± 0.41 14 .84 ± 0.52 13 .38 ± 0.53 
+
+Uniqueness 1.000 ± 0.000 1.000 ± 0.000 1.000 ± 0.000 
+
+Novelty 0.997 ± 0.001 0.997 ± 0.001 0.996 ± 0.001 
+
+Diversity (ECFP6) 0.884 ± 0.001 0.884 ± 0.001 0.884 ± 0.001 
+
+Mean size (atoms) 45 .44 ± 0.19 43 .78 ± 0.16 42 .78 ± 0.08 
+
+Atom-count KL 0.053 ± 0.005 0.077 ± 0.004 0.106 ± 0.003 
+
+Atom-type KL 0.0049 ± 0.0001 0.0054 ± 0.0004 0.0058 ± 0.0008 
+
+Bond-type KL 0.0001 ± 0.0000 0.0001 ± 0.0000 0.0002 ± 0.0000 
+
+Charge-type KL 0.0001 ± 0.0000 0.0001 ± 0.0000 0.0002 ± 0.0001 
+
+Table 11: P OSE BUSTERS checks across the two-round curriculum. Check rates are among RDKit-parseable molecules, averaged using the same seed hierarchy as Table 10. ∆ is round 2 minus base. 
+
+Check Base Round 1 Round 2 ∆
+
+Molecule loaded 1.000 1.000 1.000 +0 .000 
+
+Sanitization 1.000 1.000 1.000 +0 .000 
+
+InChI convertible 1.000 1.000 1.000 +0 .000 
+
+All atoms connected 0.986 0.993 0.996 +0 .010 
+
+Bond lengths 0.994 0.997 0.998 +0 .003 
+
+Bond angles 0.998 0.998 0.999 +0 .001 
+
+Internal steric clash 0.964 0.959 0.958 −0.006 
+
+Aromatic ring flatness 1.000 1.000 1.000 +0 .000 
+
+Double bond flatness 0.994 0.998 0.998 +0 .004 
+
+Internal energy 1.000 0.999 0.999 +0 .000 
+
+All checks pass (of parseable) 0.941 0.947 0.950 +0 .009 
+
+All checks pass (of generated) 0.906 0.933 0.942 +0 .035 10 20 30 40 50 60 70 80 
+
+atoms per molecule (incl. H) 
+
+> 0.00 0.02 0.04 0.06 0.08
+> fraction of molecules
+> ▴ = distribution mean
+> Morph (pretrained) Morph + TFPO GEOM-Drugs (target)
+
+Figure 6: Atom-count distributions before and after RL. Morph pretrained (grey) vs. Morph+TFPO (blue), with the GEOM-Drugs target (dashed); triangles mark distribution means. Validity steering shifts mass slightly toward smaller molecules ( 45 .4 → 42 .8) but leaves the overall shape close to the target, in contrast to the deliberate out-of-distribution shift of Section 3.1. 23 Preprint 
+
+## G CROSS DOCKED EXPERIMENT DETAILS 
+
+G.1 HYPERPARAMETERS 
+
+Table 12: Hyperparameters for the CrossDocked pocket experiment. 
+
+Hyperparameter Value 
+
+Pretraining 
+
+Dataset CrossDocked2020 Split split by name.pt 
+
+Train / validation complexes 96,874 / 3,107 Test pockets 100 Atom vocabulary 7 tokens (C, Cl, F, N, O, P, S) Parameters 54.0M Epochs 100 
+
+Reinforcement learning 
+
+Updates per pocket 100 Group size G (= batch size) 32 Integration steps T 100 
+
+σexplore 0.1 Learning rate 2 × 10 −5
+
+Clipped passes μ 2Clip threshold ϵ 0.2 KL coefficient β 0Maximum atoms 80 
+
+Reward 
+
+Weights (affinity / QED / SA / diversity / geometry) 0.55 / 0.15 / 0.15 / 0.10 / 0.05 QED target 0.50 Normalised SA target 0.70 Maximum internal clashes 0Gated-out offset μB − 3σB
+
+G.2 METRICS & P OCKET SCORING 
+
+Binding Affinity The model is conditioned on the 10 ˚A pocket carve distributed with Cross-Docked2020, while every Vina number is computed against the full, uncropped receptor from the official test set, as in MolCRAFT and MolPilot. We use the Vina scoring conventions shared by MolCRAFT and MolPilot (Qu et al., 2024; Qiu et al., 2025a): AutoDock Vina 1.2 Python bindings (Eberhardt et al., 2021), exhaustiveness 8, and a per-molecule box sized as the generated pose’s per-axis extent plus 5 ˚A and centered on that pose’s bounding-box center. Vina Score is score only on the generated pose and Vina Min is minimize followed by rescor-ing. Vina Dock redocks the generated ligand and reports the best scored pose, and the reported RMSD is between the generated pose and that redocked pose. Following the reference implementations, we prepare receptors with pdb2pqr30 --ff=AMBER 
+
+followed by AutoDockTools prepare receptor4.py . We validate the pipeline against the crystal reference ligands, with agreement to 0.01 and 0.02 kcal/mol on both columns. Table 13: Reference-ligand scores under our pipeline against the published values. Both are means over all 100 test pockets, one crystal ligand each. Vina Score Vina Min Pockets scored Published (Qu et al., 2024) −6.36 −6.71 100 /100 
+
+Ours −6.350 −6.694 100 /100 
+
+24 Preprint 
+
+PoseBusters. Checks are run on the pose as generated, without redocking or force-field relax-ation; the intermolecular checks evaluate it directly against its receptor. PB-Valid follows Qiu et al. (2025a). Our crystal-ligand row reproduces their published 95 .0% .
+
+Other metrics. Diversity is mean pairwise ECFP Tanimoto distance within a pocket; Size is the mean heavy-atom count; Connected is the fraction of samples that are valid and connected. G.3 REWARD FOR POCKET FINE -TUNING 
+
+Rank based reward. We follow DePPA (Xue et al., 2026) in replacing each property by its within-group rank passed through the inverse normal CDF: this discards magnitude, but bounds every term’s contribution to its weight times one rank range. We have zk = Φ −1 rank /(G + 1) , and the reward is the weighted sum R = P 
+
+> k
+
+wkzk. Ties take the average rank, so a term on which every rollout is saturated gives zk = 0 to all of them and drops out of the advantage entirely. 
+
+Geometry gate. A molecule reaches the ranking only if it is graph-valid, Vina-scorable, and passes a geometry gate built from P OSE BUSTERS : every bond length and every bond angle valid and zero internal steric clashes. We additionally evaluate TFPO without the PoseBusters geometry gate, retaining the same pretrained backbone and RL optimization budget. This isolates the effect of the geometry constraint on binding affinity and conformational quality. 
+
+Terms and weights. The five ranked terms are affinity −Vina / 3
+
+√HAC (Shen et al., 2024), 
+
+min(QED /0.5, 1) , min(SA norm /0.7, 1) , geometry min( fbonds , f angles ), and diversity 1 minus the mean Tanimoto similarity to the rest of the gated group (RDKit fingerprints, as in MolCRAFT and DePPA). Weights are 0.55 /0.15 /0.15 /0.05 /0.10 . The QED and SA targets are benchmark levels: above them the term ties and goes inert. Following DePPA, rollouts that fail the gate are placed at μ−3σ below the valid band, where μ and σ
+
+are that band’s own mean and standard deviation, which keeps the penalty’s relative strength constant across groups. We add one term: failures are additionally ranked among themselves by geometry, weighted by wgeometry because a flat penalty leaves an all-failing group with zero advantage. G.4 RESULTS .
+
+Structural ablations. We additionally evaluate the A2 backbone ablation which samples inser-tion and deletion decisions from the frozen reference policy, while optimizing the remaining com-ponents. All configurations use the same reward, RL budget, and pretrained Morph checkpoint, and are evaluated over three independent RL seeds.                                                                                                                              
+
+> Method VS Avg VM Avg VD Avg QED SA Div Size Complete PB-valid Reference (published) −6.36 −6.71 −7.45 0.48 0.73 —22.8 100.0% —Morph base (no RL) −5.72 −6.83 −7.97 0.55 0.71 0.73 22.8 97.4% 0.81 DePPA (published) −8.50 ±0.12 −8.91 −9.38 0.57 ±0.004 0.69 ±0.004 0.78 ±0.002 21.2 95.3% —TFPO, gate ON −7.40 ±0.05 −8.28 ±0.06 −9.14 ±0.04 0.60 ±0.004 0.82 ±0.004 0.75 ±0.003 20 .6±0.2(97 .8±0.3)% 0.88 ±0.009
+> TFPO, A2 ref-struct −6.80 ±0.07 −7.72 ±0.06 −8.69 ±0.06 0.61 ±0.002 0.82 ±0.004 0.77 ±0.001 19 .7±0.2(97 .5±0.1)% 0.88 ±0.004
+> TFPO, gate OFF −8.85 ±0.09 −9.65 ±0.07 −10 .28 ±0.05 0.57 ±0.003 0.73 ±0.008 0.71 ±0.001 23 .4±0.1(95 .0±0.5)% 0.61 ±0.03
+
+Table 14: CrossDocked2020: binding affinity and molecular properties. TFPO results are mean 
+
+± standard deviation over three independent training seeds on 100 test pockets, with 100 ligands per pocket. VS, VM, and VD denote Vina Score, Vina Min, and Vina Dock, respectively. A2 isolates structural policy optimization; gate ON/OFF compares reward configurations with and without the PoseBusters geometry gate. The structural ablations preserve similar geometric validity but achieve weaker binding affinity than full TFPO. Removing the geometry gate instead improves affinity substantially, while increasing conformational strain. 25 Preprint                                                                                  
+
+> Method SE 25% SE 50% SE 75% Clash RMSD <2˚APB-valid Reference (published) 34 107 196 5.51 34.0% —Morph base (no RL) 18.9 51.0 125.0 8.24 25.0% 0.81 DePPA (published) 108 299 702 5.59 51.8% —TFPO, gate ON 27 .0±0.653 .0±0.5106 .7±3.15.08 ±0.23 (37 .4±0.8)% 0.88 ±0.009
+> TFPO, A2 ref-struct 24 .3±2.248 .9±3.398 .4±6.85.04 ±0.18 (32 .0±0.9)% 0.88 ±0.004
+> TFPO, gate OFF 85 .0±5.3198 .7±16 .4549 .3±85 .35.82 ±0.10 (51 .3±1.5)% 0.61 ±0.03
+
+Table 15: CrossDocked2020: conformational quality. Strain energy (SE) is reported at the 25th, 50th (median), and 75th percentiles; lower values indicate less conformational strain. Clash mea-sures steric overlap, while RMSD < 2 ˚A is the fraction of poses within 2 ˚ A of their redocked con-formations. TFPO results are mean ± standard deviation over three independent training seeds. G.5 COMPUTATIONAL COST 
+
+We match DePPA’s optimization budget: 100 policy updates per pocket with a batch of 32 ligands. Under that budget our run takes 26 .8 minutes per pocket on a single RTX 4090 ( 16 .09 s per update), against the 26 minutes on an NVIDIA A100 reported for DePPA. At this matched budget TFPO attains a Vina Score of −8.85 ± 0.09 against DePPA’s −8.50 ± 0.12 
+
+(three training seeds, 100 test pockets, scored with DePPA’s own evaluation pipeline), while median strain energy is a third lower ( 198 .7 versus 299 ). Table 16 reports the per-update breakdown. Vina’s per-ligand pairwise precalculation and the Pose-Busters geometry evaluation, dominate computational cost, the latter being a component DePPA does not compute at all. Evaluating the insertion and deletion policy densities (the trans-dimensional machinery) adds 0.109 s, under 1% of an update. 
+
+Component Time/update Share 
+
+Reward oracle (32 ligands) 
+
+Vina ligand setup 5.317 ± 1.448 s 33.0% POSE BUSTERS geometry evaluation 2.485 ± 0.510 s 15.4% RDKit properties 0.081 ± 0.010 s 0.5% Vina score() 0.005 s 0.03% 
+
+Policy (GPU) 
+
+Policy forward replay (2 passes) 4.575 ± 0.372 s 28.4% Rollout ( T = 100 ) 3.178 ± 1.592 s 19.7% Log-density replay (2 passes) 0.453 ± 0.056 s 2.8% of which structural scoring 0.109 ± 0.052 s 0.7% Total (one oracle worker) 16 .09 s 100% 
+
+Table 16: Wall-clock breakdown of one CrossDocked per-pocket TFPO update at DePPA’s budget of 100 updates. 26

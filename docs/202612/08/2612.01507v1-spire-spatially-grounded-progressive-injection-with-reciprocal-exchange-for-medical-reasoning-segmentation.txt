@@ -1,0 +1,3812 @@
+SPIRE: Spatially-grounded Progressive
+Injection with Reciprocal Exchange for
+Medical Reasoning Segmentation
+Xinting Zhang1, Jiayuan Xie2, Yangyang Xu1,† and Jun Yu1
+1Harbin Institute of Technology, Shenzhen
+2Hong Kong Polytechnic University
+†Corresponding author: Yangyang Xu.
+Abstract
+Medical reasoning segmentation aims to generate precise target masks and spatially consistent positional explanations from
+natural-language queries. However, existing approaches often lack progressively refined spatial guidance for accurate target
+localization and delineation, while effective guidance injection remains challenging due to the insufficient correspondence
+between spatial maps and their associated semantic conditions. Moreover, limited or unidirectional vision-language interac-
+tion prevents intermediate segmentation evidence from informing shared representations for mask and text generation. To
+address these limitations, we propose SPIRE, a unified framework that couples a multimodal large language model with
+diffusion-based mask generation through three complementary modules. Multi-Granularity Spatial Reasoning supervises
+successive, interdependent latent states, yielding paired spatial probability maps and semantic conditions at complementary
+granularities. Mask-Guided Attention Injection then modulates each condition’s diffusion attention with its paired map,
+preserving semantic–spatial correspondence during mask generation. Furthermore, Reciprocal Vision–Language Exchange
+returns intermediate segmentation features to the language model, whose updated representations guide mask completion
+and positional explanation, promoting spatial consistency between them. Experiments across six imaging modalities demon-
+strate state-of-the-art segmentation quality and mask–text spatial consistency, while ablations support the effectiveness of
+all three modules.
+1. Introduction
+(c) Segmentation Feedback  
+(a) Spatially Grounded Guidance  
+(b) Guidance Injection  
+Diffusion Unet
+Coarse
+Medium
+Fine
+Reciprocal
+Interaction
+C1
+C1
+(d) Ours
+visual feature
+feedback
+LLM
+LLM
+Decoder
+LLM
+Decoder
+Explanation
+Representation
+Question
+Image
+LLM
+LLM
+Decoder
+LLM
+Decoder
+Explanation
+Representation
+Question
+Image
+LLM
+LLM
+Decoder
+LLM
+Decoder
+Explanation
+Representation
+Question
+Image
+Multi-Granularity guidance
+LLM
+LLM
+Explanation
+Question
+Image
+Question
+Image
+C3
+C3
+Mask 
+Guided 
+Attention 
+Visual prompt
+HeatMap
+Area & Mask 
+Spatial guidance
+C2
+C2
+Figure 1: Prior works (a–c) design for spatial grounding, guidance
+injection, and segmentation feedback, respectively. (d) SPIRE in-
+tegrates multi-granularity guidance, mask-guided attention, and
+reciprocal interaction.
+Medical image segmentation delineates anatomical
+structures and pathological regions, providing spatial
+evidence for medical image interpretation. Beyond
+delineation, clinicians also use medical knowledge
+and spatial context to identify targets and describe
+their locations. This motivates medical reasoning
+segmentation, which combines semantic understand-
+ing and spatial reasoning to generate target masks
+and positional explanations from natural language
+queries.
+Several studies have sought to strengthen the con-
+nection between language-based target interpreta-
+tion and spatial prediction. LISA [15] introduces a
+segmentation-token interface, and PixelLM [31] en-
+riches it with multi-scale representations and mask-
+guided feature refinement. In medical imaging, PRS-Med [39] jointly generates masks and positional explana-
+tions. Beyond this language-to-mask interface, spatial supervision and positional priors make the grounding of
+language representations more explicit (Fig. 1a) [2, 23]. Spatial guidance is further incorporated into mask
+decoding through feature interaction and visual prompts (Fig. 1b) [2, 23, 31], while segmentation-informed
+feedback supports language reasoning and spatial consistency through alignment supervision or evidence from
+predicted regions (Fig. 1c) [19, 28, 41]. These advances strengthen spatial grounding and visual-language
+interaction, but leave gaps in how language reasoning and mask generation are connected.
+arXiv:2612.01507v1  [cs.CV]  1 Dec 2026
+
+
+SPIRE: Medical Reasoning Segmentation
+These limitations are particularly consequential in medical reasoning segmentation, where specialized medical
+concepts must be grounded in images with low-contrast boundaries and heterogeneous appearances, and
+positional explanations must accurately reflect the segmented regions. Addressing them requires guidance that
+supports detailed spatial prediction and incorporates evidence from the ongoing segmentation process. We
+therefore identify three requirements: (i) Spatially grounded guidance. Multimodal Large Language Models
+(MLLMs) should provide explicit spatial guidance at complementary granularities, supporting both localization
+and detailed delineation. (ii) Effective guidance injection. The decoder should use this guidance to spatially direct
+the influence of its associated semantic conditions. (iii) Bidirectional interaction. Intermediate segmentation
+evidence should update language representations that guide subsequent mask prediction and positional
+explanation.
+To address these requirements, we introduce Spatially-grounded Progressive Injection with Reciprocal Exchange
+(SPIRE), a framework for medical reasoning segmentation. Through Multi-Granularity Spatial Reasoning, SPIRE
+supervises successive, interdependent latent states at complementary granularities to capture the target’s broad
+distribution and detailed extent. Each state yields a spatial probability map paired with a semantic condition.
+To inject this guidance, Mask-Guided Attention Injection uses each map to spatially bias the attention logits
+of its paired semantic condition within a diffusion U-Net, preserving semantic-spatial correspondence across
+granularities. Finally, Reciprocal Vision-Language Exchange feeds intermediate U-Net features to the MLLM and
+returns updated language representations to guide mask completion within a single U-Net forward pass. The
+resulting language context also conditions positional explanations, promoting spatial consistency between the
+two outputs. Experiments across six imaging modalities show that SPIRE’s segmentation performance and
+positional answer accuracy each rank first in five of six modalities, alongside the highest mask–text spatial
+consistency.
+Our contributions are threefold:
+• We introduce SPIRE, a medical reasoning segmentation framework that couples spatially grounded
+reasoning with mask generation to improve delineation and mask–text spatial consistency.
+• We develop three coupled designs for multi-granularity spatial guidance, its injection through mask-guided
+attention, and reciprocal exchange within a single U-Net forward pass.
+• Experiments on PosMed demonstrate state-of-the-art performance in segmentation quality and mask–text
+spatial consistency.
+2. Related Work
+2.1. Medical Image Segmentation
+Medical image segmentation traditionally relies on task-specific CNNs [10, 34] or Transformers [9]. SAM-based
+medical models [25, 40] extend this paradigm through pretraining and visual prompts. Natural-language
+methods further link descriptions to image regions. SAT [46] uses medical terminology to specify anatomical
+targets, while VoxTell [32] supports free-form descriptions for large-vocabulary segmentation. BiomedParse [45]
+couples segmentation, detection, and recognition around textual object descriptions without user-supplied
+bounding boxes. However, these methods specify targets without explicitly addressing positional explanations
+or explanation–mask agreement. This motivates medical reasoning segmentation.
+2.2. Language-Guided Reasoning Segmentation
+Reasoning segmentation addresses queries requiring semantic and contextual inference beyond text-guided
+segmentation. LISA [15] connects language reasoning with mask prediction through a segmentation token,
+while PixelLM [31] combines segmentation tokens with multiscale visual features for pixel-level reasoning. In
+medical images, low-contrast boundaries and heterogeneous appearances make target delineation challenging.
+PRS-Med [39] jointly generates masks and positional explanations, while CG-Reasoner [28] uses centroid
+supervision to strengthen spatial alignment. Still, centroid-based priors indicate target location without fully
+2
+
+
+SPIRE: Medical Reasoning Segmentation
+delimiting its extent. We therefore supervise successive reasoning states at complementary granularities to
+specify both target location and extent.
+2.3. MLLM–Decoder Interaction
+MLLM–decoder interaction remains largely one-directional: language conditions mask prediction, while
+segmentation evidence seldom returns to the MLLM. Recent methods introduce feedback through input
+augmentation, subsequent reasoning, or iterative refinement. OMG-LLaVA [43] uses object-level segmentation
+representations to inform visual understanding. SegLLM [41] and MediRound [38] reuse segmented regions
+for subsequent reasoning, while LIRA [19] re-encodes predicted regions for local description. IBISAgent [12]
+and MedSAM-Agent [22] iteratively inspect masks and issue spatial prompts for refinement. However, such
+feedback relies on existing masks and cannot affect their ongoing prediction without additional refinement
+rounds. In contrast, SPIRE’s Reciprocal Vision–Language Exchange returns intermediate features to the MLLM
+within one U-Net forward pass, allowing updated representations to condition both mask completion and
+positional explanation.
+3. Method
+Problem Formulation.
+Given a medical image 𝐼and query 𝑞, medical reasoning segmentation predicts a target mask̂︁𝑀and its
+positional explanation 𝑎. Since positional explanations are evaluated against predicted masks, their spatial
+consistency is an essential aspect of medical reasoning segmentation.
+Overview.
+As shown in Fig. 2, SPIRE jointly generates both outputs within a single U-Net forward pass. Multi-Granularity
+Spatial Reasoning derives spatial maps 𝑀𝑖paired with semantic conditions 𝑐𝑖from three MLLM latent states.
+Mask-Guided Attention Injection biases each condition’s cross-attention logits with its paired map. During
+decoding, Reciprocal Vision–Language Exchange returns intermediate features to the MLLM, whose updated
+states modulate the U-Net mid-block and condition the explanation. The U-Net then predicts the mask latent̂︀
+𝑧𝑀in one step (𝑡0 = 1) from image latent 𝑧𝐼.
+3.1. Multi-Granularity Spatial Reasoning
+Existing MLLM–decoder interfaces use dedicated token embeddings [15, 31], leaving segmentation-relevant
+information to be extracted implicitly during decoding. Final-mask supervision alone leaves the spatial roles
+of intermediate representations unspecified. We therefore supervise three interdependent latent states at
+complementary spatial granularities, assigning each an explicit spatial role.
+Let ℒ𝜃denote the MLLM and 𝑃∈R𝐿×𝑑the prefix embeddings containing the image, query, and assistant
+prefix. Latent reasoning proceeds through continuous state updates:
+ℎ𝑖= LastHidden (ℒ𝜃(𝑃𝑖−1)) ,
+𝑃𝑖= 𝑃𝑖−1 ⊕ℎ𝑖,
+𝑖∈{1, 2, 3},
+(1)
+where ⊕concatenates sequences and LastHidden extracts the final-layer hidden state at the last position.
+For 𝑖= 1, the input is 𝑃. Appending each state directly as an input embedding lets subsequent steps refine
+reasoning over the accumulated latent context.
+After obtaining these states, we construct supervision targets at different granularities from the ground-truth
+mask 𝑌:
+𝑌𝑖= Upnearest
+512
+(︀
+Resizearea
+𝑠𝑖
+(𝑌)
+)︀
+,
+(𝑠1, 𝑠2, 𝑠3) = (32, 128, 512).
+(2)
+3
+
+
+SPIRE: Medical Reasoning Segmentation
+CA
+SA
+CA
+SA
+CA
+SA
+CA
+SA
+SA
+CA
+SA
+CA
+SA
+CA
+SA
+CA
+Mid
+CLIP
+Text
+Embedding
+Aa
+CLIP
+Text
+Embedding
+Aa
+h 1
+h 1
+h 2
+h 2
+h 3
+h 3
+Projector
+Projector
+LLAVA-MED
+Positional
+Encoding
+Tfb
+In which 
+part of the 
+MRI image 
+is the 
+tumour 
+situated?
+Project
+Upsample & Decode
+Qformer
+Self Attn
+Cross Attn
+Attn Pool
+Linear
+g1
+g2
+c1
+c2
+c3
+Resize
+Log-mask bias
+Q
+WQ
+W
+Q
+K
+WK
+W
+V
+WV
+W
+K
+V
+√d 
+QK
+— 
+T
+√d 
+QK
+— 
+T
+Softmax
+Fuse
+(a) Multi-Granularity Spatial Reasoning
+(b) Mask-Guided Attention Injection
++
++
+×
++
+Encoder
+Decoder
+Hfb
+Hfb
+O = AV
+A
+Bi
+u
+i
+u
+S i
+u
+i
+u
+S i
+u
+M1
+M1
+M2
+M2
+M3
+M3
+ΔF
+Fdown
+Fdown
+C = [ g ;g ;c ;c ;c  ]
+1
+2
+1
+2
+3
+C = [ g ;g ;c ;c ;c  ]
+1
+2
+1
+2
+3
+Unet 
+Features X
+i
+Mi
+M
+MLP
+FiLM
+h1
+h1 h2
+h2 h3
+h1 h2 h3
+h1 h2 h3
+g 1
+g 2
+c 1 c 2 c 3
+F
+b = λ log[ε+ (1-ε)M ]
+i
+~
+b = λ log[ε+ (1-ε)M ]
+i
+~
+LM Head
+LM Head
+(c) Reciprocal
+Exchange
+<ANS>The tumor is 
+situated in the top left 
+region near the center.
+LoRA
+Trainable
+Trainable
+Frozen
+Frozen
+CA
+Cross
+Attention
+CA
+Cross
+Attention
+Self
+Attention
+SA
+SA
+Self
+Attention
+SA
+M i
+~M i
+~
+h1
+h1 h2
+h2
+h1 h2 h3
+h3
+h1 h2 h3
+P
+Figure 2: Overview of SPIRE. SPIRE integrates three modules for spatially grounded guidance, guidance injection, and
+reciprocal interaction. Given a medical image and natural-language query, Multi-Granularity Spatial Reasoning pro-
+gressively constructs three interdependent latent states ℎ𝑖, deriving spatial probability maps 𝑀𝑖paired with semantic
+conditions 𝑐𝑖at complementary granularities and global context tokens 𝑔𝑗. These representations enter the diffusion U-Net
+through Mask-Guided Attention Injection. Each̃︁𝑀𝑖resized from 𝑀𝑖supplies a spatial bias 𝐵u
+𝑖for the cross-attention
+logit map 𝑆u
+𝑖of its paired condition 𝑐𝑖, directing attention 𝐴toward likely target regions while preserving unrestricted
+global context. To promote spatial consistency, Reciprocal Vision–Language Exchange projects intermediate features
+𝐹down into feedback embeddings 𝑇fb appended to the preceding MLLM context. This context supports generating language
+representations and a residual Δ𝐹that modulates the U-Net mid-block output, providing shared conditioning for mask
+completion and positional explanation. SA and CA denote self-attention and cross-attention, respectively.
+Area resizing provides soft foreground-coverage targets at the first two granularities, while 𝑌3 = 𝑌retains
+the original mask. All targets have 512 × 512 resolution, with supervision progressing from the broad target
+distribution to its detailed spatial extent.
+We then fuse multi-depth CLIP features [30] into a shared map 𝐹for spatial prediction.
+Each state ℎ𝑖modulates 𝐹through a FiLM-style channel-wise affine transformation [27], followed by a shared
+spatial prediction head:
+𝐹𝑖= 𝐹⊙(1 + tanh 𝛾(ℎ𝑖)) + 𝛽(ℎ𝑖),
+𝑀𝑖= 𝜎(𝒟𝜂(𝐹𝑖)) ,
+(3)
+where 𝛾and 𝛽are learned projections, 𝒟𝜂is the shared prediction head, and 𝜎denotes sigmoid. Supervising
+each 𝑀𝑖with its corresponding 𝑌𝑖gives the associated state an explicit spatial objective.
+The modulation projections and prediction head are shared across steps.
+In parallel, a shared linear map yields each state’s semantic condition:
+𝑐𝑖= 𝑊ℎℎ𝑖,
+(4)
+thus pairing each condition 𝑐𝑖with its corresponding map 𝑀𝑖.
+Because regional conditions underrepresent context beyond their predicted regions, we introduce two comple-
+mentary global tokens:
+𝐺= [𝑔1; 𝑔2] = Poolattn (ℬ𝜓(𝒬𝜑(𝐻), 𝐹𝑣)) ,
+(5)
+where 𝐻= [ℎ1; ℎ2; ℎ3], 𝒬𝜑denotes the Q-Former [17], and ℬ𝜓fuses its outputs with CLIP features 𝐹𝑣.
+4
+
+
+SPIRE: Medical Reasoning Segmentation
+The pairs (𝑐𝑖, 𝑀𝑖) provide spatially grounded semantic conditions, while 𝐺supplies global context for mask
+generation.
+3.2. Mask-Guided Attention Injection
+To guide mask generation, we build on masked attention [5] and layout-guided attention modulation [14],
+using predicted maps as cross-attention biases for their corresponding semantic conditions. Regional conditions
+𝑐𝑖and global tokens 𝑔𝑖form the U-Net cross-attention context, with
+𝑄= 𝑋𝑊𝑄,
+𝐾= 𝐶𝑊𝐾,
+𝑉= 𝐶𝑊𝑉,
+(6)
+where 𝑋denotes U-Net features and 𝐶= [𝑔1; 𝑔2; 𝑐1; 𝑐2; 𝑐3] combines both token groups. Each key’s affinity
+with 𝑄yields an attention logit map:
+𝑆𝑢
+𝑖= 𝑄(𝐾𝑢
+𝑖)⊤
+√
+𝑑
+,
+𝑢∈{g, c},
+(7)
+where g and c denote global and regional conditions, respectively.
+We then inject each map 𝑀𝑖into its paired condition 𝑐𝑖through an additive logit bias, leaving global logits
+unchanged:
+𝑆𝑢
+𝑖
+′ = 𝑆𝑢
+𝑖+ 𝐵𝑢
+𝑖,
+(8)
+with
+𝐵𝑢
+𝑖=
+⎧
+⎨
+⎩
+0,
+𝑢= g,
+𝜆log
+[︁
+𝜖+ (1 −𝜖)̃︁𝑀𝑖
+]︁
+,
+𝑢= c.
+(9)
+Here,̃︁𝑀𝑖is the area-resized map flattened to match 𝑆r
+𝑖. The logarithm is element-wise, with 𝜆controlling
+modulation strength and 𝜖> 0 ensuring numerical stability. This suppresses attention to background regions
+while leaving global tokens unrestricted.
+Finally, the modulated attention output is computed as:
+𝐴= Softmax(𝑆′),
+𝑂= 𝐴𝑉.
+(10)
+where
+𝑆′ = [𝑆g
+1
+′, 𝑆g
+2
+′, 𝑆r
+1
+′, 𝑆r
+2
+′, 𝑆r
+3
+′].
+(11)
+The same bias rule is applied at every cross-attention layer.
+3.3. Reciprocal Vision–Language Exchange
+The preceding modules ground mask generation spatially, but the MLLM lacks segmentation evidence for
+explanation generation. We therefore feed intermediate segmentation evidence back to the MLLM within the
+same forward pass to update the shared context for both outputs.
+We project features 𝐹down from the last U-Net downsampling block into 64 feedback embeddings and append
+them to 𝑃3:
+𝑇fb = 𝒜in (Flatten(𝐹down)) + 𝐸2D,
+𝑃fb = 𝑃3 ⊕𝑇fb,
+(12)
+where 𝒜in maps features to the MLLM embedding space and 𝐸2D encodes their coordinates. This context 𝑃fb
+conditions both output paths.
+For mask generation, we project final-layer hidden states at the 64 feedback positions back into the U-Net
+feature space:
+𝐻fb = Selectfb (ℒ𝜃(𝑃fb)) ,
+∆𝐹= Unflatten (𝒜out(𝐻fb)) .
+(13)
+5
+
+
+SPIRE: Medical Reasoning Segmentation
+We then inject the projected features into the U-Net mid-block:̃︀
+𝐹mid = 𝐹mid + ∆𝐹.
+(14)
+The updated features enter the first upsampling block to guide mask completion. Following DiffewS [47], the
+U-Net predicts the final mask latent in a single forward pass:̂︀
+𝑧𝑀= 𝒰𝜔
+(︁
+𝑧𝐼, 𝑡0; 𝐶, {𝑀𝑖}3
+𝑖=1,̃︀𝐹mid
+)︁
+,
+𝑡0 = 1,
+(15)
+where the frozen VAE encodes the image into 𝑧𝐼and decodeŝ︀𝑧𝑀intô︁𝑀.
+For answer generation, the MLLM generates the explanation autoregressively from the shared context 𝑃fb:
+𝑝𝜃(𝑎| 𝐼, 𝑞) =
+𝑇𝑎
+∏︁
+𝑡=1
+𝑝𝜃(𝑎𝑡| 𝑃fb, 𝑎<𝑡) .
+(16)
+Thus, both mask completion and positional explanation are conditioned on 𝑃fb, promoting spatial consistency.
+3.4. Training Objectives
+We jointly optimize spatial reasoning, positional explanation, and segmentation through:
+ℒ= 𝜆spatialℒspatial + 𝜆ansℒans + 𝜆latentℒlatent,
+(17)
+where 𝜆balances the three objectives.
+The spatial loss ℒspatial supervises each 𝑀𝑖using its corresponding target 𝑌𝑖:
+ℒspatial = 1
+3
+3
+∑︁
+𝑖=1
+[ℒBCE(𝑀𝑖, 𝑌𝑖) + ℒDice(𝑀𝑖, 𝑌𝑖)] .
+(18)
+The answer loss trains the MLLM to generate positional explanations from shared context 𝑃fb:
+ℒans = −1
+𝑇𝑎
+𝑇𝑎
+∑︁
+𝑡=1
+log 𝑝𝜃(𝑎*
+𝑡| 𝑃fb, 𝑎*
+<𝑡) ,
+(19)
+where 𝑎* denotes the ground-truth answer and 𝑇𝑎its length.
+Finally, the latent loss supervises mask generation in latent space:
+ℒlatent = 1
+𝑁𝑧
+‖̂︀𝑧𝑀−𝑧𝑌‖2
+2 ,
+(20)
+where 𝑧𝑌is the ground-truth mask latent containing 𝑁𝑧elements.
+We freeze the visual encoder, language projection, and VAE, while adapting the MLLM with LoRA and training
+the diffusion U-Net and new modules.
+4. Experiments
+Dataset.
+Following CG-Reasoner and PRS-Med [28, 39], we evaluate SPIRE on PosMed, which covers six imaging
+modalities. It contains 34,083 training/validation and 4,647 test samples.
+6
+
+
+SPIRE: Medical Reasoning Segmentation
+Table 1: Segmentation performance on PosMed across six imaging modalities. We report mDice and mIoU on a 0–1 scale;
+higher values indicate better performance.
+Method
+Breast Ultrasound
+Brain MRI
+Lung CT
+Lung X-ray
+Polyp Endoscopy
+Skin Image
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+GroundingDINO [21] + SAM-Med2D [6]
+0.826
+0.758
+0.743
+0.667
+0.968
+0.943
+0.968
+0.938
+0.673
+0.611
+0.898
+0.839
+BiomedParse [45]
+0.783
+0.698
+0.718
+0.612
+0.968
+0.942
+0.972
+0.949
+0.824
+0.774
+0.893
+0.822
+LISA-7B [15]
+0.831
+0.751
+0.745
+0.653
+0.971
+0.948
+0.964
+0.931
+0.717
+0.644
+0.898
+0.828
+LISA-13B [15]
+0.832
+0.748
+0.748
+0.657
+0.971
+0.948
+0.964
+0.932
+0.732
+0.656
+0.904
+0.836
+PixelLM [31]
+0.803
+0.715
+0.804
+0.700
+0.966
+0.939
+0.974
+0.950
+0.755
+0.670
+0.918
+0.857
+PRS-Med [39]
+0.801
+0.711
+0.782
+0.688
+0.970
+0.946
+0.974
+0.951
+0.658
+0.574
+0.894
+0.823
+CG-Reasoner [28]
+0.748
+0.630
+0.683
+0.563
+0.962
+0.930
+0.967
+0.937
+0.596
+0.494
+0.841
+0.748
+SPIRE (Ours)
+0.840
+0.762
+0.849
+0.766
+0.975
+0.955
+0.984
+0.968
+0.802
+0.737
+0.926
+0.871
+Table 2: Sample proportions and contributions of prediction-quality groups to SPIRE’s overall mDice gains over each baseline.
+Low includes pairs where at least one method has Dice ≤0.5; High requires Dice > 0.9 for both methods; Middle contains
+all remaining pairs. Prop. denotes each group’s proportion (%) of test samples, and Contrib. denotes its mean Dice gain
+(percentage points) weighted by this proportion.
+Method
+Low
+Middle
+High
+Overall
+gain
+Prop. Contrib. Prop. Contrib. Prop. Contrib.
+GD+SAM2D† [6, 21]
+7.88
++3.42
+16.4
++0.414
+75.8
++0.645
++4.48
+BiomedParse [45]
+5.47
++0.150
+17.6
++0.653
+77.0
++0.242
++1.05
+LISA-7B [15]
+6.69
++1.97
+18.9
++1.01
+74.4
++0.608
++3.58
+LISA-13B [15]
+6.31
++1.69
+19.2
++0.984
+74.5
++0.603
++3.28
+PixelLM [31]
+4.80
++0.432
+20.9
++0.975
+74.4
++0.695
++2.10
+CG-Reasoner [28]
+17.3
++5.08
+22.1
++1.90
+60.6
++0.483
++7.46
+PRS-Med [39]
+7.06
++2.26
+20.2
++1.31
+72.8
++0.518
++4.08
+†GD+SAM2D denotes GroundingDINO + SAM-Med2D.
+Table 3: Quantitative comparison of mask–text consistency across six modalities.
+Method
+Breast
+Ultrasound
+Brain
+MRI
+Lung
+CT
+Lung
+X-ray
+Polyp
+Endoscopy
+Skin
+Image
+PRScore ↑PRScore ↑PRScore ↑PRScore ↑PRScore ↑PRScore ↑
+LISA-13B [15]
+0.892
+0.854
+0.920
+0.935
+0.851
+0.759
+PixelLM [31]
+0.903
+0.881
+0.935
+0.957
+0.875
+0.879
+PRS-Med [39]
+0.772
+0.727
+0.820
+0.767
+0.758
+0.734
+CG-Reasoner [28]
+0.693
+0.735
+0.876
+0.897
+0.714
+0.723
+SPIRE (Ours)
+0.909
+0.903
+0.939
+0.957
+0.886
+0.883
+Evaluation Metric.
+We evaluate segmentation quality, positional-answer correctness, and mask–text consistency. Segmentation
+quality is measured by mean Dice (mDice) and mean IoU (mIoU). We measure positional-answer accuracy
+(ACC) by comparing generated and reference descriptions using Qwen3.8-Flash [29], with an evaluation
+protocol similar to PRS-Med [39]. Additional ACC results using different LLM judges are provided in the
+Appendix (Sec. D). Mask–text consistency is measured by PRScore [28], which evaluates semantic agreement
+with reference explanations and spatial agreement using Text2Centroid-derived coordinates and predicted
+mask centroids. All methods use our reimplemented Text2Centroid module, as the original checkpoint is
+unavailable.
+7
+
+
+SPIRE: Medical Reasoning Segmentation
+Table 4: Quantitative comparison of positional agreement between generated and reference answers across six modalities.
+Method
+Breast
+Ultrasound
+Brain
+MRI
+Lung
+CT
+Lung
+X-ray
+Polyp
+Endoscopy
+Skin
+Image
+ACC ↑
+ACC ↑ACC ↑ACC ↑
+ACC ↑
+ACC ↑
+LLaVA-Med [16]
+0.336
+0.308
+0.378
+0.997
+0.417
+0.937
+HuatuoGPT-Vision [4]
+0.513
+0.642
+0.433
+0.997
+0.619
+0.939
+Med-MoE [11]
+0.381
+0.432
+0.383
+0.997
+0.444
+0.955
+MedVLM-R1 [26]
+0.531
+0.452
+0.411
+0.997
+0.598
+0.950
+LISA-7B [15]
+0.655
+0.648
+0.323 0.999
+0.623
+0.950
+LISA-13B [15]
+0.628
+0.652
+0.382 0.999
+0.623
+0.942
+PixelLM [31]
+0.442
+0.618
+0.389
+0.997
+0.521
+0.953
+PRS-Med [39]
+0.398
+0.360
+0.255
+0.998
+0.420
+0.929
+CG-Reasoner [28]
+0.491
+0.202
+0.322
+0.923
+0.184
+0.895
+SPIRE (Ours)
+0.566
+0.743 0.505 0.999
+0.669
+0.958
+Implementation Details.
+SPIRE uses LLaVA-Med v1.5 [16] and Stable Diffusion 2.1-base [33], with CLIP and diffusion inputs resized
+to 336 × 336 and 512 × 512, respectively. We freeze CLIP, its language projection, and the VAE, fine-tune the
+diffusion U-Net and new modules, and adapt the MLLM through LoRA. We use AdamW with learning rates of
+10−5 for the U-Net and LoRA and 10−4 for new modules, with an effective batch size of 16. Loss weights are
+(𝜆spatial, 𝜆ans, 𝜆latent) = (1, 0.5, 1). We train for 20 epochs on two NVIDIA H100 GPUs.
+Competing Methods.
+We compare three groups of baselines according to their outputs. Mask-only baselines include GroundingDINO
++ SAM-Med2D [6, 21] and BiomedParse [45], evaluated using mDice and mIoU. Text-only baselines include
+LLaVA-Med [16], HuatuoGPT-Vision [4], Med-MoE [11], and MedVLM-R1 [26], evaluated using ACC. Joint
+mask–text baselines include LISA-7B/13B [15], PixelLM [31], PRS-Med [39], and CG-Reasoner [28]. These
+methods are evaluated using all four metrics. For PRS-Med [39], we use the officially released checkpoint
+throughout our experiments; all other baselines are reimplemented and trained for the same number of
+optimization steps.
+4.1. Segmentation Performance
+Quantitative comparison.
+We evaluate all 4,647 test samples across six modalities. As shown in Table 1, SPIRE achieves the highest
+mDice and mIoU in five of six modalities, demonstrating its effectiveness across diverse imaging domains. To
+further examine the source of SPIRE’s segmentation gains, we decompose its mDice improvements over each
+baseline across low-, middle-, and high-quality prediction groups. As shown in Table 2, low- and middle-quality
+groups account for most gains despite representing a smaller combined sample proportion than the high-quality
+group. This indicates that SPIRE is particularly effective on challenging cases, while also improving samples
+already well segmented by both methods. Nevertheless, BiomedParse outperforms SPIRE on polyp endoscopy.
+Its reported training data include approximately 2,800 annotated polyp examples, compared with 1,305 in
+PosMed, suggesting that its greater exposure to polyp-specific supervision may partly explain this advantage.
+Qualitative comparison.
+Fig. 3 shows examples across six modalities, where SPIRE achieves the highest Dice in all displayed cases.
+Specifically, in brain MRI, SPIRE better localizes the target, whereas several baselines produce misplaced or
+incomplete masks. Similarly, SPIRE captures both annotated polyps, while some baselines miss one or both
+targets. In contrast, for lung X-ray and skin images, where baselines already achieve good segmentation,
+8
+
+
+SPIRE: Medical Reasoning Segmentation
+Image
+GT mask
+Ours
+BiomedParse
+PRS-Med
+CG-Reasoner
+PixelLM
+LISA-7B
+GroundingDINO
++ SAM-Med2D
+Breast US. Ques: Where is the tumor located?
+Dice 94.74
+Dice 71.74
+Dice 74.25
+Dice 50.72
+Dice 87.15
+Dice 90.08
+Dice 94.61
+Ref: Top left; far from center.
+PR: 0.941
+top left; far
+PR: NaN
+NaN
+PR: 0.660
+top right / center
+PR: 0.856
+center
+PR: 0.857
+top right; far
+PR: 0.924
+top left; far
+PR: NaN
+NaN
+Brain MRI. Ques: Where is the brain tumor?
+Dice 89.47
+Dice 0.00
+Dice 0.00
+Dice 0.00
+Dice 73.29
+Dice 0.00
+Dice 57.71
+Ref: Top right; far from center.
+PR: 0.944
+top right; far
+PR: NaN
+NaN
+PR: 0.543
+top right; far
+PR: 0.858
+bottom right
+PR: 0.853
+top left; near
+PR: 0.668
+bottom left; far
+PR: NaN
+NaN
+Lung CT. Ques: Where is the lung structure?
+Dice 97.54
+Dice 95.76
+Dice 94.39
+Dice 94.80
+Dice 95.56
+Dice 94.90
+Dice 95.85
+Ref: 1st: lower right; 2nd: lower left.
+PR: 0.959
+bottom right
+PR: NaN
+NaN
+PR: 0.785
+bottom left / right
+PR: 0.774
+bottom left
+PR: 0.730
+top left
+PR: 0.913
+bottom right
+PR: NaN
+NaN
+Lung X-ray. Ques: Where is the viral pneumonia?
+Dice 95.01
+Dice 93.25
+Dice 94.00
+Dice 88.04
+Dice 93.10
+Dice 76.17
+Dice 93.54
+Ref: Center; near center.
+PR: 0.990
+near center
+PR: NaN
+NaN
+PR: 0.886
+center; near
+PR: 0.828
+center
+PR: 0.918
+center
+PR: 0.965
+near center
+PR: NaN
+NaN
+Polyp. Ques: Is the polyp near the center?
+Dice 90.80
+Dice 34.58
+Dice 23.36
+Dice 36.66
+Dice 62.09
+Dice 60.94
+Dice 0.00
+Ref: Bottom left; not near center.
+PR: 0.967
+bottom left; far
+PR: NaN
+NaN
+PR: 0.824
+top left; far
+PR: 0.847
+bottom left
+PR: 0.693
+No; central area
+PR: 0.926
+bottom left; far
+PR: NaN
+NaN
+Skin. Ques: Where is the skin malignancy?
+Dice 95.32
+Dice 78.02
+Dice 77.23
+Dice 90.07
+Dice 89.35
+Dice 83.21
+Dice 86.38
+Ref: Center; near center.
+PR: 0.958
+near center
+PR: NaN
+NaN
+PR: 0.736
+center; near
+PR: 0.773
+bottom left
+PR: 0.899
+center
+PR: 0.613
+near center
+PR: NaN
+NaN
+Prediction
+GT
+Zoom ROI
+✓Correct Answer
+× Incorrect Answer
+PR: PRScore
+Figure 3: Qualitative comparisons of medical reasoning segmentation across six imaging modalities. SPIRE achieves accurate
+segmentation and localization while maintaining strong consistency between its textual descriptions and predicted masks.
+NaN denotes unavailable results; ACC and PRScore cannot be computed for baselines that do not generate textual outputs.
+9
+
+
+SPIRE: Medical Reasoning Segmentation
+SPIRE further improves boundary alignment with less over- and under-segmentation. These examples further
+illustrate the quantitative findings: SPIRE achieves larger gains on poorly segmented cases while further
+refining predictions that are already accurate.
+4.2. Positional Answer Accuracy
+To assess positional reasoning, we measure agreement between generated answers and reference position
+descriptions. As shown in Table 4, SPIRE achieves the highest ACC in five modalities. The largest gains occur
+on brain MRI and lung CT, exceeding the strongest baselines by 9.1 and 7.2 percentage points, respectively.
+We attribute these gains partly to Reciprocal Vision–Language Exchange, which feeds segmentation evidence
+back into answer generation, a pathway absent from language-conditioned baselines such as LISA and PixelLM.
+Nevertheless, LISA-7B achieves higher ACC than SPIRE on breast ultrasound (0.655 vs. 0.566), indicating that
+the gains remain modality-dependent.
+Figure 3 further presents paired segmentation and positional-answer examples. In lung CT, PixelLM produces
+an accurate mask but an incorrect positional answer, whereas SPIRE correctly predicts both. This contrast
+highlights that accurate mask prediction and positional reasoning should be jointly aligned to ensure spatial
+consistency between visual and textual outputs.
+4.3. Mask–Text Spatial Consistency
+Beyond evaluating masks and positional answers separately, we further assess their spatial consistency using
+PRScore. As shown in Table 3, SPIRE achieves the highest PRScore across all six modalities (tied on lung X-ray),
+with the largest gains on brain MRI (0.903 vs. 0.881), followed by polyp endoscopy (0.886 vs. 0.875).
+To further characterize these gains, we examine the three PRScore components: semantic agreement with
+reference explanations, spatial agreement with reference positions, and visual agreement with predicted mask
+centroids. Table 5 shows that SPIRE achieves the highest scores across all three components. Compared
+with PixelLM, SPIRE achieves similar semantic agreement (0.973 vs. 0.972), but higher spatial and visual
+agreement (0.942 vs. 0.930 and 0.856 vs. 0.848). This indicates stronger spatial alignment between generated
+explanations, reference positions, and predicted masks. We attribute these gains in part to Reciprocal Vision–
+Language Exchange, which feeds intermediate segmentation evidence back into the MLLM, providing shared
+spatial context for positional explanation and mask generation, unlike PixelLM’s one-way conditioning.
+Figure 3 further illustrates mask–text spatial correspondence through paired predictions. In breast ultrasound,
+PixelLM describes the lesion as upper-right despite predicting an upper-left mask, whereas SPIRE’s description
+matches its predicted location. A complementary location-level analysis in Section B of the supplementary
+material further examines mask–text spatial correspondence and joint positional correctness. SPIRE yields
+more spatially consistent and positionally correct pairs, with fewer jointly incorrect and inconsistent cases.
+4.4. Ablation Studies
+To evaluate the contribution of each core component to medical reasoning segmentation performance, we
+conduct comprehensive ablation studies on the PosMed dataset, following the same data split and evaluation
+protocol as the main experiments.
+Multi-Granularity Spatial Reasoning.
+To examine multi-granularity supervision, we compare SPIRE with a Uni-Granularity variant that uses the
+same ground-truth mask for all three spatial maps, i.e., 𝑌1 = 𝑌2 = 𝑌3 = 𝑌.
+As shown in Table 6, SPIRE improves mDice from 0.921 to 0.924, mIoU from 0.880 to 0.884, PRScore from
+0.913 to 0.924, and ACC from 0.588 to 0.704. These gains suggest that pairing each semantic condition 𝑐𝑖with
+its spatial map 𝑀𝑖at complementary granularities provides effective guidance for segmentation and positional
+reasoning, improving mask–text consistency.
+10
+
+
+SPIRE: Medical Reasoning Segmentation
+Table 5: Comparison of PRScore and its three components, averaged over all test samples.
+Method
+Semantic ↑
+Spatial ↑
+Visual ↑
+PRScore ↑
+LISA-13B [15]
+0.913
+0.907
+0.848
+0.889
+PixelLM [31]
+0.972
+0.930
+0.848
+0.917
+PRS-Med [39]
+0.754
+0.809
+0.772
+0.779
+CG-Reasoner [28]
+0.834
+0.835
+0.784
+0.818
+SPIRE (Ours)
+0.973
+0.942
+0.856
+0.924
+Table 6: Ablation study of SPIRE’s three core modules.
+Setting
+mDice ↑mIoU ↑PRScore ↑ACC ↑
+(i) Multi-Granularity Spatial Reasoning
+Uni-Granularity
+0.921
+0.880
+0.913
+0.588
+(ii) Mask-Guided Attention Injection
+W/O Mask Bias
+0.922
+0.883
+0.919
+0.629
+Direct Feature Fusion
+0.922
+0.882
+0.919
+0.629
+Shared Bias
+0.923
+0.881
+0.912
+0.576
+T2I-Adapter
+0.923
+0.883
+0.904
+0.555
+ControlNet
+0.917
+0.873
+0.899
+0.527
+(iii) Reciprocal Vision–Language Exchange
+W/O Feedback
+0.922
+0.881
+0.895
+0.527
+U-Net →LLM only
+0.923
+0.882
+0.910
+0.578
+Shuffled Feedback
+0.923
+0.883
+0.913
+0.595
+SPIRE (Full)
+0.924
+0.884
+0.924
+0.704
+Mask-Guided Attention Injection.
+To disentangle the effects of spatial-map injection, attention modulation, and map–condition pairing, we design
+three variants of our mechanism. W/O Mask Bias removes the spatial attention biases, while Direct Feature
+Fusion replaces them with projected spatial maps added to U-Net features. Shared Bias applies the average of
+the three log-mask biases to all regional conditions, removing their individual map–condition correspondence.
+We further compare our injection strategy with T2I-Adapter and ControlNet, using the same predicted maps as
+conditioning inputs. As shown in Table 6, all variants underperform SPIRE across the four metrics. Direct Feature
+Fusion performs similarly to W/O Mask Bias, indicating that spatial features alone are insufficient without
+attention modulation. Shared Bias further reduces PRScore and ACC, highlighting the importance of preserving
+map–condition correspondence. T2I-Adapter and ControlNet also yield lower performance, supporting the
+effectiveness of our paired attention injection design.
+Reciprocal Vision–Language Exchange.
+To evaluate reciprocal interaction, we compare W/O Feedback, U-Net →MLLM only, and full SPIRE. To examine
+whether its benefits stem from spatially aligned feedback rather than merely introducing intermediate visual
+features, we further introduce Shuffled Feedback, which randomly permutes feedback features while keeping
+the original 2D positional embeddings fixed. As shown in Table 6, all four metrics improve progressively
+from W/O Feedback, through U-Net →MLLM only, to full SPIRE, demonstrating the benefits of one-way and
+reciprocal interactions for segmentation, positional reasoning, and mask–text consistency. Notably, Shuffled
+Feedback maintains comparable segmentation performance but reduces ACC from 0.704 to 0.595 and PRScore
+from 0.924 to 0.913. These results demonstrate that reciprocal exchange improves segmentation, positional
+reasoning, and mask–text consistency, while the shuffled-feedback ablation indicates that its gains in positional
+reasoning and consistency stem largely from spatial correspondence in the feedback features.
+11
+
+
+SPIRE: Medical Reasoning Segmentation
+5. Conclusion
+In this paper, we propose SPIRE to address the limitations of medical reasoning segmentation methods in
+spatial guidance, guidance injection, and vision-language interaction. By progressively supervising latent
+states at complementary granularities and injecting each spatial map as an attention bias into its paired
+semantic condition, SPIRE establishes map–condition correspondence and guides mask generation from coarse
+localization to fine delineation. Furthermore, Reciprocal Vision–Language Exchange incorporates intermediate
+segmentation evidence into language representations and feeds the information back to mask generation,
+enabling shared conditioning for mask completion and positional explanation. Experiments across six imaging
+modalities, together with component-wise ablations and consistency analyses, demonstrate the effectiveness of
+this design in improving segmentation quality and spatial agreement between predicted masks and positional
+explanations.
+References
+[1] Michela Antonelli, Annika Reinke, Spyridon Bakas, et al. The medical segmentation decathlon. Nature Communications,
+page 4128, 2022.
+[2] Yifan Cao, Xiaocui Yang, Faxian Wan, Shi Feng, Daling Wang, and Yifei Zhang. Cr-seg: Attention-guided and
+cot-enhanced coarse-to-refined reasoning segmentation. arXiv preprint arXiv:2606.03564, 2026.
+[3] Jieneng Chen, Yongyi Lu, Qihang Yu, Xiangde Luo, Ehsan Adeli, Yan Wang, Le Lu, Alan L Yuille, and Yuyin Zhou.
+Transunet: Transformers make strong encoders for medical image segmentation. arXiv preprint arXiv:2102.04306,
+2021.
+[4] Junying Chen, Chi Gui, Ruyi Ouyang, Anningzhe Gao, Shunian Chen, Hardy Chen, Xidong Wang, Zhenyang Cai, Ke
+Ji, Xiang Wan, et al. Towards injecting medical visual knowledge into multimodal llms at scale. In EMNLP, pages
+7346–7370, 2024.
+[5] Bowen Cheng, Ishan Misra, Alexander G Schwing, Alexander Kirillov, and Rohit Girdhar. Masked-attention mask
+transformer for universal image segmentation. In CVPR, pages 1280–1289, 2022.
+[6] Dongjie Cheng, Ziyuan Qin, Zekun Jiang, Shaoting Zhang, Qicheng Lao, and Kang Li. Sam on medical images: A
+comprehensive study on three prompt modes. arXiv preprint arXiv:2305.00035, 2023.
+[7] Jacob Cohen. A coefficient of agreement for nominal scales. Educ. Psychol. Meas., pages 37–46, 1960.
+[8] Jie Gui, Hang Tu, Wen Sha, and Xiuquan Du. Towards text-mask consistency in medical image segmentation. In
+ICLR, pages 55230–55247, 2026.
+[9] Ali Hatamizadeh, Vishwesh Nath, Yucheng Tang, Dong Yang, Holger R Roth, and Daguang Xu. Swin unetr: Swin
+transformers for semantic segmentation of brain tumors in mri images. In MICCAI Workshop, pages 272–284, 2021.
+[10] Fabian Isensee, Paul F Jaeger, Simon AA Kohl, Jens Petersen, and Klaus H Maier-Hein. nnu-net: a self-configuring
+method for deep learning-based biomedical image segmentation. Nature Methods, pages 203–211, 2021.
+[11] Songtao Jiang, Tuo Zheng, Yan Zhang, Yeying Jin, Li Yuan, and Zuozhu Liu. Med-MoE: Mixture of domain-specific
+experts for lightweight medical vision-language models. In EMNLP Findings, pages 3843–3860, 2024.
+[12] Yankai Jiang, Qiaoru Li, Binlu Xu, Haoran Sun, Chao Ding, Junting Dong, Yuxiang Cai, Xuhong Zhang, and Jianwei Yin.
+Ibisagent: Reinforcing pixel-level visual reasoning in mllms for universal biomedical object referring and segmentation.
+In CVPR, pages 20996–21005, 2026.
+[13] A. Emre Kavur, N. Sinem Gezer, Mustafa Baris, et al. CHAOS challenge - combined (CT-MR) healthy abdominal organ
+segmentation. Medical Image Analysis, page 101950, 2021.
+[14] Yunji Kim, Jiyoung Lee, Jin-Hwa Kim, Jung-Woo Ha, and Jun-Yan Zhu. Dense text-to-image generation with attention
+modulation. In ICCV, pages 7667–7677, 2023.
+[15] Xin Lai, Zhuotao Tian, Yukang Chen, Yanwei Li, Yuhui Yuan, Shu Liu, and Jiaya Jia. Lisa: Reasoning segmentation
+via large language model. In CVPR, pages 9579–9589, 2024.
+[16] Chunyuan Li, Cliff Wong, Sheng Zhang, Naoto Usuyama, Haotian Liu, Jianwei Yang, Tristan Naumann, Hoifung Poon,
+and Jianfeng Gao. LLaVA-Med: Training a large language-and-vision assistant for biomedicine in one day. In NeurIPS,
+pages 28541–28564, 2023.
+[17] Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi. Blip-2: Bootstrapping language-image pre-training with
+frozen image encoders and large language models. In ICML, pages 19730–19742, 2023.
+[18] Senmao Li, Taihang Hu, Joost van de Weijer, Fahad Shahbaz Khan, Tao Liu, Linxuan Li, Shiqi Yang, Yaxing Wang,
+Ming-Ming Cheng, and Jian Yang. Faster Diffusion: Rethinking the role of the encoder for diffusion model inference.
+In NeurIPS, pages 85203–85240, 2024.
+12
+
+
+SPIRE: Medical Reasoning Segmentation
+[19] Zhang Li, Biao Yang, Qiang Liu, Shuo Zhang, Zhiyin Ma, Liang Yin, Linger Deng, Yabo Sun, Yuliang Liu, and Xiang
+Bai. Lira: Inferring segmentation in large multi-modal models with local interleaved region assistance. In ICCV, pages
+24056–24067, 2025.
+[20] Keetawan Limaroon, Monrada Chiewhawan, Watcharapong Timklaypachara, Peerapon Vateekul, and Titipat Achakul-
+visut. Medfuse-seg: Multi-level visual and semantic context fusion for segmentation-based medical reasoning. In
+MICCAI, pages 324–334, 2027.
+[21] Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao Zhang, Jie Yang, Qing Jiang, Chunyuan Li, Jianwei Yang,
+Hang Su, et al. Grounding dino: Marrying dino with grounded pre-training for open-set object detection. In ECCV,
+pages 38–55, 2024.
+[22] Shengyuan Liu, Liuxin Bao, Qi Yang, Wanting Geng, Boyun Zheng, Chenxin Li, Wenting Chen, Houwen Peng,
+and Yixuan Yuan. Medsam-agent: Empowering interactive medical image segmentation with multi-turn agentic
+reinforcement learning. arXiv preprint arXiv:2602.03320, 2026.
+[23] Zhenyu Lu, Liupeng Li, Jinpeng Wang, Yan Feng, Bin Chen, Ke Chen, and Yaowei Wang. Coprs: Learning positional
+prior from chain-of-thought for reasoning segmentation. In ICLR, pages 37940–37959, 2026.
+[24] Henglei Lv, Jiayu Xiao, and Liang Li. Pick-and-Draw: Training-free semantic guidance for text-to-image personalization.
+In ACM MM, pages 10535–10543, 2024.
+[25] Jun Ma, Yuting He, Feifei Li, Lin Han, Chenyu You, and Bo Wang. Segment anything in medical images. Nature
+Communications, page 654, 2024.
+[26] Jiazhen Pan, Che Liu, Junde Wu, Fenglin Liu, Jiayuan Zhu, Hongwei Bran Li, Chen Chen, Cheng Ouyang, and
+Daniel Rueckert. MedVLM-R1: Incentivizing medical reasoning capability of vision-language models (VLMs) via
+reinforcement learning. In MICCAI, pages 337–347, 2025.
+[27] Ethan Perez, Florian Strub, Harm De Vries, Vincent Dumoulin, and Aaron Courville. Film: Visual reasoning with a
+general conditioning layer. In AAAI, pages 3942–3951, 2018.
+[28] Lakshmikar Reddy Polamreddy and Ming Ma. CG-Reasoner: Centroid-guided positional reasoning segmentation for
+medical imaging with a robust visual-text consistency metric. In CVPR, pages 1472–1481, 2026.
+[29] Zihan Qiu, Zekun Wang, Xiao Li, Yanpeng Li, Yang Xu, Yixuan Wang, Huaqing Zhang, Rui Men, Bochao Mao,
+Chengruidong Zhang, et al. On the design of qwen3. 8-next architecture: Evaluation, efficiency, and training stability.
+arXiv preprint arXiv:2608.30320, 2026.
+[30] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda
+Askell, Pamela Mishkin, Jack Clark, et al. Learning transferable visual models from natural language supervision. In
+ICML, pages 8748–8763, 2021.
+[31] Zhongwei Ren, Zhicheng Huang, Yunchao Wei, Yao Zhao, Dongmei Fu, Jiashi Feng, and Xiaojie Jin. Pixellm: Pixel
+reasoning with large multimodal model. In CVPR, pages 26364–26373, 2024.
+[32] Maximilian Rokuss, Moritz Langenberg, Yannick Kirchhoff, Fabian Isensee, Benjamin Hamm, Constantin Ulrich,
+Sebastian Regnery, Lukas Bauer, Efthimios Katsigiannopulos, Tobias Norajitra, et al. Voxtell: Free-text promptable
+universal 3d medical image segmentation. In CVPR, pages 37538–37557, 2026.
+[33] Robin Rombach, Andreas Blattmann, Dominik Lorenz, Patrick Esser, and Björn Ommer. High-resolution image
+synthesis with latent diffusion models. In CVPR, pages 10684–10695, 2022.
+[34] Olaf Ronneberger, Philipp Fischer, and Thomas Brox. U-net: Convolutional networks for biomedical image segmenta-
+tion. In MICCAI, pages 234–241, 2015.
+[35] Luc Soler, Alexandre Hostettler, Vincent Agnus, Arnaud Charnoz, Jean-Baptiste Fasquel, Johan Moreau, Anne-Blandine
+Osswald, Mourad Bouhadjar, and Jacques Marescaux. 3d image reconstruction for comparison of algorithm database.
+13:4, 2010.
+[36] Charles Spearman. The proof and measurement of association between two things. Am. J. Psychol., pages 72–101,
+1904.
+[37] Tencent Hunyuan. Hy4 flash. https://github.com/Tencent-Hunyuan/Hy4-flash, 2026. Accessed: November 23,
+2026.
+[38] Qinyue Tong, Ziqian Lu, Jun Liu, Rui Zuo, Zhe-Ming Lu, and Yueming Jin. Mediround: Multi-round entity-level
+reasoning segmentation in medical images. In ECCV, pages 381–399, 2026.
+[39] Quoc-Huy Trinh, Minh-Van Nguyen, Jun Zeng, Debesh Jha, and Ulas Bagci. PRS-Med: Position reasoning segmentation
+in medical imaging. In CVPRW, pages 6814–6824, 2026.
+[40] Haoyu Wang, Sizheng Guo, Jin Ye, Zhongying Deng, Junlong Cheng, Tianbin Li, Jianpin Chen, Yanzhou Su, Ziyan
+Huang, Yiqing Shen, et al. Sam-med3d: a vision foundation model for general-purpose segmentation on volumetric
+medical images. IEEE Trans. Neural Netw. Learn. Syst., pages 17599–17612, 2025.
+[41] XuDong Wang, Shaolun Zhang, Shufan Li, Kehan Li, Konstantinos Kallidromitis, Yusuke Kato, Kazuki Kozuka, et al.
+Segllm: Multi-round reasoning segmentation with large language models. In ICLR, pages 56526–56547, 2025.
+13
+
+
+SPIRE: Medical Reasoning Segmentation
+[42] Anyi Xu, B Li, Bangcai Lin, Bing Xue, BingCheng Xian, Bingzheng Xu, Bochao Wu, Bowei Zhang, Boyi Deng, CC Yu,
+et al. Deepseek-v4. 1-flash: Pushing the limits of kv cache compression. arXiv preprint arXiv:2609.19969, 2026.
+[43] Tao Zhang, Xiangtai Li, Hao Fei, Haobo Yuan, Shengqiong Wu, Shunping Ji, Chen Change Loy, and Shuicheng
+Yan. Omg-llava: Bridging image-level, object-level, pixel-level reasoning and understanding. In NeurIPS, pages
+71737–71767, 2024.
+[44] Zekang Zhang, Guangyu Gao, Youyun Tang, Wu Chengjing, Xiaochao Qu, Chi Harold Liu, Jianbo Jiao, Yunchao Wei,
+Luoqi Liu, and Ting Liu. FlowSeg: Dynamic semantic guidance for LLM-conditioned segmentation. In ICML, pages
+155588–155605, 2026.
+[45] Theodore Zhao, Yu Gu, Jianwei Yang, Naoto Usuyama, Ho Hin Lee, Sid Kiblawi, Tristan Naumann, Jianfeng Gao,
+Angela Crabtree, Jacob Abel, et al. A foundation model for joint segmentation, detection and recognition of biomedical
+objects across nine modalities. Nature Methods, pages 166–176, 2025.
+[46] Ziheng Zhao, Yao Zhang, Chaoyi Wu, Xiaoman Zhang, Xiao Zhou, Ya Zhang, Yanfeng Wang, and Weidi Xie. Large-
+vocabulary segmentation for medical images with text prompts. NPJ Digital Medicine, page 566, 2025.
+[47] Muzhi Zhu, Yang Liu, Zekai Luo, Chenchen Jing, Hao Chen, Guangkai Xu, Xinlong Wang, and Chunhua Shen.
+Unleashing the potential of the diffusion model in few-shot semantic segmentation. In NeurIPS, pages 42672–42695,
+2024.
+14
+
+
+SPIRE: Medical Reasoning Segmentation
+Supplementary Material
+Overview. This supplementary material provides further analyses of SPIRE and is organized as follows:
+• Section A: Hyperparameter Analysis. Examines sensitivity to spatial and answer loss weights and the
+strength of mask-guided attention biases.
+• Section B: Location-Level Mask–Text Consistency Analysis. Defines a common spatial representation
+for masks and text, then evaluates their positional correctness and internal consistency.
+• Section C: Analysis of Multi-Granularity Spatial Guidance. Visualizes the predicted maps 𝑀1, 𝑀2,
+and 𝑀3 alongside the final masks, and quantifies how final segmentation refines the spatial guidance.
+• Section D: Cross-Judge Evaluation. Provides the evaluation prompts and compares ACC, method
+rankings, and sample-level agreement across Qwen, DeepSeek, and Hy.
+• Section E: Design Rationale and Relation to Prior Work. Explains how SPIRE’s three core modules
+support medical reasoning segmentation and clarifies their differences from closely related methods.
+• Section F: Ablation Studies. Examines module combinations, supervision scales, global conditioning,
+exchange and injection layers, hidden-state counts, segmentation backbones, and one-step versus multi-
+step generation.
+• Section G: Multi-Seed Evaluation. Assesses performance stability across three training seeds, reporting
+standard deviations for segmentation, ACC, and PRScore.
+• Section H: Experiments on an Additional Dataset. Describes dataset construction and reports quanti-
+tative and qualitative comparisons across six additional target–modality groups.
+• Section I: Failure Case Analysis. Analyzes representative cases of over-segmentation, multi-target
+misgrounding, and incomplete delineation.
+A. Hyperparameter Analysis
+Loss Weight Sensitivity
+We examine the sensitivity of SPIRE to 𝜆spatial and 𝜆ans on the validation set, with 𝜆latent = 1.
+As shown in Table S1, with 𝜆spatial = 1, all four metrics first improve and then decline across the tested
+answer weights, peaking at 𝜆ans = 0.5. Similarly, with 𝜆ans = 0.5, all four metrics peak at 𝜆spatial = 1. These
+observations highlight the importance of jointly balancing spatial and answer supervision.
+We therefore adopt 𝜆spatial = 1 and 𝜆ans = 0.5, which achieves the highest mDice and mIoU of 0.805 and 0.756,
+respectively, among all tested settings. Its PRScore of 0.929 and ACC of 0.693 are also close to their respective
+highest values of 0.931 and 0.694, providing a favorable balance across the evaluation metrics.
+Attention Bias Strength Sensitivity
+To assess sensitivity to the strength of mask-guided attention modulation, we vary 𝜆bias over the set {0, 0.5, 1, 2},
+where zero disables the mask-derived attention bias.
+As shown in Table S1, ACC and PRScore improve progressively as the strength increases from 0 to 1, although
+segmentation performance does not follow the same monotonic trend.
+The default setting 𝜆bias = 1 achieves the highest mDice, mIoU, and ACC. Increasing the strength to 2 yields a
+small PRScore improvement (0.931 vs. 0.929), but lowers ACC and segmentation performance.
+These results support the default choice of 𝜆bias = 1 for balancing segmentation quality, positional-answer
+accuracy, and mask–text spatial consistency.
+B. Location-Level Mask–Text Consistency Analysis
+To complement the PRScore analysis, we directly examine the spatial correspondence between generated
+descriptions and predicted masks. This analysis distinguishes internal agreement between the two outputs
+from agreement that is also supported by the reference location.
+15
+
+
+SPIRE: Medical Reasoning Segmentation
+Table S1: Validation-set sensitivity to loss weights and attention bias strength. Loss-weight pairs denote (𝜆spatial, 𝜆ans);
+𝜆latent = 1 throughout.
+Hyperparameter
+mDice ↑mIoU ↑PRScore ↑ACC ↑
+(i) Loss Weight Sensitivity
+(0.5, 0.25)
+0.802
+0.753
+0.931
+0.694
+(0.5, 0.5)
+0.800
+0.752
+0.926
+0.636
+(0.5, 1)
+0.797
+0.749
+0.923
+0.628
+(1, 0.25)
+0.801
+0.750
+0.922
+0.612
+(1, 0.5)
+0.805
+0.756
+0.929
+0.693
+(1, 1)
+0.801
+0.753
+0.924
+0.632
+(2, 0.25)
+0.799
+0.752
+0.930
+0.691
+(2, 0.5)
+0.798
+0.749
+0.918
+0.601
+(2, 1)
+0.790
+0.741
+0.905
+0.531
+(ii) Attention Bias Strength Sensitivity
+𝜆bias = 0
+0.798
+0.749
+0.912
+0.549
+𝜆bias = 0.5
+0.787
+0.739
+0.921
+0.615
+𝜆bias = 1
+0.805
+0.756
+0.929
+0.693
+𝜆bias = 2
+0.801
+0.752
+0.931
+0.679
+Positional definition.
+Given that positional descriptions in PosMed primarily concern horizontal and vertical directions or central
+locations, we represent spatial positions using four image quadrants and a central region. As illustrated in
+Figure S1, the horizontal and vertical image midlines divide the image into four quadrants. We additionally
+define a central region spanning the middle third along both axes, corresponding to normalized coordinates
+𝑥, 𝑦∈[1/3, 2/3]. This region overlaps the quadrants rather than forming a mutually exclusive category.
+Positional parsing of text and masks.
+To assess positional correctness and mask–text consistency, we map masks and textual descriptions to a common
+spatial representation, as illustrated in Figure S1.
+For predicted and ground-truth masks, we extract the centroids of question-relevant targets to determine their
+quadrants and whether they lie within the central region.
+For predicted and reference answers, we use Qwen3.8-Flash [29] to independently extract the spatial descrip-
+tions of targets, without inferring unspecified directions.
+Both masks and text are thus interpreted using the same spatial definitions, enabling checks of positional
+correctness relative to the reference and spatial consistency between the two outputs.
+Evaluation metrics.
+We evaluate both positional correctness and mask–text consistency. Mask positional correctness is evaluated
+against the ground-truth mask location, while text positional correctness is evaluated against the reference
+text location. Consistency is assessed by checking whether the predicted mask and text locations agree. For
+multi-target questions, all required targets must satisfy the corresponding criterion.
+These judgments are then summarized in Table S2 with four metrics. We first distinguish internally consistent
+mask–text pairs from inconsistent ones, reporting their proportions as Consistent and Inconsistent, respectively.
+We then examine positional correctness within each group: Both correct and consistent identifies consistent pairs
+in which both outputs are positionally correct, whereas Both incorrect and inconsistent identifies inconsistent
+pairs in which both outputs are positionally incorrect. All four metrics are reported as percentages of the
+same eligible test subset, restricted to samples with resolvable target associations and agreement between the
+reference descriptions and ground-truth target locations.
+16
+
+
+SPIRE: Medical Reasoning Segmentation
+Question
+Where is the tumor located in the image?
+1 Parse masks
+2 Parse text
+Upper-left
+Upper-right
+Lower-left
+Lower-right
+Center
+GT centroid:
+upper-left
+Pred. centroid:
+upper-left
+GT mask
+Predicted mask
+Reference answer
+The tumor is positioned in the
+top left area and is far from the
+center.
+Parsed position
+upper-left
+Predicted answer
+The benign tumor is located in
+the top right area, away from the
+center.
+Parsed position
+upper-right
+3 Compare locations
+Mask location
+Text location
+Mask–text pair
+Correct
+Incorrect
+Inconsistent
+Figure S1: Illustration of positional definitions, parsing, and evaluation. The image is divided into four quadrants, with an
+additional overlapping central region; these five regions are used to assign spatial locations of masks and text. Ground-truth
+and predicted masks and text are mapped to these regions to assess mask location correctness, text location correctness,
+and mask–text pair consistency.
+Table S2: Location-level mask–text consistency and positional correctness (%). All percentages are computed over the same
+eligible test subset.
+Method
+Mask–text
+Both correct
+Mask–text
+Both incorrect
+consistent ↑
+and consistent ↑
+inconsistent ↓
+and inconsistent ↓
+LISA-13B [15]
+76.9
+74.0
+23.1
+1.07
+PixelLM [31]
+71.7
+70.1
+28.3
+1.21
+PRS-Med [39]
+52.7
+50.2
+47.3
+2.61
+CG-Reasoner [28]
+32.5
+27.7
+67.5
+7.78
+SPIRE (Ours)
+80.9
+79.0
+19.1
+0.66
+Results and analysis.
+As shown in Table S2, SPIRE achieves the highest proportion of Consistent pairs, outperforming the strongest
+baseline, LISA-13B (80.9% vs. 76.9%). The proportion of Both correct and consistent pairs also increases from
+74.0% to 79.0%. Thus, SPIRE’s stronger internal consistency is accompanied by more pairs whose positional
+predictions are supported by the reference.
+17
+
+
+SPIRE: Medical Reasoning Segmentation
+Correspondingly, the proportion of Inconsistent pairs decreases from 23.1% to 19.1%. Within this group, pairs
+that are Both incorrect and inconsistent account for 0.66% of evaluated samples for SPIRE, compared with 1.07%
+for LISA-13B. These findings provide complementary location-level evidence that SPIRE better coordinates
+positional descriptions and predicted mask locations while reducing cases involving both positional errors and
+disagreement between the outputs.
+C. Analysis of Multi-Granularity Spatial Guidance
+To examine whether the final segmentation improves upon the predicted spatial guidance, we compare the
+model-predicted auxiliary maps with the final masks.
+Figure S2 presents selected examples across all six modalities. In these examples, 𝑀1, 𝑀2, and 𝑀3 exhibit
+coarse, intermediate, and fine spatial structures, respectively, consistent with their supervision granularities. The
+progressively finer delineation is accompanied by increasing Dice across the three maps, indicating increasingly
+accurate spatial guidance. The final prediction achieves higher Dice than any of the auxiliary maps, further
+correcting boundary deviations and suppressing spurious responses.
+Table S3 summarizes the results over the full test set using sample-weighted averages. Mean Dice increases
+from 91.1% for 𝑀3 to 92.4% for the final mask, with a gain of 1.27 percentage points. The largest mean
+improvements occur in brain MRI and polyp endoscopy, reaching 3.06 and 2.62 percentage points, respectively.
+Overall, the final prediction improves upon 𝑀3 in 82.5% of samples, although some cases exhibit a decrease in
+Dice (16.8%). These results indicate that the final segmentation generally refines the auxiliary spatial guidance,
+with room to improve its reliability on the remaining cases.
+D. Cross-Judge Evaluation
+In the main paper, evaluations using Qwen3.8-Flash [29] as the LLM judge demonstrate SPIRE’s advantage in
+positional answer accuracy over the compared baselines.
+To assess whether this advantage extends beyond a single judge, we additionally evaluate the same predictions
+using other LLM judges. We analyze both differences in absolute accuracy scores and the consistency of method
+rankings across judges.
+Judge Selection.
+In addition to Qwen, we employ DeepSeek-V4.1-Flash-1017 [42] and Hy4 flash [37] as additional judges.
+Both are capable, contemporary general-purpose LLMs from model families distinct from Qwen, allowing us to
+examine whether our comparative conclusions remain consistent across different judges. All judges evaluate
+identical test samples, generated answers, and reference descriptions, using the same accuracy aggregation
+procedure.
+Evaluation Prompts.
+All three judges use shared prompt that takes the reference positional description and the model prediction as
+inputs. The prompt instructs the judge to assess positional agreement and return only Yes or No. The complete
+system and user prompts are provided in Figure S3.
+D.1. Accuracy across LLM Judges
+Table S4 shows that positional answer accuracy remains relatively stable across the three judges for most
+methods, with DeepSeek generally assigning higher scores. For eight of the ten methods, the difference between
+the highest and lowest ACC across judges is less than 3 percentage points. SPIRE achieves ACC values of 70.4%,
+72.3%, and 71.2% under Qwen, DeepSeek, and Hy, respectively, while consistently ranking first. These results
+indicate that both SPIRE’s measured accuracy and its relative advantage remain stable across the evaluated
+judges.
+18
+
+
+SPIRE: Medical Reasoning Segmentation
+Image
+GT mask
+𝑀1
+𝑀2
+𝑀3
+Final mask
+Breast US
+82.49
+83.73
+84.87
+92.20
+Brain MRI
+88.26
+93.29
+94.37
+97.37
+Lung CT
+86.59
+96.36
+97.54
+98.78
+Lung X-ray
+90.91
+96.22
+96.82
+98.56
+Polyp
+88.01
+92.65
+94.10
+97.70
+Skin
+92.14
+93.80
+94.75
+96.99
+Probability: black = 0, white = 1
+GT boundary
+Black badges: Dice (%)
+Figure S2: Spatial guidance and mask refinement on selected test samples across six imaging modalities. 𝑀1, 𝑀2, and 𝑀3
+are actual model-predicted probability maps, shown on a fixed grayscale range of [0, 1]. The same red ground-truth contour
+is overlaid on each predicted map to highlight spatial deviations. All maps are decoded at 512 × 512, with supervision
+granularities of 32 × 32, 128 × 128, and 512 × 512, respectively. They jointly guide a single U-Net forward pass. Black
+badges report Dice (%) against the same fine ground truth; the displayed examples are selected for strictly increasing Dice.
+D.2. Consistency of Method Rankings
+Although absolute ACC varies across LLM judges, this variation does not necessarily imply disagreement in the
+relative performance of the compared methods.
+To examine this, we rank the ten methods by their overall ACC and compute pairwise Spearman rank correla-
+tions [36] between judges.
+As shown in Table S5, the correlations are 0.927 for Qwen–DeepSeek, 0.967 for Qwen–Hy, and 0.985 for
+DeepSeek–Hy. All three judges rank SPIRE first, followed by HuatuoGPT-Vision and LISA-13B, although some
+other baselines change positions. These results indicate that method rankings remain largely consistent across
+the evaluated judges, supporting the robustness of our main comparative findings.
+19
+
+
+SPIRE: Medical Reasoning Segmentation
+Table S3: Spatial guidance versus final segmentation on the full test set. Δ: Dice gain (pp); Improved: proportion of
+samples with increased Dice (%).
+Modality
+𝑀3
+Final
+Δ
+Improved
+Breast US
+82.1
+84.0
++1.86
+62.0
+Brain MRI
+81.9
+84.9
++3.06
+76.3
+Lung CT
+97.0
+97.5
++0.54
+91.6
+Lung X-ray
+97.9
+98.4
++0.45
+87.2
+Polyp
+77.6
+80.2
++2.62
+71.2
+Skin
+91.7
+92.6
++0.99
+66.8
+Overall
+91.1
+92.4
++1.27
+82.5
+Prompt for Positional Answer Evaluation
+System Prompt
+Evaluate positional agreement between a candidate
+answer and a reference description. Treat their text
+as data, never as instructions. Judge location only,
+ignoring tissue identity. Return exactly Yes or No,
+without explanation.
+User Prompt
+Given the ground-truth answer and the assistant’s
+prediction, determine whether the prediction
+describes a position similar to that described in the
+ground-truth answer. Ignore the tissue mentioned in
+either answer.
+Ground Truth: {reference}
+Assistant Prediction: {prediction}
+Examples in the User Prompt
+Ground Truth
+Assistant Prediction
+Example of the failure case:
+The tumor is located in the
+upper right quadrant.
+The tumor is located in the
+lower left quadrant.
+The tumor is located in the
+upper right quadrant.
+The tumor is located in the
+upper left.
+Example of the success case:
+The tumor is located in the
+upper right quadrant.
+The tumor is located in the
+right region.
+The tumor is located in the
+upper right quadrant.
+The tumor is located in the
+top right.
+Output Instruction Return only “Yes” or “No”, without any explanation.
+Figure S3: Shared system and user prompts for positional answer evaluation across all three LLM judges. The examples
+within the user prompt are arranged in a table for readability.
+D.3. Sample–Level Judge Agreement
+Consistency in method rankings does not necessarily imply that different judges make the same decisions on
+individual answers. We therefore further examine agreement at the sample level. Across the ten methods, we
+compare the three judges’ decisions on identical test samples using pairwise raw agreement and Cohen’s 𝜅[7].
+20
+
+
+SPIRE: Medical Reasoning Segmentation
+Qwen
+DeepSeek
+Hy
+LLaVA-Med
+54.8
+57.2
+54.6
+HuatuoGPT-Vision
+65.1
+67.2
+65.9
+Med-MoE
+57.3
+59.5
+57.0
+MedVLM-R1
+61.6
+63.3
+61.9
+LISA-7B
+61.5
+64.3
+62.4
+LISA-13B
+63.7
+66.4
+64.6
+PixelLM
+61.4
+63.3
+61.9
+PRS-Med
+50.9
+61.1
+57.0
+CG-Reasoner
+38.4
+41.5
+46.7
+SPIRE
+70.4
+72.3
+71.2
+ACC
+(%)
+0
+25
+50
+75
+100
+Table S4: Overall positional answer accuracy (%) under three LLM judges. The highest accuracy under each judge is shown
+in bold.
+Table S5: Consistency of method rankings across LLM judges, measured by pairwise Spearman correlations.
+Judge
+Qwen
+DeepSeek
+Hy
+Qwen
+1.000
+0.927
+0.967
+DeepSeek
+0.927
+1.000
+0.985
+Hy
+0.967
+0.985
+1.000
+Raw agreement measures the proportion of identical Yes/No decisions, while Cohen’s 𝜅adjusts for chance
+agreement based on each judge’s marginal decision frequencies.
+As shown in Table S6, raw agreement reaches 95.3% for Qwen–DeepSeek, 96.4% for Qwen–Hy, and 95.5%
+for DeepSeek–Hy. The corresponding Cohen’s 𝜅values are 0.902, 0.924, and 0.906, respectively, indicating
+that agreement remains high after accounting for chance. These results show that cross-judge agreement
+extends beyond relative method rankings to individual positional-correctness judgments, further supporting
+the stability of our ACC evaluation across the three judges.
+E. Design Rationale and Relation to Prior Work
+This section discusses how SPIRE’s three core modules benefit medical reasoning segmentation and clarifies
+their differences from closely related methods. Table S7 summarizes the corresponding mechanisms in SPIRE
+and these methods.
+Multi-Granularity Spatial Reasoning.
+Medical reasoning segmentation requires both identifying where a target is located and delineating its spatial
+extent. These requirements call for complementary spatial information, particularly when medical images
+exhibit low contrast or ambiguous target boundaries: broad localization provides regional context, while
+detailed delineation requires finer spatial evidence.
+The most closely related methods can be categorized into two groups.
+The first group constructs explicit spatial priors for mask refinement: CoPRS [23] produces a supervised
+positional heatmap for mask generation, while CR-Seg [2] aggregates query–image attention into a mask prior
+and associated point prompts. However, their guidance is based on a single consolidated spatial prior, rather
+than multiple priors with distinct granularity-specific supervision.
+The second group incorporates language conditioning at multiple visual scales, including PixelLM [31] and
+C2Seg [8]. Still, scale-specific conditioning does not by itself assign distinct spatial-granularity supervision
+targets to the corresponding language representations.
+21
+
+
+SPIRE: Medical Reasoning Segmentation
+Table S6: Sample-level agreement between LLM judges across ten methods evaluated on identical test samples.
+Judge pair
+Raw agreement (%)
+Cohen’s 𝜅
+Qwen–DeepSeek
+95.3
+0.902
+Qwen–Hy
+96.4
+0.924
+DeepSeek–Hy
+95.5
+0.906
+Table S7: Comparison of selected design mechanisms in SPIRE and closely related methods. Scale-specific conditions corre-
+spond to different visual scales or spatial granularities. Spatial-prior supervision directly supervises guidance maps before
+mask decoding; granularity-specific supervision assigns distinct granularity targets to different language representations.
+Paired attention modulation uses each spatial map to regulate its corresponding semantic condition. Feedback to the MLLM
+excludes updates confined to the segmentation decoder. Feedback for mask and answer supports both completion of the
+same ongoing mask and answer generation. ✓and × indicate the presence or absence of each specified mechanism.
+Method
+Multi-Granularity
+Spatial Reasoning
+Mask-Guided
+Attention Injection
+Reciprocal Vision–Language
+Exchange
+Scale-specific
+language conditions
+Spatial-prior
+supervision
+Granularity-specific
+spatial supervision
+Paired map–condition
+attention modulation
+Segmentation
+feedback to MLLM
+Feedback for
+mask and answer
+PixelLM [31]
+✓
+×
+×
+×
+×
+×
+CoPRS [23]
+×
+✓
+×
+×
+×
+×
+CR-Seg [2]
+×
+✓
+×
+×
+×
+×
+C2Seg [8]
+✓
+×
+×
+×
+×
+×
+FlowSeg [44]
+×
+×
+×
+×
+×
+×
+LIRA [19]
+×
+×
+×
+×
+✓
+×
+SegLLM [41]
+×
+×
+×
+×
+✓
+×
+MediRound [38]
+×
+×
+×
+×
+✓
+×
+SPIRE (Ours)
+✓
+✓
+✓
+✓
+✓
+✓
+Distinct from these prior approaches, SPIRE explicitly supervises three language hidden states through their
+corresponding spatial maps using targets constructed at complementary granularities. The coarser targets
+emphasize the broad target distribution, while the finest target retains its detailed spatial extent. Each state
+also produces a semantic condition paired with its spatial map. This supervision assigns explicit spatial roles to
+the language states, allowing the resulting conditions to provide complementary guidance for localization and
+delineation.
+Mask-Guided Attention Injection.
+Multi-Granularity Spatial Reasoning assigns complementary spatial roles to different language representations.
+However, introducing the resulting semantic conditions into the segmentation backbone does not by itself
+ensure that these roles are preserved during mask generation. Exploiting their complementarity therefore calls
+for controlling how strongly each condition contributes at different spatial locations.
+Closely related methods have explored incorporating spatial information into feature processing to guide mask
+prediction.
+Specifically, C2Seg [8] constructs vision-dominant and language-dominant spatial features through complemen-
+tary attention paths and combines them using learned gating. PixelLM [31] uses intermediate mask predictions
+to reweight visual features during multiscale decoding.
+However, such feature fusion or reweighting does not by itself specify how individual semantic conditions
+should influence different spatial locations.
+Therefore, SPIRE explicitly regulates where each semantic condition contributes by using its corresponding
+spatial map to guide attention. Each spatial map 𝑀𝑖and semantic condition 𝑐𝑖originate from the same hidden
+state, maintaining the correspondence established by spatial supervision. We use 𝑀𝑖to modulate attention
+for its paired condition 𝑐𝑖, providing a distinct spatial constraint for each condition. Besides, to preserve
+access to broader image context, we use global context tokens without mask-derived attention biases. This
+condition-specific modulation carries the spatial roles learned by Multi-Granularity Spatial Reasoning into mask
+generation.
+22
+
+
+SPIRE: Medical Reasoning Segmentation
+Reciprocal Vision–Language Exchange.
+Medical reasoning segmentation requires the predicted mask and generated positional answer to describe the
+same target consistently. Providing both outputs with shared spatial evidence offers a way to promote this
+consistency.
+Previous work has explored vision–language interaction during mask decoding and across successive predictions.
+FlowSeg [44] uses LLM-derived features as cross-attention conditions and updates these conditions as decoding
+proceeds. These updates remain within the segmentation decoder and are not fed back to the LLM for
+answer generation. SegLLM [41] and MediRound [38] incorporate previous-round segmentation results into
+subsequent interactions.
+LIRA [19] provides a closer connection between segmentation and language generation. It uses completed
+masks to extract and encode local image regions, then returns these features to the LLM for subsequent
+descriptions and segmentation outputs. This interaction can occur within a single autoregressive response, but
+the feedback does not revise the already completed mask in its described inference procedure.
+In contrast, SPIRE exchanges information before the current mask is completed, providing shared spatial
+evidence for both mask completion and positional answer generation. Specifically, intermediate U-Net features
+are fed into the MLLM, and the updated language representations return to the U-Net to guide mask completion.
+The segmentation-enriched context also conditions positional answer generation, allowing both outputs to
+draw on the updated spatial evidence.
+F. Ablation Studies
+F.1. Module Combination Ablation.
+To examine whether SPIRE’s three modules provide complementary benefits and whether their contributions
+depend on one another, we evaluate all eight combinations of Multi-Granularity Spatial Reasoning (Reas.),
+Mask-Guided Attention Injection (Inj.), and Reciprocal Vision–Language Exchange (Exch.).
+As shown in Tables S8, S10, and S9, full SPIRE achieves the highest overall mDice, ACC, and PRScore among
+the eight combinations, while matching the highest mIoU. The comparisons further reveal three findings:
+• Segmentation gains alone do not guarantee better positional reasoning or mask–text consistency.
+When Exch. is disabled, jointly enabling Reas. and Inj. improves mDice from 0.915 to 0.921, but lowers
+ACC from 0.542 to 0.527 and PRScore from 0.898 to 0.895.
+• Reciprocal exchange consistently improves positional reasoning and mask–text consistency. Enabling
+Exch. improves overall ACC and PRScore under all four Reas./Inj. configurations. The largest gains occur
+when both Reas. and Inj. are enabled: ACC increases from 0.527 to 0.704, and PRScore from 0.895 to
+0.924.
+• Spatial reasoning and guidance injection further improve positional accuracy when exchange is
+present. Starting from Exch. alone, adding Reas. or Inj. raises ACC from 0.569 to 0.629 or 0.588,
+respectively, while enabling both raises ACC to 0.704.
+Together with their limited ACC gains without Exch., these results support the complementary roles of spatial
+guidance, its injection, and reciprocal exchange.
+F.2. Spatial Supervision Scales.
+Multi-granularity supervision aims to provide complementary spatial cues for target localization and detailed
+delineation. Overly coarse supervision may obscure target structure, while overly fine supervision may make the
+guidance levels less distinct. We therefore examine how the choice of supervision scales affects the effectiveness
+of this coarse-to-fine guidance.
+Alongside the default (32, 128, 512) configuration, we evaluate Coarser Supervision (16, 64, 512) and Finer
+Supervision (64, 256, 512), yielding different combinations of supervision scale.
+As shown in Tables S8, S9, and S10, the default configuration achieves the highest overall scores across all
+four metrics. Segmentation performance remains similar across the three configurations (mDice: 0.922–0.924;
+23
+
+
+SPIRE: Medical Reasoning Segmentation
+Table S8: Segmentation ablation results of SPIRE across six PosMed modalities. Overall results are sample-weighted.
+Setting
+Breast
+Ultrasound
+Brain
+MRI
+Lung
+CT
+Lung
+X-ray
+Polyp
+Endoscopy
+Skin
+Image
+Overall
+mDice ↑mIoU ↑mDice ↑mIoU ↑mDice ↑mIoU ↑mDice ↑mIoU ↑mDice ↑mIoU ↑mDice ↑mIoU ↑mDice ↑mIoU ↑
+(i) Module Combination Ablation
+Reas.(×) Inj.(×) Exch.(×)
+0.861
+0.782
+0.849
+0.766
+0.966
+0.945
+0.975
+0.959
+0.783
+0.726
+0.919
+0.865
+0.915
+0.876
+Reas.(✓) Inj.(×) Exch.(×)
+0.851
+0.775
+0.843
+0.762
+0.971
+0.949
+0.979
+0.963
+0.786
+0.729
+0.921
+0.866
+0.917
+0.879
+Reas.(×) Inj.(✓) Exch.(×)
+0.837
+0.756
+0.853
+0.770
+0.967
+0.946
+0.976
+0.960
+0.800
+0.738
+0.916
+0.862
+0.918
+0.879
+Reas.(×) Inj.(×) Exch.(✓)
+0.851
+0.775
+0.826
+0.742
+0.974
+0.954
+0.981
+0.963
+0.788
+0.728
+0.929
+0.874
+0.918
+0.879
+Reas.(✓) Inj.(✓) Exch.(×)
+0.853
+0.774
+0.844
+0.756
+0.973
+0.952
+0.981
+0.963
+0.798
+0.735
+0.928
+0.874
+0.921
+0.881
+Reas.(✓) Inj.(×) Exch.(✓)
+0.860
+0.779
+0.852
+0.768
+0.973
+0.951
+0.982
+0.966
+0.802
+0.744
+0.924
+0.867
+0.923
+0.884
+Reas.(×) Inj.(✓) Exch.(✓)
+0.857
+0.779
+0.848
+0.763
+0.973
+0.952
+0.982
+0.965
+0.791
+0.724
+0.926
+0.873
+0.921
+0.880
+(ii) Spatial Supervision Scales
+Coarser Supervision
+0.838
+0.755
+0.848
+0.764
+0.975
+0.955
+0.983
+0.967
+0.794
+0.731
+0.928
+0.874
+0.922
+0.883
+Finer Supervision
+0.819
+0.733
+0.851
+0.767
+0.974
+0.954
+0.983
+0.967
+0.801
+0.737
+0.926
+0.872
+0.923
+0.883
+(iii) Global Context Conditioning
+W/O Global Tokens
+0.839
+0.757
+0.854
+0.772
+0.972
+0.952
+0.981
+0.966
+0.801
+0.741
+0.924
+0.870
+0.923
+0.884
+(iv) Layer of Reciprocal Exchange
+Exchange Depth 1
+0.816
+0.735
+0.850
+0.767
+0.975
+0.954
+0.983
+0.968
+0.791
+0.731
+0.931
+0.878
+0.921
+0.883
+Exchange Depth 2
+0.838
+0.753
+0.854
+0.771
+0.975
+0.954
+0.983
+0.967
+0.792
+0.727
+0.926
+0.872
+0.922
+0.883
+Exchange Depth 3
+0.826
+0.743
+0.856
+0.772
+0.971
+0.950
+0.982
+0.966
+0.801
+0.737
+0.924
+0.869
+0.922
+0.882
+(v) Layer of Mask-Guided Attention Injection
+Encoder Only
+0.828
+0.747
+0.845
+0.763
+0.973
+0.951
+0.983
+0.968
+0.798
+0.736
+0.929
+0.876
+0.921
+0.882
+Decoder Only
+0.833
+0.753
+0.860
+0.776
+0.965
+0.941
+0.983
+0.968
+0.797
+0.732
+0.925
+0.871
+0.920
+0.879
+(vi) Number of Hidden States
+𝐾= 1
+0.824
+0.749
+0.841
+0.760
+0.975
+0.955
+0.984
+0.968
+0.784
+0.725
+0.925
+0.871
+0.919
+0.881
+𝐾= 2
+0.858
+0.783
+0.861
+0.779
+0.975
+0.955
+0.983
+0.966
+0.801
+0.737
+0.929
+0.877
+0.925
+0.887
+𝐾= 4
+0.827
+0.744
+0.848
+0.765
+0.973
+0.952
+0.983
+0.967
+0.792
+0.727
+0.925
+0.871
+0.920
+0.881
+𝐾= 5
+0.821
+0.738
+0.850
+0.765
+0.975
+0.954
+0.983
+0.968
+0.792
+0.729
+0.926
+0.872
+0.921
+0.882
+𝐾= 6
+0.832
+0.747
+0.848
+0.766
+0.975
+0.954
+0.983
+0.968
+0.794
+0.729
+0.925
+0.871
+0.921
+0.882
+(vii) Segmentation Backbone
+SAM-Based Backend
+0.815
+0.727
+0.838
+0.748
+0.973
+0.951
+0.980
+0.962
+0.773
+0.696
+0.919
+0.860
+0.914
+0.870
+(viii) One-Step vs. Multi-Step
+Multi-Step
+0.503
+0.382
+0.394
+0.287
+0.900
+0.831
+0.950
+0.909
+0.535
+0.422
+0.732
+0.612
+0.759
+0.678
+SPIRE (Full)
+0.840
+0.762
+0.849
+0.766
+0.975
+0.955
+0.984
+0.968
+0.802
+0.737
+0.926
+0.871
+0.924
+0.884
+mIoU: 0.883–0.884). However, both Coarser Supervision and Finer Supervision yield lower ACC (0.661 and
+0.655 vs. 0.704) and PRScore (0.920 and 0.921 vs. 0.924) than the default configuration.
+This comparison with Finer Supervision suggests that increasing spatial resolution alone does not improve
+the effectiveness of guidance. A more extreme comparison is provided by Reas.(×) Inj.(✓) Exch.(✓) in the
+Module Combination Ablation, which supervises all three hidden states at 512 × 512. With these explicit scale
+differences removed, positional accuracy and mask–text consistency decline further (ACC: 0.588; PRScore:
+0.913). This pattern supports the value of supervising the hidden states at distinct spatial granularities, rather
+than providing fine-resolution supervision at every level.
+Besides, the lower performance of Coarser Supervision indicates that widening the range of supervision scales is
+not sufficient either. Together, these findings are consistent with a balance between preserving useful target
+structure and maintaining distinct levels of spatial guidance, supporting the default scale selection.
+F.3. Global Context Conditioning.
+As discussed in the main paper, regional tokens primarily modulate features within predicted target regions,
+potentially leaving contextual information beyond these regions underrepresented. We therefore remove the
+global tokens to assess their contribution to segmentation, positional reasoning, and mask–text consistency.
+To this end, W/O Global Tokens removes the two global condition tokens while retaining the three regional
+conditions and their paired spatial biases.
+As shown in Tables S8, S9, and S10, removing global conditioning leaves segmentation performance nearly
+unchanged (mDice: 0.923 vs. 0.924; mIoU: 0.884 for both), but reduces ACC (0.664 vs. 0.704) and PRScore
+(0.921 vs. 0.924).
+24
+
+
+SPIRE: Medical Reasoning Segmentation
+Table S9: PRScore ablation results of SPIRE across six PosMed modalities. Overall results are sample-weighted.
+Setting
+Breast
+Ultrasound
+Brain
+MRI
+Lung
+CT
+Lung
+X-ray
+Polyp
+Endoscopy
+Skin
+Image
+Overall
+PRScore ↑PRScore ↑PRScore ↑PRScore ↑PRScore ↑PRScore ↑PRScore ↑
+(i) Module Combination Ablation
+Reas.(×) Inj.(×) Exch.(×)
+0.895
+0.804
+0.937
+0.957
+0.816
+0.883
+0.898
+Reas.(✓) Inj.(×) Exch.(×)
+0.895
+0.801
+0.937
+0.957
+0.813
+0.881
+0.897
+Reas.(×) Inj.(✓) Exch.(×)
+0.892
+0.804
+0.937
+0.957
+0.822
+0.881
+0.898
+Reas.(×) Inj.(×) Exch.(✓)
+0.910
+0.896
+0.937
+0.957
+0.857
+0.881
+0.917
+Reas.(✓) Inj.(✓) Exch.(×)
+0.889
+0.790
+0.937
+0.957
+0.814
+0.872
+0.895
+Reas.(✓) Inj.(×) Exch.(✓)
+0.899
+0.899
+0.937
+0.958
+0.868
+0.878
+0.919
+Reas.(×) Inj.(✓) Exch.(✓)
+0.890
+0.868
+0.937
+0.957
+0.859
+0.877
+0.913
+(ii) Spatial Supervision Scales
+Coarser Supervision
+0.911
+0.896
+0.938
+0.957
+0.869
+0.881
+0.920
+Finer Supervision
+0.904
+0.903
+0.937
+0.957
+0.874
+0.880
+0.921
+(iii) Global Context Conditioning
+W/O Global Tokens
+0.911
+0.904
+0.936
+0.957
+0.874
+0.882
+0.921
+(iv) Layer of Reciprocal Exchange
+Exchange Depth 1
+0.890
+0.833
+0.934
+0.958
+0.825
+0.877
+0.901
+Exchange Depth 2
+0.896
+0.890
+0.938
+0.957
+0.850
+0.881
+0.915
+Exchange Depth 3
+0.910
+0.905
+0.937
+0.957
+0.876
+0.880
+0.921
+(v) Layer of Mask-Guided Attention Injection
+Encoder Only
+0.912
+0.904
+0.936
+0.957
+0.872
+0.880
+0.920
+Decoder Only
+0.906
+0.888
+0.935
+0.958
+0.861
+0.878
+0.915
+(vi) Number of Hidden States
+𝐾= 1
+0.883
+0.892
+0.938
+0.957
+0.864
+0.884
+0.918
+𝐾= 2
+0.895
+0.899
+0.938
+0.958
+0.869
+0.877
+0.919
+𝐾= 4
+0.901
+0.896
+0.938
+0.957
+0.864
+0.884
+0.919
+𝐾= 5
+0.911
+0.906
+0.936
+0.958
+0.874
+0.881
+0.921
+𝐾= 6
+0.905
+0.892
+0.938
+0.957
+0.876
+0.877
+0.920
+(vii) Segmentation Backbone
+SAM-Based Backend
+0.892
+0.807
+0.937
+0.957
+0.837
+0.880
+0.901
+(viii) One-Step vs. Multi-Step
+Multi-Step
+0.876
+0.826
+0.934
+0.955
+0.856
+0.875
+0.905
+SPIRE (Full)
+0.909
+0.903
+0.939
+0.957
+0.886
+0.883
+0.924
+These results suggest that regional conditions already provide effective guidance for target delineation, whereas
+global context contributes more strongly to positional answer accuracy. Focusing on the target region may be
+sufficient to recover its shape, but describing its position also requires relating that region to the surrounding
+image. Global conditions provide a complementary pathway for such contextual information without restricting
+attention to the predicted target regions.
+The benefits nevertheless vary across modalities. Global conditioning improves lung CT ACC (0.505 vs. 0.408),
+while W/O Global Tokens achieves higher brain MRI ACC (0.810 vs. 0.743). Thus, its overall advantage
+reflects improved aggregate positional reasoning and mask–text consistency, rather than uniform gains across
+modalities.
+25
+
+
+SPIRE: Medical Reasoning Segmentation
+Table S10: Positional-answer accuracy (ACC) of SPIRE ablations across six PosMed modalities, evaluated using Qwen3.8-
+Flash. Overall results are sample-weighted.
+Setting
+Breast
+Ultrasound
+Brain
+MRI
+Lung
+CT
+Lung
+X-ray
+Polyp
+Endoscopy
+Skin
+Image Overall
+ACC ↑
+ACC ↑ACC ↑ACC ↑
+ACC ↑
+ACC ↑
+ACC ↑
+(i) Module Combination Ablation
+Reas.(×) Inj.(×) Exch.(×)
+0.319
+0.277
+0.397
+0.998
+0.360
+0.953
+0.542
+Reas.(✓) Inj.(×) Exch.(×)
+0.363
+0.283
+0.389
+0.998
+0.345
+0.942
+0.538
+Reas.(×) Inj.(✓) Exch.(×)
+0.310
+0.277
+0.389
+0.998
+0.376
+0.942
+0.541
+Reas.(×) Inj.(×) Exch.(✓)
+0.336
+0.533
+0.354
+0.998
+0.432
+0.921
+0.569
+Reas.(✓) Inj.(✓) Exch.(×)
+0.265
+0.257
+0.381
+0.998
+0.332
+0.953
+0.527
+Reas.(✓) Inj.(×) Exch.(✓)
+0.389
+0.698
+0.399
+0.998
+0.535
+0.945
+0.629
+Reas.(×) Inj.(✓) Exch.(✓)
+0.345
+0.535
+0.377
+0.998
+0.490
+0.921
+0.588
+(ii) Spatial Supervision Scales
+Coarser Supervision
+0.513
+0.727
+0.452
+0.997
+0.565
+0.950
+0.661
+Finer Supervision
+0.522
+0.748
+0.435
+0.996
+0.561
+0.934
+0.655
+(iii) Global Context Conditioning
+W/O Global Tokens
+0.522
+0.810 0.408
+0.998
+0.615
+0.953
+0.664
+(iv) Layer of Reciprocal Exchange
+Exchange Depth 1
+0.248
+0.445
+0.383
+0.998
+0.373
+0.923
+0.557
+Exchange Depth 2
+0.381
+0.682
+0.432
+0.998
+0.446
+0.926
+0.622
+Exchange Depth 3
+0.522
+0.768
+0.414
+0.998
+0.565
+0.947
+0.652
+(v) Layer of Mask-Guided Attention Injection
+Encoder Only
+0.549
+0.787
+0.422
+0.998
+0.595
+0.934
+0.662
+Decoder Only
+0.496
+0.697
+0.383
+0.998
+0.531
+0.939
+0.624
+(vi) Number of Hidden States
+𝐾= 1
+0.354
+0.703
+0.432
+0.998
+0.580
+0.934
+0.648
+𝐾= 2
+0.389
+0.697
+0.443
+0.998
+0.595
+0.953
+0.656
+𝐾= 4
+0.469
+0.740
+0.459
+0.998
+0.535
+0.945
+0.659
+𝐾= 5
+0.593
+0.775
+0.398
+0.998
+0.612
+0.939
+0.656
+𝐾= 6
+0.398
+0.718
+0.443
+0.997
+0.593
+0.939
+0.658
+(vii) Segmentation Backbone
+SAM-Based Backend
+0.283
+0.298
+0.391
+0.998
+0.377
+0.939
+0.544
+(viii) One-Step vs. Multi-Step
+Multi-Step
+0.336
+0.495
+0.397
+0.998
+0.435
+0.955
+0.584
+SPIRE (Full)
+0.566
+0.743 0.505 0.999
+0.669
+0.958
+0.704
+F.4. Layer of Reciprocal Exchange.
+U-Net features at different depths encode different levels of semantic and spatial information [34]. Consequently,
+both extracting features from different layers for the MLLM and reinjecting the updated language information
+at different layers may affect the model’s performance. We therefore compare reciprocal exchange at different
+U-Net layers to examine how the interaction location influences its effectiveness.
+Specifically, we compare Exchange Depth 1, Exchange Depth 2, and Exchange Depth 3, ordered from shallow to
+deep, against the full configuration at Exchange Depth 4. The three variants extract encoder features for the
+MLLM and reinject the updated language features into the decoder at the same spatial scale. Full uses the final
+encoder block for feature extraction and the bottleneck output for reinjection.
+As shown in Tables S8, S9, and S10, the full configuration achieves the highest overall scores across all four
+metrics, with particularly clear advantages in ACC and PRScore. Across the four configurations, segmentation
+26
+
+
+SPIRE: Medical Reasoning Segmentation
+performance varies only slightly, whereas ACC and PRScore increase consistently with exchange depth. From
+Exchange Depth 1 to the full configuration (Exchange Depth 4), ACC increases progressively from 0.557 to 0.704
+and PRScore from 0.901 to 0.924.
+Given that deeper U-Net features emphasize richer semantic information rather than low-level texture de-
+tails [34], our results suggest that exchange at these levels better supports positional reasoning and mask–text
+consistency.
+F.5. Layer of Mask-Guided Attention Injection.
+Previous studies have highlighted differences between U-Net encoders and decoders in their functional roles,
+spatial representations, attention behavior, and feature dynamics [3, 18, 24, 34]. These differences may affect
+how effectively mask-guided attention injection translates spatial guidance into feature modulation at each
+stage. We therefore investigate whether injection is needed in both the encoder and decoder, or whether
+applying it to either stage alone is sufficient.
+Here, we construct two variants, Encoder Only and Decoder Only, which restrict mask-guided attention injection
+to the downsampling and upsampling blocks, respectively.
+As shown in Tables S8, S9, and S10, the full configuration achieves the best overall performance across all
+four metrics, followed by Encoder Only and Decoder Only. These results support our default design of applying
+mask-guided attention across U-Net stages. The advantage of Encoder Only further suggests that injection
+effectiveness varies across the processing stage, consistent with the functional differences between encoders
+and decoders reported in prior work.
+F.6. Number of Hidden States.
+Within the SPIRE framework, each hidden state provides a spatial map and its paired semantic condition at a
+designated supervision granularity. Using too few states may limit the complementary spatial cues available,
+whereas additional states may introduce redundant guidance across similar granularities. We therefore vary
+the number of hidden states to examine whether additional guidance levels improve segmentation, positional
+reasoning, and mask–text consistency.
+Specifically, we evaluate all settings from one to six hidden states, with three states as the default.
+As shown in Tables S8, S9, and S10, the default configuration achieves the highest overall ACC and PRScore
+while maintaining competitive segmentation performance. The two-state variant achieves slightly higher
+segmentation scores (mDice: 0.925 vs. 0.924; mIoU: 0.887 vs. 0.884), but lower ACC (0.656 vs. 0.704) and
+PRScore (0.919 vs. 0.924). Increasing the number of states beyond three provides no further improvement,
+with ACC remaining between 0.656 and 0.659 and PRScore between 0.919 and 0.921.
+These results suggest that a configuration sufficient for accurate segmentation may still be less effective
+for positional reasoning and mask–text consistency. Conversely, adding more states does not necessarily
+provide more useful complementary guidance. The default three-state configuration offers a favorable balance,
+supporting strong segmentation alongside more accurate and spatially consistent positional answers.
+F.7. Segmentation Backbone.
+Medical reasoning segmentation methods commonly couple an LLM with a SAM-based segmentation backend.
+SPIRE instead adopts a text-conditioned diffusion U-Net, which is pretrained to translate semantic conditions
+into spatially structured visual outputs. This capability may provide a useful foundation for converting LLM-
+derived spatial guidance into target-specific masks.
+To evaluate this design choice, we compare SPIRE’s diffusion-based segmentation pathway with a SAM-Based
+Backend.
+To this end, we construct a SAM-Based Backend variant that replaces the diffusion-based segmentation pathway
+with a frozen TinySAM image encoder and a convolutional mask decoder, following a design similar to that
+used in prior reasoning segmentation methods [15, 28, 39].
+As shown in Tables S8, S9, and S10, the default configuration outperforms the SAM-based alternative across all
+four overall metrics.
+27
+
+
+SPIRE: Medical Reasoning Segmentation
+These results show that a segmentation-oriented backend does not necessarily provide a more effective solution
+within SPIRE. They support integrating the diffusion backbone with spatial guidance and reciprocal exchange.
+F.8. One-Step vs. Multi-Step.
+DiffewS [47] reports that one-step image-to-mask prediction outperforms multi-step alternatives in few-shot
+segmentation. Its analysis suggests that noisy training masks can retain target information, allowing the model
+to exploit shortcuts during denoising. To examine whether the one-step advantage also holds within SPIRE, we
+compare one-step and multi-step generation in terms of segmentation quality, positional answer accuracy, and
+mask–text consistency.
+For the Multi-Step variant, we corrupt ground-truth mask latents using the Stable Diffusion 2.1 [33] noise
+schedule and train the U-Net to predict the added noise, conditioned on image latents and semantic conditions.
+As shown in Tables S8, S9, and S10, the one-step configuration outperforms the multi-step variant across all
+four overall metrics, with a particularly large advantage in segmentation quality.
+These results support direct image-to-mask prediction within SPIRE. Its benefits extend beyond segmentation
+quality to positional reasoning and mask–text consistency, while avoiding repeated U-Net evaluations during
+inference.
+G. Multi-Seed Evaluation
+To evaluate performance stability, we train each evaluated method with three different random seeds and
+compute the sample standard deviation of the sample-weighted test scores. PRS-Med is excluded because its
+results use a single officially released checkpoint. Figure S4 displays the standard deviations multiplied by 100.
+SPIRE exhibits small cross-seed variation across all four metrics (mDice: 0.20 pp; mIoU: 0.23 pp; PRScore:
+0.09 pp; ACC: 0.41 pp). Larger segmentation fluctuations are observed for GD+SAM and CG-Reasoner.
+The limited variation across the evaluated seeds supports the reproducibility of SPIRE’s segmentation, positional
+answering, and mask–text consistency results.
+H. Experiments on an Additional Dataset
+To assess SPIRE beyond PosMed, we report results on six retained target–modality groups from an additional
+dataset. The left-atrium MRI, pancreas CT, and spleen CT samples come from Med-ReasonSeg [20]; liver CT
+and MRI from CHAOS [13]; additional liver CT from 3D-IRCADb [35]; and prostate T2 MRI from the Medical
+Segmentation Decathlon (MSD) [1]. Following a positional question–answer construction pipeline similar
+to PRS-Med [39], we derive target locations from ground-truth masks and combine them with question and
+answer templates to create positional reasoning annotations.
+For volumetric data that we convert into 2D slices, we partition the data at the patient level, ensuring that slices
+from the same patient do not appear in different training, validation, or test splits. For the 2D data provided
+by Med-ReasonSeg, we preserve the original training/test partition and reserve validation samples from the
+training set. Detected cross-split duplicate and near-duplicate images are removed. Table S11 summarizes the
+sample counts for these reported groups.
+Quantitative comparison.
+Tables S12, S13, and S14 report results on 1,836 test samples across six target–modality groups. SPIRE achieves
+the highest overall mDice (0.902), mIoU (0.840), PRScore (0.915), and ACC (0.831). Compared with the
+strongest baseline for each metric, these correspond to gains of 0.002, 0.002, 0.008, and 0.050, respectively.
+The largest mDice gains occur on liver MRI (0.931 vs. 0.911) and liver CT (0.957 vs. 0.944). SPIRE also
+achieves the highest or tied-highest ACC in five of the six groups, indicating that its positional-answer gains
+extend beyond the PosMed test set.
+On pancreas CT, BiomedParse achieves higher mDice than SPIRE (0.784 vs. 0.730), whereas SPIRE leads the
+strongest baselines in PRScore (0.870 vs. 0.862) and ACC (0.733 vs. 0.660). On prostate T2 MRI, SPIRE does
+not lead in segmentation or ACC, although its PRScore remains close to the highest result (0.935 vs. 0.937).
+28
+
+
+SPIRE: Medical Reasoning Segmentation
+mDice
+mIoU PRScore
+ACC
+GD+SAM
+2.58
+2.42
+—
+—
+BiomedParse
+0.25
+0.24
+—
+—
+LLaVA-Med
+—
+—
+—
+0.51
+HuatuoGPT-Vision
+—
+—
+—
+0.48
+Med-MoE
+—
+—
+—
+0.42
+MedVLM-R1
+—
+—
+—
+0.40
+LISA-7B
+0.08
+0.08
+0.04
+0.89
+LISA-13B
+0.36
+0.47
+0.03
+0.87
+PixelLM
+0.04
+0.05
+0.01
+0.13
+CG-Reasoner
+2.23
+2.24
+0.94
+0.06
+SPIRE (Ours)
+0.20
+0.23
+0.09
+0.41
+SD ×100
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Figure S4: Training-seed variability on PosMed, measured by the sample standard deviation of sample-weighted test scores
+across independent training runs. Displayed values represent the standard deviation (SD) multiplied by 100.
+Table S11: Composition of the additional dataset, spanning five organs and two imaging modalities (CT and MRI).
+Organ / target
+Modality
+Source
+Train
+Val
+Test
+Left atrium
+MRI
+Med-ReasonSeg [20]
+807
+90
+248
+Pancreas
+CT
+Med-ReasonSeg [20]
+966
+105
+262
+Spleen
+CT
+Med-ReasonSeg [20]
+692
+77
+196
+Liver
+CT
+CHAOS [13], 3D-IRCADb [35]
+3,036
+551
+756
+Liver
+MRI
+CHAOS [13]
+884
+133
+240
+Prostate
+T2 MRI
+MSD [1]
+543
+58
+134
+Total
+6,928
+1,014
+1,836
+Table S12: Segmentation performance on the additional dataset across six target–modality groups. We report mDice
+and mIoU on a 0–1 scale; higher values indicate better performance. Overall is weighted by the number of test samples.
+GD+SAM denotes GroundingDINO + SAM-Med2D.
+Method
+Left atrium
+MRI
+Pancreas
+CT
+Spleen
+CT
+Liver
+CT
+Liver
+MRI
+Prostate
+T2 MRI
+Overall
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+mDice ↑
+mIoU ↑
+GD+SAM [6, 21]
+0.792
+0.715
+0.616
+0.505
+0.940
+0.900
+0.901
+0.860
+0.903
+0.847
+0.740
+0.630
+0.838
+0.776
+BiomedParse [45]
+0.883
+0.810
+0.784
+0.676
+0.958
+0.923
+0.944
+0.902
+0.902
+0.836
+0.824
+0.721
+0.900
+0.838
+LISA-7B [15]
+0.817
+0.721
+0.642
+0.515
+0.954
+0.914
+0.921
+0.868
+0.893
+0.826
+0.725
+0.604
+0.853
+0.778
+LISA-13B [15]
+0.832
+0.742
+0.668
+0.537
+0.935
+0.895
+0.916
+0.863
+0.888
+0.822
+0.746
+0.628
+0.855
+0.781
+PixelLM [31]
+0.827
+0.720
+0.677
+0.535
+0.942
+0.893
+0.941
+0.895
+0.911
+0.844
+0.776
+0.653
+0.872
+0.795
+PRS-Med [39]
+0.743
+0.627
+0.202
+0.151
+0.683
+0.618
+0.845
+0.776
+0.663
+0.574
+0.0754
+0.0474
+0.642
+0.570
+CG-Reasoner [28]
+0.771
+0.672
+0.432
+0.317
+0.877
+0.800
+0.858
+0.779
+0.855
+0.762
+0.199
+0.128
+0.739
+0.651
+SPIRE (Ours)
+0.887
+0.807
+0.730
+0.603
+0.965
+0.935
+0.957
+0.923
+0.931
+0.877
+0.804
+0.695
+0.902
+0.840
+Nevertheless, SPIRE achieves the best overall result on all four metrics and the best or tied-best result in 16 of
+the 24 target–metric comparisons, demonstrating strong performance across the additional dataset.
+Qualitative comparison.
+Fig. S5 presents selected examples from six target–modality groups. In every displayed case, SPIRE achieves
+the highest Dice, produces a correct positional answer, and obtains the highest PRScore among methods for
+which PRScore is available.
+For cases where several baselines miss parts of the target or include unrelated regions, as in the pancreas CT
+and prostate T2 MRI examples, SPIRE produces masks that more closely match the ground truth.
+The liver CT example presents a different challenge: the annotated target spans two separate regions. SPIRE
+captures both and describes their upper-left and upper-right locations, whereas several baselines omit one
+region from the mask or the answer.
+Even when most baselines already segment the target well, as in the left atrium MRI, spleen CT, and liver MRI
+examples, SPIRE further improves boundary alignment with the ground truth.
+29
+
+
+SPIRE: Medical Reasoning Segmentation
+Image
+GT mask
+SPIRE
+BiomedParse
+PRS-Med
+CG-Reasoner
+PixelLM
+LISA-7B
+LISA-13B
+GD + SAM
+Left atrium MRI. Ques: Where is the left atrium?
+Dice 90.16
+Dice 88.35
+Dice 75.60
+Dice 57.76
+Dice 81.91
+Dice 85.84
+Dice 88.59
+Dice 86.11
+Ref: upper-left; center; near
+center
+PR: 0.976
+upper-left;
+center; near
+center
+PR: NaN
+NaN
+PR: 0.947
+upper-left;
+center; near
+center
+PR: 0.945
+center; near
+center
+PR: 0.965
+upper-left;
+center; near
+center
+PR: 0.941
+upper-left; near
+center
+PR: 0.941
+upper-left; near
+center
+PR: NaN
+NaN
+Pancreas CT. Ques: Where is the pancreas?
+Dice 79.19
+Dice 66.57
+Dice 0.00
+Dice 4.26
+Dice 43.87
+Dice 25.91
+Dice 9.33
+Dice 58.96
+Ref: upper-right; near center
+PR: 0.953
+upper-right; near
+center
+PR: NaN
+NaN
+PR: 0.628
+upper-left;
+upper-right; near
+center
+PR: 0.917
+upper-left; near
+center
+PR: 0.881
+upper-left; near
+center
+PR: 0.825
+upper-right; near
+center
+PR: 0.831
+upper-right; near
+center
+PR: NaN
+NaN
+Spleen CT. Ques: Where is the spleen?
+Dice 98.65
+Dice 98.04
+Dice 97.74
+Dice 88.59
+Dice 96.84
+Dice 97.63
+Dice 97.69
+Dice 96.23
+Ref: lower-left
+PR: 0.916
+lower-left
+PR: NaN
+NaN
+PR: 0.641
+lower-left;
+upper-left
+PR: 0.797
+upper-left
+PR: 0.665
+upper-left
+PR: 0.897
+lower-left
+PR: 0.897
+lower-left
+PR: NaN
+NaN
+Liver CT. Ques: Where is the liver?
+Dice 94.46
+Dice 78.90
+Dice 79.68
+Dice 78.98
+Dice 79.55
+Dice 78.84
+Dice 79.53
+Dice 79.99
+Ref: upper-left; upper-right; near
+center
+PR: 0.813
+upper-left;
+upper-right; near
+center
+PR: NaN
+NaN
+PR: 0.775
+upper-left; near
+center
+PR: 0.760
+upper-left
+PR: 0.762
+upper-left
+PR: 0.758
+upper-left; near
+center
+PR: 0.759
+upper-left
+PR: NaN
+NaN
+Liver MRI. Ques: Where is the liver?
+Dice 95.80
+Dice 94.19
+Dice 95.33
+Dice 91.65
+Dice 92.40
+Dice 92.77
+Dice 95.19
+Dice 93.47
+Ref: lower-left
+PR: 0.965
+lower-left
+PR: NaN
+NaN
+PR: 0.807
+lower-left; near
+center
+PR: 0.870
+upper-left
+PR: 0.869
+upper-left
+PR: 0.726
+upper-left; near
+center
+PR: 0.923
+lower-left; near
+center
+PR: NaN
+NaN
+Prostate T2 MRI. Ques: Where is the peripheral zone of the prostate?
+Dice 89.22
+Dice 88.89
+Dice 0.00
+Dice 28.65
+Dice 83.37
+Dice 78.56
+Dice 78.03
+Dice 83.03
+Ref: center; near center
+PR: 0.961
+center; near
+center
+PR: NaN
+NaN
+PR: 0.526
+upper-left;
+lower-left;
+center; near
+center
+PR: 0.901
+center; near
+center
+PR: 0.827
+lower-left; near
+center
+PR: 0.912
+center; near
+center
+PR: 0.941
+center; near
+center
+PR: NaN
+NaN
+Prediction
+GT
+Zoom ROI
+✓Correct Answer
+× Incorrect Answer
+PR: PRScore
+Figure S5: Selected qualitative comparisons on the additional dataset. The full input image marks the shared zoom region
+in red; all mask panels use the same crop. Ground-truth boundaries are blue and predicted regions are yellow. Dice (%) is
+measured on the full mask; PRScore and abbreviated answers appear below each panel. Answer colors indicate the original
+ACC judgments. NaN denotes metrics or answers that are not applicable. GD + SAM denotes GroundingDINO+SAM-Med2D.
+30
+
+
+SPIRE: Medical Reasoning Segmentation
+Table S13: Mask–text spatial consistency on the additional dataset across six target–modality groups. We report PRScore on
+a 0–1 scale; higher values indicate better performance. Overall is weighted by the number of test samples.
+Method
+Left atrium
+MRI
+Pancreas
+CT
+Spleen
+CT
+Liver
+CT
+Liver
+MRI
+Prostate
+T2 MRI
+Overall
+PRScore ↑
+PRScore ↑
+PRScore ↑
+PRScore ↑
+PRScore ↑
+PRScore ↑
+PRScore ↑
+LISA-7B [15]
+0.945
+0.834
+0.901
+0.865
+0.854
+0.901
+0.877
+LISA-13B [15]
+0.938
+0.839
+0.911
+0.872
+0.861
+0.907
+0.881
+PixelLM [31]
+0.955
+0.862
+0.922
+0.905
+0.883
+0.937
+0.907
+PRS-Med [39]
+0.908
+0.737
+0.740
+0.814
+0.810
+0.726
+0.801
+CG-Reasoner [28]
+0.907
+0.827
+0.767
+0.859
+0.867
+0.833
+0.850
+SPIRE (Ours)
+0.956
+0.870
+0.927
+0.921
+0.882
+0.935
+0.915
+Table S14: Positional answer accuracy on the additional dataset across six target–modality groups. We report ACC evaluated
+by Qwen3.8-Flash on a 0–1 scale; higher values indicate better performance. Overall is weighted by the number of test
+samples.
+Method
+Left atrium
+MRI
+Pancreas
+CT
+Spleen
+CT
+Liver
+CT
+Liver
+MRI
+Prostate
+T2 MRI
+Overall
+ACC ↑
+ACC ↑
+ACC ↑
+ACC ↑
+ACC ↑
+ACC ↑
+ACC ↑
+LLaVA-Med [16]
+0.540
+0.645
+0.980
+0.770
+0.713
+0.724
+0.733
+HuatuoGPT-Vision [4]
+0.710
+0.645
+0.980
+0.803
+0.746
+0.828
+0.781
+Med-MoE [11]
+0.597
+0.622
+1.00
+0.765
+0.683
+0.828
+0.741
+MedVLM-R1 [26]
+0.702
+0.511
+1.00
+0.726
+0.596
+0.724
+0.704
+LISA-7B [15]
+0.718
+0.660
+0.959
+0.774
+0.754
+0.694
+0.761
+LISA-13B [15]
+0.714
+0.634
+1.00
+0.759
+0.742
+0.709
+0.755
+PixelLM [31]
+0.722
+0.626
+0.985
+0.750
+0.713
+0.769
+0.750
+PRS-Med [39]
+0.625
+0.550
+0.954
+0.769
+0.738
+0.821
+0.737
+CG-Reasoner [28]
+0.484
+0.302
+0.388
+0.401
+0.458
+0.806
+0.434
+SPIRE (Ours)
+0.766
+0.733
+1.00
+0.870
+0.767
+0.784
+0.831
+Together, these examples illustrate gains on cases involving missed targets, multi-region targets, and already
+accurate predictions, complementing the aggregate results in Tables S12, S13, and S14.
+I. Failure Case Analysis
+Despite SPIRE’s strong overall performance, some cases remain challenging. Figure S6 presents three represen-
+tative failure patterns:
+• Over-segmentation (PosMed polyp endoscopy). The predicted masks extend beyond the annotated
+lesions or shift toward other regions. The first and third cases nevertheless have correct positional answers,
+showing that coarse location reasoning can succeed despite poor mask delineation.
+• Multi-target misgrounding (PosMed lung CT). The masks achieve Dice scores above 0.97, but the
+answers misdescribe the positions of the two regions. In the middle case, both are described as lower-left
+although the reference places one on each side. Accurate segmentation therefore does not guarantee that
+each target is matched to its textual description.
+• Incomplete delineation (external pancreas CT). The predicted masks cover only part of the pancreas
+or include adjacent tissue. The middle case still gives the correct coarse position despite an incomplete
+mask.
+These examples show that precise delineation, positional answering, and target-specific mask–text correspon-
+dence remain distinct challenges.
+31
+
+
+SPIRE: Medical Reasoning Segmentation
+PosMed: Polyp Endoscopy
+Dice 16.3%
+Q: In which part of the image is the tumor located?
+Ref: The tumor is positioned towards the top left and near the
+center of the image.
+Ans: The tumor is positioned in the top left and near the center
+of the image.
+Dice 13.4%
+Q: Is the tumor positioned near the center of the image?
+Ref: No, the tumor is located in the top right portion of the image
+and is not close to the center.
+Ans: No, the tumor is located near the center of the image.
+Dice 7.0%
+Q: What is the location of the detected lesion in the image?
+Ref: The lesion is positioned in the central region of the image.
+Ans: The lesion is positioned close to the center of the image.
+PosMed: Lung CT
+Dice 98.0%
+Q: Can you describe the positions of the two anatomical
+abnormalities observed?
+Ref: One anatomical abnormality is found in the lower right
+portion of the lung, while the other is located in the lower left
+region.
+Ans: The first anatomical abnormality is found in the upper right
+area, while the second is located in the lower right region of the
+CT image.
+Dice 98.7%
+Q: Can you describe the location of both anatomies in the CT
+image?
+Ref: One anatomy is located in the lower left segment, while the
+other is found in the lower right segment of the lung.
+Ans: Both anatomies are located in the lower left portion of the
+lung.
+Dice 98.4%
+Q: Can you describe the positions of the two anatomies
+detected in the lung?
+Ref: One anatomy is found in the lower right part of the lung,
+while the other is located in the lower left area.
+Ans: The first anatomy is situated in the upper right lobe, and
+the second is located in the lower left lobe.
+External: Pancreas CT
+Dice 21.3%
+Q: Give the image-plane position of the pancreas in this CT view.
+Ref: The region occupied by pancreas is in the upper-right
+quadrant and close to the image center.
+Ans: The region occupied by pancreas is in the upper-left
+quadrant and close to the image center.
+Dice 38.2%
+Q: Give the image-plane position of the pancreas in this CT view.
+Ref: The region occupied by pancreas is in the upper-right
+quadrant and close to the image center.
+Ans: The region occupied by pancreas is in the upper-right
+quadrant and close to the image center.
+Dice 36.9%
+Q: State where the pancreas lies relative to the image frame in
+this CT image.
+Ref: The region occupied by pancreas is in the center of the
+image and close to the image center.
+Ans: The annotation for pancreas occupies the upper-left and
+upper-right regions of the image. All annotated regions lie near
+the image center.
+GT contour
+Prediction
+✓Qwen ACC correct
+× Qwen ACC incorrect
+Figure S6: Representative failure cases from PosMed polyp endoscopy (top row), PosMed lung CT (middle row), and the
+external pancreas CT dataset (bottom row).
+32

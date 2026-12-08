@@ -1,0 +1,1079 @@
+Title: GPA: Generative Population Annealing for Test-Time Sequence Design with Pretrained Generative Models
+
+URL Source: https://arxiv.org/pdf/2612.04555v1
+
+Published Time: Fri, 04 Dec 2026 01:12:03 GMT
+
+Number of Pages: 54
+
+Markdown Content:
+# GPA: Generative Population Annealing for Test-Time Sequence Design with Pretrained Generative Models 
+
+Anirban Sarkar, Alejandra Duran & Peter Koo 
+
+Quantitative Biology Cold Spring Harbor Laboratory NY, USA 
+
+{asarkar, duran, koo}@cshl.edu 
+
+# Abstract 
+
+Oracle-guided biological sequence design must improve predicted function without moving outside the sequence distribution where the oracle is trustworthy. We intro-duce Generative Population Annealing (GPA), a test-time sampler for sequence design with a frozen generator and frozen oracle. GPA uses established annealed sequential Monte Carlo machinery in an outer loop over completed sequences. Effective sample size determines the reward increment, after which sequences are reweighted, systematically resampled, and mutated through a model-specific operation supplied by the frozen generator. The terminal population is retained for downstream selection. A reward-tilted prior provides the theoretical reference; practical variants modify the proposal or objective to trade activity, specificity, fidelity, and diversity. Across enhancer and promoter benchmarks, GPA scales to thousands of sequences and is competitive with inference-time samplers, gradient-based editors, tree-search diffusion, and reward-fine-tuned generators. The same inference loop is evaluated with masked discrete-diffusion and autoregressive DNA generators. Within a fixed inference configuration, varying the terminal reward temperature produces different activity–fidelity operating points without reward-specific generator fine-tuning. We characterize this trade-off together with the contributions of population search and downstream selection. Specialized baselines retain higher raw activity, accessibility, or diversity at their own operating points. Cross-oracle evaluation tests transfer to a held-out predictor, and a sequence-level audit finds shorter homopolymer runs than C TRL -DNA in the HepG2 design pools (5.1 bp mean maximum run versus 20.9 bp). All validation remains computational. 
+
+# 1 Introduction 
+
+Designing biological sequences with specified functions is a central problem in synthetic biology. We focus on cell-type-specific regulatory DNA, enhancers and promoters, where the goal is to design sequences that drive activity in a chosen cellular context while remaining biologically plausible. This is a useful testbed for oracle-guided design because the sequence-to-function map is high-dimensional, combinatorial, and only partially observed. Regulatory activity depends on transcription-factor motifs, local sequence context, and chromatin state, so computational methods typically rely on an oracle: a sequence-to-function model trained on experimental measurements and used to score, guide, or reward candidate sequences during search [De Winter et al., 2025]. Existing approaches include 
+
+in silico evolution [Vaishnav et al., 2022, Taskiran et al., 2024], gradient-based editing [Linder and Seelig, 2021, Schreiber et al., 2025], genetic algorithms [Li et al., 2025], conditional generation [Avdeyev et al., 2023, Stark et al., 2024, Sarkar et al., 2024, DaSilva et al., 2026, Awasthi et al., 2026], reward-specific fine-tuning of generative priors [Wang et al., 2024, Chen et al., 2025b], and reward-tilted sampling [Lee et al., 2025, Ou et al., 2025, Skreta et al., 2025]. Across these 
+
+> 40th Conference on Neural Information Processing Systems (NeurIPS 2026). arXiv:2612.04555v1 [q-bio.GN] 2 Dec 2026
+
+methods, the central challenge is that aggressive optimization can move designs away from the oracle’s training distribution, where predicted activity becomes unreliable. A useful design sampler must therefore balance oracle-directed improvement against a prior over natural sequences, while returning a sufficiently diverse population of candidates for downstream experimental screening. 
+
+Oracle optimization and reward hacking. A direct approach is to start from a sequence, evaluate the oracle, and iteratively edit the sequence toward higher predicted activity. Because the oracle is a learned model trained on a finite experimental dataset, sequences that maximize its prediction can exploit model-specific artifacts instead of regulatory logic that transfers beyond the training oracle. In regulatory DNA this appears as excessive motif tiling, low-complexity patterns, or designs that score highly under the optimization oracle but fail under held-out models or plausibility checks. This failure mode is not specific to regulatory genomics. It reflects a broader problem in reward-driven generation, where optimizing a learned proxy can move samples outside the region in which the proxy is reliable [Skalse et al., 2022, Clark et al., 2023, Gao et al., 2023]. A pretrained generator provides a reference distribution learned from sequence data. Combining this prior with an oracle can constrain search, although high model likelihood does not guarantee reliable activity predictions or experimental function. 
+
+Fine-tuning generative priors. One approach updates a pretrained generator against the reward while regularizing toward the original model, using direct differentiation or reinforcement learning [Wang et al., 2024, Ouyang et al., 2022]. Recent biological sequence design methods instantiate this strategy with different backbones and optimization schemes. DRAKES [Wang et al., 2024] backpropagates a Gumbel-softmax-relaxed reward through the denoising trajectory of a pretrained masked-diffusion model, while C TRL -DNA [Chen et al., 2025b] applies constrained proximal policy optimization (PPO) to a HyenaDNA backbone with explicit specificity constraints. These methods can produce high-activity designs, but each new oracle, cell type, or constraint requires another optimization run. The generator is also updated directly against the oracle reward. When that update is strong, the resulting distribution can lose diversity or drift toward degenerate sequence patterns, weakening the prior constraint that motivated the pretrained generator in the first place. 
+
+Frozen-prior test-time sampling. A second approach keeps the generator fixed and changes sampling at inference time. Twisted Diffusion Sampler, reward-guided SMC, and Feynman–Kac correctors already provide mechanisms for controlling pretrained diffusion models without updating their parameters [Wu et al., 2023, Lee et al., 2025, Ou et al., 2025, Skreta et al., 2025, Hasan et al., 2026]. These methods differ in their intermediate distributions, proposal constructions, and resampling procedures. DNA-CRAFT combines a separately trained class-conditioned diffusion model with Monte Carlo tree guidance for regulatory-DNA design [Awasthi et al., 2026]. In this work, we study an outer annealed-SMC procedure over completed sequences, using the frozen generator to propose mutations between successive sequence populations. We evaluate how this construction behaves across generator classes, population sizes, and design objectives. We present GPA, a biological sequence-design procedure that instantiates established annealed-SMC machinery with frozen generative models. The outer algorithm operates on completed sequences and separates reward annealing and population resampling from generator-specific mutation operations. At each iteration, effective sample size (ESS) determines the reward increment, the population is reweighted and systematically resampled, and the generator proposes sequence mutations. We evaluate the resulting populations and the subsets selected from them for downstream screening. Our contributions are: • We implement a common outer particle procedure with model-specific mutation operations and evaluate it with masked discrete-diffusion and autoregressive DNA generators. • We characterize population-scale sequence design across enhancer and promoter tasks, including activity–specificity–fidelity trade-offs and the contributions of individual controls and post-hoc selection. • We assess transfer to a held-out oracle and test for specific sequence pathologies, alongside comparisons with inference-time steering, sequence editing, tree search, and reward-specific generator fine-tuning. Each implementation supplies an initial population, a generator-specific mutation operation, and a sequence-level reward. Changing the generator requires a suitable mutation operation, while the outer annealing and resampling procedure remains unchanged. 22 Background 
+
+Pretrained generative models over biological sequences. Let Σ denote a discrete vocabulary, such as {A, C, G, T } for DNA or the amino-acid alphabet for proteins, and let X = Σ L be the space of length-L sequences. A pretrained generative model defines a prior distribution pθ over X , assigning higher probability to sequences that resemble its training corpus. In biological sequence design, this prior is useful because useful designs occupy a small and structured subset of an exponentially large discrete space, while purely reward-driven search can move rapidly into regions with little support under the biological training distribution. Different model classes provide different ways to sample or locally perturb sequences. Discrete diffusion models define a corruption process and learn the reverse denoising distribution, enabling partial corruption followed by resampling of masked positions [Austin et al., 2021, Lou et al., 2023, Sahoo et al., 2024]. Autoregressive models factorize pθ (x) = Q 
+
+> t
+
+pθ (xt | x<t ) and can resample tokens under a partial context [Nguyen et al., 2023, Brixi et al., 2026]. Continuous diffusion models operate through relaxed sequence representations and require an additional discretization or decoding step before returning discrete sequences. In this work, we treat the generator through the operation required by GPA: a model-defined mutation kernel that proposes sequence variants while keeping search anchored to the pretrained prior. The theoretical analysis in Sec. 3.4 states the standard SMC assumptions explicitly; the implementation uses generator-defined proposals to restore diversity while keeping mutations tied to the pretrained prior. 
+
+Design strategies built on generative models. Design methods differ in where task information enters the model or sampling procedure. Conditional generators are trained or fine-tuned to produce sequences for specified classes or cellular conditions [Sarkar et al., 2024, Awasthi et al., 2026, DaSilva et al., 2026, Avdeyev et al., 2023, Stark et al., 2024]. Reward-specific adaptation instead updates a generator or policy against an objective. DRAKES differentiates the reward through discrete-diffusion trajectories while regularizing toward the pretrained model [Wang et al., 2024]; C TRL -DNA and TACO use reinforcement learning [Chen et al., 2025b, Yang et al., 2025]. GFlowNets train policies whose terminal distributions are proportional to specified nonnegative rewards under the corresponding flow constraints, without necessarily starting from a pretrained prior [Jain et al., 2022]. Inference-time methods keep the generator parameters fixed and alter sampling, proposal selection, or search [Li et al., 2024, Ou et al., 2025, Hasan et al., 2026]. Related approaches use language models for directed evolution or apply SMC during language generation [Jiang et al., 2024, Lew et al., 2023, Loula et al., 2025, Dang et al., 2025]. Reward-specific training can be amortized over later samples. Inference-time methods avoid that training but repeat search and oracle-evaluation costs for each design run. GPA belongs to this latter class. Appendix D, Table 5 compares the relevant methods. 
+
+Reward-tilted sequence design. A design task specifies a desired property through an oracle reward 
+
+r : X → R, typically a learned sequence-to-function model trained on experimental measurements [De Winter et al., 2025]. In our experiments, this reward represents enhancer or promoter activity, with multi-cell-type settings handled by combining target-cell activity with penalties for off-target activity [Chen et al., 2025b, Awasthi et al., 2026, Wang et al., 2024]. The same formulation can also accommodate other learned or computed sequence-level objectives, such as binding affinity or structural compatibility, provided they can be evaluated as rewards over candidate sequences [Goel et al., 2024, Geffner et al., 2025, Tang et al., 2025]. Sampling from pθ alone preserves the pretrained sequence distribution but does not target the desired function. Maximizing r alone can exploit the oracle outside the region where its predictions are reliable [Skalse et al., 2022, Gao et al., 2023, Clark et al., 2023]. A standard way to combine the pretrained prior and oracle reward is to sample from the reward-tilted distribution [Neal, 2001, Del Moral et al., 2006, Wu et al., 2023, Ou et al., 2025] 
+
+πβ (x) ∝ pθ (x) exp( βr (x)) , (1) where β ≥ 0 controls the strength of selection toward high-reward sequences. For β > 0, πβ maximizes expected reward minus β−1 KL( π∥pθ ) over distributions supported by the prior [Boyd and Vandenberghe, 2004]. The coefficient β therefore controls the reward–prior trade-off. Related KL-regularized objectives are used in reward-specific generator fine-tuning [Ouyang et al., 2022, Wang et al., 2024]; here the distribution serves as an ideal sampling target while the generator remains fixed. Annealed importance sampling, SMC samplers, and population annealing provide 3established approaches for approximating such targets [Neal, 2001, Del Moral et al., 2006, Hukushima and Iba, 2003, Machta, 2010, Wang et al., 2015]. GPA adopts this machinery for the sequence-design procedure studied below. 
+
+Sequential Monte Carlo and population annealing. Sequential Monte Carlo (SMC) approximates a difficult target distribution through a sequence of easier intermediate targets [Del Moral et al., 2006, Naesseth et al., 2019]. For the reward-tilted target in Eq. 1, this corresponds to an annealing path 
+
+πβ0 , π β1 , . . . , π βT , 0 = β0 < β 1 < · · · < β T = β∗.
+
+The sampler maintains a population of N weighted sequences {(xit, w it)}Ni=1 . The weighted popula-tion approximates the target distribution and can be used both to estimate expectations and to obtain candidate samples [Doucet and Johansen, 2009, Chopin, 2002]. In our sequence-design experiments, we evaluate the terminal population and subsets selected from it for downstream screening. At each step, weights are updated by the incremental reward tilt, 
+
+wit+1 ∝ wit exp {(βt+1 − βt)r(xit)}.
+
+Effective sample size, 
+
+ESS t = (P 
+
+> i
+
+wit)2
+
+P
+
+> i
+
+(wit)2 ,
+
+measures concentration of the importance weights and is commonly used to control resampling or adaptation [Liu and Chen, 1995, Del Moral et al., 2012]. In adaptive annealed SMC, the next temperature can be chosen to maintain a prescribed ESS after incremental reweighting. GPA uses this established approach to choose ∆β by bisection, subject to the terminal temperature β∗. It then systematically resamples the full population, resets the weights, and applies a mutation step at every outer iteration. ESS therefore controls the temperature increment in this implementation, rather than whether resampling occurs. Population annealing uses closely related reweighting, resampling, and mutation procedures in statistical physics [Hukushima and Iba, 2003, Machta, 2010, Wang et al., 2015]. The standard conditions needed for annealed-SMC convergence, and their relation to the implemented GPA mutations, are discussed in Sec. 3.4. Appendices D and F compare related method families. 
+
+Inference-time steering and the position of GPA. Existing methods place inference-time control at different points in generation. Twisted Diffusion Sampler and debiasing-guidance methods construct particle approximations along diffusion trajectories [Wu et al., 2023, Lee et al., 2025]. SMC amot uses an approximate locally optimal proposal based on a first-order reward expansion [Ou et al., 2025], while SVDD uses soft-value-weighted proposal selection during denoising [Li et al., 2024]. Feynman–Kac Correctors derives controlled dynamics for continuous diffusion [Skreta et al., 2025]; Discrete Feynman–Kac Correctors develops corresponding constructions for discrete masked diffusion, including external-reward tilting [Hasan et al., 2026]. These methods already support inference-time control without updating the pretrained generator. GPA instead anneals the reward over populations of completed sequences. Its outer updates follow the reward-temperature schedule, while the generator supplies a mutation operation between completed-sequence populations. Base GPA evaluates rewards directly on these sequences without constructing a reward-to-go approximation for intermediate denoising states. This is a difference in the sampling construction, not a restriction on whether other methods can use rewards defined on completed samples. The optional DPS variant additionally differentiates through a complete relaxed sequence representation. Clean-Sample Markov Chain also operates on completed samples and uses corruption followed by denoising to propose moves [Phunyaphibarn and Sung, 2026]. It applies a Metropolis–Hastings correction, whereas GPA couples candidates through population resampling while increasing the reward tilt. Thus, neither clean-sample evaluation nor corruption–regeneration proposals are unique to GPA. Our contribution is to implement and evaluate this outer population-annealing procedure with different generator-specific mutations, thousands of candidates, and explicit assessment of both terminal populations and selected design subsets. 43 The GPA Algorithm 
+
+3.1 Core algorithm 
+
+GPA implements an outer population-annealing procedure over completed sequences, using Eq. 1 as its theoretical reference. Starting from an initial population, it chooses each reward increment using ESS, reweights and systematically resamples the population, and applies a generator-specific mutation. With MDLM, mutation uses partial masking followed by denoising [Uehara et al., 2025]; with HyenaDNA, it uses partial-context resampling; and with a Dirichlet Flow Matching generator, it uses partial re-noising and regeneration. These implementations share the outer annealing, weighting, and resampling logic but require different mutation operations. The target-preservation assumptions for these operations are discussed in Sec. 3.4. Appendices C.5 and Q describe the interfaces. Figure 1 summarizes the loop; Appendix B gives pseudocode and Appendix E gives a worked example. 
+
+Population as the design output. We retain the terminal particles as the candidate design pool and evaluate both this population and subsets selected for downstream screening. Increasing N expands the population available for search and selection at additional computational cost. 
+
+3.2 Practical extensions Branch factor K. A practical way to increase local selection pressure is to draw K proposals for each sequence and retain the one with the highest reward. This changes the proposal distribution rather than leaving the base target in Eq. 1 unchanged. Under a symmetric proposal, this is the standard maximum order-statistic proposal, which adds a monotone reward-dependent shaping term (Appendix C.3). Empirically, increasing K has a similar qualitative effect to increasing selection pressure, at extra oracle-evaluation cost. 
+
+Gumbel-softmax oracle gradient. For differentiable oracles, we optionally bias proposals using gradients of r with respect to a relaxed sequence representation, implemented with a straight-through Gumbel-softmax estimator and strength η [Maddison et al., 2017, Jang et al., 2017]. This is a proposal heuristic, not part of the base SMC target, and is unavailable for strictly black-box or API-only oracles. The oracle is never evaluated on a masked sequence: reweighting and branch selection both score fully denoised, discrete sequences. DPS differentiates through a complete four-nucleotide representation obtained by dropping the mask channel and renormalizing the remaining channels. This relaxation can lie outside the oracle’s discrete training inputs. Because the gradient-biased proposal is not corrected in the importance weights, it does not generally preserve the base tilted target. We treat DPS as a practical proposal modification and retain the non-DPS configuration as the reference for black-box rewards. The DNA-CRAFT recipe optionally adds a soft GC-content penalty with target 
+
+gct = 0 .60 within this gradient update. This is also a proposal modification, not a guarantee of target preservation. It is ablated in Appendix H and omitted throughout Sec. 4.3. 
+
+Diversity regularization. To reduce population collapse, we optionally add a population-conformity penalty λc (x; St), where c is the fraction of positions matching the current population majority token. This gives the population-dependent expression 
+
+eπβ,λ (x | St) ∝ pθ (x) exp {βr (x) − λc (x; St)}. (2) Because St changes during sampling, this defines an interacting-particle heuristic rather than a fixed single-sequence target. The standard convergence statement in Sec. 3.4 does not establish convergence of this variant, and we report whenever λ > 0.Base GPA uses K = 1 , no DPS or GC proposal shaping, and λ = 0 . Its relation to Eq. 1 also depends on the initialization and mutation conditions discussed in Sec. 3.4. In the practical configurations, branching, DPS, and GC centering modify proposals; pw defines a fixed sequence-level reward; and 
+
+λ introduces a population-dependent interaction. DPS requires oracle gradients, while GC centering is applied within the same gradient-based proposal update in our implementation. In the matched 
+
+β∗ = 2 Gosai ablation, removing DPS reduces predicted activity and accessibility, whereas removing branching or λ individually has smaller effects on the reported metrics (Appendix N). These are conditional effects within that configuration and should not be interpreted as additive contributions or assumed to hold at other temperatures. 5oracle Figure 1: GPA overview. Left: Starting from an initial population, GPA adapts β by ESS, reweights and systematically resamples the population, and applies generator-specific mutations; the full final population is returned as the design pool. Optional controls shape the proposal or target. Right: 
+
+Increasing β shifts mass toward higher-reward regions while remaining modulated by the pretrained prior. At ∆β = 0 , the tilted distribution coincides with the prior, so only one curve is visible in the first panel. 
+
+3.3 Multi-objective design via pw 
+
+For multi-cell-type design, we combine target-cell activity with an off-target penalty using the linear fitness 
+
+rpw (x) = rtarget (x) − pw · 1
+
+|O| 
+
+X
+
+> c∈O
+
+rc(x), (3) where O is the set of off-target cell types and pw ≥ 0 is the penalty weight. Sweeping pw explores the activity–specificity trade-off without re-training the generator or oracle. This is a linear scalarization of the multi-objective trade-off, with pw playing the role of a Lagrange multiplier; Appendix C.4 gives the corresponding formal statement. In our sweeps on the DNA-CRAFT HepG2 protocol, raising pw increased MinGap without a consistent decrease in motif correlation, 3-mer correlation, or diversity, with gains flattening beyond pw ≈ 0.30 (Appendix H, Table 11). We report this as benchmark-specific rather than a general claim that specificity is cost-free; pw and β∗ control different axes and both should be swept over a modest task-specific range. 
+
+3.4 Standard SMC facts used by GPA 
+
+Annealed SMC provides the theoretical reference for GPA [Del Moral et al., 2006, Naesseth et al., 2019]. Under the usual regularity conditions, including a correctly initialized particle approximation, valid importance weights, unbiased resampling, and suitable mutation kernels, estimates of target expectations converge with Monte Carlo error of order O(N −1/2). Adaptive schedules can also be analyzed under additional assumptions [Del Moral et al., 2012]. These are established results rather than new guarantees for the implemented GPA procedure. In particular, we do not establish that the generator-defined mutations preserve πβ exactly. The practical proposal modifications and population-dependent penalty require further qualifications, as described in Sec. 3.2 and Appendix C. 
+
+# 4 Results 
+
+We evaluate GPA across four comparisons: the DNA-CRAFT enhancer benchmark (§4.1), a cross-oracle reward-inflation test (§4.2), the Gosai HepG2 sampler benchmark (§4.3), and a C TRL -DNA promoter-design comparison using HyenaDNA (§4.4). Together, these comparisons ask whether population-scale frozen-prior sampling can improve predicted function while preserving prior- or 6benchmark-based evidence of sequence fidelity and reducing oracle-specific optimization artifacts. Ablations for population size, branch factor, DPS, GC-centering, runtime, and naturalness are in the appendix. Across benchmarks, GPA runs in minutes to tens of minutes per seed on a single H100 without per-task policy optimization; on the K562 enhancer runtime comparison, it is 3.4× faster than LEDIDI and 9.3× faster than ISM for a matched 5,000-sequence pool. 
+
+4.1 Cell-type-specific enhancer design on the 3-cell benchmark 
+
+We first evaluate GPA on the DNA-CRAFT enhancer-design benchmark. The task is to design 
+
+200 bp regulatory sequences with high predicted activity in a target cell type while preserving motif and k-mer statistics of high-activity natural enhancers. The benchmark uses the Gosai MPRA dataset [Gosai et al., 2024], which contains approximately 798 ,000 enhancer sequences measured in HepG2, K562, and SK-N-SH cells. We follow the DNA-CRAFT protocol [Awasthi et al., 2026]: a 50/50 graph-cluster split is used to train separate design-time and evaluation Enformer oracles, and outputs are evaluated by MinGap to a real top-99.9% anchor, motif correlation, 3-mer correlation, and sequence diversity, measured as mean per-position Shannon entropy in bits ( log 2 4 = 2 is the maximum). GPA runs at inference time on the publicly available MDLM backbone of Sahoo et al. [2024]; DNA-CRAFT reports its strongest results with DiMamba, so the backbone is not matched. We report MinGap alongside motif and 3-mer correlations to assess predicted function and agreement with the benchmark reference separately. For the main comparison, we use GPA with K = 8 and DPS and select 64 sequences from each 5,000-sequence pool using DNA-CRAFT’s greedy pool-composite rule. GPA has higher MinGap than the reported DNA-CRAFT results in all three cell types and matches or exceeds motif correlation, while DNA-CRAFT has higher 3-mer correlation and diversity. The methods use different trained generators: GPA uses the public MDLM checkpoint, whereas DNA-CRAFT uses a separately trained class-conditioned diffusion model with a DiMamba backbone. DNA-CRAFT’s trained checkpoint was unavailable for a matched-generator comparison, so these results compare complete design procedures and do not isolate the search algorithm. GPA does not reach the diversity ceiling of this benchmark: several baselines report Diversity 
+
+= 1 .98 , while GPA reaches 1.83 –1.86 . Appendix O audits the HepG2 top-128 pools and finds long homopolymer tracts in C TRL -DNA designs ( 20 .9 bp mean maximum run) but not in GPA ( 5.1 bp, close to the real Gosai value of 5.4 bp). Population size is the main budget parameter. With the recipe and top-64 rule fixed, increasing N
+
+from 128 to 20 ,000 improves MinGap by +1 .03 in HepG2, +1 .08 in K562, and +2 .98 in SK-N-SH, with gains in motif correlation, 3-mer correlation, and diversity (Appendix J). We use N = 5 ,000 as a runtime-benefit compromise; moving to 20 ,000 improves every metric but gives modest average gains for a 4× larger pool. Table 1: DNA-CRAFT enhancer benchmark. Top-64 sequences selected by 
+
+by_pool_composite , matched to DNA-CRAFT’s G∗ at Nmax = 64 . GPA values are means across 3 runs on a 5,000-particle pool. Baselines from Awasthi et al. [2026]; standard deviations in Appendix Table 23.                                                                                                                                   
+
+> Cell Metric SMC CG TDS DRAKES D3 Ledidi Ctrl-DNA DNA-CRAFT GPA
+> HepG2 MinGap ↑1.61 −0.23 0.40 −1.40 0.05 5.77 7.79 4.35 6.91 Motif ↑0.55 0.86 0.40 0.06 0.87 0.58 0.63 0.92 0.92
+> 3-mer ↑0.81 0.97 0.74 −0.36 0.98 0.76 0.49 0.98 0.95 Diversity ↑0.83 1.98 0.96 1.86 1.98 1.98 1.90 1.98 1.86 K562 MinGap ↑4.12 0.00 1.62 −0.20 0.18 7.66 9.07 5.69 8.13 Motif ↑0.45 0.85 0.51 0.14 0.86 0.65 0.63 0.93 0.94
+> 3-mer ↑0.66 0.94 0.65 −0.35 0.96 0.69 0.41 0.98 0.95 Diversity ↑0.31 1.98 0.64 1.96 1.98 1.98 1.90 1.98 1.83 SK-N-SH MinGap ↑0.56 −0.28 0.19 0.09 −0.01 3.03 3.72 3.23 4.98
+> Motif ↑0.52 0.86 0.48 0.23 0.84 0.38 0.48 0.88 0.92
+> 3-mer ↑0.78 0.95 0.72 −0.38 0.93 0.37 0.20 0.97 0.94 Diversity ↑1.27 1.98 0.92 1.83 1.97 1.98 1.86 1.98 1.86
+
+74.2 Cross-oracle evaluation of reward inflation 
+
+We next test whether population-scale sampling is less vulnerable to oracle-specific optimization than greedy single-sequence editing. On the LentiMPRA K562 task, all methods optimize LegNet K562 (LN), while outputs are evaluated by a held-out AlphaGenome K562 oracle (AG) that is never used during optimization (Appendix K). Because AG is also a learned predictor, this is a cross-model transfer test rather than experimental validation. We compare GPA against ISM [Vaishnav et al., 2022] and LEDIDI [Schreiber et al., 2025] on random and natural 5,000-sequence seed pools under edit-budget caps of 20, 40, 60, and 100, plus each method’s best final checkpoint. Figure 2 reports LN/AG ratio and a joint-rank score (per-cap, every sequence in GPA ∪ ISM ∪ LEDIDI is jointly ranked by AG ↑ and LN ↓; we report each method’s mean rank in [0 , 2] , higher = better); we assess cross-oracle transfer using the held-out AG predictions and treat the ratio and joint rank as additional diagnostics. On the random seed pool, GPA has the best joint-rank score at every edit budget. On the natural seed pool, LEDIDI has LN/AG ratios closer to 1 at small edit budgets, reflecting limited movement from the natural seeds rather than high held-out activity. The joint-rank score is similar at 20 and 40 edits and favors GPA at caps of 60 and above. At larger edit budgets, LEDIDI increases LN while its joint-rank score decreases. Because the joint score explicitly favors lower LN, this decrease alone does not establish a reduction in AG-predicted activity. We interpret it together with the AG predictions when assessing transfer beyond the optimization oracle. Full wall-time results are reported in Appendix L. 
+
+4.3 Activity–naturalness trade-off on Gosai HepG2 enhancers 
+
+We next compare GPA to reward-guided and SMC-based samplers on Gosai HepG2 using the protocol of Ou et al. [2025], which reports held-out gReLU activity, ATAC accessibility, k-mer and motif correlations to high-expression references, and approximate log-likelihood under the pretrained model. GPA uses the same MDLM backbone as above, the DRAKES split-oracle as the design-time activity head, three seeds, and top-640-by-composite selection from a 5,000 -particle population initialized from uniform random sequences. This initialization is an experimental search choice and differs from sampling the initial population from π0 = pθ in the ideal annealed-SMC construction. This is a single-cell (HepG2) task, so pw = 0 and no explicit GC-centering term is used. The temperature sweep uses K = 8 , DPS, and λ = 1 , with these settings held fixed across β∗. Table 2 20 40 60 100 uncap                                                                          
+
+> Edit Cap
+> 0.0 2.5 5.0 7.5
+> LegNet score
+> Random pool
+> 20 40 60 100 uncap
+> Edit Cap
+> 0.0 2.5 5.0 7.5
+> LegNet score
+> Natural pool
+> GPA (LN) GPA (AG) ISM (LN) ISM (AG) LEDIDI (LN) LEDIDI (AG)
+> 024
+> AlphaGenome score
+> 024
+> AlphaGenome score
+> LN/AG ratio ↓Joint rank ↑
+> edits GPA ISM LEDIDI GPA ISM LEDIDI RANDOM POOL
+> 20 1.281 1.450 —1.042 0.956 1.002 40 1.504 1.675 1.793 1.089 0.907 1.004 60 1.791 1.864 1.429 1.055 0.928 1.017 100 1.819 2.100 2.269 1.281 0.968 0.751 uncap 1.760 2.140 2.203 1.271 0.902 0.827 NATURAL POOL
+> 20 1.479 1.419 1.047 0.999 0.997 1.005
+> 40 1.722 1.661 1.081 0.992 1.006 1.001 60 1.747 1.847 1.322 1.058 0.933 1.009 100 1.781 2.074 2.245 1.271 0.957 0.772 uncap 1.715 2.113 2.182 1.318 0.881 0.801
+
+Figure 2: Joint LegNet/AlphaGenome behavior across editing budgets. All methods optimize LegNet K562 (LN) and are evaluated by a held-out AlphaGenome-derived K562 oracle (AG). Curves show per-pool behavior across edit budgets; tables report LN/AG ratio and joint rank. LN/AG summarizes the relative oracle scores when AG is positive. Joint rank combines higher AG scores with lower LN scores and is interpreted alongside the AG predictions. Best per row bolded; the ratio is omitted when mean AG is negative. 8Table 2: Gosai HepG2 sequence-design benchmark. Published baseline rows are reproduced from Table 5 of Ou et al. [2025]. The lower design block reports GPA and a DRAKES with-KL rerun, each evaluated on 640 sequences selected from 5,000 candidates per seed using the same composite rule. Published rows retain their original generation and selection protocols. Pred-Activity and App-Log-Lik are within-run medians; entries are averaged across three seeds. Direct JASPAR comparisons are restricted to methods evaluated with the same scoring implementation. Standard deviations are in Appendix Table 24; the full temperature sweep and matched controls are in Appendix N.                                                                                                       
+
+> Method Pred-Activity ↑ATAC-Acc ↑(%) 3-mer Corr ↑JASPAR Corr ↑App-Log-Lik ↑
+> Pretrained 0.17 1.5 −0.061 0.249 −261 CG 3.30 0.0 −0.065 0.212 −266 CFG 5.04 92.1 0.746 0.864 −265 DRAKES w/o KL 6.44 82.5 0.307 0.557 −281 DRAKES 5.61 92.5 0.887 0.911 −264 SGDD ( β= 30 )8.85 90.9 0.470 0.466 −263 SGDD ( β= 50 )9.32 96.4 0.370 0.398 −269 SVDD ( N= 8 )6.57 67.4 0.813 0.753 −258 SVDD ( N= 16 )6.89 84.3 0.891 0.834 −260 SMC amot (N= 1 )5.40 82.1 0.653 0.778 −259 SMC amot (N= 8 )6.35 95.8 0.736 0.845 −261 SMC amot (N= 16 )6.68 97.6 0.796 0.886 −261 DRAKES (matched selection) 5.88 93.1 0.914 0.929 −250 GPA ( β∗= 3 )6.11 93.1 0.951 0.897 −278 GPA ( β∗= 10 )7.87 86.8 0.857 0.770 −261
+> No-reward control + selection 0.51 2.7 0.665 0.817 −245
+
+reports β∗ = 3 and 10 as inference-time operating points of the same frozen generator, alongside a no-reward control evaluated with the same selection rule. The full temperature sweep is reported in Appendix N. Additional configurations at β∗ = 25 and 50 use archive-based selection and are reported separately in Appendix N. With the remaining inference settings fixed, increasing β∗ from 3 to 10 raises predicted activity from 
+
+6.11 to 7.87 , while 3-mer correlation decreases from 0.951 to 0.857 . In the candidate-count- and selection-matched comparison, GPA at β∗ = 3 reaches higher predicted activity than DRAKES with KL ( 6.11 versus 5.88 ), the same reported ATAC accessibility ( 93 .1% ), and higher 3-mer correlation ( 0.951 versus 0.914 ). DRAKES retains higher JASPAR correlation ( 0.929 versus 0.897 )and approximate log-likelihood ( −250 .1 versus −277 .6). The matched comparison therefore shows an activity–fidelity trade-off. The GPA temperature sweep characterizes several operating points obtained without updating the generator. Approximate log-likelihood quantifies the probability assigned to the evaluated sequences by the pretrained model. It does not measure a distance between the generated distribution and the prior or establish regulatory function. The selected no-reward control has high approximate log-likelihood (−245 ) despite low predicted activity ( 0.51 ) and ATAC accessibility ( 2.7% ), illustrating that these metrics capture different properties. Our implementation does not reproduce the published JASPAR value for the pretrained reference. We therefore restrict direct JASPAR comparisons to methods evaluated with the same scoring implementation and use the remaining published values as context. Appendix N reports the fixed-size random-versus-selected comparisons and the matched DRAKES evaluation. These controls distinguish the performance of the generated populations from the contribution of downstream selection. 
+
+4.4 Cell-type-specific promoter design on the 3-cell benchmark 
+
+Finally, we compare GPA to RL fine-tuning on the Reddy MPRA promoter benchmark, with 250 
+
+bp promoters measured in JURKAT, K562, and THP1 cells. CTRL -DNA fine-tunes a separate constrained PPO policy for each cell type on a HyenaDNA backbone. GPA uses the same pretrained HyenaDNA backbone with one universal inference-time recipe across all three cells ( pw = 0 .35 ,9Table 3: Cell-type-specific promoter design on the Reddy MPRA benchmark. Both methods select the top 128 sequences by predicted target activity. C TRL -DNA uses the R200 PPO policy; GPA uses the universal inference-time recipe. Values are mean(std) across 5 seeds.                                        
+
+> Cell Method Seeds Target Composite Shannon Motif Corr JURKAT CTRL -DNA R200 55.68 (0.48) 4.04 (0.44) 1.64 (0.07) 0.78 (0.06) GPA universal 58.37 (0.09) 6.32 (0.10) 1.53 (0.10) 0.91 (0.01)
+> K562 CTRL -DNA R200 56.02 (0.06) 5.01 (0.08) 1.69 (0.01) 0.80 (0.04) GPA universal 57.00 (0.01) 4.76 (0.03) 1.63 (0.05) 0.84 (0.03)
+> THP1 CTRL -DNA R200 54.16 (0.26) 2.15 (0.18) 1.79 (0.03) 0.70 (0.09) GPA universal 54.52 (0.04) 2.44 (0.03) 1.60 (0.16) 0.82 (0.04)
+
+λ = 1 .0; Appendix G). Following C TRL -DNA, candidate pools are ranked by predicted target activity, the top 128 sequences are selected, and performance is reported using target activity, composite activity-specificity score, Shannon diversity, and motif correlation. GPA achieves higher target activity and motif correlation than C TRL -DNA in all three cell types, and higher composite score in JURKAT and THP1. This comparison is useful because C TRL -DNA trains a separate PPO policy for each target cell type, whereas GPA uses one frozen HyenaDNA prior and one inference-time recipe across all three cells. The result therefore supports the backbone-interface claim: the same population-annealing loop can be reused with an autoregressive generator, rather than being tied to masked discrete diffusion. The remaining gaps are also clear. C TRL -DNA achieves higher Shannon diversity in all three cells and higher K562 composite score, indicating better off-target suppression at that operating point. On K562, GPA has higher predicted target activity but a lower composite activity–specificity score; its lower Shannon diversity is a separate limitation. We use the same pw across all three cells to test a universal inference-time recipe rather than per-cell hyperparameter tuning. 
+
+# 5 Conclusion 
+
+We presented GPA, an outer population-annealing procedure for biological sequence design with frozen generative models. GPA uses established reward tilting, ESS adaptation, and resampling, while separating these operations from generator-specific sequence mutations. We evaluated this construction across enhancer and promoter tasks, with masked discrete-diffusion and autoregressive generators, and characterized its activity–specificity–fidelity trade-offs at population scale. The resulting evidence identifies useful operating regimes and distinguishes the contributions of population search and downstream selection. GPA provides a reusable inference-time design procedure within the existing family of frozen-model steering methods, with competitive trade-offs rather than uniform superiority over specialized alternatives. All evaluation remains computational. Transfer to a held-out predictor does not exclude biases shared by the optimization and evaluation models, and sequence audits test only the properties they measure. Neither establishes experimental activity or specificity. The practical GPA configurations are evaluated as design procedures rather than exact samplers from the reward-tilted target. Experimental validation is needed to determine which computational trade-offs yield useful regulatory sequences. 10 Acknowledgments and Disclosure of Funding 
+
+We thank Alan Murphy and Masayuki Nagai for helpful discussions and feedback on this work, and other members of the Koo Lab for comments on the manuscript. We also thank the anonymous reviewers, whose comments on the submitted version prompted the candidate-budget-matched comparison, the no-reward control, and the expanded method comparison reported here. 
+
+# References 
+
+Peter Auer, Nicolò Cesa-Bianchi, and Paul Fischer. Finite-time analysis of the multiarmed bandit problem. Machine Learning , 47(2–3):235–256, 2002. Jacob Austin, Daniel D Johnson, Jonathan Ho, Daniel Tarlow, and Rianne Van Den Berg. Structured denoising diffusion models in discrete state-spaces. Advances in neural information processing systems , 34:17981–17993, 2021. Pavel Avdeyev, Chenlai Shi, Yuhao Tan, Kseniia Dudnyk, and Jian Zhou. Dirichlet diffusion score model for biological sequence generation. In International Conference on Machine Learning ,pages 1276–1301. PMLR, 2023. Animesh Awasthi, Raphael Bednarsky, Moritz Schaefer, and Christoph Bock. Conditional monte carlo tree diffusion for designing cell-type-specific and biologically faithful regulatory dna. arXiv preprint arXiv:2604.20488 , 2026. Tobias Blickle and Lothar Thiele. A comparison of selection schemes used in evolutionary algorithms. 
+
+Evolutionary computation , 4(4):361–394, 1996. Stephen Boyd and Lieven Vandenberghe. Convex optimization . Cambridge University Press, 2004. Garyk Brixi, Matthew G Durrant, Jerome Ku, Mohsen Naghipourfar, Michael Poli, Gwanggyu Sun, Greg Brockman, Daniel Chang, Alison Fanton, Gabriel A Gonzalez, et al. Genome modelling and design across all domains of life with evo 2. Nature , pages 1–13, 2026. Tong Chen, Yinuo Zhang, Sophia Tang, and Pranam Chatterjee. Multi-objective-guided discrete flow matching for controllable biological sequence design. arXiv preprint arXiv:2505.07086 , 2025a. Xingyu Chen, Shihao Ma, Runsheng Lin, Jiecong Lin, and Bo Wang. Ctrl-dna: Controllable cell-type-specific regulatory dna design via constrained rl. arXiv preprint arXiv:2505.20578 ,2025b. Nicolas Chopin. A sequential particle filter method for static models. Biometrika , 89(3):539–552, 2002. Wenda Chu, Zihui Wu, Yifan Chen, Yang Song, and Yisong Yue. Split Gibbs discrete diffusion posterior sampling. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. Kevin Clark, Paul Vicol, Kevin Swersky, and David J Fleet. Directly fine-tuning diffusion models on differentiable rewards. arXiv preprint arXiv:2309.17400 , 2023. Meihua Dang, Jiaqi Han, Minkai Xu, Kai Xu, Akash Srivastava, and Stefano Ermon. Inference-time scaling of diffusion language models with particle gibbs sampling. arXiv preprint arXiv:2507.08390 , 2025. Lucas Ferreira DaSilva, Simon Senan, Judith F Kribelbauer-Swietek, Zain Munir Patel, Lithin Karmel Louis, Aniketh Janardhan Reddy, Sameer Gabbita, Jonathan D Rosen, Zach Nussbaum, César Miguel Valdez Córdova, et al. Designing synthetic regulatory elements using the generative ai framework dna-diffusion. Nature Genetics , 58(1):180–194, 2026. Hai-Dang Dau and Nicolas Chopin. Waste-free sequential monte carlo. Journal of the Royal Statistical Society Series B: Statistical Methodology , 84(1):114–148, 2022. Seppe De Winter, Vasileios Konstantakos, and Stein Aerts. Modelling and design of transcriptional enhancers. Nature Reviews Bioengineering , 3(5):374–389, 2025. 11 Luca Maria Del Bono, Federico Ricci-Tersenghi, and Francesco Zamponi. Demonstrating real advantage of machine-learning-enhanced monte carlo for combinatorial optimization. arXiv preprint arXiv:2510.19544 , 2025. Pierre Del Moral, Arnaud Doucet, and Ajay Jasra. Sequential monte carlo samplers. Journal of the Royal Statistical Society Series B: Statistical Methodology , 68(3):411–436, 2006. Pierre Del Moral, Arnaud Doucet, and Ajay Jasra. An adaptive sequential monte carlo method for approximate bayesian computation. Statistics and computing , 22(5):1009–1020, 2012. Arnaud Doucet and Adam M Johansen. A tutorial on particle filtering and smoothing: Fifteen years later. Handbook of Nonlinear Filtering , 2009. Leo Gao, John Schulman, and Jacob Hilton. Scaling laws for reward model overoptimization. In 
+
+International Conference on Machine Learning , pages 10835–10866. PMLR, 2023. Tomas Geffner, Kieran Didi, Zuobai Zhang, Danny Reidenbach, Zhonglin Cao, Jason Yim, Mario Geiger, Christian Dallago, Emine Kucukbenli, Arash Vahdat, et al. Proteina: Scaling flow-based protein structure generative models. arXiv preprint arXiv:2503.00710 , 2025. Shrey Goel, Peregrine M Schray, Yinuo Zhang, Sophia Vincoff, Huong T Kratochvil, and Pranam Chatterjee. Token-level guided discrete diffusion for membrane protein design. arXiv preprint arXiv:2410.16735 , 2024. Sager J. Gosai, Rodrigo I. Castro, Natalia Fuentes, John C. Butts, Kousuke Mouri, Michael Ala-soadura, Susan Kales, Thanh Thanh L. Nguyen, Ramil R. Noche, Arya S. Rao, Mary T. Joy, C. Sabeti Pardis, Steven K. Reilly, and Ryan Tewhey. Machine-guided design of cell-type-targeting cis-regulatory elements. Nature , 634(8036):1211–1220, 2024. Nate Gruver, Samuel Stanton, Nathan Frey, Tim GJ Rudner, Isidro Hotzel, Julien Lafrance-Vanasse, Arvind Rajpal, Kyunghyun Cho, and Andrew G Wilson. Protein design with guided discrete diffusion. Advances in neural information processing systems , 36:12489–12517, 2023. Erik Hartman, Jonas Wallin, Johan Malmström, and Jimmy Olsson. Controllable protein design through feynman-kac steering. arXiv preprint arXiv:2511.09216 , 2025. Mohsin Hasan, Viktor Ohanesian, Artem Gazizov, Yoshua Bengio, Alán Aspuru-Guzik, Roberto Bondesan, Marta Skreta, and Kirill Neklyudov. Discrete feynman-kac correctors. arXiv preprint arXiv:2601.10403 , 2026. Jiajun He, Paul Jeha, Peter Potaptchik, Leo Zhang, José Miguel Hernández-Lobato, Yuanqi Du, Saifuddin Syed, and Francisco Vargas. Crepe: Controlling diffusion with replica exchange. arXiv preprint arXiv:2509.23265 , 2025. K. Hukushima and Y. Iba. Population annealing and its application to a spin glass. AIP Conference Proceedings , 690(1):200–206, 11 2003. ISSN 0094-243X. doi: 10.1063/1.1632130. URL 
+
+https://doi.org/10.1063/1.1632130 .Moksh Jain, Emmanuel Bengio, Alex Hernandez-Garcia, Jarrid Rector-Brooks, Bonaventure F. P. Dos-sou, Chanakya A. Ekbote, Jie Fu, Tianyu Zhang, Michael Kilgour, Dinghuai Zhang, Lena Simine, Payel Das, and Yoshua Bengio. Biological sequence design with GFlowNets. In International Conference on Machine Learning (ICML) , 2022. arXiv:2203.04115. Eric Jang, Shixiang Gu, and Ben Poole. Categorical reparameterization with gumbel-softmax, 2017. URL https://arxiv.org/abs/1611.01144 .Kaiyi Jiang, Zhaoqing Yan, Matteo Di Bernardo, Samantha R Sgrizzi, Lukas Villiger, Alisan Kayabolen, BJ Kim, Josephine K Carscadden, Masahiro Hiraizumi, Hiroshi Nishimasu, et al. Rapid in silico directed evolution by a protein language model with evolvepro. Science , 387(6732): eadr6006, 2024. Sunwoo Kim, Minkyu Kim, and Dongmin Park. Test-time alignment of diffusion models without reward over-optimization. arXiv preprint arXiv:2501.05803 , 2025. 12 Levente Kocsis and Csaba Szepesvári. Bandit based monte-carlo planning. In Johannes Fürnkranz, Tobias Scheffer, and Myra Spiliopoulou, editors, Machine Learning: ECML 2006 , pages 282–293, Berlin, Heidelberg, 2006. Springer Berlin Heidelberg. Cheuk Kit Lee, Paul Jeha, Jes Frellsen, Pietro Lió, Michael Albergo, and Francisco Vargas. Debiasing guidance for discrete diffusion with SMC. arXiv preprint arXiv:2502.06079 , 2025. ICLR 2025. Alexander K. Lew, Tan Zhi-Xuan, Gabriel Grand, and Vikash K. Mansinghka. Sequential Monte Carlo steering of large language models using probabilistic programs. arXiv preprint arXiv:2306.03081 ,2023. Jiaqi Li, Pengcheng Zhang, Xi Xi, Liyang Liu, Lei Wei, and Xiaowo Wang. Modeling and designing enhancers by introducing and harnessing transcription factor binding units. Nature Communica-tions , 16(1):1469, 2025. Xiner Li, Yulai Zhao, Chenyu Wang, Gabriele Scalia, Gokcen Eraslan, Surag Nair, Tommaso Biancalani, Aviv Regev, Sergey Levine, and Masatoshi Uehara. Derivative-free guidance in continuous and discrete diffusion models with soft value-based decoding (SVDD). arXiv preprint arXiv:2408.08252 , 2024. Johannes Linder and Georg Seelig. Fast activation maximization for molecular sequence design. 
+
+BMC bioinformatics , 22(1):510, 2021. Jun S Liu and Rong Chen. Blind deconvolution via sequential imputations. Journal of the american statistical association , 90(430):567–576, 1995. Aaron Lou, Chenlin Meng, and Stefano Ermon. Discrete diffusion modeling by estimating the ratios of the data distribution. arXiv preprint arXiv:2310.16834 , 2023. João Loula, Benjamin LeBrun, Li Du, Ben Lipkin, Clemente Pasti, Gabriel Grand, Tianyu Liu, Yahya Emara, Marjorie Freedman, Jason Eisner, et al. Syntactic and semantic control of large language models via sequential monte carlo. arXiv preprint arXiv:2504.13139 , 2025. Ziwei Luo, Ziqi Jin, Lei Wang, Lidong Bing, and Thomas B Schön. Self-rewarding sequential monte carlo for masked diffusion language models. arXiv preprint arXiv:2602.01849 , 2026. J. Machta. Population annealing with weighted averages: A monte carlo method for rough free-energy landscapes. Physical Review E—Statistical, Nonlinear, and Soft Matter Physics , 82(2):026704, 2010. Chris J Maddison, Andriy Mnih, and Yee Whye Teh. The concrete distribution: A continuous relaxation of discrete random variables, 2017. URL https://arxiv.org/abs/1611.00712 .Christian A Naesseth, Fredrik Lindsten, and Thomas B Schön. Elements of sequential monte carlo. 
+
+Foundations and Trends® in Machine Learning , 12(3):187–306, 2019. Radford M Neal. Annealed importance sampling. Statistics and computing , 11(2):125–139, 2001. Eric Nguyen, Michael Poli, Marjan Faizi, Armin Thomas, Michael Wornow, Callum Birch-Sykes, Stefano Massaroli, Aman Patel, Clayton Rabideau, Yoshua Bengio, et al. Hyenadna: Long-range genomic sequence modeling at single nucleotide resolution. Advances in neural information processing systems , 36:43177–43201, 2023. Hunter Nisonoff, Junhao Xiong, Stephan Allenspach, and Jennifer Listgarten. Unlocking guidance for discrete state-space diffusion and flow models. arXiv preprint arXiv:2406.01572 , 2024. Zijing Ou, Chinmay Pani, and Yingzhen Li. Inference-time scaling of discrete diffusion models via importance weighting and optimal proposal design. arXiv preprint arXiv:2505.22524v4 , 2025. Long Ouyang, Jeffrey Wu, Xu Jiang, Diogo Almeida, Carroll Wainwright, Pamela Mishkin, Chong Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, John Schulman, Jacob Hilton, Fraser Kelton, Luke Miller, Maddie Simens, Amanda Askell, Peter Welinder, Paul F Christiano, Jan Leike, and Ryan Lowe. Training language models to follow instructions with human feedback. In S. Koyejo, S. Mohamed, A. Agarwal, D. Belgrave, K. Cho, and A. Oh, editors, Advances in 
+
+13 Neural Information Processing Systems , volume 35, pages 27730–27744. Curran Associates, Inc., 2022. URL https://proceedings.neurips.cc/paper_files/paper/2022/file/ b1efde53be364a73914f58805a001731-Paper-Conference.pdf .Prin Phunyaphibarn and Minhyuk Sung. Reward-guided discrete diffusion via clean-sample Markov chain for molecule and biological sequence design. arXiv preprint arXiv:2602.09424 , 2026. Michael K Pitt and Neil Shephard. Filtering via simulation: Auxiliary particle filters. Journal of the American statistical association , 94(446):590–599, 1999. Aniketh Janardhan Reddy, Xinyang Geng, Michael H. Herschl, Sathvik Kolli, Aviral Kumar, Patrick D. Hsu, Sergey Levine, and Nilah M. Ioannidis. Designing cell-type-specific promoter sequences using conservative model-based optimization. In A. Globerson, L. Mackey, D. Bel-grave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang, editors, Advances in Neural Informa-tion Processing Systems , volume 37, pages 93033–93059. Curran Associates, Inc., 2024. doi: 10.52202/079017-2954. URL https://proceedings.neurips.cc/paper_files/paper/ 2024/file/a9619dd0f0d54a5cf7734add1dc38cd1-Paper-Conference.pdf .Yinuo Ren, Wenhao Gao, Lexing Ying, Grant M Rotskoff, and Jiequn Han. Driftlite: Lightweight drift control for inference-time scaling of diffusion models. arXiv preprint arXiv:2509.21655 ,2025. Subham S Sahoo, Marianne Arriola, Yair Schiff, Aaron Gokaslan, Edgar Marroquin, Justin T Chiu, Alexander Rush, and Volodymyr Kuleshov. Simple and effective masked diffusion language models. Advances in Neural Information Processing Systems , 37:130136–130184, 2024. Anirban Sarkar, Alejandra Duran, Yiyang Yu, Da-Wei Lin, Yijie Kang, Nirali Somia, Pablo Mantilla, Jessica Zhou, Masayuki Nagai, Ziqi Tang, et al. Designing dna with tunable regulatory activity using discrete diffusion. bioRxiv , pages 2024–05, 2024. Yair Schiff, Subham Sekhar Sahoo, Hao Phung, Guanghan Wang, Sam Boshar, Hugo Dalla-torre, Bernardo P. de Almeida, Alexander Rush, Thomas Pierrot, and Volodymyr Kuleshov. Simple guidance mechanisms for discrete diffusion models. arXiv preprint arXiv:2412.10193 , 2024. Jacob Schreiber, Franziska Katharina Lorbeer, Monika Heinzl, Franziska Reiter, Baptiste Rafanel, Yang Young Lu, Alexander Stark, and William Stafford Noble. Programmatic design and editing of cis-regulatory elements. bioRxiv , pages 2025–04, 2025. Sam Sinai, Richard Wang, Alexander Whatley, Stewart Slocum, Elina Locane, and Eric D. Kelsic. Adalead: A simple and robust adaptive greedy search algorithm for sequence design, 2020. URL 
+
+https://arxiv.org/abs/2010.02141 .Raghav Singhal, Zachary Horvitz, Ryan Teehan, Mengye Ren, Zhou Yu, Kathleen McKeown, and Rajesh Ranganath. A general framework for inference-time scaling and steering of diffusion models. arXiv preprint arXiv:2501.06848 , 2025. Joar Skalse, Nikolaus Howe, Dmitrii Krasheninnikov, and David Krueger. Defining and characterizing reward gaming. Advances in Neural Information Processing Systems , 35:9460–9471, 2022. Marta Skreta, Tara Akhound-Sadegh, Viktor Ohanesian, Roberto Bondesan, Alán Aspuru-Guzik, Arnaud Doucet, Rob Brekelmans, Alexander Tong, and Kirill Neklyudov. Feynman-kac correctors in diffusion: Annealing, guidance, and product of experts. arXiv preprint arXiv:2503.02819 , 2025. Samuel Stanton, Wesley Maddox, Nate Gruver, Phillip Maffettone, Emily Delaney, Peyton Greenside, and Andrew Gordon Wilson. Accelerating bayesian optimization for biological sequence design with denoising autoencoders. In International conference on machine learning , pages 20459–20478. PMLR, 2022. Hannes Stark, Bowen Jing, Chenyu Wang, Gabriele Corso, Bonnie Berger, Regina Barzilay, and Tommi Jaakkola. Dirichlet flow matching with applications to DNA sequence design. arXiv preprint arXiv:2402.05841 , 2024. Saifuddin Syed, Alexandre Bouchard-Côté, Kevin Chern, and Arnaud Doucet. Optimised annealed sequential monte carlo samplers. arXiv preprint arXiv:2408.12057 , 2024. 14 Sophia Tang, Yinuo Zhang, and Pranam Chatterjee. Peptune: De novo generation of therapeutic peptides with multi-objective-guided discrete diffusion. ArXiv , pages arXiv–2412, 2025. Ibrahim I Taskiran, Katina I Spanier, Hannah Dickmänken, Niklas Kempynck, Alexandra Panˇ cíková, Eren Can Ek¸ si, Gert Hulselmans, Joy N Ismail, Koen Theunis, Roel Vandepoel, et al. Cell-type-directed design of synthetic enhancers. Nature , 626(7997):212–220, 2024. Masatoshi Uehara, Xingyu Su, Yulai Zhao, Xiner Li, Aviv Regev, Shuiwang Ji, Sergey Levine, and Tommaso Biancalani. Reward-guided iterative refinement in diffusion models at test-time with applications to protein and dna design. arXiv preprint arXiv:2502.14944 , 2025. Eeshit Dhaval Vaishnav, Carl G de Boer, Jennifer Molinet, Moran Yassour, Lin Fan, Xian Adiconis, Dawn A Thompson, Joshua Z Levin, Francisco A Cubillos, and Aviv Regev. The evolution, evolvability and engineering of gene regulatory dna. Nature , 603(7901):455–463, 2022. Chenyu Wang, Masatoshi Uehara, Yichun He, Amy Wang, Tommaso Biancalani, Avantika Lal, Tommi Jaakkola, Sergey Levine, Hanchen Wang, and Aviv Regev. Fine-tuning discrete diffusion models via reward optimization with applications to DNA and protein design. arXiv preprint arXiv:2410.13643 , 2024. Wenlong Wang, Jonathan Machta, and Helmut G Katzgraber. Comparing monte carlo methods for finding ground states of ising spin glasses: Population annealing, simulated annealing, and parallel tempering. Physical Review E , 92(1):013303, 2015. Luhuan Wu, Brian Trippe, Christian Naesseth, David Blei, and John P Cunningham. Practical and asymptotically exact conditional sampling in diffusion models. Advances in Neural Information Processing Systems , 36:31372–31403, 2023. Zhao Yang, Bing Su, Chuan Cao, and Ji-Rong Wen. Regulatory DNA sequence design with reinforcement learning. arXiv preprint arXiv:2503.07981 , 2025. Yinghua Yao, Yuangang Pan, Jing Li, Ivor Tsang, and Xin Yao. Proud: Pareto-guided diffusion model for multi-objective generation. Machine Learning , 113(9):6511–6538, 2024. Haotian Ye, Haowei Lin, Jiaqi Han, Minkai Xu, Sheng Liu, Yitao Liang, Jianzhu Ma, James Zou, and Stefano Ermon. Tfg: Unified training-free guidance for diffusion models. In A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang, editors, Advances in Neural Information Processing Systems , volume 37, pages 22370–22417. Curran Associates, Inc., 2024. doi: 10.52202/079017-0704. URL https://proceedings.neurips.cc/paper_files/ paper/2024/file/2818054fc6de6dacdda0f142a3475933-Paper-Conference.pdf .Taehoon Yoon, Yunhong Min, Kyeongmin Yeo, and Minhyuk Sung. Psi-sampler: Initial parti-cle sampling for smc-based inference-time reward alignment in score models. arXiv preprint arXiv:2506.01320 , 2025. 15 A GPA variant summary 
+
+The base sampler is the clean annealed-SMC reference. The variants used in experiments are practical controls; their interpretation is narrower because some modify the proposal and others modify the target or scalarized objective. Table 4: What each GPA variant changes. The base sampler is the clean annealed-SMC reference. The variants used in experiments are practical controls, and the claim attached to each variant is correspondingly narrower.                                    
+
+> Variant Used Proposal Target Grad. Correct interpretation Base GPA reference no no no Annealed SMC for the reward-tilted prior under the assumptions of Sec. 3.4. GPA-Kyes yes no no Reward-shaped proposal selection; higher local oracle pressure at ex-tra evaluation cost. GPA-DPS yes yes no yes Gradient-biased proposal heuristic for differentiable oracles. GPA-GC yes yes no yes Proposal-level GC control used in the enhancer benchmark recipe. GPA-λyes possible yes no Diversity-regularized modified tar-get. GPA-pw yes no yes no Scalarized activity-specificity ob-jective.
+
+# B GPA algorithm pseudocode 
+
+Algorithm 1 gives the core ESS-adaptive annealed SMC loop used by GPA. The main text summarizes the loop in Fig. 1; the pseudocode is placed here to keep the main methods section focused on the modeling choices and empirical claims. Three points where this pseudocode corrects the version in the submitted manuscript, none of which changes any reported experiment. First, resampling is unconditional . The submitted pseudocode guarded upsampling with if ESS < αN , which is unreachable: because ∆β is chosen as the largest increment keeping ESS ≥ αN , the post-reweighting ESS sits at the αN floor at every step. The implementation resamples the full population every step, and α controls the size of the temperature increment, not the frequency of resampling. Second, we state the implemented stopping condition 
+
+∆β < ϵ with ϵ = 10 −4. Third, DPS biases the proposal only and never enters the incremental weight, which is why the leave-one-out arm of Appendix N can remove it without changing the annealed target; with K = 1 and DPS disabled, the loop reduces to textbook adaptive annealed SMC for the target of Eq. 1. With K > 1, the arg max branch selection induces an order-statistic proposal that we do not correct for in the weights, and with λ > 0 the target depends on the current population. Both are deliberate, disclosed departures from an exact sampler for a fixed πβ ; see Sec. 3.4 and Appendix C.3. 16 Algorithm 1 GPA: ESS-adaptive annealed SMC at population scale. Temperature adaptation, reweighting and upsampling form the base sampler; masking, denoising and branch selection form the proposal. Optional recipe controls from Sec. 3.2 are marked (opt.) and vanish from the loop when disabled. Note that α sets how far β advances per step; it does not gate resampling, which occurs at every step.  
+
+> 1:
+
+Input: frozen generator pθ; frozen oracles {rc}; target cell tgt ; off-targets O and penalty pw ;conformity weight λ; target temperature β∗; population N ; ESS fraction α; max steps T ; stall tolerance ϵ; mask fraction nf ; branch factor K; DPS strength η 
+
+> 2:
+
+Annealed fitness: f (x; S) = rtgt (x) − pw · 1
+
+> |O|
+
+P 
+
+> c∈O
+
+rc(x) − λ c (x; S) ▷ c (·): population conformity; λ > 0 makes the target population-dependent  
+
+> 3:
+
+xi ∼ pθ , a seed pool, or uniform random, for i = 1 ..N ; log wi ← 0; β ← 0; S ← { xi} 
+
+> 4:
+
+f i ← f (xi; S) 
+
+> 5:
+
+for t = 0 , . . . , T − 1 do  
+
+> 6:
+
+∆β ← largest δ ∈ [0 , β ∗ − β] with ESS(log w + δf ) ≥ αN ▷ bisection, Del Moral et al. [2012]  
+
+> 7:
+
+if ∆β < ϵ then break ▷ schedule stalled; population already concentrated  
+
+> 8:
+
+end if  
+
+> 9:
+
+β ← β + ∆ β; log wi += ∆ β f i 
+
+> 10:
+
+a1: N ← SYSTEMATIC RESAMPLE (w); xi ← xai
+
+; f i ← f ai
+
+; log wi ← 0 ▷ unconditional: the schedule already pinned ESS at αN  
+
+> 11:
+
+M i ∼ Bernoulli(nf) L; ˜xi ← xi with ˜xiℓ ← [MASK] for ℓ ∈ M i 
+
+> 12:
+
+ℓi ← log pθ (· | ˜xi) ▷ one forward pass; no gradient through pθ 
+
+> 13:
+
+(opt. DPS) g ← ∇ ℓ rtgt (GS τ (ℓi)) ; ℓi ← ℓi + η g/ ∥g∥F ▷ relaxed complete sequence; 
+
+proposal only , never the weight  
+
+> 14:
+
+yi, 1..K ∼ Cat(softmax( ℓi)) at positions M i only ▷ K draws share the one forward pass  
+
+> 15:
+
+(opt. K > 1) k⋆ ← arg max k rtgt (yi,k ); xi ← yi,k ⋆ 
+
+> 16:
+
+S ← { xi}; f i ← f (xi; S) ▷ the winner’s score is cached from branch scoring  
+
+> 17:
+
+if β = β∗ then break  
+
+> 18:
+
+end if  
+
+> 19:
+
+end for  
+
+> 20:
+
+Return: the population {xi} as the design pool 17 C Standard SMC statements and proof sketches 
+
+This appendix collects the formal statements used in Sec. 3.4. These are standard facts from annealed SMC, adaptive SMC, order statistics, and convex duality. The paper does not claim a new SMC theorem. The contribution is the way these pieces are used for fixed-prior, oracle-guided biological sequence design, where the SMC population is itself the returned design pool. We separate the base annealed-SMC target from practical modifications, including K-branch proposal selection, gradient-biased proposals, and population-level penalties. Throughout, pθ denotes a pretrained generative model over sequences, r : X → R is an evaluable reward, and the reward-tilted target is 
+
+πβ (x) ∝ pθ (x) exp( βr (x)) .
+
+For diffusion backbones, the mutation proposal is implemented by partial-mask ◦ denoise; for autoregressive backbones, by partial-context resampling. The exact convergence statements below use standard annealed-SMC assumptions on the mutation kernels. The implemented proposals should be read as prior-anchored approximations whose empirical behavior is evaluated in the Results. 
+
+C.1 Convergence of the base annealed-SMC sampler Known result being used. Annealed SMC approximates a difficult target distribution by moving through a sequence of intermediate targets and maintaining a weighted particle approximation at each stage. We use the following theorem as the idealized reference point for the base GPA sampler. 
+
+Theorem 1 (Base annealed-SMC convergence; standard) . Consider Algorithm 1 with K = 1 , λ = 0 ,and no gradient-biased proposal. Given: (A1) The incremental importance weights have finite second moments along the annealing path. (A2) The mutation kernels satisfy the standard annealed-SMC assumptions for the intermediate targets {πβt }Tt=0 .(A3) The resampling rule is unbiased. Then for any bounded test function φ,
+
+> N
+
+X
+
+> i=1
+
+wiT φ(xiT ) prob 
+
+−−−−→  
+
+> N→∞
+
+Eπβ∗ [φ],
+
+with Monte Carlo error of order O(N −1/2) under the usual regularity conditions [Del Moral et al., 2006, Naesseth et al., 2019]. Proof sketch. This is the standard convergence result for SMC samplers [Del Moral et al., 2006, Naesseth et al., 2019]. (A1) controls the variance of the incremental importance weights along the annealing path. By (A2) and (A3) , the weighted particle system gives a consistent empirical approximation to each intermediate target, and the final weighted empirical average converges to the corresponding expectation under πβ∗ at the standard Monte Carlo rate. 
+
+GPA-specific use. The GPA sampler proposes a generator-defined mutation kernel: partial-mask ◦denoise for diffusion backbones or partial-context resampling for autoregressive backbones. We therefore use Theorem 1 as an idealized SMC reference point. The implemented proposal is not claimed to be an exact πβ -invariant transition in all settings; its role is to restore diversity while keeping mutations tied to the pretrained prior. 
+
+What this gives us in practice. The O(1 /√N ) rate formalizes the population-as-budget intuition: under the idealized SMC assumptions, more particles reduce Monte Carlo error in empirical averages over the reward-tilted target. In sequence design, the same population is also the returned candidate pool, so larger N gives more candidates for post-hoc selection. The N -axis ablation in Appendix J tests how this scaling appears in the empirical design metrics. 18 C.2 ESS-adaptive schedule Known result being used. Adaptive SMC can choose the next temperature using the post-reweighting effective sample size instead of fixing the full annealing path in advance [Del Moral et al., 2012]. We use this standard construction to set the reward tilt in GPA. The effective sample size after an incremental tilt ∆ is 
+
+ESS(∆) = 
+
+P 
+
+> i
+
+wite∆r(xit)
+
+2
+
+P
+
+> i
+
+ wite∆r(xit)2 .
+
+As ∆ increases, the weights concentrate on higher-reward particles and the ESS decreases. The adaptive schedule chooses the largest step that keeps the post-tilt ESS above a prescribed threshold 
+
+αN . This matters in sequence design because the reward distribution evolves during sampling: early populations admit larger temperature steps, while later populations require smaller steps once high-reward particles have concentrated. The adaptive schedule avoids choosing a global temperature path that is too conservative early in sampling and too aggressive later. 
+
+Lemma 1 (ESS-adaptive schedule; standard adaptive SMC) . Let ∆βt be chosen by bisection so that the post-tilt ESS is at least αN , for α ∈ (0 , 1) . Under the assumptions of Theorem 1 and the regularity conditions of adaptive SMC, the resulting random temperature schedule is consistent in the large-N limit [Del Moral et al., 2012]. Proof sketch. The ESS is monotone non-increasing in the temperature increment under the standard adaptive-SMC conditions. Bisection therefore identifies the largest admissible step up to numerical tolerance. As N grows, the empirical reward distribution converges to its population counterpart along the annealing path, so the adaptive schedule converges to the corresponding deterministic limiting schedule. The SMC consistency conclusion then follows from the adaptive-SMC results of Del Moral et al. [2012]. 
+
+GPA-specific use. We use α = 0 .5 throughout, a common default in SMC implementations [Liu and Chen, 1995]. This setting allows the weights to concentrate between resampling events while limiting collapse to a small number of dominant particles. Sensitivity to α ∈ [0 .3, 0.8] is reported in Appendix G. 
+
+C.3 Branch factor K: order-statistic proposal shaping Known result being used. Selecting the highest-reward sample among K iid proposals induces the standard maximum order-statistic distribution. In GPA, this gives a simple way to describe the effect of K-branching: it biases the mutation proposal toward higher-reward candidates. 
+
+Proposition 1 (Order-statistic proposal) . Let q(x′ | x) be a proposal kernel on X and let r : X → R
+
+be an evaluable reward. At state x, draw Y1, . . . , Y K ∼ q(· | x) iid and retain the proposal with the highest reward. Assuming no ties for simplicity, the induced proposal density is 
+
+qK (x′ | x) = Kq (x′ | x) [ Fq (r(x′) | x)] K−1, (4) 
+
+where 
+
+Fq (ρ | x) = Pr  
+
+> Y∼q(·| x)
+
+[r(Y ) ≤ ρ].
+
+For K = 1 , qK = q. For K > 1, the proposal is biased toward states with higher reward under the local proposal distribution. Proof. This is the standard density of the maximum order statistic applied to the scalar random variable r(Y ). A retained proposal at x′ requires one proposal to land at x′ and the remaining K − 1
+
+proposals to have reward at most r(x′). Summing over which of the K proposals is retained gives the factor K, yielding Eq. 4. 19 GPA-specific interpretation. In GPA, K is a proposal-selection parameter. Drawing multiple proposals and keeping the highest-reward one reduces wasted local proposals and increases local reward pressure. Operationally, K trades additional oracle evaluations for a more selective local mutation step. However, this changes the proposal distribution; it does not preserve the base target πβ
+
+without an additional correction. We therefore report recipes with their chosen K and treat K > 1 as a deliberate proposal modification. This is why the main text describes K as proposal shaping, not as a target-preserving reparameterization of β.
+
+Empirical signature. The K-sweep in Appendix I tests whether increased proposal branching improves the matched-output-budget metrics. Because K changes the proposal distribution, its effect is empirical and benchmark-dependent. 
+
+C.4 pw as a Lagrangian-style scalarization Known result being used. Linear penalties are the standard Lagrangian form for constrained optimization. We use this interpretation to connect the off-target penalty weight pw to a relaxed activity–specificity trade-off. 
+
+Proposition 2 (Lagrangian form of the relaxed off-target constraint) . Consider the relaxed problem over distributions on X that maximizes expected target reward subject to an upper bound on expected average off-target reward: 
+
+max  
+
+> μ
+
+Ex∼μ[rtarget (x)] subject to Ex∼μ
+
+"
+
+1
+
+|O| 
+
+X
+
+> c∈O
+
+rc(x)
+
+#
+
+≤ τ. 
+
+The Lagrangian contains the scalarized reward 
+
+rpw (x) = rtarget (x) − pw · 1
+
+|O| 
+
+X
+
+> c∈O
+
+rc(x),
+
+where pw ≥ 0 is the multiplier on the off-target constraint. As τ varies over the feasible range, the corresponding multipliers pw( τ ) define a family of scalarized objectives along the activity– specificity trade-off, under the usual convex-duality assumptions for the relaxed problem [Boyd and Vandenberghe, 2004]. Proof sketch. The result follows by forming the Lagrangian for the relaxed constrained problem. The multiplier on the off-target constraint appears exactly as the coefficient on the average off-target reward. Standard convex-duality results apply to the relaxed problem under the usual feasibility and regularity assumptions [Boyd and Vandenberghe, 2004]. 
+
+GPA-specific use. In the experiments, we do not claim to solve the full constrained discrete optimization problem. We use pw as an inference-time scalarization parameter that can be swept without retraining the generator or oracle. This interpretation explains why pw is a useful knob: it indexes a family of scalarized objectives that trade target activity against average off-target activity. In practice, this lets us sweep specificity pressure at inference time while holding the generator, oracle, and sampling procedure fixed. 
+
+Empirical signature. The pw sweep tests whether the scalarized objective moves designs along the observed activity–specificity trade-off. Monotonicity is expected for the relaxed convex formulation, but the empirical sequence-design problem is discrete and model-dependent; we therefore report the observed trade-off directly. 
+
+C.5 Backbone and oracle interface Known result being used. The standard SMC statement is agnostic to where the proposal kernel and reward function come from, once the assumptions of the theorem are satisfied. Thus, changing the generator or oracle does not require a new derivation if the new proposal satisfies the same mutation-kernel assumptions and the reward remains evaluable with stable incremental weights. 20 Remark 1 (Backbone and oracle interface) . The algorithmic interface consists of a generator-defined mutation proposal and an evaluable scalar reward. The formal convergence statement continues to apply under the assumptions of Theorem 1. In practice, changing backbones changes the proposal distribution and can change mixing, runtime, and empirical design quality. Our experiments evaluate this interface across the specific backbones and oracles reported in the main text. 
+
+GPA-specific use. This interface is useful because GPA does not require retraining the generator when the reward changes. It also allows different generator classes to be used when they expose an appropriate mutation or resampling operation. This is an empirical portability claim, not a guarantee that every sequence generator will mix well under the same hyperparameters. 21 D Method-family comparison 
+
+Table 5 gives a qualitative comparison of method families under the design requirements emphasized in this paper. These axes correspond to practical choices a user faces when applying a design method: whether the method returns a pool, whether it stays tied to a learned prior, whether it can use black-box rewards, whether selection pressure can be adjusted at inference time, whether constraints can be added at inference time, and whether the same procedure can be reused across generator classes. The axes were selected to surface trade-offs we observed in practice; they are not intended as a model-independent specification of what every sequence-design sampler must support. Because these are method-family summaries, the entries should be read as typical behavior rather than definitive statements about every possible implementation. The distinguishing feature of GPA is the combination of these properties in a single frozen-generator inference loop, rather than any one axis in isolation. We classify methods along two descriptive columns and six binary axes. The descriptive columns record reward access (what the method must be able to evaluate or differentiate), particles (how many sequences are carried jointly, and whether they carry importance weights), and tempering (whether a reward temperature is annealed, and whether the schedule is fixed in advance or chosen adaptively). The binary axes are prior-anchored proposals (are mutations or samples tied to a pretrained sequence generator?), test-time trade-off control (can selection pressure or scalar objective terms be changed at inference time without retraining?), composable constraints (can additional scalar reward terms be added without retraining?), backbone interface (can the method be reused across generator classes, such as discrete diffusion or autoregressive models, without re-deriving the algorithm?), population output (does the method naturally return a large pool of designs from one run?), and regulatory DNA 
+
+(was the method evaluated on regulatory DNA design as published?). Two axes separate GPA from the rest of the population-based group: the tempering schedule is chosen by ESS rather than fixed in advance, and the population is the returned design object rather than a means of producing a small number of samples. 
+
+Interface combinations. A practical advantage of GPA is that the mutation proposal, reward oracle, and scalar reward terms are specified separately. This modularity is a design property of the interface; it does not imply that all compatible combinations have been benchmarked or that they will behave similarly. Changing one component does not require retraining the generator, but empirical performance still depends on the generator proposal, the oracle, and the reward terms used in a given benchmark. Table 6 separates combinations evaluated in this paper from combinations that are compatible with the same interface but not tested here. 22 Table 5: Qualitative method-family comparison, grouped by what the method changes at test time. Columns: Reward = what the method needs from the reward model; Particles = sequences carried jointly, and whether importance-weighted (wtd.) or not (unwtd.), with MH marking a Metropolis– Hastings-corrected chain; Tempering = reward-temperature schedule; Pr. = prior-anchored proposals; TT = test-time trade-off control; Co. = composable constraints; Bb. = reusable across generator backbones; Pool = returns a large candidate population; DNA = evaluated on regulatory DNA design as published. ✓ = typical support, ✗ = typically absent, ∼ = partial or implementation-dependent. Entries describe published practice, not impossibility claims. For GPA, black-box compatibility refers to the base sampler; the optional gradient-biased proposal requires oracle gradients. GFlowNets are listed separately from RL fine-tuning because they train an amortized reward-proportional sampler rather than fine-tuning a generator by RL. 
+
+Method Reward Particles Tempering Pr. TT Co. Bb. Pool DNA 
+
+Train-time: the generator or a policy is changed 
+
+DRAKES [Wang et al., 2024] diff. + KL — — ∼ ✗ ∼ ✗ ✗ ✓
+
+CTRL -DNA [Chen et al., 2025b] black-box — — ∼ ✗ ∼ ✗ ✗ ✓
+
+TACO [Yang et al., 2025] black-box — — ∼ ✗ ∼ ✗ ✗ ✓
+
+GFlowNets [Jain et al., 2022] black-box — — ∼ ✗ ∼ ∼ ✓ ∼
+
+Test-time, single trajectory 
+
+CG / CFG guidance grad. / cond. 1 — ✓ ∼ ✗ ∼ ✗ ✓
+
+LEDIDI [Schreiber et al., 2025] gradient req. 1 — ✗ ∼ ✓ ∼ ✗ ✓
+
+ISM [Vaishnav et al., 2022] black-box, many 1 — ✗ ∼ ✓ ✓ ✗ ✓
+
+MCMC / score-guid. (DDRM, Langevin) grad. / score 1 chain ∼ ∼ ✗ ∼ ∼ ∼ ✓
+
+CSMC [Phunyaphibarn and Sung, 2026] black-box 1 chain, MH — ✓ ∼ ✓ ✓ ✗ ✓
+
+Test-time, population- or particle-based 
+
+Beam / tree search (E VO 2, Proteina [Geffner et al., 2025], DNA-CRAFT) black-box beam, unwtd. — ✓ ✗ ∼ ∼ ∼ ✓
+
+Genetic alg. (CMA-ES, neuroevolution) black-box pop., unwtd. — ✗ ✗ ✓ ✓ ✓ ∼
+
+SVDD [Li et al., 2024] value fn. K/step, unwtd. — ✓ ✗ ✗ ∼ ✗ ✓
+
+SMC amot [Ou et al., 2025] black-box ≤ 16 , wtd. fixed per level ✓ ∼ ∼ ∼ ✗ ✓
+
+Discrete FK [Hasan et al., 2026] black-box moderate, wtd. fixed / hand-set ✓ ∼ ∼ ∼ ✗ ✗
+
+GPA (ours) black-box (grad. opt.) 10 3–10 4, wtd. ESS-adaptive ✓ ✓ ✓ ∼ ✓ ✓
+
+23 Table 6: Examples of mutation proposals, reward oracles, and scalar reward terms under the GPA interface. ✓ = evaluated in this paper; ∼ = compatible with the interface but not evaluated here. Compatibility requires a usable mutation or resampling operation from the generator and an evaluable scalar reward. 
+
+Component Example Use in this paper Status 
+
+Mutation proposal MDLM partial-mask 
+
+◦denoise Enhancer benchmarks ✓
+
+Mutation proposal HyenaDNA partial-context resampling Promoter benchmark ✓
+
+Mutation proposal Dirichlet flow matching: partial re-noise ◦ re-integrate Feasibility run, Appendix Q ✓
+
+Mutation proposal DiMamba-style discrete diffusion Not run; checkpoints unavailable ∼
+
+Mutation proposal SEDD / D3PM-style discrete diffusion Not evaluated here ∼
+
+Mutation proposal Causal LM resampling, e.g. E VO 2 Not evaluated here ∼
+
+Reward oracle LegNet / split-oracle activity model LentiMPRA and design-time scoring ✓
+
+Reward oracle Enformer evaluation oracle DNA-CRAFT benchmark protocol ✓
+
+Reward oracle gReLU MSE oracle Gosai HepG2 / promoter comparisons ✓
+
+Reward oracle AlphaGenome evaluation oracle Held-out cross-oracle audit ✓
+
+Reward oracle Other evaluable black-box scorer Not evaluated here ∼
+
+Scalar reward term Off-target penalty pw Multi-cell-type specificity ✓
+
+Scalar reward term Population conformity penalty λ Diversity regularization ✓
+
+Scalar reward term GC penalty / GC filter DNA-CRAFT and naturalness ablations ✓
+
+Scalar reward term Edit-budget constraint Cross-oracle edit-budget analysis ✓
+
+24 E Worked example: SMC walk-through with N = 8 
+
+To make Algorithm 1 concrete, we walk through one GPA update on a toy population of N = 8 
+
+particles. The example is illustrative: the scores and sequences are chosen for clarity, and the purpose is to show how reweighting, ESS adaptation, resampling, and mutation interact in a single SMC step. 
+
+E.1 Score and reweight 
+
+Let the eight particles {x1, . . . , x 8} have oracle scores ri:
+
+i 1 2 3 4 5 6 7 8
+
+ri −0.45 −0.38 −0.52 −0.31 −0.48 −0.25 −0.41 −0.35 
+
+Suppose higher scores are preferred (true in our case for activity prediction) and take ∆β = 15 . The unnormalized weights are ˜wi = exp(∆ βr i) and the normalized weights that introduce a tilt to the distribution (Fig 3) are: wi = ˜ wi/ P 
+
+> j
+
+˜wj :
+
+i 1 2 3 4 5 6 7 8
+
+wi 0.025 0.073 0.009 0.207 0.016 0.510 0.046 0.114 
+
+w2 
+
+> i
+
+0.0006 0.0053 0.0001 0.0428 0.0003 0.2601 0.0021 0.0130 −0.6 −0.4 −0.2 0.0  
+
+> oracle score si
+> x1
+> x2
+> x3
+> x4
+> x5
+> x6
+> x7
+> x8
+> -0.45 -0.38 -0.52 -0.31 -0.48 -0.25 -0.41 -0.35
+
+Step 1: Score all particles        
+
+> 0.0 0.1 0.2 0.3 0.4 0.5 0.6
+> normalised weight wi
+> x1
+> x2
+> x3
+> x4
+> x5
+> x6
+> x7
+> x8
+> 0.025 0.073 0.009 0.207 0.016 0.510 0.046 0.114
+> uniform (0.125)
+
+Step 2: Reweight wi ∝ eΔβ s i, Δβ = 15    
+
+> x6(best score −0.25) → weight 51.0% —4.1 × more likely to survive than uniform
+
+Figure 3: Score and reweight on the N = 8 toy example. Left: per-particle oracle scores ri; x6
+
+has the highest score and x3 the lowest. Right: normalized weights wi ∝ exp(∆ βr i) at ∆β = 15 ;uniform weight 1/N = 0 .125 is shown as a dashed line. 
+
+E.2 Adapting ∆β by bisection on ESS 
+
+We now have: 
+
+ESS = 1
+
+P 
+
+> i
+
+w2
+
+> i
+
+= 10.3241 ≈ 3.08 , ESS 
+
+N = 0 .39 . (5) The ESS-adaptive schedule chooses the largest ∆β such that ESS ≥ αN , up to numerical tolerance and the remaining distance to β∗. With α = 0 .5, the target threshold is ESS target = 4 . Algorithm 2 shows the bisection used in this toy example. The bisection gives ∆β ≈ 11 .7, with ESS ≈ 4.0 = αN . Note that our original choice of ∆β = 15 
+
+is more aggressive than what the adaptive schedule would choose. 
+
+E.3 Selective upsampling: multinomial vs. systematic Multinomial. Multinomial upsampling draws copy counts (c1, . . . , c N ) ∼ Multinomial( N, w ).The expected copy count is E[ci] = N w i, but the realized counts can have substantial sampling variance. 25 Algorithm 2 Bisection for ∆β given an ESS threshold  
+
+> 1:
+
+Input: scores {ri}Ni=1 , threshold αN , range [∆ βmin , ∆βmax ], max iterations Tbs  
+
+> 2:
+
+for t = 1 , . . . , T bs do  
+
+> 3:
+
+∆βmid ← (∆ βmin + ∆ βmax )/2 
+
+> 4:
+
+wi ← exp(∆ βmid ri)/Z , with Z = P 
+
+> j
+
+exp(∆ βmid rj ) 
+
+> 5:
+
+ESS ← 1/ P 
+
+> i
+
+w2 
+
+> i
+> 6:
+
+if ESS > αN then  
+
+> 7:
+
+∆βmin ← ∆βmid ▷ larger tilt is still admissible  
+
+> 8:
+
+else  
+
+> 9:
+
+∆βmax ← ∆βmid ▷ tilt is too large  
+
+> 10:
+
+end if  
+
+> 11:
+
+end for  
+
+> 12:
+
+Return: ∆βmin 0 5 10 15 20 25 30 35 40 Δβ         
+
+> 0123456789ESS
+> N= 8 ESS = 1
+> Δβ= 11.6
+> ESS = 4 Our example: Δ β= 15 ESS = 3.1
+> ESS (Δ β)—bisection auto-picks Δβat target
+> τ N = 4
+
+Figure 4: ESS(∆ β) for the N = 8 toy oracle scores. The ESS decreases as the temperature increment increases because weight mass concentrates on higher-scoring particles. Bisection finds ∆β ≈ 11 .7,where the ESS reaches the threshold αN = 4 . The illustrative value ∆β = 15 drops ESS below the target threshold. 
+
+Systematic. Systematic upsampling lays the weights end-to-end on the unit interval [0 , 1] , where segment i has width wi. It then places N evenly spaced pointers at positions u + k/N for k =0, . . . , N − 1, with u ∼ Uniform[0 , 1/N ). Particle i receives one copy for each pointer that falls in its segment. This has the same expected copy counts as multinomial resampling but lower variance, and is the default in GPA. For the offset used in Fig. 5, the eight pointers fall into the segments for particles 2, 4, 4, 6, 6, 6, 6, 8,giving the copy counts below: 
+
+i 1 2 3 4 5 6 7 8copies 0 1 0 2 0 4 0 1Particles x1, x 3, x 5, x 7 are removed, while x6 is duplicated four times. After resampling, all retained particles have weight 1/N .
+
+E.4 Mutation: partial mask + denoise on a length-12 DNA toy 
+
+After selective usampling, each retained particle is independently mutated by the generator-defined proposal. For a diffusion backbone, this can be implemented by randomly masking a fraction nf of positions and denoising with pθ. With nf = 0 .25 on a length-12 toy sequence, three positions are masked: 26 x1 0.025            
+
+> x20.073
+> x30.009
+> x40.207
+> x50.016
+> x60.510
+> x70.046
+> x80.114
+> Before (size ∝wi)
+> draw
+> N= 8
+> x2
+> x4
+> x4
+> x6
+> x6
+> x6
+> x6
+> x8
+> ×1 ×2 ×4 ×1
+> After (4 survive, 4 eliminated)
+> Systematic resampling: N pointers spaced 1/ N apart land in segments of width w i
+
+Figure 5: Systematic upsampling of the N = 8 toy example. Left: bubble area is proportional to 
+
+wi; green particles are retained and red particles are removed. Right: after selective upsampling, all retained particles have weight 1/N ; x6 appears four times, x4 twice, and x2 and x8 once each. 
+
+Step Sequence 
+
+Before mutation ACGTATGCACGT 
+
+Random mask 3 positions AC?TA?GC?CGT 
+
+Denoise via pθ ACTTAAGCACGT 
+
+Net edits pos 3: G →T; pos 6: T →A; pos 9: C →AThis mutation step has two practical roles: • Prior-anchored mutation. The denoiser conditions on the unmasked context and samples replacements from the pretrained model, instead of drawing independent per-position mutations. • Diversity after resampling. In this toy example, duplicated particles receive independent mask locations and denoising samples, so resampled copies can separate again after mutation. The mask fraction nf controls the size of the local move: smaller values give more local proposals, while larger values produce broader proposals. For example, on a 200 bp enhancer, nf = 0 .05 masks about 10 positions per mutation step. 27 F Related Work 
+
+SMC and Feynman–Kac steering for diffusion models. Sequential Monte Carlo and Feynman– Kac formulations have been used as inference-time mechanisms for steering pretrained diffusion models. Twisted-Diffusion-Sampler [Wu et al., 2023] introduced SMC for continuous diffusion at small particle counts ( N ≤ 32 ) using a first-order twist approximation of the reward. Lee et al. [2025] extended SMC ideas to discrete diffusion with a debiasing identity for partial-mask ◦denoise kernels. Ou et al. [2025] proposed SMC amot , a twisted SMC method with a first-order Taylor reward expansion, evaluated on synthetic 2-D Gaussians, binarized MNIST, and HepG2 enhancers at N = 16 
+
+with a fixed annealing schedule. Luo et al. [2026] use SMC with model confidence as the reward, which is orthogonal to our oracle-driven setting. Li et al. [2024] propose Soft Value-based Decoding (SVDD), a derivative-free per-step value-tilted resampler that we benchmark against in §4.3. SGDD [Chu et al., 2025] takes a different route to the same frozen-generator goal, casting reward-guided generation as discrete posterior sampling and alternating a likelihood step with a diffusion-prior step in a split-Gibbs scheme; it reaches the highest predicted activity in Table 2 and the lowest k-mer and motif fidelity, which is the trade-off GPA traverses with β∗. Feynman–Kac correctors provide a broader theoretical lens: Skreta et al. [2025] formalize annealing, guidance, and product-of-experts inference as Feynman–Kac SMC for continuous diffusion; Singhal et al. [2025] cast inference-time scaling and steering of diffusion models in the same framework; and Hasan et al. [2026] extend the framework to discrete masked diffusion via Doob h-transform-based correctors. We view Feynman– Kac SMC as the relevant theoretical language for this class of inference-time steering methods. What these methods share, and what separates them from GPA, is that the particle system is defined on states inside the denoising trajectory, so each needs a reward potential, twist, or value estimate on noisy states; GPA’s particles are completed sequences throughout. Concurrent FK-style steering for protein structure design [Hartman et al., 2025] is complementary to the sequence-design setting considered here. The methodological contribution is the biological sequence-design instantiation: ESS-adaptive scheduling, population-scale outputs, frozen generators as mutation proposals, and evaluation on regulatory-sequence design benchmarks. We do not claim a new SMC convergence theorem. In the benchmarks here, GPA uses populations of 5,000 sequences, substantially larger than the small-particle SMC settings used in most prior diffusion-steering experiments. We treat the order-statistic branch factor K as proposal shaping; it does not exactly preserve the base target πβ .
+
+Clean-sample search with corruption–regeneration proposals. Phunyaphibarn and Sung [2026] propose CSMC, a reward-guided sampler for discrete diffusion that runs a Markov chain over clean 
+
+samples: proposals are formed by applying the forward corruption process and then the reverse denoiser, which is what makes the Metropolis–Hastings acceptance ratio tractable, and the chain targets the reward-guided distribution exactly. Their motivation for avoiding intermediate rewards, namely that rewards in scientific domains are not smooth enough to be reliably estimated on noisy states, is the same consideration that leads GPA to score only completed sequences. CSMC therefore establishes that complete-sequence reward evaluation and corruption–regeneration moves are not by themselves distinctive of GPA. The differences are in what is carried and how correctness is obtained: CSMC advances a single chain with an MH correction, whereas GPA carries 10 3–10 4
+
+importance-weighted particles under an ESS-adaptive tilt, obtains its (idealized) correctness from the SMC weighting rather than from accept–reject, and returns the population itself as the design pool. We do not benchmark against CSMC here; it is the closest published method to GPA on the clean-sample axis and the natural next comparison. 
+
+MCTS and tree-search diffusion. DNA-CRAFT [Awasthi et al., 2026] uses Monte-Carlo Tree Search on a DiMamba diffusion backbone: each node selects via UCB, expands M = 128 children, rolls each leaf out to t = 0 by conditional ancestral sampling, and updates a MinGap-Set memory of the best 64 designs. Its benchmark protocol, including MinGap, motif correlation, 3-mer correlation, and diversity, provides the basis for Table 1. The comparison to GPA is not backbone-matched, since DNA-CRAFT reports its strongest results with DiMamba and those checkpoints were not available for our experiments. The MDLM ablation reported by DNA-CRAFT is therefore the closest available evidence for how much of their performance comes from the backbone itself. The algorithms also allocate computation differently: DNA-CRAFT uses tree search as the main design procedure, while GPA uses a population-level SMC sampler with generator-defined mutations. This 28 leads to a different cost profile: DNA-CRAFT spends compute on tree expansion and leaf rollouts, whereas GPA spends compute on maintaining and mutating a large population before matched-budget selection. A further difference is what each method requires of the generator: DNA-CRAFT’s tree search leaves the trained model fixed, but the framework depends on a class-conditioned generator trained before search, whereas GPA steers an unconditional prior and places all class information in the reward. Appendix I evaluates an optional ucb_stacked variant that inserts UCB-style planning into the GPA mutation step. This variant tests whether tree-search planning improves the motif and k-mer metrics where base GPA is closest to DNA-CRAFT. 
+
+Reward fine-tuning of biological sequence generators. DRAKES [Wang et al., 2024] backpropa-gates Gumbel-softmax rewards through the denoising trajectory of a pretrained MDLM. C TRL -DNA [Chen et al., 2025b] applies constrained PPO to a HyenaDNA backbone for cell-type-specific pro-moter design. These methods use the reward signal to update or align the generator for a given task. This can produce strong activity scores, but changing the oracle, cell type, or reward definition generally requires a new optimization run. This prior-anchored reward optimization view also has close analogues in RLHF-style KL-regularized learning [Ouyang et al., 2022]. GPA instead keeps the generator fixed and uses the reward only at inference time through SMC reweighting and proposal modifications. The comparison to C TRL -DNA in §4.4 tests whether this frozen-generator strategy can approach or exceed several reward-fine-tuning metrics without policy optimization. 
+
+Test-time gradient, edit guidance, and directed evolution. ISM [Vaishnav et al., 2022, Taskiran et al., 2024] and LEDIDI [Schreiber et al., 2025] are single-sequence editors: ISM performs greedy in-silico mutagenesis, and LEDIDI reparameterizes the input one-hot sequence through Gumbel-softmax and follows an oracle gradient. AdaLead [Sinai et al., 2020] extends greedy editing with rejection sampling against a fitness threshold, connecting this line to model-guided directed evolution. More broadly, in silico directed-evolution and neural-network-guided sequence design methods iteratively propose variants, score them with a learned model, and retain high-scoring candidates [Vaishnav et al., 2022, Taskiran et al., 2024, Jiang et al., 2024]. Bayesian optimization methods for biological sequence design, including LamBO-style approaches, also use learned surrogates to allocate expensive evaluations in sequence space [Stanton et al., 2022]. These methods are adjacent to GPA in their use of learned rewards, but they do not directly target the same frozen-prior, reward-tilted sampling distribution. Other test-time guidance methods provide per-step steering mechanisms. NOS [Gruver et al., 2023] and P ROTEIN GUIDE [Goel et al., 2024] guide generation through hidden-state gradients or token-level rate modulation; TFG-Flow [Ye et al., 2024] extends test-time gradient guidance to continuous flow models. For masked discrete diffusion, classifier-free or classifier guidance [Schiff et al., 2024] and the discrete-state guidance derivation of Nisonoff et al. [2024] formalize per-step rate modulation. These methods provide a range of test-time guidance mechanisms, from single-sequence editing to per-step rate or hidden-state modulation. Many operate per trajectory instead of maintaining a population. In §4.2, we use a held-out cross-oracle evaluation to test whether gains under the optimization oracle transfer to an independent evaluator. In GPA, optional gradient information enters as a proposal bias inside a population-scale SMC loop, applied to the full population at each step. 
+
+Annealed importance sampling and population annealing. The base GPA sampler builds on annealed importance sampling and annealed SMC [Neal, 2001, Del Moral et al., 2006, 2012, Naesseth et al., 2019]. The same algorithmic skeleton was developed independently in statistical physics under the name population annealing for spin-glass Monte Carlo [Hukushima and Iba, 2003, Machta, 2010, Wang et al., 2015]. We use “annealed SMC” for the formal sampling view and “population annealing” for the population-as-output intuition. Adaptive SMC scheduling [Syed et al., 2024] and waste-free SMC [Dau and Chopin, 2022] are related refinements that could be combined with the present implementation. The branch factor K is related to proposal-selection ideas in auxiliary particle filters [Pitt and Shephard, 1999] and to tournament selection in evolutionary computation [Blickle and Thiele, 1996]. The pool-as-output view is closest in spirit to evolutionary algorithms, but the selection and reweighting steps are organized through an annealed-SMC target instead of a hand-designed evolutionary loop. The recent “Global Annealing” work is the closest neighbor by name [Del Bono et al., 2025], combining population annealing with generative-model-proposed global moves for 29 spin-glass combinatorial optimization. GPA differs in its application domain and target: the proposal comes from a frozen biological sequence generator, and the target is an oracle-tilted biological sequence distribution, distinct from the Ising or QUBO energies considered there. Population-based SMC steering has also been explored for language models [Lew et al., 2023, Loula et al., 2025]; GPA applies the same broad inference-time sampling idea to biological sequence design with generator-defined mutation proposals. 
+
+Generative Flow Networks for biological sequence design. GFlowNets [Jain et al., 2022] train an amortized sampler whose marginal distribution is proportional to a reward, with diversity encouraged by the trajectory-balance objective. They share GPA’s motivation of sampling high-reward sequences and not only optimizing a single best candidate. The main difference is where adaptation occurs: GFlowNets train a task-specific sampler against the reward, while GPA uses a frozen pretrained generator and applies reward guidance at inference time. These approaches are not mutually exclusive; a trained GFlowNet could in principle serve as a proposal mechanism inside a population-based sampler. 
+
+Multi-objective biological sequence design. Multi-objective design has been studied with Pareto-guided continuous diffusion [Yao et al., 2024], MCTS-guided discrete diffusion for therapeutic peptides [Tang et al., 2025], and multi-objective-guided discrete flow matching with hypercone filters [Chen et al., 2025a]. In GPA, the off-target penalty pw is a linear scalarization with a Lagrangian interpretation for a relaxed off-target-constrained objective (Appendix C.4). Sweeping pw evaluates different points along the observed activity–specificity trade-off without retraining the generator. Other inference-time scaling methods for diffusion, including particle Gibbs sampling [Dang et al., 2025], replica exchange [He et al., 2025], drift-controlled SMC [Ren et al., 2025], initial-particle alignment [Yoon et al., 2025], and training-free reward alignment [Kim et al., 2025], are related directions in inference-time steering. 
+
+Generative backbones used in this paper. We evaluate GPA with two generator classes. For enhancer benchmarks, we use MDLM [Sahoo et al., 2024], a masked discrete-diffusion model with a partial-mask ◦denoise mutation proposal. For promoter design, we use HyenaDNA [Nguyen et al., 2023], an autoregressive sequence model with partial-context resampling. DNA-CRAFT [Awasthi et al., 2026] reports its strongest results on a Mamba-style discrete-diffusion backbone, DiMamba, and reports DiMamba-vs-MDLM ablations indicating that the backbone contributes to biological-fidelity metrics. We did not run GPA on DiMamba because the corresponding code and pretrained checkpoints were not publicly available. Other sequence generators, including SEDD [Lou et al., 2023, Sarkar et al., 2024], D3PM [Austin et al., 2021], and large causal models such as E VO 2 [Brixi et al., 2026], could be used if they expose an appropriate mutation or resampling interface, but those combinations are not evaluated here. 30 G Hyperparameters 
+
+Table 7 lists the GPA hyperparameters for the SMC-protocol comparison on Gosai HepG2 enhancers. Table 8 lists the GPA recipe from Table 3 used for the C TRL -DNA promoter comparison. Table 9 lists the two GPA recipe variants used for the DNA-CRAFT enhancer comparison: the headline recipe from Table 1 with a soft GC-centering term in the DPS update, and the same recipe without that. The effect of this GC-centering term is evaluated in Appendix H. The code to fully reproduce our results are available at https://github.com/anirbansarkar-cs/gpa-paper-release .Table 7: Hyperparameters for the SMC-protocol comparison on Gosai HepG2 enhancers (MDLM backbone, DRAKES split-oracle activity head). The right-hand column is the configuration reported in the submitted version of this paper, retained here because its rows appear in Appendix Table 19. 
+
+Parameter Table 2 recipe submitted-version recipe 
+
+N (population) 5,000 5,000 
+
+α (ESS threshold) 0.5 0.5 
+
+β∗ (target inverse temperature) 3, 10, 15 25 or 50 
+
+Tmax (max steps) 30 30 
+
+nf (mask fraction) 0.10 0.10 
+
+K (branch factor) 8 1
+
+λ (diversity weight) 1 0
+
+pw (off-target penalty) 0 (single-cell task) 0DPS gradient strength η 3,000 3,000 GC-centering none none GC filter none [0 .45 , 0.55] 
+
+Initialization uniform random natural seed pool, top-k
+
+Selection pool terminal population run archive 
+
+Selection rule top 640 by composite top 640 by composite 
+
+Table 8: Hyperparameters for the C TRL -DNA promoter comparison (Reddy promoters, HyenaDNA backbone, gReLU MSE oracles). 
+
+Parameter Table 3 GPA recipe 
+
+N (population) 5,000 
+
+α (ESS threshold) 0.5 
+
+β∗ (target inverse temperature) 100 
+
+Tmax (max steps) 60 
+
+nf (mask fraction) 0.05 
+
+K (branch factor) 8
+
+pw (off-target penalty weight) 0.35 
+
+λ (population-conformity penalty) 1.0 
+
+Table 9: Hyperparameters for the DNA-CRAFT enhancer comparison (Gosai 50/50 split, top-64 selection by greedy pool-composite rule). Table 1 GPA recipe has a soft GC-centering term with target gct = 0 .60 inside the DPS update; the other recipe is same except the GC-centering term. 
+
+Parameter Table 1 GPA without GC-centering Table 1 GPA 
+
+N (population) 5,000 5,000 
+
+β∗ (target inverse temperature) 25 25 
+
+pw (off-target penalty weight) 0.30 0.30 DPS on on GC-centering target gct — 0.60 
+
+K (branch factor) 8 8
+
+31 H DNA-CRAFT ablation for GC penalty 
+
+The headline GPA column in Table 1 uses a soft GC-centering term inside the DPS update. This section compares that recipe to an otherwise matched variant without the GC-centering term, under the same DNA-CRAFT matched-output-budget protocol: by_pool_composite top-64 selection from a 5,000-sequence final pool, with 3 independent runs for each variant. Both variants use the MDLM backbone and run in approximately 3.6 min/seed on a single H100 without MCTS-style planning. The comparison isolates the effect of the GC-centering term while holding K, β∗, pw , N ,and DPS fixed. 
+
+Recipe decomposition. Each component below maps to a specific knob in the GPA algorithm of §3: • dps : enables the Gumbel-softmax oracle-gradient proposal with strength η = 3000 (§3.2). This gradient-biased proposal is shared by both recipes, so the ablation does not test DPS itself. • pw030 : sets the off-target penalty weight pw = 0 .30 in the linear fitness of Eq. 3. The same value is used in the DPS objective. • b25 : sets the SMC tilt ceiling β∗ = 25 . Both variants use this value. • gct060 : adds the soft GC-centering term used only in the headline recipe. The term is 
+
+−w (g(x) − 0.60) 2,
+
+where g(x) = P (C) + P (G) is the per-position soft-onehot GC fraction and w = 10 . This term is included in the differentiable DPS objective; it is not a hard accept/reject filter. Both variants additionally use branch factor K = 8 and population size N = 5 ,000 . Because K > 1
+
+changes the proposal distribution (Prop. 1), both recipes should be interpreted as using the same 
+
+K-branch proposal modification; the contrast below isolates the GC-centering term. Table 10: DNA-CRAFT benchmark with the GPA alternate recipe ( dps_pw030_b25 ; no GC-centering term), reported alongside the headline GPA recipe. Both GPA columns use 
+
+by_pool_composite top-64 selection from the final pool. Values are means over 3 runs; stan-dard deviations are omitted here for readability. Small differences between the two GPA variants should therefore be interpreted as descriptive rather than statistically resolved. Baselines are taken from Awasthi et al. [2026].                                                                                                                                    
+
+> Cell Metric SMC CG TDS DRAKES D3 Ledidi Ctrl-DNA DNA-CRAFT GPA, no GC GPA HepG2 MinGap 1.61 −0.23 0.40 −1.40 0.05 5.77 7.79 4.35 6.87 6.91 Motif 0.55 0.86 0.40 0.06 0.87 0.58 0.63 0.92 0.90 0.92
+> 3-mer 0.81 0.97 0.74 −0.36 0.98 0.76 0.49 0.98 0.95 0.95 Diversity 0.83 1.98 0.96 1.86 1.98 1.98 1.90 1.98 1.81 1.86 K562 MinGap 4.12 0.00 1.62 −0.20 0.18 7.66 9.07 5.69 8.18 8.13 Motif 0.45 0.85 0.51 0.14 0.86 0.65 0.63 0.93 0.93 0.94
+> 3-mer 0.66 0.94 0.65 −0.35 0.96 0.69 0.41 0.98 0.92 0.95 Diversity 0.31 1.98 0.64 1.96 1.98 1.98 1.90 1.98 1.56 1.83 SK-N-SH MinGap 0.56 −0.28 0.19 0.09 −0.01 3.03 3.72 3.23 5.07 4.98 Motif 0.52 0.86 0.48 0.23 0.84 0.38 0.48 0.88 0.89 0.92
+> 3-mer 0.78 0.95 0.72 −0.38 0.93 0.37 0.20 0.97 0.87 0.94 Diversity 1.27 1.98 0.92 1.83 1.97 1.98 1.86 1.98 1.59 1.86
+
+Because both recipes use the same DPS setting, this comparison should be read as an ablation of the GC-centering term within the gradient-biased proposal, not as a comparison of gradient-guided versus non-gradient-guided sampling. The two GPA variants give similar MinGap values across the three cell types: the no-GC variant is slightly higher on K562 and SK-N-SH ( +0 .05 and +0 .09 ), while the GC-centered recipe is slightly higher on HepG2 ( +0 .04 ). The larger differences are in diversity and fidelity metrics. The GC-centered recipe improves diversity in all three cell types ( +0 .05 , +0 .27 , and 
+
++0 .27 ), improves motif correlation in all three cell types ( +0 .02 , +0 .01 , and +0 .03 ), and improves 3-mer correlation in K562 and SK-N-SH ( +0 .03 and +0 .07 ). We therefore use the GC-centered 32 recipe as the headline result; the no-GC variant is included to isolate the effect of the GC-centering term. Several baselines report Diversity = 1 .98 across cell types, near the apparent saturation point of the DNA-CRAFT diversity metric. Both GPA variants remain below this ceiling, with the GC-centering term partially closing the gap. DNA-CRAFT also retains a consistent 3-mer Pearson advantage over GPA across all three cell types ( 0.98 vs. 0.95 in HepG2, 0.98 vs. 0.95 in K562, and 0.97 vs. 0.94 in SK-N-SH). Conversely, GPA matches or exceeds DNA-CRAFT on motif correlation and improves MinGap relative to DNA-CRAFT in all three cell types. Ctrl-DNA achieves the highest MinGap on HepG2 and K562, exceeding GPA by 0.88 and 0.94 , respectively, while GPA is higher on SK-N-SH. This is consistent with the broader activity–fidelity trade-off in Table 1: reward-fine-tuned methods can reach higher activity in some cells, whereas GPA preserves stronger motif and 3-mer fidelity than Ctrl-DNA under the matched-output protocol. Both GPA variants run at approximately 3.6 min/seed on a single H100 without MCTS-style tree expansion or per-task policy optimization. Matched wall-times for DNA-CRAFT are not available because the DiMamba checkpoints and code were not publicly released. One possible explanation for the GC-centering effect is that the term discourages the DPS update from moving the soft sequence representation toward narrow GC-biased regions. This interpretation is consistent with the observed diversity increase, but the ablation does not isolate all possible sequence-level effects of the term. 
+
+Backbone caveat. As noted in §4, the DNA-CRAFT values in Table 1 were reported using a Mamba-style discrete-diffusion backbone, DiMamba, whose code and pretrained checkpoints were not publicly available for our experiments. DNA-CRAFT also reports DiMamba-vs-MDLM ablations indicating that the backbone contributes to biological-fidelity metrics. Our GPA results use the publicly available MDLM backbone of Sahoo et al. [2024]. The comparison should therefore be read with this backbone mismatch in mind, and not as a fully controlled comparison of the search algorithms alone. 33 Off-target penalty sweep. Table 11 sweeps the off-target penalty weight pw on the HepG2 DNA-CRAFT evaluation protocol over 3 seeds, holding the rest of the recipe fixed. MinGap here is on-target minus the best off-target predicted activity, so it measures specificity directly. Raising pw 
+
+roughly doubles specificity while motif correlation, 3-mer correlation and diversity are flat to slightly improving, so on this benchmark there is no specificity–fidelity trade-off; the trade-off in this paper is between activity and fidelity, controlled by β∗, not between specificity and fidelity. Gains flatten after 
+
+pw = 0 .30 , which is the setting used in Table 1. We did not test beyond 0.60 on this benchmark and present this as a benchmark-specific result rather than a general claim that specificity is cost-free. Table 11: Off-target penalty sweep , HepG2, DNA-CRAFT evaluation protocol, 3 seeds. The 
+
+pw = 0 .30 row is the Table 1 setting; the other three points were run with an otherwise identical recipe.                         
+
+> pw MinGap ↑Motif-Spearman ↑3-mer Corr ↑Diversity (bits) ↑
+> 0.00 3.58 0.879 0.948 1.825 0.15 4.88 0.900 0.950 1.858 0.30 6.93 0.915 0.949 1.848 0.60 7.29 0.918 0.979 1.889
+
+# I DNA-CRAFT K and i scaling sweeps (UCB-MCTS variant) 
+
+Motivation. DNA-CRAFT uses Monte-Carlo Tree Search (MCTS) on a DiMamba diffusion backbone and reports strong motif and 3-mer fidelity on the Gosai enhancer benchmark. Standard GPA already includes a depth-1 proposal-selection step through the K-branch operator: draw K
+
+candidate mutations and keep the highest-reward proposal. The ucb_stacked variant tests whether adding deeper UCB-style planning inside each GPA mutation step improves motif or k-mer metrics where the standard recipe lags DNA-CRAFT in Appendix H. 
+
+The ucb_stacked mutation kernel. At each SMC mutation step, each particle x(j) 
+
+> t
+
+becomes the root of an independent Monte Carlo tree. We run i MCTS iterations on that tree. Each iteration follows the standard UCT loop [Kocsis and Szepesvári, 2006]: select a leaf using UCB1, expand it with K candidate children, score the children, and back-propagate the observed rewards. The selection rule is 
+
+UCB1( a) = ¯Q(a) + c
+
+s
+
+ln n(v)
+
+n(a) , (6) where ¯Q(a) ∈ [0 , 1] is the range-normalized mean reward backed up through child a, n(a) is the visit count of child a, n(v) is the visit count of the parent node, and c = √2 is the exploration constant [Auer et al., 2002, Kocsis and Szepesvári, 2006]. Unvisited children are selected first by convention. Expansion uses the same proposal operator as the standard GPA recipe: partial-mask ◦denoise with DPS and branch factor K. We bound the tree depth at d = 2 , so the planner looks at most two mutation steps ahead. After i iterations, the mutated state for particle x(j) 
+
+> t
+
+is the highest-reward leaf in that tree. The outer SMC loop then continues with reweighting, resampling, and mutation as in Algorithm 1. 
+
+Relation to DNA-CRAFT. The ucb_stacked variant uses the same broad MCTS ingredients as DNA-CRAFT: UCB selection, child expansion, reward evaluation, and reward back-propagation. The algorithms differ in how the tree search is used. In DNA-CRAFT, the tree search is the full design procedure: it uses Niter = 64 MCTS iterations, expands M = 128 children per expansion, performs full leaf-to-clean rollouts, and returns a MinGap-Set archive of Nmax = 64 designs. In 
+
+ucb_stacked , many small trees are run, one per particle and per SMC mutation step, and each tree defines only a local mutation proposal. The final output remains the SMC population. The name 
+
+ucb_stacked refers to this layering: UCB-style planning is stacked on top of the K-branch+DPS proposal inside the SMC mutation step. 34 Cost and sweep design. Each ucb_stacked mutation step evaluates approximately iK scored nodes per particle, compared with K proposals in the standard K-branch mutation step. At K =8, i = 18 , this is up to 145 total nodes per particle per mutation step including the root. The variant remains substantially more expensive than the standard GPA recipe: K = 8 , i = 12 takes 
+
+31 .35 min/seed, approximately 8.7× the 3.6 min/seed standard non-MCTS recipe used in Table 1; 
+
+K = 8 , i = 18 takes 32 .26 min/seed, approximately 9.0× the standard recipe. We evaluate two K562 sweeps under the matched-output-budget protocol of Table 1: top-64 selection by by_pool_composite from the final pool, with tree depth fixed at d = 2 . The i-axis sweep fixes 
+
+K = 8 and varies i. The K-axis sweep fixes i = 12 and varies K. Wall-time is reported per seed on a single H100. The pilot anchor K = 8 , i = 12 uses 5 seeds; larger settings use 2 seeds. Table 12: DNA-CRAFT i-axis sweep for the ucb_stacked variant (K562, K = 8 , d = 2 ). Results use by_pool_composite top-64 selection from the final pool. Values are mean(std) across n seeds.                               
+
+> inwall (min) MinGap Motif 3-mer Diversity 12 531.35 (3.62) +8.066 (0.063) 0.940 (0.004) 0.945 (0.023) 1.903 (0.022) 18 532.26 (0.62) +8.115 (0.013) 0.942 (0.003) 0.961 (0.003) 1.926 (0.027) 24 237.07 (4.08) +8.153 (0.075) 0.940 (0.002) 0.968 (0.003) 1.941 (0.012) 36 246.60 (3.23) +8.015 (0.001) 0.941 (0.003) 0.965 (0.002) 1.937 (0.014)
+
+Table 13: DNA-CRAFT K-axis sweep for the ucb_stacked variant (K562, i = 12 , d = 2 ). Results use by_pool_composite top-64 selection from the final pool. Values are mean(std) across n seeds. The displayed 0.000 standard deviation for one motif row reflects rounding at the shown precision.                               
+
+> Knwall (min) MinGap Motif 3-mer Diversity 8531.35 (3.62) +8.066 (0.063) 0.940 (0.004) 0.945 (0.023) 1.903 (0.022) 16 249.39 (6.64) +8.124 (0.108) 0.939 (0.002) 0.959 (0.008) 1.898 (0.043) 24 269.00 (13.13) +8.070 (0.016) 0.942 (0.004) 0.953 (0.007) 1.935 (0.008) 32 277.40 (4.31) +8.022 (0.103) 0.936 (0.000) 0.953 (0.002) 1.907 (0.045)
+
+For reference, the standard non-MCTS GPA recipe on K562 reaches MinGap = 8 .13 , Motif = 0 .94 ,3-mer = 0 .95 , and Diversity = 1 .83 at approximately 3.6 min/seed (Appendix H). The ucb_stacked 
+
+variant should therefore be read as a planning-augmented alternative with substantially higher wall-time. The i-axis sweep shows that tree-search planning mainly affects the metrics where the standard recipe has the largest remaining gaps to DNA-CRAFT. From i = 12 to i = 24 , 3-mer Pearson increases from 0.945 to 0.968 , and Diversity increases from 1.903 to 1.941 . MinGap remains in a narrow range ( 8.02 –8.15 ), and Motif remains near 0.94 . Increasing to i = 36 does not produce further improvement. Thus, deeper planning partially closes the 3-mer and diversity gaps, but does not materially change MinGap or Motif under this protocol. The K-axis sweep shows no clear benefit from expanding beyond K = 16 in this setting. K = 16 
+
+gives the highest 3-mer Pearson in the sweep ( 0.959 ) and a MinGap comparable to the other settings, but larger values of K increase wall-time and do not give monotone improvements. We therefore keep K = 8 as the default headline setting and treat larger K as a higher-cost option that may be useful only when the additional 3-mer or diversity gain is worth the compute. These results do not rule out benefits from tree-search planning in other settings, but they do not justify using ucb_stacked as the main recipe here. The standard GPA recipe is therefore used for the headline DNA-CRAFT comparison, and ucb_stacked is reported as an optional higher-cost variant. 35 J Population-size ( N ) ablation 
+
+The headline GPA numbers in Table 1 use a population of N = 5 ,000 sequences. In the idealized SMC setting, empirical averages converge to the reward-tilted target at rate O(1 /√N ) (Theorem 1). In the design setting, N also controls the size of the candidate pool available for post-hoc matched-budget selection. We therefore test how performance changes as the population size increases, holding the standard GPA recipe and the by_pool_composite top-64 selection rule fixed. We sweep N ∈ { 128 , 500 , 1000 , 2500 , 5000 , 10000 , 20000 } across all three cell types of the DNA-CRAFT enhancer benchmark, with 5 SMC seeds per (N, cell) pair. This sweep spans approximately 
+
+2.2 orders of magnitude in population size. Table 14: Population-size ablation on the DNA-CRAFT enhancer benchmark. All runs use the standard GPA recipe from Table 1 without MCTS and the by_pool_composite top-64 selection rule. Values are mean(std) over 5 SMC seeds. Increasing N generally improves the matched-budget design metrics, with diminishing gains beyond the headline N = 5 ,000 setting.                                                                                                         
+
+> NMinGap ↑Motif ↑3-mer ↑Diversity ↑
+> HepG2
+> 128 6.052 (0.087) 0.829 (0.036) 0.757 (0.084) 1.415 (0.101) 500 6.559 (0.153) 0.884 (0.022) 0.843 (0.070) 1.600 (0.167) 1,000 6.677 (0.130) 0.895 (0.008) 0.923 (0.021) 1.725 (0.104) 2,500 6.788 (0.129) 0.912 (0.005) 0.938 (0.024) 1.845 (0.029) 5,000 6.962 (0.076) 0.915 (0.006) 0.952 (0.013) 1.870 (0.056) 10,000 7.013 (0.189) 0.920 (0.003) 0.968 (0.005) 1.908 (0.014) 20,000 7.081 (0.149) 0.928 (0.006) 0.972 (0.004) 1.912 (0.020)
+> K562
+> 128 7.236 (0.160) 0.871 (0.012) 0.774 (0.104) 1.515 (0.120) 500 7.709 (0.175) 0.915 (0.011) 0.863 (0.044) 1.677 (0.129) 1,000 7.968 (0.083) 0.933 (0.008) 0.912 (0.106) 1.813 (0.070) 2,500 7.995 (0.082) 0.939 (0.005) 0.951 (0.017) 1.821 (0.065) 5,000 8.193 (0.086) 0.942 (0.005) 0.960 (0.010) 1.893 (0.042) 10,000 8.230 (0.118) 0.946 (0.004) 0.965 (0.007) 1.919 (0.014) 20,000 8.313 (0.060) 0.952 (0.004) 0.977 (0.005) 1.936 (0.021)
+> SK-N-SH
+> 128 2.230 (0.347) 0.807 (0.028) 0.672 (0.081) 1.384 (0.067) 500 4.149 (0.470) 0.887 (0.011) 0.844 (0.068) 1.588 (0.128) 1,000 4.388 (0.282) 0.899 (0.009) 0.901 (0.021) 1.783 (0.049) 2,500 4.841 (0.062) 0.908 (0.010) 0.923 (0.015) 1.852 (0.017) 5,000 4.980 (0.079) 0.919 (0.004) 0.937 (0.007) 1.867 (0.042) 10,000 5.054 (0.077) 0.918 (0.006) 0.934 (0.022) 1.892 (0.028) 20,000 5.209 (0.037) 0.926 (0.003) 0.946 (0.011) 1.917 (0.028)
+
+Across the full range from N = 128 to N = 20 ,000 , all three cell types show large improvements in the matched-budget metrics. MinGap increases by +1 .03 in HepG2, +1 .08 in K562, and +2 .98 
+
+in SK-N-SH. Motif correlation increases by +0 .10 to +0 .12 , 3-mer correlation by +0 .20 to +0 .27 ,and diversity by +0 .42 to +0 .53 . These gains support the population-as-budget view: larger SMC populations provide more candidate sequences for the fixed top-64 selection rule. The SK-N-SH effect is largest: it starts from the lowest MinGap at N = 128 and continues to improve through 
+
+N = 20 ,000 , indicating that harder cell-type tasks can benefit more from larger populations. The relevant trend is overall improvement with increasing population size and diminishing returns at larger N . Some adjacent-N values fluctuate within run-to-run variation, especially on smaller-effect metrics; for example, SK-N-SH Motif and 3-mer decrease slightly from N = 5 ,000 to N = 10 ,000 .This ablation should also not be read as a direct empirical verification of the O(1 /√N ) SMC rate, since the reported quantities include top-64 post-hoc selection and nonlinear pool-level metrics. The headline N = 5 ,000 setting is a runtime/benefit compromise. Increasing from N = 5 ,000 to 
+
+N = 20 ,000 improves every metric in every cell type, but the gains are modest relative to the 4×
+
+increase in population size: averaged across cells, approximately +0 .22 MinGap, +0 .010 Motif, 
+
++0 .015 3-mer, and +0 .045 diversity. At the standard runtime of approximately 3.6 min/seed for a 36 5,000-sequence pool, the headline setting corresponds to roughly 0.043 sec per generated candidate before matched-budget selection. Wall-time scales approximately linearly with N at fixed K, β∗,and number of SMC steps, so N = 20 ,000 would require roughly 14 –15 min/seed under the same recipe. We therefore use N = 5 ,000 as the headline operating point for Table 1; practitioners with a larger wall-time budget can use larger populations for additional gains. Population scaling improves GPA but does not remove all differences to the strongest task-aligned baselines. On K562, where C TRL -DNA reaches MinGap = 9 .07 in Table 1, the N = 20 ,000 
+
+GPA setting reaches 8.31 . On SK-N-SH, where C TRL -DNA reports MinGap = 3 .72 , GPA already exceeds that value at N = 5 ,000 . Even the smallest HepG2 setting, N = 128 , reaches MinGap 
+
+= 6 .05 , above the Ledidi ( 5.77 ) and DNA-CRAFT ( 4.35 ) reference values in Table 1. These comparisons are descriptive because the methods differ in optimization procedure, backbone, and compute budget, but they show where population scaling changes the benchmark picture. All runs in this ablation use the same standard GPA recipe as Table 1 ( K = 8 , DPS, GC-centering term, no MCTS, MDLM backbone); only the SMC population size N is varied. The N = 5 ,000 
+
+rows here use a 5-seed sweep, while Table 1 and Appendix H report separate 3-seed runs; small differences between the corresponding rows reflect different seed sets and are within the run-to-run variation reported here. 37 K Using an encoder-only AlphaGenome fine-tuned model as a held-out oracle 
+
+For the held-out cross-oracle experiments in §4.2, we use an encoder-only AlphaGenome model fine-tuned for MPRA activity prediction. The model attaches a prediction head to the AlphaGenome encoder and is fine-tuned for the K562 LentiMPRA task. We use it only as an independent evaluation oracle; it is never used for GPA sampling, temperature selection, proposal scoring, or post hoc selection. This oracle is used only for evaluation in the cross-oracle experiments. The optimization oracle is LegNet K562, whereas the AlphaGenome-derived model is held out from the optimization loop. Both LegNet and the AlphaGenome-derived oracle are learned sequence-to-function models trained on MPRA-style data. Cross-oracle agreement therefore measures consistency between independently trained predictors and does not constitute wet-lab validation. The advantage over single-oracle reporting is that sequence features exploited by only one model are less likely to transfer to the held-out evaluator. 38 L GPA-vs-ISM/LEDIDI runtime comparison 
+
+Table 15 reports wall-time for producing a 5,000-sequence K562 enhancer pool on a single H100, averaged across the random and natural seed pools used in §4.2. The comparison is matched by output volume and hardware; output quality on this task is reported in §4.2, and this appendix addresses runtime only. GPA propagates the full population through the SMC loop, with particles processed in GPU-memory chunks using mutation_batch_size=128 . ISM consists of 5,000 independent greedy trajectories of 115 sequential edit steps each, with each step scoring candidate single-nucleotide edits before selecting the next edit. LEDIDI processes the 5,000 seeds in chunks of 128 through its Gumbel-softmax optimization under the settings used in §4.2.Under these settings, GPA is approximately 3.4× faster than LEDIDI and 9.3× faster than ISM for producing the same number of candidate sequences. Table 15: Runtime comparison for producing a 5,000-sequence K562 enhancer pool on a single H100. Wall-times are averaged across the random and natural seed pools from §4.2. Speedup is computed as wall baseline /wall GPA .                          
+
+> Method Wall (5K pool) Parallelism Relative wall-time
+> GPA ∼11 .6min population SMC, batched particles 1.0×
+> LEDIDI ∼40 min 39 chunks ×128 seeds; 1000 gradient steps ∼3.4×slower ISM ∼107 .5min 5,000 greedy trajectories; 115 edit steps ∼9.3×slower
+
+39 M DPS gradient ablation for specificity 
+
+We evaluate the contribution of the optional DPS gradient proposal on the Gosai HepG2 enhancer task using the MDLM backbone and the DRAKES split-oracle activity head. This ablation uses the same general setup as §4.3, but with a higher target temperature β∗ = 100 and mask fraction nf = 0 .05 
+
+to test the proposal bias under stronger reward pressure. The headline GPA recipe in Table 2 uses 
+
+β∗ = 25 with DPS as part of the standard configuration; this ablation isolates the contribution of DPS in a higher-pressure regime. We compare the base GPA proposal against GPA with DPS, both without and with the off-target penalty pw = 0 .35 . The latter setting tests whether DPS also helps when the reward includes a specificity term. Specificity is computed here as Specificity (x) = rHepG2 eval (x) − max  rK562 eval (x), r SKNSH eval (x)
+
+Table 16: DPS gradient ablation on the Gosai HepG2 enhancer task using the MDLM backbone and DRAKES split-oracle activity head. The “Mean” track uses the target-activity reward alone. The “Spec” track includes the off-target penalty pw = 0 .35 . Values are mean ± std. over 3 random seeds;                                      
+
+> Track Metric GPA only GPA + DPS ∆DPS Mean Heval 8.73 ±0.50 10 .06 ±0.19 +1 .33
+> Mean Specificity 1.58 ±0.31 3.06 ±0.55 +1 .48
+> Spec Heval 8.28 ±0.12 9.35 ±0.20 +1 .07
+> Spec Specificity 6.11 ±1.45 7.61 ±0.25 +1 .50
+
+DPS improves both evaluated quantities in this ablation. Across the mean-activity and specificity tracks, DPS adds roughly one point of held-out activity and approximately 1.5 specificity points. The specificity gain is similar with and without the explicit off-target penalty ( +1 .48 and +1 .50 ), suggesting that DPS contributes more than a simple rescaling of the linear specificity objective. A plausible interpretation is that the gradient-biased proposal helps move particles along locally high-specificity directions of the oracle landscape, although this ablation does not isolate that mechanism directly. Because DPS is not part of the base SMC target and requires differentiable oracle access, the non-DPS setting remains the appropriate reference for black-box or API-only oracles. 40 N Gosai HepG2: full β∗ ladder, component decomposition, and the submitted configuration 
+
+Full β∗ ladder. Table 17 gives the complete ladder behind the GPA rows of Table 2. All rows share one configuration ( K = 8 , λ = 1 , DPS, pw = 0 , no GC-centering, uniform random initialization) and differ only in the target temperature β∗; each is the top 640 of a 5,000 -particle terminal population under the Table 2 composite rule, over 3 seeds. The ladder is monotone in predicted activity and, in the opposite direction, in marginal-statistic fidelity. Note that the seed-to-seed spread widens in the middle of the ladder ( β∗ = 5 and 10 ), where particles are least concentrated. Table 17: Full β∗ ladder on Gosai HepG2 , top-640 of 5,000, 3 seeds, mean (std). 
+
+β∗ Pred-Activity ↑ ATAC-Acc ↑ (%) 3-mer Corr ↑ JASPAR Corr ↑ App-Log-Lik ↑
+
+1 4.97 (0.20) 83.4 (1.1) 0.976 (0.003) 0.930 (0.003) −280.1 (0.8) 2 5.73 (0.08) 91.9 (0.9) 0.960 (0.011) 0.915 (0.005) −279.0 (0.3) 3 6.11 (0.09) 93.1 (0.9) 0.951 (0.001) 0.897 (0.007) −277.6 (0.6) 5 6.95 (0.29) 85.0 (6.3) 0.917 (0.046) 0.823 (0.066) −272.6 (5.1) 10 7.87 (0.19) 86.8 (1.9) 0.857 (0.069) 0.770 (0.052) −261.2 (3.8) 15 8.22 (0.16) 89.2 (1.4) 0.727 (0.038) 0.665 (0.011) −256.9 (1.5) 20 8.48 (0.08) 94.3 (1.7) 0.519 (0.069) 0.545 (0.064) −256.1 (1.0) 25 8.65 (0.06) 95.3 (0.6) 0.382 (0.078) 0.457 (0.040) −255.5 (0.8) 50 8.80 (0.04) 97.4 (1.2) 0.200 (0.070) 0.298 (0.051) −254.0 (0.9) 
+
+prior (no tilt) 0.51 (0.03) 2.7 (0.7) 0.665 (0.008) 0.817 (0.006) −245.3 (0.4) 
+
+Component decomposition. Table 18 isolates the contribution of each recipe control by leave-one-out at β∗ = 2 . All arms in this table come from a single matched launch at three seeds, so rows are directly comparable within the table; they are a separate launch from the ladder above and should not be compared across tables. We report the full 5,000 -particle terminal population so that the decomposition is not confounded with post-hoc selection, and add a random-640 and a selected-640 row for the full recipe to separate the two effects. Base GPA ( K = 1 , no DPS, λ = 0 ) carries the population from the frozen prior’s predicted activity of 0.18 to 2.25 , with fidelity higher than the full recipe. The full configuration reaches 5.45 activity and 85 .0% accessibility. DPS has the clearest individual marginal effect: removing it costs 0.90 
+
+activity and 16 .6 percentage points of accessibility while improving 3-mer and JASPAR correlation. Removing branching or λ individually changes the reported metrics little. Because the no-DPS arm nonetheless remains well above base GPA, the controls interact; these are conditional leave-one-out effects, not an additive decomposition, and we therefore treat K and λ as benchmark-specific options rather than defaults. Table 18: Leave-one-out component decomposition at β∗ = 2 , 3 seeds, mean (std). Upper block: full 5,000 -particle terminal population. Lower block: the effect of post-hoc selection on the full recipe. Shannon is mean per-position entropy in bits ( log 2 4 = 2 maximum).                                                           
+
+> Arm Pred-Act ↑ATAC ↑(%) 3-mer ↑JASPAR ↑App-LL ↑Shannon ↑
+> Full terminal population ( N= 5 ,000 )
+> base GPA ( K=1 , no DPS, λ=0 )2.25 (0.13) 43.2 (3.5) 0.864 (0.033) 0.795 (0.024) −282.1 (0.3) 1.975 (0.019) full recipe 5.45 (0.03) 85.0 (0.7) 0.851 (0.014) 0.666 (0.013) −284.1 (0.3) 1.987 (0.004) minus DPS 4.55 (0.05) 68.4 (0.7) 0.887 (0.016) 0.746 (0.006) −282.2 (0.1) 1.984 (0.004) minus branching ( K=1 )5.48 (0.04) 84.7 (1.0) 0.848 (0.016) 0.647 (0.035) −284.2 (0.1) 1.987 (0.004) minus λ5.49 (0.03) 85.7 (0.2) 0.849 (0.009) 0.660 (0.018) −284.3 (0.1) 1.984 (0.007)
+> Effect of post-hoc selection, full recipe
+> random 640 of 5,000 5.46 (0.04) 83.9 (2.0) 0.835 (0.008) 0.652 (0.021) −284.1 (0.3) 1.984 (0.004) top 640 of 5,000 (composite) 5.76 (0.11) 93.2 (2.4) 0.961 (0.013) 0.907 (0.015) −278.9 (0.1) 1.959 (0.015)
+
+The lower block answers the question of what selection alone contributes. Drawing 640 particles at random from the terminal population already reaches predicted activity 5.46 and accessibility 83 .9% ,essentially the population value; applying the composite rule raises activity only modestly to 5.76 
+
+41 but lifts accessibility to 93 .2% , 3-mer correlation from 0.835 to 0.961 and JASPAR correlation from 
+
+0.652 to 0.907 . GPA therefore creates the population-level functional shift, while post-hoc selection refines the accessibility and marginal-statistic fidelity of the returned subset. 
+
+The configuration reported in the submitted version. The submitted manuscript reported GPA on this benchmark at β∗ = 25 and 50 under a different protocol: particles were initialized from a GC-filtered natural HepG2 seed pool with top-k initialization, and the 640 sequences were selected from the full run archive rather than from the terminal population. Table 19 reproduces those rows. We report them separately rather than as replacements, because they are a different operating regime: archive selection draws from every sequence visited during annealing, which for β∗ = 25 is over 
+
+84 ,000 candidates, a far larger selection ratio than the 7.8× of the terminal-population protocol used in Table 2. Table 19: The submitted configuration : natural GC-filtered seed-pool initialization, selection from the run archive. 3 seeds, mean (std).                      
+
+> β∗Pred-Activity ↑ATAC-Acc ↑(%) 3-mer Corr ↑JASPAR Corr ↑App-Log-Lik ↑
+> 25 8.09 (0.07) 72.1 0.562 (0.029) 0.688 (0.021) −246.5 50 8.63 (0.36) 86.9 0.527 (0.051) 0.628 (0.058) −249.4
+
+Selection budget and a matched comparison. GPA reports 640 sequences selected from a 5,000 -particle population, whereas the published baseline rows report 640 generated sequences with no selection, a 7.8× selection ratio. The frozen-prior control bounds what selection alone can buy: applying the identical rule to the untilted prior yields predicted activity 0.51 and accessibility 2.7% ,so selection cannot manufacture function. To control the comparison directly, we also generated 
+
+5,000 sequences per seed from the released DRAKES-with-KL checkpoint across three seeds and applied the same top-640 composite rule (Table 20). This selection rule is not part of the published DRAKES procedure; we apply it here only as a common downstream control. Table 20: Matched candidate-generation budget. Every row generates 5,000 sequences per seed and keeps the top 640 under the identical composite rule, across 3 seeds. Mean (std).                                  
+
+> Method Pred-Activity ↑ATAC-Acc ↑(%) 3-mer Corr ↑JASPAR Corr ↑App-Log-Lik ↑
+> DRAKES (w/ KL) 5.88 (0.07) 93.1 (0.8) 0.914 (0.001) 0.929 (0.002) −250.1 (0.5) GPA ( β∗= 2 )5.73 (0.08) 91.9 (0.9) 0.960 (0.011) 0.915 (0.005) −279.0 (0.3) GPA ( β∗= 3 )6.11 (0.09) 93.1 (0.9) 0.951 (0.001) 0.897 (0.007) −277.6 (0.6)
+
+With candidate count and selection matched, the result is an activity–fidelity trade-off rather than superiority by either method. At β∗ = 2 , GPA has slightly lower predicted activity and accessibility than DRAKES and higher 3-mer correlation; at β∗ = 3 it reaches higher activity ( 6.11 versus 
+
+5.88 ) with matched accessibility ( 93 .1% ) and higher 3-mer correlation ( 0.951 versus 0.914 ), while DRAKES retains higher approximate likelihood. The practical distinction is that DRAKES obtains its reward-specific distribution by fine-tuning the generator, whereas these GPA operating points use the same frozen generator and a fixed inference configuration, changing only β∗.As a check on the evaluation pipeline, our own unselected runs reproduce two published rows that we did not generate. Our frozen prior gives Pred-Activity 0.18 , ATAC 1.6% , 3-mer −0.058 and App-Log-Lik −263 , against the published Pretrained row ( 0.17 , 1.5% , −0.061 , −261 ); our full 5,000 -sequence DRAKES pool gives 5.64 , 91 .7% , 0.889 and −266 , against the published DRAKES row ( 5.61 ,
+
+92 .5% , 0.887 , −264 ). The remaining discrepancy is concentrated in JASPAR correlation, which is the basis for the cross-method caution noted above. 
+
+# O Naturalness audit 
+
+We audit HepG2 top-128 design pools against simple sequence-level statistics computed from the Gosai MPRA distribution. This analysis is intended as a diagnostic for obvious sequence pathologies, not as experimental validation of designed activity. We compare GPA and C TRL -DNA using the 42 same five-axis audit. The GPA recipe used here omits the diversity penalty λ, uses DPS, and includes the specificity weight pw = 0 .35 .Real Gosai values are computed over the top-128 HepG2 specificity-ranked sequences from the full Gosai MPRA dataset ( ∼735K sequences). This should be interpreted when comparing against top-ranked design pools, since top-activity sequences may differ from the full empirical sequence distribution. The GC tolerance used for the audit is wider than the GC filter used during GPA sampling ([0 .40 , 0.60] in the audit vs. [0 .45 , 0.55] during sampling). Of the six criteria in bio_pass_rate ,only the GC range overlaps with the generation-time filter, and the audit range is wider. Thus, GPA outputs pass the GC criterion by construction, while the remaining five criteria, entropy, CpG, AT asymmetry, GC asymmetry, and homopolymer length, are independent checks under this audit. 
+
+Audit components. 
+
+• GC mean. Per-sequence GC fraction averaged over the pool. The real Gosai reference is near 0.44 .• bio_pass_rate. The fraction of sequences satisfying all six sequence-level criteria: 1. GC content in [0 .40 , 0.60] ;2. per-sequence Shannon entropy over base frequencies ≥ 1.9 bits, with log 2 4 = 2 .0 as the maximum; 3. CpG dinucleotide frequency ≤ 0.072 ;4. AT strand asymmetry |f (A) − f (T )| < 0.15 ;5. GC strand asymmetry |f (G) − f (C)| < 0.15 ;6. maximum homopolymer run ≤ 12 bp. A sequence must pass all six criteria to count toward bio_pass_rate . Since only 51% 
+
+of real Gosai sequences pass this conjunction, this metric should be read as a stringent pathology screen; it is not a definitive measure of biological realism. • Maximum homopolymer. The mean over the pool of the per-sequence longest same-base run; real Gosai has typical maxima near 5 bp. • k = 3 Pearson. Pearson correlation between the pool-level 3-mer count vector ( 43 = 64 
+
+bins) and the same vector computed on the real Gosai reference pool. • HepG2 motif rates. Hit rates for HepG2-associated TF motifs scanned by the audit script: 
+
+HNF4A , CEBPA , FOXA1 , FOXA2 , and HNF1A . Motifs are scanned with IUPAC-aware regular expressions in both forward and reverse-complement orientation. We report hit rates rather than raw fold-enrichment when the real-background hit rate is zero or near zero, since fold-enrichment is then unstable or undefined. Table 21: Naturalness audit on HepG2 top-128 design pools. The audit is a sequence-level pathology screen, not experimental validation. Bold values indicate the most favorable design-method value for each row, except where noted.                   
+
+> Metric Real (Gosai) GPA CTRL -DNA GC mean 0.44 0.41 0.45
+> bio_pass_rate 0.51 1.00 0.05 max homopolymer 5.4 5.120.9
+> k=3 Pearson 1.0 0.61 0.39 HNF1A †0×10 ,040 ×7,812 ×
+
+Under this audit, the GPA pool passes all six sequence-level criteria for all top-128 sequences, while only 5% of the C TRL -DNA pool passes the same conjunction. Because the GC criterion overlaps with the GPA generation-time filter, the more informative point is that GPA also passes the five non-filtered criteria at 100% : entropy, CpG, AT asymmetry, GC asymmetry, and homopolymer length. The strongest difference is the homopolymer statistic. GPA has a mean maximum homopolymer length of 5.1 bp, close to the real Gosai value of 5.4 bp, whereas C TRL -DNA has a mean maximum 43 Table 22: HepG2-associated motif hit rates in the naturalness audit. Motifs are scanned in both forward and reverse-complement orientation using the same IUPAC-aware matching rule, and reported as fold-enrichment over the Real (Gosai) hit rate, matching the convention of Table 21. †: motif absent from the Real reference set, so the enrichment is computed against the audit script’s ε = 10 −6
+
+floor and should be read as “present in design pool, absent in natural reference,” not as a calibrated fold-change.                   
+
+> Motif Real (Gosai) GPA CTRL -DNA HNF4A 1×10 .2×5.6×
+> CEBPA †0×240 ×0×
+> FOXA1 1×0.04 ×1.7×
+> FOXA2 1×0.04 ×1.7×
+> HNF1A †0×10 ,040 ×7,812 ×
+
+homopolymer length of 20 .9 bp. This indicates a clear low-complexity sequence feature pattern in the C TRL -DNA top designs under this audit, consistent with an oracle-overfit failure mode. The real Gosai bio_pass_rate of 0.51 also calibrates the audit. The conjunction is conservative: approximately half of real sequences contain at least one flagged feature. Thus, GPA’s 100% pass rate should not be interpreted as evidence that GPA sequences are more biologically realistic than real sequences. It indicates that this particular design pool lies in a tighter, less pathological region under the audit criteria. The 3-mer Pearson values show that neither design pool fully matches the real Gosai trinucleotide spectrum. GPA is closer to the reference than C TRL -DNA ( 0.61 vs. 0.39 ), but this remains a moderate correlation; the design pool does not fully match the real distribution. The motif analysis should also be interpreted cautiously. Motif presence is a useful cell-type-relevant diagnostic, but motif enrichment alone does not establish biological plausibility, especially when accompanied by low-complexity sequence features. Overall, this audit supports a limited conclusion: GPA avoids the most obvious sequence pathologies detected by this battery, whereas the C TRL -DNA top designs contain long homopolymer tracts and fail the combined sequence-level screen. Removing the GC-centering term (Appendix H) changes diversity and fidelity metrics, but the GPA no-GC outputs still avoid the long homopolymer tracts seen in C TRL -DNA. The homopolymer-avoidance pattern is therefore more consistent with the pretrained generator’s sequence prior than with the explicit GC filter alone. The filter is a backstop; the generator does most of the work. This audit is not a substitute for experimental validation and does not prove that all GPA designs are biologically functional. 44 P Additional Tables 
+
+Table 23: DNA-CRAFT enhancer benchmark with standard deviations. We followed top-64 sequence selection by by_pool_composite , matched to DNA-CRAFT’s G∗ at Nmax = 64 . We ran 3 replicates of GPA with a 5,000-particle SMC pool and report mean(std). Baseline numbers are taken from Awasthi et al. [2026].                                                                                                                 
+
+> Cell Metric SMC CG TDS DRAKES D3 Ledidi Ctrl-DNA DNA-CRAFT GPA
+> HepG2 MinGap ↑1.61 (1.67) −0.23 (0.10) 0.40 (0.57) −1.40 (0.05) 0.05 (0.03) 5.77 (0.05) 7.79 (0.07) 4.35 (0.05) 6.91 (0.10) Motif ↑0.55 (0.05) 0.86 (0.01) 0.40 (0.10) 0.06 (0.01) 0.87 (0.01) 0.58 (0.03) 0.63 (0.05) 0.92 (0.01) 0.92 (0.01) 3-mer ↑0.81 (0.10) 0.97 (0.00) 0.74 (0.10) −0.36 (0.01) 0.98 (0.00) 0.76 (0.01) 0.49 (0.03) 0.98 (0.01) 0.95 (0.00) Diversity ↑0.83 (0.43) 1.98 (0.00) 0.96 (0.10) 1.86 (0.00) 1.98 (0.00) 1.98 (0.00) 1.90 (0.03) 1.98 (0.00) 1.86 (0.06) K562 MinGap ↑4.12 (0.89) 0.00 (0.05) 1.62 (1.61) −0.20 (0.07) 0.18 (0.07) 7.66 (0.15) 9.07 (0.17) 5.69 (0.04) 8.13 (0.05) Motif ↑0.45 (0.03) 0.85 (0.03) 0.51 (0.13) 0.14 (0.02) 0.86 (0.04) 0.65 (0.04) 0.63 (0.08) 0.93 (0.01) 0.94 (0.01) 3-mer ↑0.66 (0.13) 0.94 (0.01) 0.65 (0.20) −0.35 (0.01) 0.96 (0.02) 0.69 (0.02) 0.41 (0.06) 0.98 (0.00) 0.95 (0.02) Diversity ↑0.31 (0.11) 1.98 (0.00) 0.64 (0.52) 1.96 (0.00) 1.98 (0.00) 1.98 (0.00) 1.90 (0.02) 1.98 (0.00) 1.83 (0.08) SK-N-SH MinGap ↑0.56 (0.15) −0.28 (0.01) 0.19 (0.33) 0.09 (0.05) −0.01 (0.01) 3.03 (0.22) 3.72 (0.18) 3.23 (0.02) 4.98 (0.03) Motif ↑0.52 (0.15) 0.86 (0.03) 0.48 (0.09) 0.23 (0.02) 0.84 (0.01) 0.38 (0.04) 0.48 (0.04) 0.88 (0.03) 0.92 (0.01) 3-mer ↑0.78 (0.04) 0.95 (0.01) 0.72 (0.03) −0.38 (0.00) 0.93 (0.01) 0.37 (0.02) 0.20 (0.17) 0.97 (0.01) 0.94 (0.01) Diversity ↑1.27 (0.11) 1.98 (0.00) 0.92 (0.21) 1.83 (0.00) 1.97 (0.00) 1.98 (0.00) 1.86 (0.09) 1.98 (0.00) 1.86 (0.04)
+
+Table 24: Gosai HepG2 sequence-design benchmark. Pred-Activity and App-Log-Lik are reported as medians; ATAC-Acc, 3-mer Corr, and JASPAR Corr are reported as means; all values are averaged across 3 random seeds. Baseline rows from Pretrained through SMC amot are collected from Ou et al. [2025], originally from DRAKES [Wang et al., 2024]. GPA rows are appended at the bottom. 
+
+Method Pred-Activity ↑ ATAC-Acc ↑ (%) 3-mer Corr ↑ JASPAR Corr ↑ App-Log-Lik ↑
+
+Pretrained 0.17 (0.04) 1.5 (0.2) −0.061 (0.034) 0.249 (0.015) −261 (0.6) CG 3.30 (0.00) 0.0 (0.0) −0.065 (0.001) 0.212 (0.035) −266 (0.6) CFG 5.04 (0.06) 92.1 (0.9) 0.746 (0.001) 0.864 (0.011) −265 (0.6) DRAKES w/o KL 6.44 (0.04) 82.5 (2.8) 0.307 (0.001) 0.557 (0.015) −281 (0.6) DRAKES 5.61 (0.07) 92.5 (0.6) 0.887 (0.002) 0.911 (0.002) −264 (0.6) SGDD ( β = 30 ) 8.85 (0.07) 90.9 (0.00) 0.470 (0.014) 0.466 (0.015) −263 (1.6) SGDD ( β = 50 ) 9.32 (0.04) 96.4 (0.01) 0.370 (0.010) 0.398 (0.001) −269 (0.1) SVDD ( N = 8 ) 6.57 (0.01) 67.4 (0.01) 0.813 (0.009) 0.753 (0.011) −258 (0.2) SVDD ( N = 16 ) 6.89 (0.04) 84.3 (0.01) 0.891 (0.009) 0.834 (0.011) −260 (0.2) SMC amot (N = 1 ) 5.40 (0.02) 82.1 (0.01) 0.653 (0.001) 0.778 (0.005) −259 (0.1) SMC amot (N = 8 ) 6.35 (0.01) 95.8 (0.01) 0.736 (0.003) 0.845 (0.005) −261 (0.2) SMC amot (N = 16 ) 6.68 (0.02) 97.6 (0.01) 0.796 (0.005) 0.886 (0.002) −261 (0.4) GPA ( β = 25 ) 8.09 (0.07) 72.1 (8.2) 0.562 (0.029) 0.688 (0.021) −246 (2.0) 
+
+GPA ( β = 50 ) 8.63 (0.36) 86.9 (4.2) 0.527 (0.051) 0.628 (0.058) −249 (0.6) 
+
+45 Q GPA with a Dirichlet flow-matching generator 
+
+The backbone interface in Appendix C.5 asks only for a generator-defined mutation operation. Both backbones used in Sec. 4 are discrete-state, so we ran a separate feasibility experiment with a continuous-state generator, Dirichlet Flow Matching [Stark et al., 2024], to check that the interface is not implicitly specific to masked or autoregressive models. 
+
+The mutation operation. For masked diffusion the kernel is partial-mask ◦denoise. The Dirichlet-flow analogue uses the model’s own conditional probability path: given a clean sequence x, re-noise to xs ∼ Dirichlet(1 + onehot( x)( αs − 1)) , stopping at flow time αs rather than αmax ; re-integrate the model’s own ODE from αs to αmax ; and read out by taking the argmax over the simplex. A 
+
+noise_fraction in [0 , 1] sets αs, so the knob matches the mask rate of the discrete runs: 0 leaves the sequence unchanged and 1 re-noises all the way to the uniform prior. The generator is run unconditionally, with the null class, so the prior stays frozen and untilted and all reward steering is done by GPA’s annealed reweighting. 
+
+How this differs from the masked-diffusion kernel. Two differences are worth recording, because they are properties of the generator class rather than of the implementation. First, masking selects 
+
+which positions may change and preserves the rest exactly, so a mutation is a bounded edit of its parent; the Dirichlet path perturbs every position at once, so noise_fraction controls the noise level and not the edit locus, and anchoring to the parent is distributional rather than positional. Second, each mutation ends with a projection from the simplex back to a discrete sequence. The reward is still only ever evaluated on completed discrete sequences, so the property discussed in Sec. 2 is preserved, but the proposal itself passes through a continuous relaxation, in the same way the optional DPS proposal of Sec. 3.2 does. 
+
+Result. We used the released DFM DNA generator and its clean-sequence enhancer classifier as the reward, with N = 2 ,000 particles, β∗ = 20 , K = 1 , noise_fraction = 0 .3, uniform-random initialization, and three seeds. Mean reward over the population rises from −19 .44 under the frozen prior to −1.68 after annealing (per seed: −19 .75 → − 1.75 , −19 .45 → − 1.50 , −19 .11 →−1.78 ), in 17 –21 adaptive annealing steps and 249 –320 s per run, with all 2,000 particles distinct at termination and mean GC moving only from 0.473 to 0.465 .This is a feasibility demonstration on the DFM repository’s own classifier and target class, not one of the benchmarks in Sec. 4: the numbers are not comparable to Tables 1–3 and we draw no cross-method conclusion from them. What it establishes is narrower, and is the point of the exercise: the same outer annealing, weighting, and resampling loop runs unchanged on a continuous-state generator once that generator exposes a re-noise and re-integrate operation. 46 NeurIPS Paper Checklist 
+
+1. Claims 
+
+Question: Do the main claims made in the abstract and introduction accurately reflect the paper’s contributions and scope? Answer: [Yes] Justification: The abstract and introduction (§1, “Our contribution”) state precisely the claims supported by the four head-to-head benchmarks reported in §4: model/oracle/reward-agnosticism (validated across MDLM, HyenaDNA backbones, and LegNet/Enformer ora-cles), pool-scale design at inference time without fine-tuning. Guidelines: • The answer [N/A] means that the abstract and introduction do not include the claims made in the paper. • The abstract and/or introduction should clearly state the claims made, including the contributions made in the paper and important assumptions and limitations. A [No] or [N/A] answer to this question will not be perceived well by the reviewers. • The claims made should match theoretical and experimental results, and reflect how much the results can be expected to generalize to other settings. • It is fine to include aspirational goals as motivation as long as it is clear that these goals are not attained by the paper. 2. Limitations 
+
+Question: Does the paper discuss the limitations of the work performed by the authors? Answer: [Yes] Justification: Limitations are stated throughout the results discussion: the activity–fidelity trade-off and reference-set caveat for the SMC-protocol comparison (§4.3), the K562 oracle-saturation caveat for promoters (§4.4), the DNA-CRAFT backbone-mismatch caveat (§4.1 and Appendix H), and the diversity and k-mer-fidelity gaps relative to specialized baselines (§4.1 and §4.4). Approximations introduced by the practical extensions ( K-branch shapes the proposal not the target; the Gumbel-softmax DPS gradient is biased; λ makes the sampled objective population-dependent) are stated in §3.2 and revisited in Appendices C.3 and M. Guidelines: • The answer [N/A] means that the paper has no limitation while the answer [No] means that the paper has limitations, but those are not discussed in the paper. • The authors are encouraged to create a separate “Limitations” section in their paper. • The paper should point out any strong assumptions and how robust the results are to violations of these assumptions (e.g., independence assumptions, noiseless settings, model well-specification, asymptotic approximations only holding locally). The authors should reflect on how these assumptions might be violated in practice and what the implications would be. • The authors should reflect on the scope of the claims made, e.g., if the approach was only tested on a few datasets or with a few runs. In general, empirical results often depend on implicit assumptions, which should be articulated. • The authors should reflect on the factors that influence the performance of the approach. For example, a facial recognition algorithm may perform poorly when image resolution is low or images are taken in low lighting. Or a speech-to-text system might not be used reliably to provide closed captions for online lectures because it fails to handle technical jargon. • The authors should discuss the computational efficiency of the proposed algorithms and how they scale with dataset size. • If applicable, the authors should discuss possible limitations of their approach to address problems of privacy and fairness. 47 • While the authors might fear that complete honesty about limitations might be used by reviewers as grounds for rejection, a worse outcome might be that reviewers discover limitations that aren’t acknowledged in the paper. The authors should use their best judgment and recognize that individual actions in favor of transparency play an impor-tant role in developing norms that preserve the integrity of the community. Reviewers will be specifically instructed to not penalize honesty concerning limitations. 3. Theory assumptions and proofs 
+
+Question: For each theoretical result, does the paper provide the full set of assumptions and a complete (and correct) proof? Answer: [Yes] Justification: The main text §3.4 summarizes the formal results and defers full statements to Appendix C. Theorem 1 (base annealed-SMC convergence) gives the assumptions (A1)– (A3) explicitly and is invoked from Del Moral et al. [2006], Naesseth et al. [2019]; Lemma 1 (ESS-adaptive consistency) cites Del Moral et al. [2012]. Propositions for order-statistic 
+
+K-branch shaping and for pw as Lagrangian-style scalarization are stated and proven in Appendices C.3 and C.4. Appendix C.5 records the backbone–oracle interface conditions. We state explicitly in §3.4 that we do not claim a new SMC convergence theorem, and that the implemented mutation kernel is not claimed to be exactly πβ -invariant. Guidelines: • The answer [N/A] means that the paper does not include theoretical results. • All the theorems, formulas, and proofs in the paper should be numbered and cross-referenced. • All assumptions should be clearly stated or referenced in the statement of any theorems. • The proofs can either appear in the main paper or the supplemental material, but if they appear in the supplemental material, the authors are encouraged to provide a short proof sketch to provide intuition. • Inversely, any informal proof provided in the core of the paper should be complemented by formal proofs provided in appendix or supplemental material. • Theorems and Lemmas that the proof relies upon should be properly referenced. 4. Experimental result reproducibility 
+
+Question: Does the paper fully disclose all the information needed to reproduce the main ex-perimental results of the paper to the extent that it affects the main claims and/or conclusions of the paper (regardless of whether the code and data are provided or not)? Answer: [Yes] Justification: Algorithm 1 (Appendix B) specifies the core sampler; Appendix E pro-vides a fully worked N = 8 example with score, reweight, ESS-bisection, resam-pling, and mutation steps. Appendix G (Tables 7, 8 and 9) lists every hyperparameter for the three experimental settings, including the initialization used by each arm. Per-experiment recipes, oracle checkpoints, and selection rules are stated in §4 and the corre-sponding appendix subsections (Appendices H, I, J, L, M, N and O). The released code (https://github.com/anirbansarkar-cs/gpa-paper-release ) reproduces all four headline experiments end-to-end. Guidelines: • The answer [N/A] means that the paper does not include experiments. • If the paper includes experiments, a [No] answer to this question will not be perceived well by the reviewers: Making the paper reproducible is important, regardless of whether the code and data are provided or not. • If the contribution is a dataset and/or model, the authors should describe the steps taken to make their results reproducible or verifiable. • Depending on the contribution, reproducibility can be accomplished in various ways. For example, if the contribution is a novel architecture, describing the architecture fully might suffice, or if the contribution is a specific model and empirical evaluation, it may be necessary to either make it possible for others to replicate the model with the same dataset, or provide access to the model. In general. releasing code and data is often 48 one good way to accomplish this, but reproducibility can also be provided via detailed instructions for how to replicate the results, access to a hosted model (e.g., in the case of a large language model), releasing of a model checkpoint, or other means that are appropriate to the research performed. • While NeurIPS does not require releasing code, the conference does require all submis-sions to provide some reasonable avenue for reproducibility, which may depend on the nature of the contribution. For example (a) If the contribution is primarily a new algorithm, the paper should make it clear how to reproduce that algorithm. (b) If the contribution is primarily a new model architecture, the paper should describe the architecture clearly and fully. (c) If the contribution is a new model (e.g., a large language model), then there should either be a way to access this model for reproducing the results or a way to reproduce the model (e.g., with an open-source dataset or instructions for how to construct the dataset). (d) We recognize that reproducibility may be tricky in some cases, in which case authors are welcome to describe the particular way they provide for reproducibility. In the case of closed-source models, it may be that access to the model is limited in some way (e.g., to registered users), but it should be possible for other researchers to have some path to reproducing or verifying the results. 5. Open access to data and code 
+
+Question: Does the paper provide open access to the data and code, with sufficient instruc-tions to faithfully reproduce the main experimental results, as described in supplemental material? Answer: [Yes] Justification: Code is released at https://github.com/anirbansarkar-cs/ gpa-paper-release . All datasets used are publicly available: Gosai MPRA [Gosai et al., 2024], Reddy MPRA [Reddy et al., 2024], LentiMPRA test set, the DRAKES split-oracle release [Wang et al., 2024], the public AlphaGenome encoder fine-tunes, and the pretrained MDLM [Sahoo et al., 2024] and HyenaDNA [Nguyen et al., 2023] back-bones. The repository README documents installation, environment setup, and the exact commands for each headline experiment. Guidelines: • The answer [N/A] means that paper does not include experiments requiring code. • Please see the NeurIPS code and data submission guidelines ( https://neurips.cc/ public/guides/CodeSubmissionPolicy ) for more details. • While we encourage the release of code and data, we understand that this might not be possible, so [No] is an acceptable answer. Papers cannot be rejected simply for not including code, unless this is central to the contribution (e.g., for a new open-source benchmark). • The instructions should contain the exact command and environment needed to run to reproduce the results. See the NeurIPS code and data submission guidelines ( https: //neurips.cc/public/guides/CodeSubmissionPolicy ) for more details. • The authors should provide instructions on data access and preparation, including how to access the raw data, preprocessed data, intermediate data, and generated data, etc. • The authors should provide scripts to reproduce all experimental results for the new proposed method and baselines. If only a subset of experiments are reproducible, they should state which ones are omitted from the script and why. • At submission time, to preserve anonymity, the authors should release anonymized versions (if applicable). • Providing as much information as possible in supplemental material (appended to the paper) is recommended, but including URLs to data and code is permitted. 6. Experimental setting/details 
+
+Question: Does the paper specify all the training and test details (e.g., data splits, hyperpa-rameters, how they were chosen, type of optimizer) necessary to understand the results? 49 Answer: [Yes] Justification: §4 main text gives per-experiment dataset, backbone, oracle, and selection rule for each of the four head-to-head studies (§4.1, 4.2, 4.3, 4.4). Appendix G (Tables 7, 8 and 9) gives the full hyperparameter sets. Appendices H, I, J, L, M, N and O document per-experiment recipes, training-vs-eval oracle splits, mask fractions, and seed counts. Appendix K describes the held-out AlphaGenome cross-oracle setup. Guidelines: • The answer [N/A] means that the paper does not include experiments. • The experimental setting should be presented in the core of the paper to a level of detail that is necessary to appreciate the results and make sense of them. • The full details can be provided either with the code, in appendix, or as supplemental material. 7. Experiment statistical significance 
+
+Question: Does the paper report error bars suitably and correctly defined or other appropriate information about the statistical significance of the experiments? Answer: [Yes] Justification: All headline tables report mean (std) with explicit seed counts: Table 1 (3 reps), Table 2 (3 random seeds; medians for Pred-Activity and App-Log-Lik, means for ATAC-Acc / 3-mer / JASPAR), Table 3 (5 seeds), Table 14 (5 SMC seeds per (N, cell )). Table 12 uses 5 seeds at the pilot anchor and 2 seeds elsewhere, explicitly disclosed. Table 16 uses 3 seeds for the GPA-only and GPA+DPS columns, stated in the caption. Tables 23 and 24 report the corresponding standard deviations. Error bars represent the sample standard deviation across random initialization seeds. Guidelines: • The answer [N/A] means that the paper does not include experiments. • The authors should answer [Yes] if the results are accompanied by error bars, confidence intervals, or statistical significance tests, at least for the experiments that support the main claims of the paper. • The factors of variability that the error bars are capturing should be clearly stated (for example, train/test split, initialization, random drawing of some parameter, or overall run with given experimental conditions). • The method for calculating the error bars should be explained (closed form formula, call to a library function, bootstrap, etc.) • The assumptions made should be given (e.g., Normally distributed errors). • It should be clear whether the error bar is the standard deviation or the standard error of the mean. • It is OK to report 1-sigma error bars, but one should state it. The authors should preferably report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis of Normality of errors is not verified. • For asymmetric distributions, the authors should be careful not to show in tables or figures symmetric error bars that would yield results that are out of range (e.g., negative error rates). • If error bars are reported in tables or plots, the authors should explain in the text how they were calculated and reference the corresponding figures or tables in the text. 8. Experiments compute resources 
+
+Question: For each experiment, does the paper provide sufficient information on the com-puter resources (type of compute workers, memory, time of execution) needed to reproduce the experiments? Answer: [Yes] Justification: All experiments use single H100 GPUs. Per-experiment wall-times are reported in the appendix: Appendix L, Table 15 gives a complete runtime comparison for the K562 ISM/LEDIDI/GPA setting at matched 5,000 -sequence pool size, and Appendices H, I and J report per-seed runtimes for the DNA-CRAFT recipe, the K and i scaling sweeps, and the population-size ablation. 50 Guidelines: • The answer [N/A] means that the paper does not include experiments. • The paper should indicate the type of compute workers CPU or GPU, internal cluster, or cloud provider, including relevant memory and storage. • The paper should provide the amount of compute required for each of the individual experimental runs as well as estimate the total compute. • The paper should disclose whether the full research project required more compute than the experiments reported in the paper (e.g., preliminary or failed experiments that didn’t make it into the paper). 9. Code of ethics 
+
+Question: Does the research conducted in the paper conform, in every respect, with the NeurIPS Code of Ethics https://neurips.cc/public/EthicsGuidelines ?Answer: [Yes] Justification: The research conforms to the NeurIPS Code of Ethics. The paper does not involve human subjects or scraped sensitive data; all biological datasets are publicly released MPRA assays carrying their own upstream institutional ethics approvals [Gosai et al., 2024, Reddy et al., 2024]. Guidelines: • The answer [N/A] means that the authors have not reviewed the NeurIPS Code of Ethics. • If the authors answer [No], they should explain the special circumstances that require a deviation from the Code of Ethics. • The authors should make sure to preserve anonymity (e.g., if there is a special consid-eration due to laws or regulations in their jurisdiction). 10. Broader impacts 
+
+Question: Does the paper discuss both potential positive societal impacts and negative societal impacts of the work performed? Answer: [Yes] Justification: Synthetic-biology applications carry dual-use potential. Positive: accelerates therapeutic regulatory-element design (cell-type-specific gene therapy, MPRA-grounded enhancer engineering) and basic transcription-regulation research. Negative: in principle, the same oracle-guided framework could be applied to design regulatory elements with ad-versarial activity profiles. We mitigate by operating only at the regulatory enhancer/promoter level rather than on de novo coding-sequence or pathogen design, releasing only the sam-pling algorithm (no new pretrained generators or oracles), and releasing no synthesized DNA. Downstream wet-lab synthesis of designed sequences would require an independent biosafety review. Guidelines: • The answer [N/A] means that there is no societal impact of the work performed. • If the authors answer [N/A] or [No], they should explain why their work has no societal impact or why the paper does not address societal impact. • Examples of negative societal impacts include potential malicious or unintended uses (e.g., disinformation, generating fake profiles, surveillance), fairness considerations (e.g., deployment of technologies that could make decisions that unfairly impact specific groups), privacy considerations, and security considerations. • The conference expects that many papers will be foundational research and not tied to particular applications, let alone deployments. However, if there is a direct path to any negative applications, the authors should point it out. For example, it is legitimate to point out that an improvement in the quality of generative models could be used to generate Deepfakes for disinformation. On the other hand, it is not needed to point out that a generic algorithm for optimizing neural networks could enable people to train models that generate Deepfakes faster. 51 • The authors should consider possible harms that could arise when the technology is being used as intended and functioning correctly, harms that could arise when the technology is being used as intended but gives incorrect results, and harms following from (intentional or unintentional) misuse of the technology. • If there are negative societal impacts, the authors could also discuss possible mitigation strategies (e.g., gated release of models, providing defenses in addition to attacks, mechanisms for monitoring misuse, mechanisms to monitor how a system learns from feedback over time, improving the efficiency and accessibility of ML). 11. Safeguards 
+
+Question: Does the paper describe safeguards that have been put in place for responsible release of data or models that have a high risk for misuse (e.g., pre-trained language models, image generators, or scraped datasets)? Answer: [N/A] Justification: The submission releases neither a new pretrained generator nor a new oracle. The released code operates on existing publicly available assets (MDLM, HyenaDNA, gReLU, AlphaGenome encoder, DRAKES split-oracle), each of which carries its own published release terms. No high-risk model weights are introduced by this work. Guidelines: • The answer [N/A] means that the paper poses no such risks. • Released models that have a high risk for misuse or dual-use should be released with necessary safeguards to allow for controlled use of the model, for example by requiring that users adhere to usage guidelines or restrictions to access the model or implementing safety filters. • Datasets that have been scraped from the Internet could pose safety risks. The authors should describe how they avoided releasing unsafe images. • We recognize that providing effective safeguards is challenging, and many papers do not require this, but we encourage authors to take this into account and make a best faith effort. 12. Licenses for existing assets 
+
+Question: Are the creators or original owners of assets (e.g., code, data, models), used in the paper, properly credited and are the license and terms of use explicitly mentioned and properly respected? Answer: [Yes] Justification: All existing assets are cited with their original publications and respect their published licenses: MDLM [Sahoo et al., 2024], HyenaDNA [Nguyen et al., 2023], DRAKES [Wang et al., 2024], C TRL -DNA [Chen et al., 2025b], DNA-CRAFT [Awasthi et al., 2026], the AlphaGenome encoder and MPRA fine-tunes, the gReLU library, Gosai MPRA [Gosai et al., 2024], Reddy MPRA [Reddy et al., 2024], and LentiMPRA. The released code is MIT-licensed. Guidelines: • The answer [N/A] means that the paper does not use existing assets. • The authors should cite the original paper that produced the code package or dataset. • The authors should state which version of the asset is used and, if possible, include a URL. • The name of the license (e.g., CC-BY 4.0) should be included for each asset. • For scraped data from a particular source (e.g., website), the copyright and terms of service of that source should be provided. • If assets are released, the license, copyright information, and terms of use in the package should be provided. For popular datasets, paperswithcode.com/datasets 
+
+has curated licenses for some datasets. Their licensing guide can help determine the license of a dataset. • For existing datasets that are re-packaged, both the original license and the license of the derived asset (if it has changed) should be provided. 52 • If this information is not available online, the authors are encouraged to reach out to the asset’s creators. 13. New assets 
+
+Question: Are new assets introduced in the paper well documented and is the documentation provided alongside the assets? Answer: [Yes] Justification: The only new asset released is the GPA sampler code, available under MIT Li-cense at https://github.com/anirbansarkar-cs/gpa-paper-release . The repos-itory README documents installation, environment setup, headline-experiment commands, and a per-experiment hyperparameter cross-reference to Appendix G. No new datasets or pretrained model weights are introduced. Guidelines: • The answer [N/A] means that the paper does not release new assets. • Researchers should communicate the details of the dataset/code/model as part of their submissions via structured templates. This includes details about training, license, limitations, etc. • The paper should discuss whether and how consent was obtained from people whose asset is used. • At submission time, remember to anonymize your assets (if applicable). You can either create an anonymized URL or include an anonymized zip file. 14. Crowdsourcing and research with human subjects 
+
+Question: For crowdsourcing experiments and research with human subjects, does the paper include the full text of instructions given to participants and screenshots, if applicable, as well as details about compensation (if any)? Answer: [N/A] Justification: The work does not involve crowdsourcing or research with human subjects. All biological data are upstream MPRA measurements from previously published assays, used here solely for oracle training and evaluation. Guidelines: • The answer [N/A] means that the paper does not involve crowdsourcing nor research with human subjects. • Including this information in the supplemental material is fine, but if the main contribu-tion of the paper involves human subjects, then as much detail as possible should be included in the main paper. • According to the NeurIPS Code of Ethics, workers involved in data collection, curation, or other labor should be paid at least the minimum wage in the country of the data collector. 15. Institutional review board (IRB) approvals or equivalent for research with human subjects 
+
+Question: Does the paper describe potential risks incurred by study participants, whether such risks were disclosed to the subjects, and whether Institutional Review Board (IRB) approvals (or an equivalent approval/review based on the requirements of your country or institution) were obtained? Answer: [N/A] Justification: No human-subjects research is conducted in this paper. Guidelines: • The answer [N/A] means that the paper does not involve crowdsourcing nor research with human subjects. • Depending on the country in which research is conducted, IRB approval (or equivalent) may be required for any human subjects research. If you obtained IRB approval, you should clearly state this in the paper. 53 • We recognize that the procedures for this may vary significantly between institutions and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the guidelines for their institution. • For initial submissions, do not include any information that would break anonymity (if applicable), such as the institution conducting the review. 16. Declaration of LLM usage 
+
+Question: Does the paper describe the usage of LLMs if it is an important, original, or non-standard component of the core methods in this research? Note that if the LLM is used only for writing, editing, or formatting purposes and does not impact the core methodology, scientific rigor, or originality of the research, declaration is not required. Answer: [N/A] Justification: LLMs were used only for writing, editing, formatting and coding purposes; they did not contribute to the core methodology (the SMC sampler design, theoretical statements, or experimental decisions), scientific rigor, or originality of the research. Guidelines: • The answer [N/A] means that the core method development in this research does not involve LLMs as any important, original, or non-standard components. • Please refer to our LLM policy in the NeurIPS handbook for what should or should not be described. 54
