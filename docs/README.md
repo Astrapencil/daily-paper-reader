@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-08</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-09</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-08 06:52:01 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 04:04:40 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精选19篇论文，精读7篇、速读12篇，重点覆盖大模型幻觉检测与医学推理分割。最值得看的是ESAR用熵方法提升幻觉检测（9.0分），以及SPIRE的空间渐进注入与交互机制用于医学推理分割（8.0分）。普通读者可先读ESAR，了解如何用熵信号判断模型何时“编造”。</p>
+<p>今日共筛出19篇文献（精读7篇、速读12篇），其中两篇9.0分的工作最突出：医学视觉语言RAG中的空间感知关系对齐（SARA），以及面向百万级构建块库的层级反应驱动GFlowNet（HRFlowNet）。</p>
+<p>最值得关注的方向有两个：一是RAG在医学影像和病理场景中“检索什么、如何对齐”的精细化设计（SARA、RAGOR-CT、PathoVERA），二是生成式模型在超大化学库中如何按反应规则做高效搜索（HRFlowNet、Trajectory-Balance）。</p>
+<p>普通读者可先读这两篇9.0分工作的摘要与方法图，再按兴趣从病理推理或抗体亲和力优化中选一篇速读跟进。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,9 +83,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ESAR: How Entropy-Based Methods can improve Hallucination Detection in LLMs">ESAR: How Entropy-Based Methods can improve Hallucination Detection in LLMs</span></li><li><span class="dpr-home-dashboard-paper-title" title="SPIRE: Spatially-grounded Progressive Injection with Reciprocal Exchange for Medical Reasoning Segmentation">SPIRE: Spatially-grounded Progressive Injection with Reciprocal Exchange for Medical Reasoning Segmentation</span></li><li><span class="dpr-home-dashboard-paper-title" title="RACE: Rule-evolving Agentic Context Engineering">RACE: Rule-evolving Agentic Context Engineering</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SARA: Spatially-Aware Relation Alignment with Dynamic Scope Control for Retrieval-Augmented Medical Vision-Language Models">SARA: Spatially-Aware Relation Alignment with Dynamic Scope Control for Retrieval-Augmented Medical Vision-Language Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="HRFlowNet: Hierarchical Reaction-Driven GFlowNet for Million-Scale Building-Block Libraries">HRFlowNet: Hierarchical Reaction-Driven GFlowNet for Million-Scale Building-Block Libraries</span></li><li><span class="dpr-home-dashboard-paper-title" title="Disentangling the causal roles of cell state and abundance in spatial omics">Disentangling the causal roles of cell state and abundance in spatial omics</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>6</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>5</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,9 +96,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="PharmkGPT A KG Enhanced RAG Framework for Reliable Biomedical Question Answering in Alzheimer&#x27;s and Delirium">PharmkGPT A KG Enhanced RAG Framework for Reliable Biomedical Question Answering in Alzheimer&#x27;s and Delirium</span></li><li><span class="dpr-home-dashboard-paper-title" title="Literature-Grounded Bayesian Optimization for Sample-Efficient Molecular and Materials Discovery">Literature-Grounded Bayesian Optimization for Sample-Efficient Molecular and Materials Discovery</span></li><li><span class="dpr-home-dashboard-paper-title" title="Fused Multi-Latent Reasoning: Unified Multimodal Reasoning in Latent Space">Fused Multi-Latent Reasoning: Unified Multimodal Reasoning in Latent Space</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="PathoVERA: Learning and Using Visual Evidence for Generalizable Pathology Reasoning">PathoVERA: Learning and Using Visual Evidence for Generalizable Pathology Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Bridging Scoring and Generation: Trajectory-Balance Learning for Antibody Affinity Maturation">Bridging Scoring and Generation: Trajectory-Balance Learning for Antibody Affinity Maturation</span></li><li><span class="dpr-home-dashboard-paper-title" title="RAGOR-CT: Learning Where and How to Retrieve Organ-Specific Evidence via Reinforcement Learning for 3D CT Radiology Report Generation">RAGOR-CT: Learning Where and How to Retrieve Organ-Specific Evidence via Reinforcement Learning for 3D CT Radiology Report Generation</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>12</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>8</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>4</strong></span></div>
 </section>
 </div>
 

@@ -1,0 +1,581 @@
+Title: RAGOR-CT: Learning Where and How to Retrieve Organ-Specific Evidence via Reinforcement Learning for 3D CT Radiology Report Generation
+
+URL Source: https://arxiv.org/pdf/2612.08414v1
+
+Published Time: Tue, 08 Dec 2026 01:34:51 GMT
+
+Number of Pages: 14
+
+Markdown Content:
+# RAGOR-CT: L EARNING WHERE AND HOW TO RETRIEVE 
+
+# ORGAN -S PECIFIC EVIDENCE VIA REINFORCEMENT LEARNING FOR 3D CT R ADIOLOGY REPORT GENERATION 
+
+A P REPRINT 
+
+Ling Chen 1, Ruoxi Yang 1, Ruinan Jin 1, Sifan Song 2, Pengfei Jin 3,
+
+Michael Bodell 1, Rehab Naeem Khalid 4, Quirin D. Strotzer 5, Dufan Wu 1,∗
+
+> 1
+
+The Ohio State University, Columbus, OH, USA 
+
+> 2
+
+Xi’an Jiaotong-Liverpool University, Suzhou, China 
+
+> 3
+
+Massachusetts General Hospital, Boston, MA, USA 
+
+> 4
+
+SUNY Upstate Medical University, Syracuse, NY, USA 
+
+> 5
+
+University of Regensburg, Regensburg, Germany 
+
+> ∗
+
+Corresponding author 
+
+ABSTRACT 
+
+Generating clinically accurate reports from 3D computed tomography (CT) requires capturing patient-specific findings across multiple anatomical regions. Although retrieval-augmented generation (RAG) provides complementary clinical context, retrieved passages may contain mismatched findings, and query relevance does not guarantee usefulness for report generation. We propose RAGOR-CT 
+
+(Retrieval-Augmented Generation with Organ-wise Reinforcement Learning for CT Radiology Report Generation ), a four-stage framework that jointly learns where and how to retrieve and how to use the selected evidence. First, global and organ-specific CT features are extracted and projected into visual tokens. Second, a frozen base generator combines these tokens with a report-generation prompt to produce a draft report, from which organ-level queries are extracted. Third, organ-wise image and text retrieval identifies candidate evidence from a training-only memory using a trained clinical reranker. Text queries are matched against generated reports from training samples, while the corresponding ground truth reports are retrieved. A shared router selects image-based evidence, text-based evidence, or no external evidence for each organ. Fourth, a retrieval-conditioned generator integrates the selected evidence with the original visual tokens and prompt to produce a complete report. The clinical reranker is first trained to maximize clinical agreement of the retrieved content with the current study. The router and retrieval-conditioned generator are trained jointly using reinforcement learning. Clinical rewards with group relative advantages are used for the router. The generator is optimized using supervised cross-entropy and clinical and language rewards with decoupled group-relative normalization. Experiments on CT-RATE, RAD-ChestCT and Merlin demonstrate the effectiveness of RAGOR-CT for both chest and abdominal CT report generation. 
+
+Keywords 3D CT Radiology Report Generation · Retrieval-Augmented Generation · Organ-wise Retrieval · Adaptive Evidence Selection · Reinforcement Learning 
+
+1 Introduction 
+
+Radiology report generation (RRG) for 3D computed tomography (CT) translates volumetric images into descriptions of clinically relevant findings and impressions Hamamci et al. [2024], Bai et al. [2024], Hamamci et al. [2026a], Blankemeier et al. [2026]. The task requires identifying abnormalities across many slices, associating them with anatomical regions, and summarizing them in a coherent report Chen et al. [2025], Kyung et al. [2026]. Recent advances in visual representations Wald et al. [2026], Cao et al. [2025], efficient visual context modeling Suprijadi et al. [2026], arXiv:2612.08414v1 [cs.CV] 4 Dec 2026 RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Liang et al. [2026a], and clinically guided generation Wang et al. [2026a], Myronenko et al. [2026], Roschewitz et al. [2026] have improved RRG. The generated reports must capture clinically accurate findings, not merely producing fluent language. Retrieval-augmented generation (RAG) supplements visual features with clinical descriptions from existing similar cases Lewis et al. [2020], Song et al. [2024], Park et al. [2026]. Retrieved reports provide examples of relevant findings and additional context for generation, where evidence is organized around organs or detected abnormalities Liang et al. [2026b], Yang et al. [2026], Maye-Lasserre et al. [2026] and incorporated into reasoning and report refinement Mao et al. [2026], Lin et al. [2026]. Adaptive retrieval further supports acquiring information only when needed Asai et al. [2024], Jeong et al. [2024]. Retrieving clinically relevant contents is important in RAG-based RRG, otherwise it may instead deteriorate the performance by introducing incorrect context Maye-Lasserre et al. [2026], Liang et al. [2026c,b], Yang et al. [2026]. Image similarity does not guarantee matching pathology, while text retrieval depends on the accuracy and completeness of its generated query. Directly matching an incomplete draft to reference sentences may favor descriptions that repeat the model’s existing predictions. Evidence needs can also vary across organs within the same examination. A suitable strategy should therefore learn where to retrieve by selecting organs and how to retrieve by choosing image or text search, while retaining the option to skip retrieval. Because query relevance does not guarantee usefulness to the generator, retrieval decisions should be evaluated by their effect on the final report rather than candidate similarity alone. We propose RAGOR-CT , a framework that jointly learns organ-wise retrieval and report generation through reinforce-ment learning (RL). Given global and organ-specific CT features, a shared router selects image-to-image retrieval, text-to-text retrieval, or no retrieval for each organ. Image retrieval returns reference paragraphs from visually similar training cases. Text retrieval matches the current organ description against descriptions generated by the same frozen base model for training cases, returning their paired ground-truth organ paragraphs as evidence. A clinical reranker then selects one evidence paragraph for each retrieved organ. The generator combines the selected evidence with the original CT features to produce a complete report. The retrieval database only contains training cases and no reference reports from the same patient are needed. To connect retrieval decisions with report quality, we jointly optimize the router and generator using online sampled reports with reward-driven generation and information acquisition Delbrouck et al. [2022], Jin et al. [2025]. Learning signals are derived from groups of sampled reports Shao et al. [2024], with organ- and report-level clinical rewards guiding the router. The generator is optimized with clinical and language rewards, normalized separately before combination Liu et al. [2026], together with supervised report loss. Both components learn from the same sampled reports, allowing evidence selection and use to adapt together while the visual encoders and clinical reranker remain frozen. Our main contributions are as follows: • We introduce an organ-wise RAG framework that learns where and how to retrieve for 3D CT reporting, combining adaptive retrieval decisions, paired reference evidence, and clinical reranking to support complete report generation. • We develop joint online RL for the router and report generator, aligning retrieval with final report quality through organ- and report-level clinical rewards for routing and clinical and language rewards for report generation. • Experiments on CT-RATE Hamamci et al. [2026a] and Merlin Blankemeier et al. [2026] demonstrate the effectiveness of RAGOR-CT for chest and abdominal CT report generation, while evaluation on RAD-ChestCT Draelos et al. [2021] demonstrates external generalization. 
+
+2 Related Work 
+
+2.1 Radiology Report Generation 
+
+Early radiology report generation methods primarily focus on 2D chest X-rays, modeling report structure with memory-augmented Transformers, as in R2Gen Chen et al. [2020], or aligning visual features with a frozen large language model (LLM), as in R2GenGPT Wang et al. [2023]. For 3D CT, CT2Rep Hamamci et al. [2024] combines autoregressive report generation with longitudinal information. Multimodal approaches include M3D Bai et al. [2024] and CT-CHAT Hamamci et al. [2026a] for volumetric image understanding and report generation, and Merlin Blankemeier et al. [2026] for transferable representations from abdominal CT images and reports. To capture local findings, Reg2RG Chen et al. [2025] combines local and global features through region–report alignment, while MedRegion-CT Kyung et al. 2RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT INFERENCE          
+
+> 1CT features 2Base queries 3Organ-wise retrieval + routing 4Report generation
+> 3D CT TotalSegmentator Visual encoders
+> masks
+> Global Organ 1 Organ M
+
+⋯
+
+> Projectors → tokens Z Prompt P
+
+Base generator         
+
+> Draft
+> Organ Queries q𝒐
+> Organ-wise memory
+> Img2Img ( 𝐯 𝒐 )Txt2Txt ( q𝒐 )
+> Top-50 / organ
+> Clinical reranker
+> Top-1 / modality
+> State 𝒔 𝒐
+> tokens Z + retrieval evidences
+> Learned router
+> Visual Z Prompt P
+> Learned generator E*
+> Final report
+> Y
+> TRAINING Same CT · G sampled trajectories State 𝒔 𝒐
+> Same preparation (steps 1–3)
+> Router 𝝅 "
+> Sample per organ
+> G evidence sets
+> E¹ E² Eᴳ
+
+⋯ Generator    
+
+> Visual Z Prompt P G complete reports
+> Y¹ Y²
+
+⋯ Yᴳ Rewards  
+
+> Clinical + NLG
+> GT
+> Router update
+> Report + organ clinical rewards
+> Group-relative advantage → policy gradient + entropy
+> Generator update
+> NLG + clinical rewards → separate group normalization
+> Decoupled group-relative advantage + supervised cross-entropy
+> Forward Training update
+> Visual index Text index
+
+⋯
+
+> Skip Image retrieval Text retrieval
+> per organ
+
+Figure 1: Overview of RAGOR-CT. Top: inference. Global and organ-specific CT features are projected into visual tokens. A base generator produces a draft report and organ-level queries. Image-to-image and text-to-text retrieval, followed by clinical reranking, provides one evidence candidate per organ and modality. The learned router selects image-based evidence, text-based evidence, or no evidence through argmax selection. The generator combines the selected evidence with the visual tokens and prompt to produce a complete report. Bottom: joint training. For the same CT, the router samples G evidence configurations, and a shared generator produces G reports. Report- and organ-level clinical rewards guide the router through group-relative policy gradients and entropy regularization. The generator is optimized using separately normalized clinical and NLG rewards, together with supervised cross-entropy on the reference report. [2026] uses region-aware tokenization and pseudo-mask guidance. COLIPRI Wald et al. [2026], ViSD-Boost Cao et al. [2025], and SuPreM Li et al. [2024] further improve volumetric representations through pretraining. Our work complements these representation and grounding approaches by learning which organs benefit from external evidence and how to retrieve it. 
+
+2.2 Retrieval-Augmented Generation 
+
+RAG uses information from an external corpus to support language generation Lewis et al. [2020]. Adaptive approaches learn when to retrieve and evaluate outputs through self-reflection (Self-RAG Asai et al. [2024]), or select retrieval strategies according to question complexity (Adaptive-RAG Jeong et al. [2024]). In radiology, LaB-RAG Song et al. [2024] combines predicted finding labels with retrieved reports to guide generation. For 3D CT, CT-Agent Mao et al. [2026] integrates anatomical reasoning tools with examples retrieved from memory. Organ-wise approaches include AdaRAG-CT Liang et al. [2026b], which supplements visual features with textual evidence and learns retrieval timing during decoding, and CPR-RAG Yang et al. [2026], which reranks candidates using clinical priors and removes uninformative normal descriptions from the retrieved context. Rather than relying on candidate relevance alone, our approach optimize the retrieval with report generation jointly using clinical rewards from generated reports. 
+
+2.3 Reinforcement Learning 
+
+RL uses reward feedback to optimize generated outputs beyond token-level supervision. Group Relative Policy Optimization (GRPO) Shao et al. [2024] estimates advantages by comparing rewards within groups of sampled responses, without a separate value model. Group reward-Decoupled Normalization Policy Optimization (GDPO) Liu et al. [2026] supports multiple rewards by normalizing each separately before combining their advantages. In 3D CT 3RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+reporting, Astra Wang et al. [2026a] uses clinical rewards to improve diagnostic consistency across anatomical regions, while NV-Reason-CT Myronenko et al. [2026] applies GRPO with verifiable rewards based on chest and abdominal abnormalities. RadAgent Roschewitz et al. [2026] learns diagnostic tool selection and use for stepwise CT interpretation and report generation. Our work jointly optimizes organ-wise retrieval and report generation using the same online sampled reports. Organ- and report-level clinical rewards guide the router’s retrieval and modality decisions, while clinical and language rewards optimize the generator, allowing evidence selection and use to adapt together. 
+
+3 Methodology 
+
+3.1 Overview 
+
+We propose RAGOR-CT , an organ-wise retrieval-augmented framework that jointly learns evidence selection and 3D CT report generation. As shown in Fig. 1, the framework consists of visual feature extraction, base report generation, organ-wise retrieval and routing, and retrieval-conditioned report generation. The upper part shows the inference pipeline, while the lower part illustrates joint training. Given a CT volume Xi from study i, TotalSegmentator Wasserthal et al. [2023] provides organ masks. Frozen visual encoders Hamamci et al. [2026a], Cao et al. [2025], Blankemeier et al. [2026], Li et al. [2024] extract a global feature 
+
+vgi ∈ Rdg and organ-specific features {voi ∈ Rdo }o∈O , where O is the set of organs, M = |O| is the number of organs, and dg and do are the corresponding feature dimensions. Independent projectors map both global and organ-specific features into the LLM embedding space: 
+
+zbi = fb(vbi ), b ∈ { g} ∪ O , (1) where fb is the projector for feature type b, and zbi is the resulting visual token. The M + 1 visual tokens form 
+
+Zi = {zbi }b∈{ g}∪O .We insert Zi into the report generation prompt P to form multimodal input ePi. A frozen base generator uses ePi to produce a draft report bY0,i . Organ-specific queries are extracted from the draft and used together with the organ visual features to retrieve evidence from training cases. After clinical reranking, a shared router selects image-based evidence, text-based evidence, or no retrieval for each organ. The final generator combines the original visual features, the report-generation prompt, and the selected evidence to the final report. During joint training, multiple retrieval configurations are sampled for the same CT. Report- and organ-level clinical rewards optimize the router, while clinical and language rewards, together with supervised cross-entropy, optimize the generator. 
+
+3.2 Organ-specific Clinical Evidence Retrieval 3.2.1 Dual-Modality Organ Retrieval 
+
+Let Ao(·) denote a rule-based organ-specific text extraction function that extracts the text associated with organ o, and let T (·) denote a frozen CXR-BERT text encoderHamamci et al. [2026a]. The query for study i and its embedding are: 
+
+qoi = Ao( bY0,i ), qoi = T (qoi ). (2) We build the retrieval memory from training studies only. For each study j and organ o, we store its visual feature 
+
+voj , generated organ-specific description embedding toj = T (Ao( bY0,j )) , and paired organ-specific reference paragraph 
+
+Y o, ∗ 
+
+> j
+
+= Ao(Y ∗ 
+
+> j
+
+), where Y ∗ 
+
+> j
+
+is the reference report. The same frozen base generator produces descriptions for both query and memory cases. Cosine similarity was used for preliminary image-to-image and text-to-text retrieval: 
+
+so,img  
+
+> i,j
+
+= cos( voi , voj ), so,txt  
+
+> i,j
+
+= cos( qoi , toj ). (3) For each organ and modality m ∈ { img , txt }, we retain the top K = 50 training cases as the candidate pool Co,m i
+
+Lewis et al. [2020]. For text retrieval, the generated organ-specific description embedding toj are used only for matching, while Y o, ∗ 
+
+> j
+
+, the paired ground truth organ paragraph of the retrieved training case is returned as evidence. Image retrieval returns the corresponding ground truth paragraph in the same way. 4RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+3.2.2 Clinically Aware Reranking 
+
+Cosine similarity retrieves related cases but does not directly measure clinical agreement. We therefore train a shared multilayer perceptron (MLP) reranker Rϕ, where ϕ denotes its parameters. For candidate j ∈ C o,m i , we encode its reference organ paragraph as coj = T (Y o, ∗ 
+
+> j
+
+). The input ro,m i,j = [ voi ; qoi ; coj ; eo; em], where voi is the current organ visual feature, qoi is the generated query embedding, coj is the candidate paragraph embedding, eo ∈ { 0, 1}M is the one-hot indicator of organ o, and em ∈ { 0, 1}2 is the one-hot indicator of the retrieval modality m ∈ { img , txt }. The reranker predicts bf o,m i,j = Rϕ(ro,m i,j ) ∈ [0 , 1] .The target is the organ-level clinical agreement f oi,j = F1( ℓoi , ℓoj ), where ℓoi and ℓoj are the studies’ clinical labels for organ o. We train the reranker on candidate pairs S using mean squared error: 
+
+ϕ∗ = arg min 
+
+> ϕ
+
+1
+
+|S| 
+
+X
+
+> (i,j,o,m )∈S
+
+ Rϕ(ro,m i,j ) − f oi,j 
+
+2 . (4) This supervision measures organ-level clinical agreement between studies, rather than the quality of the whole generated report. The trained reranker is frozen and selects one paragraph per organ and retrieval modality: 
+
+jo,m,⋆ i = arg max 
+
+> j∈C o,m i
+
+Rϕ∗ (ro,m i,j ),Eo,m i = Y o, ∗
+
+> jo,m,⋆ i
+
+, (5) where jo,m,⋆ i denotes the index of the highest-scoring candidate for organ o and modality m, and Eo,m i is its corre-sponding ground-truth organ paragraph used as retrieval evidence. Each organ thus has an image-based and a text-based evidence candidate before routing. 
+
+3.3 Adaptive Retrieval and Report Generation 
+
+The shared router decides which evidence to use for each organ. Its input is the organ-specific state: 
+
+soi =
+
+h
+
+vgi ; voi ; eo; ho,img  
+
+> i
+
+; ho,txt 
+
+> i
+
+i
+
+, (6) where eo is a one-hot encoding of organ o, and ho,m i = T (Eo,m i ) is the embedding of the reranked evidence. The router, parameterized by ψ, predicts πψ (aoi | soi ), where aoi denotes the retrieval action for organ o in study i:
+
+aoi ∈ U = {Skip , Img2Img , Txt2Txt }.
+
+Img2Img and Txt2Txt select Eo, img  
+
+> i
+
+and Eo, txt  
+
+> i
+
+, respectively, while Skip uses no external evidence. The selected paragraphs are labeled with their corresponding organ names (e.g., lung or heart) and combined into the retrieval context 
+
+Ei.The generator models pθ (Y | Zi, P, E i), where Y denotes the generated complete radiology report, Zi represents the visual tokens, P is the report generation prompt, and Ei is the selected retrieval evidence. Here, θ denotes the generator’s Low-Rank Adaptation (LoRA) parameters Hu et al. [2021], while the remaining weights stay frozen during joint training. At inference, the learned router selects the action with the highest probability for each organ: 
+
+ao,⋆ i = arg max  
+
+> a∈U
+
+πψ (a | soi ). (7) These actions form evidence E⋆i , and the learned generator produces one report by greedy decoding from pθ (· | 
+
+Zi, P, E ⋆i ).
+
+3.4 Joint Optimization of Router and Generator 
+
+We jointly train the router and generator. For each training case, the router samples G action configurations, resulting in 
+
+G evidence contexts. The shared generator then produces one complete report for each context. Omitting the study index i for simplicity, the samples are 
+
+ao, (k) ∼ πψ (· | so),Y (k) ∼ pθ (· | Z, P, E (k)), k = 1 , . . . , G. (8) 5RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Here, E(k) denotes the selected organ-specific evidence, Y (k) is the generated report, and Y ∗ is the reference report. Inspired by GRPO Shao et al. [2024], we normalize rewards within each case’s rollout group. For a reward vector 
+
+r = ( r1, . . . , r G), we define: 
+
+NG(r)k = rk − ¯rσr + ϵ , (9) where ¯r and σr are the mean and standard deviation, and ϵ > 0 ensures numerical stability. 
+
+3.4.1 Router Optimization 
+
+The router learns from the clinical quality of reports generated with its selected evidence. A frozen clinical label extractor C(·) measures agreement with the reference report at report and organ levels. For CT-RATE, C(·) is a fine-tuned RadBERT Yan et al. [2022], Hamamci et al. [2026a] classifier covering 18 abnormalities; for Merlin, we fine-tune ModernBERT Warner et al. [2025] covering 30 abnormalities. 
+
+Rclin  
+
+> k
+
+= F1 
+
+
+
+C(Y (k)), C (Y ∗)
+
+
+
+,Rorgan  
+
+> k,o
+
+= F1 
+
+
+
+C(Y (k))|Io , C (Y ∗)|Io
+
+
+
+,
+
+(10) where C(·)|Io means the labels that are relevant to organ o only. For each organ action, we combine the report-level reward with its corresponding organ-level reward: 
+
+Rrouter  
+
+> k,o
+
+= αR clin  
+
+> k
+
++ (1 − α)Rorgan  
+
+> k,o
+
+, (11) where α ∈ [0 , 1] balances whole-report and organ-specific clinical agreement. For each organ, we collect the rewards as Rrouter  
+
+> o
+
+= ( Rrouter 1,o , . . . , R router  
+
+> G,o
+
+) and compute the advantage Arouter  
+
+> k,o
+
+=
+
+NG(Rrouter  
+
+> o
+
+)k. Thus, rewards are normalized across trajectories separately for each organ. The router loss is: 
+
+Lrouter = − 1
+
+GM 
+
+> G
+
+X
+
+> k=1
+
+X
+
+> o∈O
+
+Arouter  
+
+> k,o
+
+log πψ (ao, (k) | so). (12) Although the advantages are organ-specific, all terms jointly update the same shared router parameters ψ. To encourage exploration, we also maximize the mean policy entropy Mnih et al. [2016] Hrouter = 1
+
+> M
+
+P 
+
+> o∈O
+
+H(πψ (· | so)) , where 
+
+H denotes entropy. 
+
+3.4.2 Generator Optimization 
+
+The generator uses the report-level clinical reward Rclin  
+
+> k
+
+and the natural language generation (NLG) reward RNLG  
+
+> k
+
+. The latter is a weighted sum of BLEU Papineni et al. [2002], METEOR Banerjee and Lavie [2005], and ROUGE-L Lin [2004] between the generated and reference reports. Following the reward-decoupled normalization principle of GDPO Liu et al. [2026], we normalize the two rewards separately before combining them: 
+
+Agen  
+
+> k
+
+= ρ NG(RNLG )k + (1 − ρ) NG(Rclin )k, (13) where Ru = ( Ru 
+
+> 1
+
+, . . . , R uG) for u ∈ { NLG , clin } and ρ ∈ [0 , 1] balances NLG reward and clinical reward. The generator’s policy-gradient loss is: 
+
+LRL = − 1
+
+G
+
+> G
+
+X
+
+> k=1
+
+Agen  
+
+> k
+
+log pθ (Y (k) | Z, P, E (k)). (14) We also retain teacher-forced cross-entropy on the current CT’s reference report across all G sampled evidence contexts: 
+
+LSFT = − 1
+
+GL ∗
+
+> G
+
+X
+
+> k=1
+> L∗
+
+X
+
+> t=1
+
+log pθ (y∗ 
+
+> t
+
+| y∗
+
+> <t
+
+, Z, P, E (k)), (15) where Y ∗ = ( y∗ 
+
+> 1
+
+, . . . , y ∗ 
+
+> L∗
+
+) is the reference report and L∗ is its length. 6RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+3.4.3 Joint Objective 
+
+The overall loss is: Ljoint = λRLrouter + λGLRL 
+
++ λSFT LSFT − λH Hrouter , (16) where λ coefficients balance the loss terms. Only the router ψ and generator LoRA parameters θ are updated, while all other components remain frozen during joint training. 
+
+4 Experiments 
+
+4.1 Datasets 
+
+We evaluate our method on two chest CT datasets and one abdominal CT dataset. 
+
+CT-RATE Hamamci et al. [2026a] contains 50,188 reconstructed non-contrast chest CT volumes from 25,692 examina-tions of 21,304 patients, with paired radiology reports and 18 abnormality labels. We follow the official patient-level split of 47,149 training and 3,039 validation volumes. After excluding cases for which the required pre-extracted visual features were unavailable, 46,407 training and 2,987 validation volumes remain for our experiments. For external chest CT evaluation, we use RAD-ChestCT Draelos et al. [2021], which provides 3,630 publicly released CT volumes from Duke University, with annotations covering 84 abnormalities and 52 anatomical locations. We map compatible abnormality labels to the CT-RATE label space to evaluate cross-institutional generalization. For abdominal CT, we use Merlin Blankemeier et al. [2026], which provides 25,494 CT scans from 18,317 patients with paired radiology reports. Following the official dataset split, we use 15,309 training studies for model development and 5,125 test studies for evaluation. We do not use the validation split. 
+
+4.2 Implementation Details 
+
+We used Llama-3.1-8B-Instruct Grattafiori et al. [2024] as the report-generation backbone and TotalSegmenta-tor Wasserthal et al. [2023] to obtain anatomical masks. For chest CT, CT-CLIP Hamamci et al. [2026a] provided a 512-dimensional global feature, while ViSD-Boost Cao et al. [2025] extracted 256-dimensional features for the lungs, heart, esophagus, and aorta. For abdominal CT, Merlin Blankemeier et al. [2026] provided a 2048-dimensional global feature, while SuPreM Li et al. [2024] extracted 192-dimensional features for four anatomical groups: hepatobiliary, pancreas–spleen, genitourinary, and bowel–vascular. Independent two-layer MLP projectors mapped these features into the LLM embedding space, producing five visual tokens per CT. We first trained the projectors with the LLM frozen, followed by supervised fine-tuning with LoRA Hu et al. [2021], using rank r = 128 and scaling factor αLoRA = 256 . The respective learning rates were 10 −4 and 2 × 10 −5, with AdamW and a warmup–cosine schedule. A frozen copy of the resulting base model generated organ queries. For each organ and retrieval modality, cosine search retrieved 50 candidates, and the clinical reranker retained one paragraph before routing. Joint training sampled G = 4 routing and report trajectories per CT. Clinical rewards were computed using a fine-tuned RadBERT classifier Yan et al. [2022], Hamamci et al. [2026a] covering 18 abnormalities for CT-RATE. For Merlin, we fine-tuned ModernBERT Warner et al. [2025] to classify 30 clinical findings. The NLG reward combined BLEU-4, METEOR, and ROUGE-L with weights 5/11 , 5/11 , and 1/11 , respectively. We set α = 0 .4 and ρ = 0 .1 for the router and generator reward combinations, respectively. Both policy-gradient loss weights were set to 1.0, while the supervised and entropy regularization weights were set to 0.01 and 0.001, respectively. Joint training was performed on 32 NVIDIA A100 GPUs for 2,000 steps, taking approximately 40 hours. We used AdamW to optimize both the router and generator, with learning rates of 10 −4 and 10 −6, respectively. 
+
+4.3 Evaluation Metrics 
+
+Following previous work Myronenko et al. [2026], Liang et al. [2026b], Mao et al. [2026], we use dataset-specific evaluation metrics. 
+
+CT-RATE. For NLG evaluation, we report BLEU-1/4 Papineni et al. [2002], ROUGE-L Lin [2004], and ME-TEOR Banerjee and Lavie [2005]. For clinical evaluation, we report clinical efficacy (F1, precision, and recall) and RadGraph-F1 Delbrouck et al. [2022]. 
+
+RAD-ChestCT. We evaluate clinical efficacy using F1, precision, and recall over the mapped abnormality labels. 7RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Table 1: Report-generation performance on CT-RATE. Baseline results are taken from the original publications.                                                                                                                  
+
+> Method Clinical Efficacy RadGraph-F1 NLP F1 PRB-1 B-4 R-L MET CT2Rep Hamamci et al. [2024] 0.160 0.435 0.128 0.267 0.372 0.213 –0.197 Merlin Blankemeier et al. [2026] 0.160 0.295 0.112 –0.231 0.099 –0.148 CT-CHAT Hamamci et al. [2026a] 0.184 0.450 0.158 0.200 0.498 –0.581 0.311 BTB3D Hamamci et al. [2026b] 0.258 0.260 0.260 –0.439 0.213 –0.223 SAMF Hosseini et al. [2025] ––––0.440 0.261 0.417 0.417 CT-Agent Mao et al. [2026] 0.420 0.423 0.477 –0.502 0.231 0.490 0.425 U-VLM Shi et al. [2026] 0.414 0.491 0.429 –0.474 0.256 ––AdaRAG-CT Liang et al. [2026b] 0.480 0.502 0.520 –0.496 0.242 0.354 0.246 Suprijadi et al. Suprijadi et al. [2026] 0.495 0.528 0.467 –0.460 0.203 0.280 0.235 NV-REASON-CT Myronenko et al. [2026] 0.592 ––––0.115 0.214 0.192 RAD3D-Prefix Sharma et al. [2026] –––0.288 ––0.426 0.469
+> Balancing Retrieved Heng et al. [2026] 0.348 ––0.284 ––0.388 0.361
+> RAGOR-CT (ours) 0.517 0.551 0.537 0.302 0.500 0.247 0.360 0.225
+
+Table 2: External clinical evaluation on RAD-ChestCT. Baseline results are taken from the original publications.                            
+
+> Method F1 PRCT-CHAT Hamamci et al. [2026a] 0.182 0.382 0.171 BTB3D Hamamci et al. [2026b] 0.266 0.272 0.329 RadFM Wu et al. [2025] 0.069 0.283 0.044 M3D-LaMed Bai et al. [2024, 2026] 0.113 0.269 0.080 DCP-PD Wang et al. [2026b] 0.395 0.443 0.418 EXACT-CHAT Bai et al. [2026] 0.289 0.469 0.298 NV-REASON-CT Myronenko et al. [2026] 0.4854 0.5101 0.4943 RAGOR-CT (ours) 0.4218 0.4938 0.4900
+
+Merlin. For NLG evaluation, we report BLEU-4 Papineni et al. [2002], ROUGE-L Lin [2004], and BERTScore Zhang et al. [2019]. For clinical evaluation, we report RadGraph-F1 Delbrouck et al. [2022]. We additionally conducted a blinded reader study with three radiology residents on 50 abdominal CT cases. Each case included the CT volume, ground-truth report, and two anonymized reports generated by RAGOR-CT and NV-REASON-CT Myronenko et al. [2026]. The radiologists assessed clinical accuracy and determine which generated report is better or whether the two are comparable. 
+
+4.4 Comparison with State-of-the-Art Methods 
+
+We compare RAGOR-CT with existing state-of-the-art methods for 3D CT report generation. Baseline results are taken from the original publications. 
+
+CT-RATE. As shown in Table 1, RAGOR-CT achieves the highest reported precision (0.551), recall (0.537), and RadGraph-F1 (0.302) among the compared methods. It also achieves the second-highest clinical F1 (0.517) and BLEU-1 (0.500). These results show competitive clinical accuracy, although some existing methods achieve higher language-generation scores. 
+
+RAD-ChestCT. Table 2 presents the external clinical evaluation. RAGOR-CT achieves F1, precision, and recall of 0.4218, 0.4938, and 0.4900, respectively, ranking second among the reported results for all three metrics. These results suggest promising cross-institutional generalization. 
+
+Merlin. As shown in Table 3, RAGOR-CT achieves a BLEU-4 score of 0.1397, BERTScore of 0.579, and RadGraph-F1 of 0.3741, the highest reported values in the table. Its ROUGE-L score of 0.332 is slightly below NV-REASON-CT (0.336). These results suggest that the proposed framework is also effective for abdominal CT report generation. The reader study results are summarized in Table 4. All three readers favored RAGOR-CT over NV-REASON-CT. Readers 8RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Table 3: Report-generation performance on Merlin. Baseline results are taken from the original publications.                             
+
+> Method BLEU-4 ROUGE-L BERTScore RadGraph-F1 Med3DVLM Bai et al. [2024] 0.004 0.079 0.256 0.010 MedGemma 1.5 Sellergren et al. [2026] 0.124 0.106 0.361 0.032 Merlin Blankemeier et al. [2026] 0.063 0.285 0.551 0.237 Jolia Khlaut et al. [2026] 0.119 0.323 0.567 0.317 NV-REASON-CT Myronenko et al. [2026] 0.077 0.336 0.579 0.322
+> RAGOR-CT (ours) 0.140 0.332 0.579 0.374
+
+Table 4: Blinded reader study on 50 abdominal CT cases. Three readers independently compare RAGOR-CT and NV-REASON-CT in terms of clinical accuracy. Results are reported as counts.               
+
+> Reader RAGOR-CT ↑Comparable NV-REASON-CT ↑
+> Reader 1 46 22Reader 2 36 12 2Reader 3 17 27 6
+
+Table 5: Ablation study of RAGOR-CT on the CT-RATE validation set. All variants are trained separately.                                 
+
+> Method Clinical F1 RadGraph-F1 B-4 R-L Base (w/o Retrieval) 0.455 0.248 0.205 0.315 Img2Img Only 0.496 0.280 0.227 0.330 Txt2Txt Only 0.492 0.285 0.235 0.340 Img2Img + Txt2Txt 0.497 0.295 0.229 0.345 w/o Clinical Reranker 0.474 0.271 0.215 0.317 Base-query Txt2Txt 0.499 0.291 0.244 0.352
+> RAGOR-CT (Full) 0.517 0.302 0.247 0.360
+
+1 and 2 preferred RAGOR-CT in 46 and 36 of 50 cases, while Reader 3 rated most cases as comparable but still favored RAGOR-CT more often. 
+
+4.5 Ablation Studies 
+
+Table 4.5 presents the ablation results for the full model and six separately trained variants on the CT-RATE validation set. Base uses no retrieval. Img2Img Only and Txt2Txt Only restrict retrieval to a single modality. Img2Img + Txt2Txt uses evidence from both retrieval modalities without router selection. w/o Clinical Reranker selects evidence using cosine similarity alone. Base-query Txt2Txt uses the matched base-generated query as evidence instead of the paired ground-truth paragraph. The full model achieves the highest clinical F1 and RadGraph-F1, improving over Base from 0.455 to 0.517 and from 0.248 to 0.302, respectively. Both Img2Img-only and Txt2Txt-only variants outperform Base. Combining both modalities without learned routing further improves RadGraph-F1 to 0.295 but remains below the full model. Removing clinical reranking reduces clinical F1 and RadGraph-F1 to 0.474 and 0.271, respectively. Using retrieved base-generated queries as evidence also lowers performance, supporting the use of paired ground-truth paragraphs. The full model also achieves the highest BLEU-4 and ROUGE-L. Together, these results support the benefits of dual-modality retrieval, clinical reranking, paired reference evidence, and learned routing. 
+
+4.6 Clinical Reranking Analysis 
+
+Table 6 compares organ-level clinical F1 before and after reranking for both retrieval modalities on the CT-RATE validation set. Reranking improves clinical agreement across all four organs. For the lungs, F1 increases from 0.438 to 0.549 for Img2Img and from 0.377 to 0.531 for Txt2Txt. Txt2Txt retrieval also shows a substantial improvement for the aorta, from 0.641 to 0.824. These results indicate that clinical reranking selects better evidence. 9RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Table 6: Organ-level clinical F1 before and after clinical reranking on the CT-RATE validation set. ∆ denotes the improvement. Scores after reranking are shown in bold. 
+
+Img2Img Txt2Txt Organ Before After ∆ Before After ∆
+
+Lung 0.438 0.549 +0 .110 0.377 0.531 +0 .154 
+
+Heart 0.823 0.884 +0 .061 0.763 0.884 +0 .120 
+
+Esophagus 0.779 0.866 +0 .087 0.814 0.866 +0 .053 
+
+Aorta 0.758 0.826 +0 .068 0.641 0.824 +0 .184 Ground Truth Report 
+
+Findings: Trachea, both main bronchi are open. Calcific plaques were observed in the aorta and coronary arteries. Other mediastinal main vascular structures, heart contour, size are normal. Thoracic aorta diameter is normal. Pericardial effusion-thickening was not observed. Thoracic esophagus calibration was normal and no significant tumoral wall thickening was detected. Millimetric lymph nodes that do not reach pathological size and appearance are observed in the mediastinum. When examined in the lung parenchyma window; adrenal glands. Cortical hypodense lesions were observed in both kidneys. Bone structures in the study area are natural. Vertebral corpus heights are preserved. Sequela fibrotic changes are observed in both lung parenchyma, especially in the upper lobes. Calcification and thickening are observed in the bilateral posterior and diaphragmatic pleural leaflets. There are fibrotic changes and reticular densities in the subpleural area of both lungs. There are nodules, some of which are calcific, in both lung parenchyma, the larger ones reaching 8 mm in the right middle lobe. In upper abdominal sections, a hypodense lesion of approximately 12 mm in size in liver segment 7, which cannot be characterized in this examination, is observed. There are calcifications and thickenings in both 
+
+Impression: Sequelae fibrotic changes in both lungs, reticular densities, millimetric nodules, calcification and thickening in the pleura secondary to previous pleura in a patient with a history of previous TB. Uncharacterized hypodense lesion in the liver. Calcifications and thickenings in both adrenal glands. 
+
+Base Report 
+
+Findings: Trachea and both main bronchi are open. No occlusive pathology was detected in the trachea and both main bronchi. There is minimal peribronchial thickening in both lungs. Minimal emphysematous changes were observed in both lungs, more prominent on the right. In addition, there are sometimes linear atelectasis in both lungs. A few millimetric nonspecific nodules were also observed in both lungs. No mass or infiltrative lesion was detected in both lungs. Mediastinal structures cannot be evaluated optimally because contrast material is not given. As far as can be observed: Heart contour and size are normal. The widths of the mediastinal main vascular structures are normal. There are atheromatous plaques in the coronary arteries. Especially the LAD has an appearance that may belong to stents. No pleural or pericardial effusion was detected. There are no pathologically enlarged lymph nodes in the mediastinum and hilar regions. No pathological wall thickness increase was observed in the esophagus within the sections. There is a sliding type hiatal hernia at the lower end of the esophagus. No upper abdominal free fluid-collection or pathologically enlarged lymph nodes were observed in the sections. Vertebral corpus heights, alignments and densities within the sections are normal. Intervertebral disc distances are preserved. The neural foramina are open. 
+
+Impression: Stent in LAD , minimal atherosclerotic changes in coronary arteries. 
+
+Organ Evidence: Lung 
+
+The trachea is minimally deviated to the right and both main bronchi are open. No lymphadenopathy was detected in the mediastinum, at the level of both lung hilum, and in the bilateral axillae in pathological size and appearance. When examined in the lung parenchyma window; Sequelae fibrotic densities and calcific plaques and nodules are observed in the upper lobe apical segments of both lungs. There are bronchiectatic changes, which are more pronounced in the posterior part of the upper lobe of the right lung. Calcific nodules and sequelae band densities are also observed in the right lung lower lobe superior segment. Minimal emphysematous changes are observed in the upper lobes of both lungs. No mass was observed in both lungs. No pleural effusion was observed. Diffuse sequelae fibrotic densities, calcific plaque and nodules in both lungs (secondary to previous TB) Hepatosteatosis. 
+
+Organ Evidence: Aorta 
+
+Calcified atherosclerotic changes in the wall of the thoracic aorta and coronary artery and stent materials in the coronary artery were observed. Calibration of thoracic main vascular structures is natural. No dilatation was detected in the thoracic aorta. Atherosclerotic changes. 
+
+RAGOR-CT Report 
+
+Findings: Trachea, both main bronchi are open. No occlusive pathology was detected in the lumen of the trachea and both main bronchi. The mediastinum could not be evaluated optimally in the non-contrast examination. As far as can be seen; Mediastinal structures were normal. Heart contour size is natural. Pericardial effusion-thickening was not observed. Calcific atheroma plaques were observed in the thoracic aorta and coronary arteries. Thoracic esophagus calibration was normal and no significant pathological wall thickening was detected. Lymph nodes with short axes less than 1 cm that did not reach pathological dimensions were observed in the upper-lower paratracheal area. When examined in the lung parenchyma window; Sequelae fibrotic densities accompanied by calcifications at apical levels in both lungs, sequela fibrotic changes in left lung inferior lingular segment and right lung middle lobe medial segment, pleuroparenchymal sequelae density increases in apexes, subpleural nodules measuring 5 mm in diameter on the right and 4.8 mm in diameter on the left, some of which are calcified , were observed. In addition, millimetric nonspecific pulmonary nodules were observed in both lungs. Upper abdominal organs included in sections are normal. No space-occupying lesion was detected in the liver that entered the cross-sectional area. Bilateral adrenal glands were normal and no space-occupying lesion was detected. Bone structures in the study area are natural. Vertebral corpus heights are preserved. There are diffuse degenerative changes in bone structures. 
+
+Atherosclerotic changes were observed in the thoracoabdominal aorta and its branches. Millimeter sized stable lymph nodes are observed in the mediastinum. 
+
+Impression: Stable sequela fibrotic changes in both lungs. Nonspecific stable pulmonary nodules in both lungs. 
+
+Figure 2: Qualitative comparison on CT-RATE. We show the input CT, reference report, baseline report, retrieved evidence, and RAGOR-CT report. Red marks baseline statements unsupported by the reference. Blue and green highlight lung and aorta findings, respectively, in the reference and RAGOR-CT reports. 
+
+4.7 Qualitative Analysis 
+
+Figure 2 presents a qualitative comparison with the retrieved lung and aortic evidence. The baseline reports pulmonary nodules and coronary atherosclerosis but misses prominent bilateral fibrotic changes and aortic calcification. It also introduces reference-unsupported findings, including emphysema, peribronchial thickening, a suspected LAD stent, and hiatal hernia. The retrieved lung evidence describes bilateral apical fibrosis and calcified pulmonary nodules, providing reference-consistent information absent from the baseline. The aortic evidence similarly includes thoracic aortic and coronary calcifications, but also contains a coronary stent description unsupported by the reference. Thus, the retrieved context contains both relevant and mismatched clinical information. The final RAGOR-CT report better captures bilateral fibrotic changes, calcified pulmonary nodules, and aortic/coronary calcific plaques, without repeating several unsupported findings from the baseline or retrieved passages. These observations are consistent with selective evidence use: the final report achieves better coverage of reference-supported pulmonary and vascular findings rather than simply reproducing the retrieved descriptions. 
+
+5 Conclusion 
+
+We presented RAGOR-CT, an organ-wise retrieval-augmented framework that jointly learns where and how to retrieve and how to use the selected evidence for 3D CT report generation. The framework combines clinical reranking with a shared router that selects image-based retrieval, text-based retrieval, or no retrieval for each organ. By separating text matching from evidence provision, it uses base-generated organ descriptions as retrieval keys and their paired ground-truth paragraphs as evidence from a training-only bank. Joint online reinforcement learning aligns retrieval 10 RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+decisions with report generation: organ- and report-level clinical rewards guide the router, while separately normalized clinical and language rewards, together with supervised cross-entropy, optimize the generator. Experiments on CT-RATE, RAD-ChestCT, and Merlin demonstrate the effectiveness of RAGOR-CT for chest and abdominal CT reporting. Although RAGOR-CT was suboptimal in clinical F1 compared to NV-REASON-CT on the chest dataset due to much less visual tokens constrained by the computing resources, it achieved better performance on the abdominal dataset. Furthermore, the proposed RAG framework is generalizable and can be incorporated into other models. These results highlight the value of optimizing evidence selection and evidence use together based on the quality of the resulting reports. 
+
+References 
+
+Ibrahim Ethem Hamamci, Sezgin Er, and Bjoern Menze. Ct2rep: Automated radiology report generation for 3d medical imaging. In International Conference on Medical Image Computing and Computer-Assisted Intervention , pages 476–486. Springer, 2024. Fan Bai, Yuxin Du, Tiejun Huang, Max Q-H Meng, and Bo Zhao. M3d: Advancing 3d medical image analysis with multi-modal large language models. arXiv preprint arXiv:2404.00578 , 2024. Ibrahim Ethem Hamamci, Sezgin Er, Chenyu Wang, Furkan Almas, Ayse Gulnihan Simsek, Sevval Nil Esirgun, Irem Dogan, Omer Faruk Durugol, Benjamin Hou, Suprosanna Shit, Wei-Cheng Dai, Murong Xu, Hadrien Reynaud, Muhammed Furkan Dasdelen, Bastian Wittmann, Tamaz Amiranashvili, Enis Simsar, Mehmet Simsar, Ecem Erdemir, Abdullah Alanbay, Anjany Kumar Sekuboyina, Berkan Lafci, Ahmet Kaplan, Zhi-Yong Lu, Małgorzata Połacin, Bernhard Kainz, Christian Bluethgen, Kayhan Batmanghelich, Mehmet Kemal Ozdemir, and Bjoern H Menze. Generalist foundation models from a multimodal dataset for 3d computed tomography. Nature Biomedical Engineering , 10:1610 – 1628, 2026a. URL https://api.semanticscholar.org/CorpusID:268691507 .Louis Blankemeier, Ashwin Kumar, Joseph Paul Cohen, Jiaming Liu, Longchao Liu, Dave Van Veen, Syed Jamal Safdar Gardezi, Hongkun Yu, Magdalini Paschali, Zhihong Chen, et al. Merlin: a computed tomography vision–language foundation model and dataset. Nature , 652(8112):1318–1328, 2026. Zhixuan Chen, Yequan Bie, Haibo Jin, and Hao Chen. Large language model with region-guided referring and grounding for ct report generation. IEEE transactions on Medical Imaging , 44(8):3139–3150, 2025. Sunggu Kyung, Jinyoung Seo, Hyunseok Lim, Dongyeong Kim, Hyungbin Park, Jimin Sung, Wooyoung Jo, Yoojin Nam, and Namkug Kim. Region-aware multimodal large language model via slowfast tokenization and pseudo-mask guidance for 3d ct report generation. In European Conference on Computer Vision , pages 628–646. Springer, 2026. Tassilo Wald, Ibrahim Ethem Hamamci, Yuan Gao, Sam Bond-Taylor, Harshita Sharma, Maximilian Ilse, Cynthia Lo, Olesya Melnichenko, Anton Schwaighofer, Noel CF Codella, et al. Comprehensive language–image pre-training for 3d medical image understanding. In European Conference on Computer Vision , pages 388–406. Springer, 2026. Weiwei Cao, Jianpeng Zhang, Zhongyi Shui, Sinuo Wang, Zeli Chen, Xi Li, Le Lu, Xianghua Ye, Qi Zhang, Tingbo Liang, and Zhang Ling. Boosting vision semantic density with anatomy normality modeling for medical vision-language pre-training. In Proceedings of the IEEE/CVF International Conference on Computer Vision , pages 23041–23050, 2025. Jonathan Suprijadi, Raphael Stock, Moritz Langenberg, David Zimmerer, Kim-Celine Kahl, Stefan Denner, Yannick Kirchhoff, Karol Gotkowski, Maximilian Rokuss, Jeremias Traub, et al. Resolution meets reduction: Efficient visual context for 3d radiology report generation. arXiv preprint arXiv:2608.08713 , 2026. Renjie Liang, Zijian Xu, Jinqian Pan, Chengkun Sun, Zhengkang Fan, Shawn Li, You Qin, Mei Liu, and Jie Xu. Orca: Organ-centroid aggregation for training-free 3d ct visual token compression. arXiv preprint arXiv:2608.00345 ,2026a. Zhuhao Wang, Fang Chen, Chaohui Yu, Zihan Li, Yuchao Zheng, Jing Wang, Xuan Yang, Jia Guo, Zhenlu Yang, Xingju Zheng, et al. Astra: a generalizable report generation foundation model for 3d computed tomography. arXiv preprint arXiv:2605.31437 , 2026a. Andriy Myronenko, Dong Yang, Yucheng Tang, Baris Turkbey, Benjamin Simon, Stephanie Harmon, Rikhil Makwana, Mariam Aboian, Sena Azamat, Ibrahim Ethem Hamamci, et al. Nv-reason-ct: 3d visual language model for ct analysis. arXiv preprint arXiv:2609.27511 , 2026. Mélanie Roschewitz, Kenneth Styppa, Yitian Tao, Jiwoong Sohn, Jean-Benoit Delbrouck, Benjamin Gundersen, Nicolas Deperrois, Christian Bluethgen, Julia E Vogt, Bjoern Menze, et al. Radagent: A tool-using ai agent for stepwise interpretation of chest computed tomography. arXiv preprint arXiv:2604.15231 , 2026. 11 RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir Karpukhin, Naman Goyal, Heinrich Küttler, Mike Lewis, Wen-tau Yih, Tim Rocktäschel, et al. Retrieval-augmented generation for knowledge-intensive nlp tasks. 
+
+Advances in neural information processing systems , 33:9459–9474, 2020. Steven Song, Anirudh Subramanyam, Irene Madejski, and Robert L Grossman. Lab-rag: Label boosted retrieval augmented generation for radiology report generation. arXiv preprint arXiv:2411.16523 , 2024. Jonggwon Park, Byungmu Yoon, Soobum Kim, and Kyoyun Choi. Ra-rrg: Multimodal retrieval-augmented radiology report generation with key phrase extraction. In Findings of the Association for Computational Linguistics: ACL 2026 , pages 5029–5048, 2026. Renjie Liang, Yiling Ma, Yang Xing, Zhengkang Fan, Jinqian Pan, Chengkun Sun, Li Li, Kuang Gong, and Jie Xu. Beyond the embedding bottleneck: Adaptive retrieval-augmented 3d ct report generation. arXiv preprint arXiv:2603.15822 , 2026b. Sungkyu Yang, Kang-Min Kim, and Mansu Kim. CPR-RAG: Clinical prior-regularized retrieval for anatomy-aware 3D CT report generation. In Maria Liakata, Viviane P. Moreira, Jiajun Zhang, and David Jurgens, editors, Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 30572– 30587, San Diego, California, United States, July 2026. Association for Computational Linguistics. ISBN 979-8-89176-390-6. doi:10.18653/v1/2026.acl-long.1411. URL https://aclanthology.org/2026.acl-long.1411/ .Tom Maye-Lasserre, Yitong Li, Bailiang Jian, Morteza Ghahremani, Benedikt Wiestler, and Christian Wachinger. Generating reports or repeating templates? measuring and mitigating template collapse in 3D CT report generation. In Hung-Yi Lee, Sunipa Dev, Jessy Li, and Desmond Elliott, editors, Proceedings of the 2026 Conference on Empirical Methods in Natural Language Processing , pages 48270–48286, Budapest, Hungary, October 2026. Association for Computational Linguistics. ISBN 979-8-89176-459-0. doi:10.18653/2026.emnlp-main.2122. URL 
+
+https://aclanthology.org/2026.emnlp-main.2122/ .Yuren Mao, Wenyi Xu, Yuyang Qin, and Yunjun Gao. Ct-agent: A multimodal-llm agent for 3d ct radiology question answering. Science China Information Sciences , 69(5):150107, 2026. Yi Lin, Yihao Ding, Yonghui Wu, and Yifan Peng. March: Multi-agent radiology clinical hierarchy for ct report generation. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 2: Short Papers) , pages 273–285, 2026. Akari Asai, Zeqiu Wu, Yizhong Wang, Avi Sil, and Hannaneh Hajishirzi. Self-rag: Learning to retrieve, generate, and critique through self-reflection. In International conference on learning representations , volume 2024, pages 9112–9141, 2024. Soyeong Jeong, Jinheon Baek, Sukmin Cho, Sung Ju Hwang, and Jong Park. Adaptive-RAG: Learning to adapt retrieval-augmented large language models through question complexity. In Kevin Duh, Helena Gomez, and Steven Bethard, editors, Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers) , pages 7036–7050, Mexico City, Mexico, June 2024. Association for Computational Linguistics. doi:10.18653/v1/2024.naacl-long.389. URL 
+
+https://aclanthology.org/2024.naacl-long.389/ .Renjie Liang, Yang Yang, Jinqian Pan, Zhengkang Fan, Chengkun Sun, and Jie Xu. Selfcue: Making a 3d ct report generator say what it already knows. arXiv preprint arXiv:2609.31788 , 2026c. Jean-Benoit Delbrouck, Pierre Chambon, Christian Bluethgen, Emily Tsai, Omar Almusa, and Curtis Langlotz. Improving the factual correctness of radiology report generation with semantic rewards. In Findings of the Association for Computational Linguistics: EMNLP 2022 , pages 4348–4360, 2022. Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon, Sercan Arik, Dong Wang, Hamed Zamani, and Jiawei Han. Search-r1: Training llms to reason and leverage search engines with reinforcement learning. arXiv preprint arXiv:2503.09516 ,2025. Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Yang Wu, et al. Deepseekmath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. Shih-Yang Liu, Xin Dong, Ximing Lu, Shizhe Diao, Peter Belcak, Mingjie Liu, Min-Hung Chen, Hongxu Yin, Yu-Chiang Frank Wang, Kwang-Ting Cheng, Yejin Choi, Jan Kautz, and Pavlo Molchanov. GDPO: Group reward-decoupled normalization policy optimization for multi-reward RL optimization. In Tong Zhang, Miroslav Dudik, Martin Jaggi, Alekh Agarwal, Sharon Li, Dale Schuurmans, Jerry Zhu, Felix Berkenkamp, Hanze Dong, and Alberto Bietti, editors, Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 75978–76000. PMLR, 06–11 Jul 2026. URL https://proceedings.mlr. press/v306/liu26aa.html .12 RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Rachel Lea Draelos, David Dov, Maciej A Mazurowski, Joseph Y Lo, Ricardo Henao, Geoffrey D Rubin, and Lawrence Carin. Machine-learning-based multiple abnormality prediction with large-scale chest computed tomography volumes. 
+
+Medical image analysis , 67:101857, 2021. Zhihong Chen, Yan Song, Tsung-Hui Chang, and Xiang Wan. Generating radiology reports via memory-driven transformer. In Proceedings of the 2020 conference on empirical methods in natural language processing (EMNLP) ,pages 1439–1449, 2020. Zhanyu Wang, Lingqiao Liu, Lei Wang, and Luping Zhou. R2gengpt: Radiology report generation with frozen llms. 
+
+Meta-Radiology , 1(3):100033, 2023. ISSN 2950-1628. doi:https://doi.org/10.1016/j.metrad.2023.100033. URL 
+
+https://www.sciencedirect.com/science/article/pii/S2950162823000334 .Wenxuan Li, Alan Yuille, and Zongwei Zhou. How well do supervised 3d models transfer to medical imaging tasks? In 
+
+International Conference on Learning Representations , volume 2024, pages 16389–16404, 2024. Jakob Wasserthal, Hanns-Christian Breit, Manfred T Meyer, Maurice Pradella, Daniel Hinck, Alexander W Sauter, Tobias Heye, Daniel T Boll, Joshy Cyriac, Shan Yang, et al. Totalsegmentator: robust segmentation of 104 anatomic structures in ct images. Radiology: Artificial Intelligence , 5(5):e230024, 2023. Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. Lora: Low-rank adaptation of large language models. arXiv preprint arXiv:2106.09685 , 2021. An Yan, Julian McAuley, Xing Lu, Jiang Du, Eric Y Chang, Amilcare Gentili, and Chun-Nan Hsu. Radbert: adapting transformer-based language models to radiology. Radiology: Artificial Intelligence , 4(4):e210258, 2022. Benjamin Warner, Antoine Chaffin, Benjamin Clavié, Orion Weller, Oskar Hallström, Said Taghadouini, Alexis Gallagher, Raja Biswas, Faisal Ladhak, Tom Aarsen, et al. Smarter, better, faster, longer: A modern bidirectional encoder for fast, memory efficient, and long context finetuning and inference. In Proceedings of the 63rd annual meeting of the association for computational linguistics (volume 1: Long papers) , pages 2526–2547, 2025. Volodymyr Mnih, Adria Puigdomenech Badia, Mehdi Mirza, Alex Graves, Timothy Lillicrap, Tim Harley, David Silver, and Koray Kavukcuoglu. Asynchronous methods for deep reinforcement learning. In International conference on machine learning , pages 1928–1937. PmLR, 2016. Kishore Papineni, Salim Roukos, Todd Ward, and Wei-Jing Zhu. Bleu: a method for automatic evaluation of machine translation. In Proceedings of the 40th annual meeting of the Association for Computational Linguistics , pages 311–318, 2002. Satanjeev Banerjee and Alon Lavie. Meteor: An automatic metric for mt evaluation with improved correlation with human judgments. In Proceedings of the acl workshop on intrinsic and extrinsic evaluation measures for machine translation and/or summarization , pages 65–72, 2005. Chin-Yew Lin. Rouge: A package for automatic evaluation of summaries. In Text summarization branches out , pages 74–81, 2004. Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad Al-Dahle, Aiesha Let-man, Akhil Mathur, Alan Schelten, Alex Vaughan, et al. The llama 3 herd of models. arXiv preprint arXiv:2407.21783 ,2024. Tianyi Zhang, Varsha Kishore, Felix Wu, Kilian Q Weinberger, and Yoav Artzi. Bertscore: Evaluating text generation with bert. arXiv preprint arXiv:1904.09675 , 2019. Ibrahim Ethem Hamamci, Sezgin Er, Suprosanna Shit, Hadrien Reynaud, Dong Yang, Pengfei Guo, Marc Edgar, Daguang Xu, Bernhard Kainz, and Bjoern Menze. Better tokens for better 3d: Advancing vision-language modeling in 3d medical imaging. Advances in Neural Information Processing Systems , 38:135074–135102, 2026b. Abdullah Hosseini, Ahmed Ibrahim, and Ahmed Serag. From slices to volumes: Multi-scale fusion of 2d and 3d features for ct scan report generation. In International Conference on Medical Image Computing and Computer-Assisted Intervention , pages 268–277. Springer, 2025. Pengcheng Shi, Minghui Zhang, Kehan Song, Jiaqi Liu, Yun Gu, and Xinglin Zhang. U-vlm: Hierarchical vision language modeling for report generation. arXiv preprint arXiv:2603.00479 , 2026. Vanshali Sharma, Andrea M Bejar, Halil Ertugrul Aktas, Quoc-Huy Trinh, Debesh Jha, Gorkem Durak, and Ulas Bagci. Revisiting llm adaptation for 3d ct report generation: A study of scaling and diagnostic priors. arXiv preprint arXiv:2606.17213 , 2026. Yue Heng, Yuichiro Hayashi, Masahiro Oda, and Kensaku Mori. Balancing Retrieved Evidence for 3D CT Report Generation . In Medical Image Computing and Computer Assisted Intervention – MICCAI 2026 Workshops and Challenges , volume LNCS 17262. Springer Nature Switzerland, pending 2026. 13 RAGOR-CT: Retrieval-Augmented 3D CT Report Generation A P REPRINT 
+
+Chaoyi Wu, Xiaoman Zhang, Ya Zhang, Hui Hui, Yanfeng Wang, and Weidi Xie. Towards generalist foundation model for radiology by leveraging web-scale 2d&3d medical data. Nature Communications , 16(1):7866, 2025. Xuguang Bai, Mingxuan Liu, Tongxi Song, Yifei Chen, Hongjia Yang, Kasidit Anmahapong, Zihan Li, Ying Zhou, and Qiyuan Tian. Exact: an explainable anomaly-aware vision foundation model for analysis of 3d chest ct. arXiv preprint arXiv:2604.24146 , 2026. Chenyu Wang, Weicheng Dai, Han Liu, Wenchao Li, and Kayhan Batmanghelich. Enhancing fine-grained spatial grounding in 3d ct report generation via discriminative guidance. arXiv preprint arXiv:2604.10437 , 2026b. Andrew Sellergren, Chufan Gao, Fereshteh Mahvar, Timo Kohlberger, Fayaz Jamil, Madeleine Traverse, Alberto Tono, Bashir Sadjad, Lin Yang, Charles Lau, et al. Medgemma 1.5 technical report. arXiv preprint arXiv:2604.05081 ,2026. Julien Khlaut, Charles Corbière, Baptiste Callard, Amaury Prat, Leo Butsanets, Antoine Saporta, Théo Danielou, Leo Machado, Korentin Le Floch, Tom Boeken, et al. Jolia: Concept-level vision-language alignment for 3d ct contrastive learning. arXiv preprint arXiv:2606.24570 , 2026. 14

@@ -1,0 +1,578 @@
+Title: CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+URL Source: https://arxiv.org/pdf/2612.07134v1
+
+Published Time: Mon, 07 Dec 2026 02:21:40 GMT
+
+Number of Pages: 13
+
+Markdown Content:
+December 4, 2026 
+
+# CompactSkills: From Textual Skills to Latent Steering for LLM Agents 
+
+Weixuan Wang 1 Minghao Wu 2 Wei Wu 1
+
+> 1
+
+Ant International 2Alibaba Token Hub, Alibaba Group 
+
+wwx552410@ant-intl.com 
+
+Abstract 
+
+Natural language skills provide reusable procedural knowledge for large language model (LLM) agents that interact with external environments, but keeping full skill descriptions in the input context significantly increases processing costs across turns. Reducing this overhead requires compact representations that preserve procedural knowledge efficiently and guide the agent’s behavior effectively. In this work, we introduce CompactSkills, which combines skill compression with activation steering through a shared Skill Compressor and Skill Infusers. The compressor maps skill token representations into a fixed number of continuous vectors, and the infusers retrieve steering updates through cross attention using the current hidden states. We jointly train these modules to match responses from the same frozen LLM with full skill text, then precompute and reuse compact skills across queries and interaction steps without skill text in the input context. Across six benchmarks and three LLM backbones, CompactSkills improves average accuracy over the baseline without skills and the evaluated skill compression and internalization methods. Using 32 vectors per skill yields about 50 × compression in skill length on average and significantly reduces total token consumption and time to first token relative to full skill text, at the cost of slightly lower average accuracy across the three main backbones. CompactSkills offers a path toward more efficient and scalable LLM agents by making procedural knowledge reusable across tasks without repeatedly processing full skill descriptions. Query + Interaction History 
+
+… 
+
+> Text Skill Tokens 𝑳
+
+…  
+
+> Text Skill Tokens 𝑳
+
+… 
+
+> Tokens 𝑲
+> Steering Vectors
+> Query + Interaction History
+> Agent
+> Compressor
+
+Text Skill CompactSkill 
+
+> No Skill Text Skill
+> Agent
+> Steering
+
+Figure 1: Comparison of text skills and compact skills. Text skills include 𝐿 skill tokens in the input context alongside the query and interaction history. CompactSkills compresses the skill into 
+
+𝐾 continuous vectors that guide the agent without including the original skill text in the input context, where 𝐾 ≪ 𝐿 .
+
+1 Introduction 
+
+Large language model (LLM) agents combine reasoning, planning, and tool use to carry out tasks through interaction with external environments (Zhao et al., 2023; Huang and Yang, 2025). Their effectiveness depends on procedural knowledge about how to use tools, follow task constraints, and respond to feedback (Yao et al., 2022; Schick et al., 2023; Yang et al., 2024). Natural language skills encode this knowledge as reusable instructions that connect general model capabilities to specific task requirements (Yang et al., 2026; Jiang et al., 2026). They let agents reuse expert procedures and lessons from prior executions across queries (Ni et al., 2026; Anthropic, 2025). By separating procedural knowledge from model parameters, skills provide a direct way to extend and refine agent behavior through instruction updates without retraining the LLM. Agents use these skills by including their full descriptions in the LLM’s input context (Li et al., 2026; Jiang et al., 2026). Across interaction turns, the skill text remains alongside user queries and interaction history, increasing input length and processing cost. To reduce this overhead, recent work encodes skill information into LoRA adapters, as in LatentSkill (Yu et al., 2026), or continuous embeddings, as in SoftSkill (Tao et al., 2026). Such compression must preserve reusable procedural guidance within a fixed budget. The LLM must also be able to apply the relevant guidance as the query and interaction state change. This leads to our  
+
+> 1arXiv:2612.07134v1 [cs.CL] 4 Dec 2026 ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+research question: How can we represent and use natural language skills efficiently while retaining their ability to guide a frozen LLM? 
+
+We address both aspects of this question with Compact-Skills, which combines skill compression with activation steering in a frozen LLM (Figure 1). A shared Skill Com-pressor maps the LLM’s representations of skill tokens into a fixed number of continuous vectors. At each LLM layer, Skill Infusers use the current hidden states as queries in cross attention over these compact steering vectors, then add the resulting steering vectors to the hidden states. To jointly train these modules, we use a teacher and a student that share the same frozen LLM but have asymmetric access to skill information. The teacher reads the full skill text to generate target responses, while the student relies on compact vectors and infusers to answer the same queries. By minimizing cross entropy on the teacher responses, the compressor learns to encode the skills’ procedural knowl-edge in compact vectors, and the infusers learn to apply this knowledge during generation. At inference, the vectors depend only on the skill, so we precompute and reuse them across queries and interaction steps without including skill text in the input context. We evaluate CompactSkills on six benchmarks cover-ing tasks with one or multiple rounds of interaction. Our main comparison uses three LLM backbones and includes a baseline without skills, full text skills, and existing skill compression and internalization methods. We measure task accuracy and assess inference efficiency through token consumption and time to first token on Qwen3.5-9b. Com-pactSkills improves average accuracy over the baseline without skills. We make three contributions:  
+
+> •
+
+We propose CompactSkills, which jointly learns to compress natural language skills into reusable vectors and use them to steer a frozen LLM through cross attention (Section 3).  
+
+> •
+
+We show that CompactSkills outperforms the evaluated compact skill baselines in average accuracy. Compared with full skill text, it achieves an average skill length compression ratio of about 50 × and reduces average time to first token by 31.4%, but has slightly lower average accuracy (Section 4 and Section 5).  
+
+> •
+
+We analyze how representation budgets, extraction lay-ers, skill variants, training across tasks, and infuser design affect compact skill learning. We also examine stronger teachers, a mixture of experts backbone, and the compression of multiple skills together (Section 5). 
+
+2 Related Work  
+
+> Agent Skills and Skill Optimization
+
+Natural language skills have been widely adopted to enhance the capabilities of LLM-based agents by providing reusable task knowledge and procedural instructions (Zhao et al., 2023; Greshake et al., 2023). Recent studies have explored automatically acquiring and optimizing these skills (Ouyang et al., 2026; Lu et al., 2026). Trace2Skill (Ni et al., 2026) distills reusable skills from agent execution trajectories, while SkillRL (Xia et al., 2026) constructs and evolves skill libraries through reinforcement learning. SkillOpt (Yang et al., 2026) further introduces a systematic optimization framework that refines natural language skills using feedback from agent executions. However, these methods primarily focus on improving the quality of textual skills, which still introduce additional context overhead during inference.  
+
+> Activation Steering
+
+Activation steering modifies LLM internal representations to guide model behavior without up-dating model parameters. Early methods, such as Activation Addition (Turner et al., 2023) and CAA (Rimsky et al., 2023), construct fixed steering vectors from contrastive activations. Recent studies explore adaptive interventions, including semantics-aware steering (Wang et al., 2024), and contextual gating (Gurgurov et al., 2026). Unlike these approaches, which primarily focus on controlling specific behavioral attributes, CompactSkills learns compact representations from natural language skills and dynamically steers the LLM, preserving skill guidance without incorporating lengthy skill descriptions into the input context.  
+
+> Skill Internalization
+
+Recent studies have explored in-ternalizing natural language skills into model parameters to avoid repeatedly processing lengthy skill descriptions. Prompt compression has attracted increasing attention as an effective approach to reducing the computational over-head of long contexts (Mu et al., 2023; Chevalier et al., 2023; Lester et al., 2021; Li and Liang, 2021). Doc-to-LoRA (Charakorn et al., 2026) employs a hypernetwork to transform document contexts into LoRA adapters, while Text-to-LoRA (Charakorn et al., 2025) generates task-specific LoRA weights from natural language task descriptions. LatentSkill (Yu et al., 2026) transforms procedural skill doc-uments into reusable LoRA adapters through document pre-training and success trajectory supervision. SoftSkill (Tao et al., 2026) optimizes continuous skill embeddings using ground-truth answers or successful teacher-generated tra-jectories. However, relying on reference predictions for supervision makes it difficult to disentangle whether perfor-mance improvements arise from the acquired skill knowledge or the reference supervision itself.  
+
+> COMPACT SKILLS
+
+The method combines skill compression with activation steering through a shared mechanism for representing and applying skills. Its Skill Compressor maps natural language descriptions into a fixed number of continuous vectors, keeping skill information outside the input context and separate from the LLM parameters. The Skill Infusers retrieve guidance from these vectors through cross attention, so their interventions depend on the  
+
+> 2ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+LLM’s current hidden states. The compressor and infusers share parameters across skills and tasks, and we reuse each compact skill across queries and interaction steps. We jointly train these modules using responses that the same frozen LLM generates with the full skill text, without ground truth answers (Section 3). 
+
+3 Methodology 
+
+In Figure 2, we illustrate the framework of CompactSkills, which aims to preserve the task-guiding capabilities of natural language skills while reducing their inference-time context overhead. Our approach comprises two main stages:  
+
+> •
+
+Learning Compact Skills : We jointly train a Skill Compressor and Skill Infusers to learn fixed-length compact representations from natural language skills, using responses generated with the original skills as supervision (see Section 3.1).  
+
+> •
+
+Inference-Time Skill Steering : We use the learned com-pact skills to dynamically intervene the representations of a frozen LLM through cross-attention, without includ-ing the original skill descriptions in the input context (see Section 3.2). By combining these two stages, CompactSkills enables efficient skill-guided inference through reusable compact rep-resentations, avoiding the overhead of repeatedly processing lengthy skill descriptions.  
+
+> 3.1 Learning Compact Skills
+
+We learn compact skills to guide a frozen LLM with a fixed representation budget. Training proceeds in four steps: skill encoding, skill compression, skill infusion, and joint optimization.  
+
+> Step 1: Skill Encoding.
+
+We denote the frozen LLM with parameters 𝜙 by 𝑓 𝜙 . For a skill 𝑠 with 𝐿 𝑠 tokens, the hidden state map 𝑓 (ℓ ) 
+
+> 𝜙
+
+returns the token representations at layer ℓ:
+
+𝑅 𝑠 = 𝑓 (ℓ ) 
+
+> 𝜙
+
+(𝑠 ) ∈ R𝐿 𝑠 ×𝑑 (1) where 𝑑 denotes the hidden dimension of the LLM. These representations capture the contextual information of the original skill description. In practice, we extract 𝑅 𝑠 from the 24-th decoder layer of the frozen LLM.  
+
+> Step 2: Skill Compression.
+
+The Skill Compressor 𝐶 𝜃 ,with trainable parameters 𝜃 , maps the token representations to 𝐾 compact vectors: 
+
+𝑍 𝑠 = 𝐶 𝜃 (𝑅 𝑠 ) ∈ R𝐾 ×𝑑 (2) where 𝐾 denotes the number of compact skill vectors, in-dependent of the original skill length 𝐿 𝑠 . The compressor is shared across different skills and tasks, while the result-ing compact representations are specific to each skill. We provide further architectural details in Appendix A.  
+
+> Step 3: Skill Infusion.
+
+We denote the Skill Infusers at the LLM layers by 𝐼 𝜓 and all their trainable parameters by 𝜓 .Each infuser uses the current hidden states to retrieve relevant information from 𝑍 𝑠 through cross attention and incorporates it into the model representations through residual updates. This enables the compact skill to dynamically influence the LLM’s predictions according to the input context. We describe the detailed intervention process in Section 3.2.  
+
+> Step 4: Joint Optimization.
+
+We jointly train the Skill Compressor and Skill Infusers using a teacher and a student that share the same frozen LLM but have asymmetric access to skill information. For a skill 𝑠 and user query 𝑥 , the teacher reads the full skill description and uses the LLM’s instruction following ability to generate a response 𝑦 𝑇 . The student receives the same query but accesses the skill only through 𝑍 𝑠 and the Skill Infusers. The student initially lacks a trained mechanism for using these vectors, so the teacher responses provide supervision for learning to convey the skill’s guidance through a compact representation. This setup draws on generalized distillation (Lopez-Paz et al., 2016) and context distillation (Snell et al., 2022). Matching the teacher responses gives both trainable mod-ules a common objective. The Skill Compressor learns to retain skill information that helps predict these responses, while the Skill Infusers learn to turn that information into activation updates that guide the frozen LLM. This couples compression to the frozen LLM’s use of skill information, consistent with learning representations that preserve decod-able information (Dubois et al., 2020). These teacher responses form the training dataset D =
+
+{( 𝑠 𝑖 , 𝑥 𝑖 , 𝑦 𝑇 𝑖 )} 𝑁 𝑖 =1. We minimize the mean token cross entropy under teacher forcing: 
+
+L( 𝜃, 𝜓 ) = CE  𝑦 𝑇 , 𝑝 𝜙, 𝜓 (· | 𝑍 𝑠 , 𝑥 ) (3) Here, 𝑝 𝜙, 𝜓 denotes the student policy, and CE averages the cross entropy over tokens within each teacher response and then over training examples. Each student prediction conditions on the preceding teacher response tokens. The loss depends on 𝜃 through 𝑍 𝑠 = 𝐶 𝜃 (𝑅 𝑠 ). We keep 𝜙 frozen and backpropagate through the student to jointly train 𝐶 𝜃 
+
+and 𝐼 𝜓 across tasks and skill variants. In our default architecture, the Skill Compressor uses 
+
+𝐾 = 32 learned slots and two compression blocks of width 1024, each consisting of cross attention with eight heads followed by a feedforward network with hidden width 4096. Each Skill Infuser uses cross attention with eight heads and a total bottleneck width of 256, with independent parameters across layers. We provide details of both architectures in Appendix A.  
+
+> 3.2 Inference-Time Skill Steering
+
+With the trained Skill Compressor 𝐶 𝜃 ∗ and Skill In-fusers 𝐼 𝜓 ∗ , we can use compact skills to steer the internal 
+
+> 3
+
+ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents Skill document !
+
+> Procedure
+> 1. Analyze the input and identify key information. 2. Use the appropriate tool if needed. 3. Compose a clear and concise response.
+> Constraints
+> Follow safety and ethical guidelines. Do not reveal internal reasoning. Keep the response accurate and concise.
+> Tool-use rules
+> Use search, calculator, and code tools. Check tool inputs before execution. Cite external information when required.
+
+Inference-time Skill Augmentation 
+
+Variable-length skill 
+
+Skill Compressor 
+
+!!∗ 
+
+> Compact Skill #!
+> …
+
+Learning Compact Skills   
+
+> Skill Compressor
+> &'
+> Text Skill %
+> Compact Skill #!
+
+…Frozen LLM Query $
+
+! " ] Text Skill % 
+
+> Query $
+
+Layer %
+
+Infuser 
+
+## ⨁
+
+&, ( )
+
+!
+
+❄
+
+❄
+
+❄
+
+> Frozen LLM
+
+$! " ] Infuser !
+
+❄
+
+❄
+
+> Skill Representation
+> Frozen LLM
+
+❄
+
+> Cross entropy Teacher target Student
+
+Figure 2: Framework of CompactSkills. Top: compact skill vectors steer a frozen LLM through cross attention and residual updates. Bottom: responses generated with the full skill text supervise joint training of the Skill Compressor and Skill Infusers. The LLM remains frozen, and red dashed arrows indicate gradient flow. 
+
+representations of the frozen LLM during inference. Given a natural language skill 𝑠 , we first extract its token-level representations 𝑅 𝑠 and obtain the corresponding compact skill 𝑍 𝑠 = 𝐶 𝜃 ∗ (𝑅 𝑠 ). Since 𝑍 𝑠 depends only on the skill de-scription, it can be precomputed and reused across different user queries or interaction steps. We apply the same infusion mechanism as in training at each layer. Let 𝐻 (𝑚 ) denote the hidden states after the 𝑚 -th frozen layer. These states reflect the query, the response tokens generated so far, and updates from preceding infusers. The corresponding Skill Infuser uses 𝐻 (𝑚 ) as queries and 
+
+𝑍 𝑠 as keys and values: 
+
+Δ𝐻 (𝑚 ) = CrossAttn (𝑚 ) (𝐻 (𝑚 ) , 𝑍 𝑠 , 𝑍 𝑠 ),
+
+e𝐻 (𝑚 ) = 𝐻 (𝑚 ) + Δ𝐻 (𝑚 ) (4) where CrossAttn (𝑚 ) denotes the cross attention operation of the trained infuser at layer 𝑚 in 𝐼 𝜓 ∗ . We pass the updated hidden states e𝐻 (𝑚 ) to subsequent LLM layers to guide response generation. Unlike conventional activation steering methods that apply fixed steering vectors, CompactSkills dynamically gener-ates steering updates based on both the compact skill and the current hidden states. Since the attention weights depend on the input context, the direction and magnitude of the interventions can adapt to different user queries and genera-tion steps without manually tuning a separate intervention strength. 
+
+4 Experiments 
+
+We evaluate the task accuracy and token consumption of CompactSkills, with the experimental setup in Section 4.1 and results in Section 4.2. 
+
+4.1 Experimental Setup 
+
+We present our evaluation tasks, model backbones, imple-mentation details of CompactSkills, and baselines in this section. 
+
+Evaluation Tasks Following the evaluation setting of Yang et al. (2026), we evaluate CompactSkills on six diverse downstream tasks, categorized into two groups: 
+
+• Single-turn Agent Tasks : DocVQA (Mathew et al., 2020), SearchQA (Dunn et al., 2017), and 
+
+LiveMathematicianBench (He et al., 2026). 
+
+• Multi-turn Agent Tasks : ALFWorld (Shridhar et al., 2020), which involves embodied interactions of up to 50 steps per episode; OfficeQA (Opsahl-Ong et al., 2026), which requires iterative tool use with up to 24 tool calls; and SpreadsheetBench (Ma et al., 2024), which involves code generation and execution using an openpyxl/pandas runtime over up to 30 turns. 
+
+4ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents  
+
+> Model Backbones
+
+In this work, we mainly use Qwen3.5-9b (Qwen Team, 2026a) as our model backbone for all the baseline approaches, unless otherwise specified. To further demonstrate the effectiveness of CompactSkills across various model backbones, we include three additional LLMs: Qwen3.6-27b (Qwen Team, 2026b), Qwen3.5-4B (Qwen Team, 2026a), Qwen3.6-35B-A3B (Qwen Team, 2026c).   
+
+> COMPACT SKILLS (Ours)
+
+To train the Skill Compressor, we generate 64 variants for each original skill, with 16 variants from each of four categories: paraphrasing, com-pression, reordering, and subskill extraction. These variants are paired with user queries from the training splits of the six benchmarks in Yang et al. (2026), using responses generated with the corresponding natural language skills as supervision. The resulting dataset consists of 5,248 training and 1,195 validation examples. We set the number of latent skill tokens to 𝐾 = 32, the index of compacted layer to ℓ = 24, and use the task-specific skills generated by GPT-5.5 from Yang et al. (2026) to produce the compact skills for all evaluations, unless otherwise specified.  
+
+> Baselines
+
+We compare CompactSkills against six base-line approaches: (1) No Skill uses the frozen LLM with the default system prompt of each benchmark, without ad-ditional skills. (2) LLM Skill uses a task-specific skill generated by GPT-5.5 from a high-level task description, provided by Yang et al. (2026). (3) Doc-to-Lora learns to compress document context into LoRA weights by distilling a context-aware teacher (Charakorn et al., 2026). (4) Text-to-Lora learns to reconstruct pretrained task-specific LoRA weights from natural language task descriptions (Charakorn et al., 2025). (5) LatentSkill learns to transform procedu-ral skill documents into LoRA weights through document pretraining and agent trajectory supervision (Yu et al., 2026). (6) SoftSkill optimizes continuous skill embeddings using ground truth answers as supervision (Tao et al., 2026). For baselines requiring training, we use the same training dataset as CompactSkills where applicable to ensure a consistent comparison. For each model backbone, the training re-sponses are generated by the corresponding LLM to provide model-specific supervision.  
+
+> 4.2 Results
+
+Table 1 compares the task accuracy of CompactSkills with No Skill, full text skills, and skill compression and internalization methods. We then examine skill length compression and token consumption relative to full skill text.   
+
+> COMPACT SKILLS improves average accuracy and re-mains close to LLM S KILL .
+
+CompactSkills improves average accuracy over No Skill and the evaluated skill compression and internalization methods on each backbone (Table 1). The largest average gain over No Skill appears on Qwen3.6-27b, where accuracy increases from 47.14 to 60.57. Across tasks, its gains over No Skill are largest on ALFWorld and small on DocVQA . Compared with the compact skill baselines Doc-to-Lora, Text-to-Lora, La-tentSkill, and SoftSkill, CompactSkills achieves the highest average accuracy on all three backbones. These results suggest that compact representations combined with context dependent skill retrieval preserve procedural guid-ance more effectively than the evaluated alternatives. De-spite replacing text skill descriptions with fixed-length latent representations, CompactSkills achieves performance com-parable to methods using the original textual skills. On 
+
+SearchQA , CompactSkills exceeds LLM Skill on every backbone. However, both methods perform below No Skill on Qwen3.5-4B for this task, suggesting that Compact-Skills preserves the guidance of the original text skill, including its limitations.   
+
+> COMPACT SKILLS compresses skill text and reduces to-ken consumption.
+
+As shown in Table 2, the original skills contain an average of 1,616 tokens across six benchmarks, while CompactSkills represents each skill using only 32 latent tokens, achieving an average compression ratio of 50 ×. With the same latent token budget for every skill, the compression ratio increases with the original skill length. 
+
+ALFWorld and Spreadsheet have the largest ratios, while 
+
+DocVQA has the smallest. We further investigate the impact of compact skills on inference-time token consumption using Qwen3.5-9b. As shown in Figure 3, on Qwen3.5-9b, Com-pactSkills reduces average total token consumption from 26.8K with LLM Skill to 20.4K, a 23.9% reduction. The relative reduction is larger on SearchQA than on OfficeQA 
+
+and LiveMath . Average output token consumption also decreases by 20.4%, so the savings include fewer tokens in both the input context and the generated responses. 
+
+5 Analysis 
+
+We extend the evaluation of CompactSkills to include time to first token and examine its performance with stronger teachers, a mixture of experts backbone, and multiple skills compressed together. We also analyze how representation budgets, extraction layers, skill variants, training across tasks, and infuser design affect task accuracy.   
+
+> COMPACT SKILLS reduces time to first token.
+
+We mea-sure time to first token (TTFT), the delay before the first response token, on Qwen3.5-9b across six benchmarks. CompactSkills reduces average TTFT from 360.5 ms with LLM Skill to 247.4 ms, a 31.4% reduction (Figure 4). TTFT decreases on every benchmark, with the largest rela-tive reductions on ALFWorld and Spreadsheet . Relative to No Skill, the average TTFT overhead is 6.3% for Com-pactSkills and 54.9% for LLM Skill. We repeat each measurement 1,000 times and report the means and standard deviations for each benchmark in Table 8 (Appendix B).  
+
+> 5ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+Skill source 𝜇 all ALFWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet 
+
+Qwen3.6-27b 
+
+No Skill 47.14 32.09 80.48 27.91 77.93 24.80 39.64 LLM Skill 63 .12 +15 .98 68 .66 +36 .57 82 .62 +2.14 31 .98 +4.07 81 .50 +3.57 58 .40 +33 .60 55 .56 +15 .92 
+
+Doc-to-Lora 52 .00 +4.85 42 .54 +10 .45 79 .95 −0.53 29 .75 +1.84 74 .00 −3.93 35 .20 +10 .40 50 .54 +10 .90 
+
+Text-to-Lora 52 .11 +4.97 40 .90 +8.81 81 .07 +0.59 28 .60 +0.69 79 .79 +1.86 41 .60 +16 .80 40 .71 +1.07 
+
+LatentSkill 53 .29 +6.15 50 .00 +17 .91 81 .02 +0.54 29 .65 +1.74 82 .14 +4.21 36 .80 +12 .00 40 .14 +0.50 
+
+SoftSkill 51 .85 +4.71 33 .58 +1.49 82 .62 +2.14 25 .00 −2.91 81 .14 +3.21 39 .20 +14 .40 49 .54 +9.90 
+
+CompactSkills 60 .57 +13 .43 64 .93 +32 .84 81 .82 +1.34 30 .81 +2.90 81 .93 +4.00 53 .60 +28 .80 50 .36 +10 .72 
+
+Qwen3.5-9b 
+
+No Skill 38.29 19.40 78.61 21.51 68.71 27.20 14.29 LLM Skill 49 .29 +11 .00 53 .73 +34 .33 82 .09 +3.48 22 .09 +0.58 73 .79 +5.08 40 .80 +13 .60 23 .21 +8.92 
+
+Doc-to-Lora 39 .29 +1.00 32 .84 +13 .44 79 .14 +0.53 20 .93 −0.58 72 .21 +3.50 15 .60 −11 .60 15 .00 +0.71 
+
+Text-to-Lora 43 .47 +5.18 44 .18 +24 .78 76 .67 −1.94 17 .44 −4.07 71 .07 +2.36 33 .60 +6.40 17 .86 +3.57 
+
+LatentSkill 44 .00 +5.71 44 .18 +24 .78 80 .21 +1.60 21 .37 −0.14 70 .93 +2.22 28 .00 +0.80 19 .29 +5.00 
+
+SoftSkill 37 .45 −0.84 23 .13 +3.73 80 .48 +1.87 18 .02 −3.49 69 .21 +0.50 19 .20 −8.00 14 .64 +0.35 
+
+CompactSkills 45 .93 +7.64 42 .54 +23 .14 81 .02 +2.41 22 .67 +1.16 76 .64 +7.93 32 .00 +4.80 20 .71 +6.42 
+
+Qwen3.5-4B 
+
+No Skill 33.63 20.15 78.07 11.54 55.29 25.60 11.11 LLM Skill 40 .78 +7.15 44 .78 +24 .63 79 .68 +1.61 11 .95 +0.41 51 .21 −4.08 39 .20 +13 .60 17 .86 +6.75 
+
+Doc-to-Lora 35 .48 +1.85 38 .06 +17 .91 80 .48 +2.41 11 .63 +0.09 51 .00 −4.29 25 .60 +0.00 6.09 −5.02 
+
+Text-to-Lora 33 .55 −0.08 32 .39 +12 .24 76 .67 −1.40 13 .95 +2.41 51 .14 −4.15 29 .60 +4.00 7.53 −3.58 
+
+LatentSkill 34 .14 +0.51 38 .66 +18 .51 78 .34 +0.27 11 .74 +0.20 52 .14 −3.15 13 .60 −12 .00 10 .36 −0.75 
+
+SoftSkill 36 .08 +2.45 41 .79 +21 .64 78 .14 +0.07 6.40 −5.14 51 .29 −4.00 28 .80 +3.20 10 .04 −1.07 
+
+CompactSkills 37 .80 +4.17 44 .03 +23 .88 78 .34 +0.27 11 .63 +0.09 52 .00 −3.29 27 .20 +1.60 13 .57 +2.46 
+
+Table 1: Main results of six benchmarks. All results are evaluated using accuracy. Subscript values indicate absolute changes relative to the No Skill baseline for the same model. Green and red subscripts represent improvements and degradations, respectively. 
+
+Benchmark # Original # Compact Ratio 
+
+ALFWorld 2,743 32 85.72 ×
+
+DocVQA 393 32 12.28 ×
+
+OfficeQA 1,220 32 38.13 ×
+
+LiveMath 661 32 20.66 ×
+
+SearchQA 1,978 32 61.81 ×
+
+Spreadsheet 2,699 32 84.34 ×
+
+Average 1,616 32 50.50 ×
+
+Table 2: Skill length compression with CompactSkills across six benchmarks. Original counts tokens in the full skill description, and Compact counts latent vectors in its compact representation. The compression ratio is the original token count divided by the latent vector count. Average reports the mean across benchmarks. 
+
+Distillation from a stronger teacher improves average accuracy. Our main setting uses the same frozen LLM as teacher and student, with the full skill text available only to the teacher. We use Qwen3.6-27b as a stronger teacher to generate responses with the full skill text. We train the Skill Compressor and Skill Infusers for Qwen3.5-9b and Qwen3.5-4B on these responses. Average accuracy increases from 45.93 to 52.67 on Qwen3.5-9b and from 37.80 to 47.77 on Qwen3.5-4B (Table 3). The largest gains appear on ALFWorld and LiveMath for Qwen3.5-9b, and on ALFWorld and SearchQA for Qwen3.5-4B. These results suggest that stronger teacher responses improve supervision for compact skill learning, while the benefits vary across tasks. 
+
+COMPACT SKILLS improves average accuracy on a mix-ture of experts model. We evaluate CompactSkills on the mixture of experts (MoE) backbone Qwen3.6-35B-A3B across six benchmarks. CompactSkills increases average accuracy from 37.69 with No Skill to 53.39 (Ta-ble 4). The average accuracy remains slightly lower than LLM Skill, although CompactSkills outperforms it on 
+
+LiveMath . Compact skill guidance also benefits the evalu-ated MoE backbone. 
+
+More latent tokens and deeper extraction layers do not necessarily improve accuracy. We vary the latent token budget 𝐾 and the layer ℓ used to extract skill representations on Qwen3.5-9b across six benchmarks. With ℓ = 24, we vary 𝐾 from 4 to 48. Average accuracy peaks at 𝐾 = 16, while smaller budgets perform worse (Figure 5a). The best budget varies across tasks, and larger budgets do not consistently improve accuracy. 𝐾 = 16 produces less stable results on some benchmarks and can perform worse than No Skill (Table 10, Appendix D). We use 𝐾 = 32 as the default budget because it provides more stable performance. Too 
+
+> 6
+
+ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents No Skill LLM Compact            
+
+> 0k 5k 10k 15k 20k 25k 30k 35k
+> Token Consumption
+> 21.2k 26.8k 20.4k
+> -23.9%
+> (a) Average
+> 4.2k 4.9k 3.9k
+> No Skill LLM Compact
+> 0k 20k 40k 60k 80k 100k 120k 140k 94.5k 102.4k 89.4k
+> -12.7%
+> (b) OfficeQA
+> 5.0k 4.4k 3.1k
+> No Skill LLM Compact
+> 0k 1k 2k 3k 4k 5k 6k 3.8k 4.6k 2.1k
+> -53.8%
+> (c) SearchQA
+> 2.6k 1.4k 1.0k
+> No Skill LLM Compact
+> 0k 2k 4k 6k 8k 5.6k 6.2k 5.1k
+> -16.9%
+> (d) LiveMath
+> 4.7k 4.6k 4.2k
+> No Skill LLM Skill CompactSkill Output Tokens Non-output Tokens
+
+Figure 3: Token consumption on Qwen3.5-9b for three benchmarks and the average across all six benchmarks. Dark segments show output tokens, and light segments show all other tokens. Green annotations give the percentage reduction in total tokens for CompactSkills relative to LLM Skill. Teacher Avg. ALFWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet 
+
+Qwen3.5-9b 
+
+Qwen3.5-9b 45.93 42.54 81.02 22.67 76.64 32.00 20.71 Qwen3.6-27b 52.67 60.45 81.02 22.67 76.29 52.00 23.57 
+
+Qwen3.5-4B 
+
+Qwen3.5-4B 37.80 44.03 78.34 11.63 52.00 27.20 13.57 Qwen3.6-27b 47.77 64.93 79.68 12.21 73.36 40.00 16.43 
+
+Table 3: Effect of teacher choice on CompactSkills across six benchmarks. Each block specifies the frozen student backbone, and the first column identifies the teacher that generates training responses with the full skill text. 0 200 400 600 800 1000 
+
+Time to First Token (ms) 
+
+Average 
+
+AlfWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet 
+
+> 232.8 142.1 615.7 162.8 189.1 135.6 151.3 360.5 341.1 723.5 249.3 326.9 180.8 341.2 247.4 153.3 625.7 179.5 217.6 145.4 163.1
+
+No Skill LLM Skill CompactSkill 
+
+Figure 4: Comparison of time-to-first-token on Qwen3.5-9b across six benchmarks. 
+
+few tokens may limit the skill information retained, while additional tokens may introduce redundant representations without improving task guidance. With 𝐾 = 32, we vary the extraction layer ℓ. Average accuracy generally increases from early to intermediate layers and peaks at ℓ = 24 (Figure 5b). The best layer varies across tasks, but most tasks achieve their highest accuracy at intermediate layers. 
+
+Skill source 𝜇 all ALF. Doc. Off. Sea. Liv. Spr. 
+
+No Skill 37.69 27.61 33.96 33.14 74.43 32.00 25.00 LLM Skill 53.74 59.70 80.48 31.98 80.07 35.20 35.00 CompactSkills 53.39 58.21 80.21 30.81 77.29 39.20 34.64 
+
+Table 4: Accuracy comparison of No Skill, LLM Skill, and CompactSkills on the mixture of experts backbone Qwen3.6-35B-A3B. ALF. , Doc. , Off. , Sea. , Liv. , and Spr. denote ALFWorld ,
+
+DocVQA , OfficeQA , SearchQA , LiveMath , and Spreadsheet , re-spectively. 𝜇 all denotes mean accuracy across the six benchmarks. 
+
+These results suggest that intermediate layers provide more effective representations for skill compression, while deeper layers do not necessarily improve task accuracy. 
+
+COMPACT SKILLS retains guidance from multiple skills with lower token consumption. We concatenate the nat-ural language skills from all six benchmarks and compress them together into 32 latent tokens. We use the same compact representation for all tasks on Qwen3.5-9b. Com-pactSkills increases average accuracy from 38.29 with No Skill to 45.58 (Table 5). The average accuracy remains slightly lower than LLM Skill, although CompactSkills outperforms it on DocVQA , OfficeQA , and Spreadsheet .Average total token consumption decreases from 56.92K with LLM Skill to 21.64K, a 62.0% reduction. Total token consumption remains close to No Skill, and output token consumption also decreases relative to LLM Skill. 
+
+7ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents 
+
+𝜇 all ALFWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet 
+
+ACC ↑ #output ↓ #overall ↓ ACC ↑
+
+No Skill 38.29 4.16K 21.17K 19.40 78.61 21.51 68.71 27.20 14.29 LLM Skill 46.67 5.23K 56.92K 47.76 79.14 19.75 74.64 41.60 17.14 CompactSkills 45.58 4.93K 21.64K 42.54 80.21 22.09 72.57 36.80 19.29 Table 5: Accuracy and token consumption on Qwen3.5-9b with skills from all six benchmarks combined. LLM Skill uses the concatenated skill text, while CompactSkills compresses it into 32 latent tokens shared across tasks. ACC denotes accuracy, and # utput and #overall denote output and total token consumption, respectively. 4 8 16 24 32 40 48 
+
+> Number of compacted tokens
+> 20 30 40 50 60 70 80
+> Accuracy
+> Average
+> AlfWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet
+
+(a) Sensitivity to 𝐾 4 8 12 16 20 24 28 32  
+
+> Index of Compacted Layer
+> 20 30 40 50 60 70 80
+> Accuracy
+> Average
+> AlfWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet
+
+(b) Sensitivity to ℓ
+
+Figure 5: Hyperparameter sensitivity analysis of CompactSkills on Qwen3.5-9b across six benchmarks. The highlighted purple curves indicate average accuracy. The best average performance is achieved at 𝐾 = 16 and extraction layer ℓ = 24, respectively. 0 10 20 30 40 50 
+
+> Average Accuracy (%)
+> No Skill Original Only + Paraphrase + Compression + Reorder + Subskill
+> All Variants
+> 38.29 40.96 41.94 43.51 43.11 41.35
+> 45.93
+
+Figure 6: Average performance of training with different skill variants on Qwen3.5-9b across six tasks. 
+
+Combining skill variants improves average accuracy. 
+
+We evaluate four types of skill variants for training Com-pactSkills on Qwen3.5-9b: paraphrasing, compression, reordering, and subskill extraction. Using all four types in-creases average accuracy from 40.96 with the original skills alone to 45.93 across six benchmarks (Figure 6). Among the individual variant types, compression and reordering give the largest improvements. Combining all four types achieves the highest average accuracy, suggesting that diverse skill variants help the Skill Compressor learn more effective latent representations. We report results for each benchmark in Table 9 (Appendix C).                                                  
+
+> Source ALFWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet
+> No Skill 19.40 78.61 21.51 68.71 27.20 14.29
+> ALFWorld 58.96 68.98 15.12 69.86 31.20 11.07
+> DocVQA 11.94 79.68 20.35 65.29 26.40 8.57
+> OfficeQA 15.67 77.54 24.82 68.64 14.40 11.79
+> SearchQA 4.48 69.52 20.35 73.36 36.00 6.07
+> LiveMath 19.40 78.61 18.60 70.00 35.20 13.21
+> Spreadsheet 20.90 72.46 21.51 71.07 25.60 16.79
+> ALL 42.54 81.02 22.67 76.64 32.00 20.71
+
+Table 6: Accuracy of CompactSkills on Qwen3.5-9b with the compressor and infusers trained on individual tasks across tasks. Rows identify the training benchmark, and columns identify the evaluation benchmark. ALL denotes joint training on all six benchmarks. Bold values indicate evaluation on the corresponding training task. 
+
+Training across tasks gives more consistent improve-ments. We train six separate compressors and infusers, one per task, and evaluate each on all six benchmarks using Qwen3.5-9b. We compare them with a compressor and an infuser trained on all six tasks (Table 6). Compressors trained on one task improve over No Skill on that task, but often fall below it on other benchmarks. For example, the compressor trained on ALFWorld achieves 58.96 accuracy on that task but performs worse than No Skill on OfficeQA 
+
+and Spreadsheet . Training on all six tasks outperforms No Skill on every benchmark and gives the highest ac-curacy among these compressors on DocVQA , SearchQA ,and Spreadsheet . These results support learning a shared compressor from data across multiple tasks. 
+
+More heads and wider infusers do not necessarily im-prove accuracy. We vary the number of attention heads 
+
+ℎ ∈ { 8, 16 , 32 } and bottleneck width 𝑤 ∈ { 128 , 256 , 512 }
+
+in the Skill Infusers. We evaluate CompactSkills on Qwen3.5-9b across six benchmarks, using Qwen3.6-27b to generate the training responses. Eight heads achieve the highest average accuracy at every tested width (Table 7). For every head count, average accuracy increases as the width grows from 128 to 256 but decreases at 512. At a fixed width, increasing ℎ reduces the dimension of each head to 
+
+𝑤 /ℎ, which may limit how each head captures interactions between the current hidden states and the compact skill. A narrow infuser may restrict the skill information retrieved, while a wider infuser may require more supervision to learn 
+
+8ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents                                                                          
+
+> Width 𝑤 Heads ℎ𝜇 all ALFWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet
+> 128 849.29 53.73 79.68 18.60 76.86 44.00 22.86 16 48.83 49.25 80.48 16.28 72.79 48.80 25.36 32 49.04 53.73 81.02 19.19 76.86 42.40 21.07 256 852.67 60.45 81.02 22.67 76.29 52.00 23.57 16 50.87 58.21 79.68 16.86 79.36 47.20 23.93 32 49.17 58.96 78.07 13.95 75.43 47.20 21.43 512 850.88 55.22 79.14 22.67 76.07 50.40 21.79 16 47.98 53.73 81.28 16.86 74.79 41.60 19.64 32 47.13 50.00 80.75 16.28 76.29 35.20 24.29
+
+Table 7: Accuracy of CompactSkills on Qwen3.5-9b across six benchmarks with different numbers of attention heads ℎ and bottleneck widths 𝑤 in the Skill Infusers. We use Qwen3.6-27b as the teacher. 𝜇 all denotes the mean accuracy across the six benchmarks. 
+
+to produce effective steering updates. 
+
+6 Conclusion 
+
+In this paper, we introduce CompactSkills, a framework that combines skill compression with inference time in-tervention for LLM agents. By jointly training a Skill Compressor and Skill Infusers using responses generated with the full skill text, CompactSkills learns compact repre-sentations that guide a frozen LLM through cross attention. Experiments across six benchmarks show that Compact-Skills improves average accuracy over the baseline without skills and outperforms the evaluated skill compression and internalization methods on all three backbones. Compared with full text skills, CompactSkills achieves about 50 ×
+
+skill length compression and reduces average time to first token by 31.4% on Qwen3.5-9b, while retaining much of their guidance with slightly lower average accuracy. These findings suggest that compact skills offer a path toward more efficient LLM agents by making procedural knowledge reusable without repeatedly processing long textual skills. 
+
+References 
+
+Anthropic. 2025. Equipping agents for the real world with agent skills. Accessed: 2026-06-26. Rujikorn Charakorn, Edoardo Cetin, Yu-Jin Tang, and Robert Tjarko Lange. 2025. Text-to-lora: Instant trans-former adaption. ArXiv , abs/2506.06105. Rujikorn Charakorn, Edoardo Cetin, Shinnosuke Uesaka, and Robert Tjarko Lange. 2026. Doc-to-lora: Learning to instantly internalize contexts. ArXiv , abs/2602.15902. Alexis Chevalier, Alexander Wettig, Anirudh Ajith, and Danqi Chen. 2023. Adapting language models to compress contexts. ArXiv , abs/2305.14788. Yann Dubois, Douwe Kiela, David J. Schwab, and Ramakr-ishna Vedantam. 2020. Learning optimal representations with the decodable information bottleneck. In Advances in Neural Information Processing Systems , volume 33. Matthew Dunn, Levent Sagun, Mike Higgins, V. Ugur Güney, Volkan Cirik, and Kyunghyun Cho. 2017. Searchqa: A new q&a dataset augmented with context from a search engine. ArXiv , abs/1704.05179. Kai Greshake, Sahar Abdelnabi, Shailesh Mishra, Christoph Endres, Thorsten Holz, and Mario Fritz. 2023. Not what you’ve signed up for: Compromising real-world llm-integrated applications with indirect prompt injection. 
+
+Proceedings of the 16th ACM Workshop on Artificial Intelligence and Security .Daniil Gurgurov, Akansh Maurya, Josef van Genabith, Si-mon Ostermann, and Hitomi Yanaka. 2026. Composi-tional activation steering across languages and behaviors with contextual gates. Lin-Yang He, Qi-Yao Yu, Han-Ze Dong, Baohao Liao, Xin-Xing Xu, Micah Goldblum, Jiang Bian, and Nima Mes-garani. 2026. Livemathematicianbench: A live benchmark for mathematician-level reasoning with proof sketches. 
+
+ArXiv , abs/2604.01754. Yichen Huang and Lin F. Yang. 2025. Winning gold at imo 2025 with a model-agnostic verification-and-refinement pipeline. Yan-Na Jiang, De-Long Li, Hai Deng, Baihe Ma, Xu Wang, Qin Wang, and Guang-Sheng Yu. 2026. Sok: Agen-tic skills - beyond tool use in llm agents. ArXiv ,abs/2602.20867. Brian Lester, Rami Al-Rfou, and Noah Constant. 2021. The power of scale for parameter-efficient prompt tuning. In 
+
+Conference on Empirical Methods in Natural Language Processing .Xiang Lisa Li and Percy Liang. 2021. Prefix-tuning: Opti-mizing continuous prompts for generation. Proceedings of the 59th Annual Meeting of the Association for Com-putational Linguistics and the 11th International Joint Conference on Natural Language Processing (Volume 1: Long Papers) , pages 4582–4597. Xiangyi Li, Wen-Bo Chen, Yimin Liu, Sheng-Han Zheng, Xiaokun Chen, Yifeng He, Yubo Li, B. You, Haotian Shen, Jiankai Sun, Shu-Yi Wang, Qun-Hong Zeng, Di Wang,  
+
+> 9ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+Xuandong Zhao, Xiaojun Wu, Yuan-Li Wang, Roey Ben Chaim, Zong-Lin Di, Yi Gao, Jun-Wei He, Yizhuo He, Li-Qiang Jing, Lu-Yang Kong, Xin Lan, Jia-Chen Li, Songlin Li, Yijiang Li, Yue Lin, Xinyi Liu, Xuan-Qing Liu, Hao Lyu, Ze-Xiong Ma, Bowei Wang, Runhui Wang, Tianyu Wang, Wengao Ye, Yue Zhang, Boqin Yuan, Han-Wen Xing, Yingying Xue, Steven Dillmann, and Han Lee. 2026. Skillsbench: Benchmarking how well agent skills work across diverse tasks. ArXiv , abs/2602.12670. David Lopez-Paz, Léon Bottou, Bernhard Schölkopf, and Vladimir Vapnik. 2016. Unifying distillation and privi-leged information. In International Conference on Learn-ing Representations .Zhengxi Lu, Zhi-Yuan Yao, Jin-Yang Wu, Chengcheng Han, Qi Gu, Xun-Liang Cai, Weiming Lu, Jun Xiao, Yue-Ting Zhuang, and Yong-Liang Shen. 2026. Skill0: In-context agentic reinforcement learning for skill internalization. 
+
+ArXiv , abs/2604.02268. Zeyao Ma, Bo-Han Zhang, Jing Zhang, Jifan Yu, Xiao-Kang Zhang, Xiaohan Zhang, Si-Jia Luo, Xi Wang, and Jie Tang. 2024. Spreadsheetbench: Towards challenging real world spreadsheet manipulation. ArXiv , abs/2406.14991. Minesh Mathew, Dimosthenis Karatzas, R. Manmatha, and C. V. Jawahar. 2020. Docvqa: A dataset for vqa on document images. 2021 IEEE Winter Conference on Applications of Computer Vision (WACV) , pages 2199– 2208. Jesse Mu, Xiang Lisa Li, and Noah D. Goodman. 2023. Learning to compress prompts with gist tokens. ArXiv ,abs/2304.08467. Jingwei Ni, Yi-Hao Liu, Xin-Peng Liu, Yu-Tao Sun, Meng-Yu Zhou, Pengyu Cheng, Dexin Wang, Er-Chao Zhao, Xiao-Xi Jiang, and Guan-Jun Jiang. 2026. Trace2skill: Distill trajectory-local lessons into transferable agent skills. 
+
+ArXiv , abs/2603.25158. Krista Opsahl-Ong, Arnav Singhvi, Jasmine Collins, Ivan Zhou, Cindy Wang, Ashutosh Baheti, Owen Oertell, Jacob Portes, Sam Havens, Erich Elsen, Michael Bendersky, Matei A. Zaharia, and Xing-Hao Chen. 2026. Officeqa pro: An enterprise benchmark for end-to-end grounded reasoning. ArXiv , abs/2603.08655. Siru Ouyang, Jun Yan, Yan-Fei Chen, Ru-Jun Han, Zifeng Wang, Bhavana Dalvi, Rui Meng, Chun-Liang Li, Yi-Zhu Jiao, Kai-Wen Zha, Maohao Shen, Vishwanadh Tirumalashetty, George Lee, Jia-Wei Han, Tomas Pfister, and Chen-Yu Lee. 2026. Skillos: Learning skill curation for self-evolving agents. ArXiv , abs/2605.06614. Qwen Team. 2026a. Qwen3.5: Towards native multimodal agents. Qwen Team. 2026b. Qwen3.6-27B: Flagship-level coding in a 27B dense model. Qwen Team. 2026c. Qwen3.6-35B-A3B: Agentic coding power, now open to all. Nina Rimsky, Nick Gabrieli, Julia Schulz, Meg Tong, Evan Hubinger, and Alexander Matt Turner. 2023. Steer-ing llama 2 via contrastive activation addition. ArXiv ,abs/2312.06681. Timo Schick, Jane Dwivedi-Yu, Roberto Dessì, Roberta Raileanu, Maria Lomeli, Eric Hambro, Luke Zettlemoyer, Nicola Cancedda, and Thomas Scialom. 2023. Toolformer: Language models can teach themselves to use tools. ArXiv ,abs/2302.04761. Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam Trischler, and Matthew J. Hausknecht. 2020. Alfworld: Aligning text and em-bodied environments for interactive learning. ArXiv ,abs/2010.03768. Charlie Snell, Dan Klein, and Ruiqi Zhong. 2022. Learning by distilling context. ArXiv , abs/2209.15189. Xi-Jia Tao, Yi-Hua Teng, Xin-Yu Fu, Zi-Rui Liu, Ke-Cheng Chen, Yu-Zhi Zhao, Sui-Yun Zhang, Rui-Zhe Liu, and Ling-Peng Kong. 2026. Softskill: Behavioral compression for contextual adaptation. ArXiv , abs/2606.20333. Alexander Matt Turner, Lisa Thiergart, Gavin Leech, David S. Udell, Juan J. Vazquez, Ulisse Mini, and Monte Stuart MacDiarmid. 2023. Steering language models with acti-vation engineering. Weixuan Wang, Jingyuan Yang, and Wei Peng. 2024. Semantics-adaptive activation intervention for llms via dynamic steering vectors. ArXiv , abs/2410.12299. Peng Xia, Jianwen Chen, Han Wang, Jia-Qi Liu, Kaide Zeng, Yu Wang, Siwei Han, Yi-Yang Zhou, Xu-Jiang Zhao, Hai-Feng Chen, Ze-Yu Zheng, Cihang Xie, and Huaxiu Yao. 2026. Skillrl: Evolving agents via re-cursive skill-augmented reinforcement learning. ArXiv ,abs/2602.08234. John Yang, Carlos E. Jimenez, Alexander Wettig, Kil-ian Adriano Lieret, Shun-Yu Yao, Karthik R. Narasimhan, and Ofir Press. 2024. Swe-agent: Agent-computer in-terfaces enable automated software engineering. ArXiv ,abs/2405.15793. Yifan Yang, Ziyang Gong, Weiquan Huang, Qihao Yang, Ziwei Zhou, Zisu Huang, Yan Li, Xuemei Gao, Qi Dai, Bei Liu, et al. 2026. Skillopt: Executive strategy for self-evolving agent skills. arXiv preprint arXiv:2605.23904 . 
+
+> 10 ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+Shun-Yu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. 2022. React: Syner-gizing reasoning and acting in language models. ArXiv ,abs/2210.03629. Ao Yu, Chenyue Zhou, Tian-Yi Xu, Zihan Guo, Shan Rong, Zhi-Hui Fu, Jun Wang, Wei-Wen Liu, Yong Yu, Wei-Nan Zhang, and Jianghao Lin. 2026. Latentskill: From in-context textual skills to in-weight latent skills for llm agents. ArXiv , abs/2606.06087. Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Y. Liu, and Gao Huang. 2023. Expel: Llm agents are experiential learners. In AAAI Conference on Artificial Intelligence . 
+
+> 11 ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+A SKILL COMPRESSOR and S KILL INFUSER 
+
+Architecture 
+
+We describe the architectures that implement the compres-sion and steering mechanisms in Section 3. The Skill Compressor is shared across skills and tasks, while each decoder layer has an independent Skill Infuser. All in-fusers access the same compact skill 𝑍 𝑠 , which is reusable across queries and generation steps without adding skill text to the input context.   
+
+> SKILL COMPRESSOR .
+
+The compressor maps the skill rep-resentations 𝑅 𝑠 into 𝐾 vectors through learned slot aggre-gation. It first projects 𝑅 𝑠 to an internal width of 1024 and initializes 𝐾 = 32 trainable slots. Two compression blocks then refine these slots, each using cross attention over the projected skill representations followed by a feedforward network. Both operations use layer normalization before the transformation and a residual connection around it. Each block has independent parameters, eight attention heads, and a feedforward hidden width of 4096 with GELU activation. A final layer normalization and projection map the slots back to the LLM hidden dimension 𝑑 to produce 𝑍 𝑠 . The initial slots are shared across skills, while attention to 𝑅 𝑠 makes the resulting compact vectors specific to each skill.   
+
+> SKILL INFUSERS .
+
+Each infuser applies cross attention af-ter a complete frozen decoder block, using the normalized hidden states as queries and 𝑍 𝑠 as keys and values. The attention operates at bottleneck width 𝑤 = 256 with ℎ = 8heads. An output projection maps the retrieved information back to dimension 𝑑 before the residual update described in Section 3.2. The infuser uses bias free projections and contains no additional feedforward network or scalar gate. We initialize the output projection to zero, so the infuser initially preserves the frozen LLM’s hidden states. Indepen-dent parameters across layers allow each infuser to retrieve guidance according to its current representations, while joint training with the compressor aligns the compact skill with these interventions. 
+
+B Supplementary Results of Time-to-First-Token 
+
+We supplement the TTFT analysis in Section 5 with results for each benchmark in Table 8. We compare No Skill, LLM Skill, and CompactSkills on Qwen3.5-9b, reporting the mean and standard deviation in milliseconds over 1,000 repeated measurements. TTFT measures the delay before the first response token and does not describe the time required to generate the complete response. CompactSkills has lower mean TTFT than LLM Skill on every benchmark, while retaining a small latency overhead relative to No Skill. The largest relative reductions appear on ALFWorld and 
+
+Spreadsheet , which also have the longest skill descriptions in Table 2. The reduction is smallest on DocVQA , whose skill description is the shortest. The standard deviations also show that lower mean latency does not imply lower variability. 
+
+C Supplementary Results of Skill Variants 
+
+We supplement the skill variant analysis in Section 5 with results for each benchmark in Table 9. We compare training with the original skills alone, adding one variant type, and combining all four types on Qwen3.5-9b. The variants include paraphrasing, compression, reordering, and subskill extraction, as described in Section 4.1. Combining all four types improves accuracy over the orig-inal skills alone on five of the six benchmarks. It achieves the highest accuracy among these settings on ALFWorld ,
+
+SearchQA , and Spreadsheet , and ties with reordering on 
+
+DocVQA . The best variant setting nevertheless differs across tasks. Paraphrasing gives the highest accuracy on OfficeQA ,while subskill extraction performs best on LiveMath but reduces accuracy on ALFWorld relative to the original skills alone. These differences suggest that individual transforma-tions preserve useful guidance to different degrees across tasks. Combining variants gives the highest average accu-racy, as shown in Figure 6, although it does not improve every task. 
+
+D Supplementary Results of Token Budget 
+
+We supplement the token budget analysis in Section 5 with results for each benchmark in Table 10. We vary 𝐾 from 4 to 48 on Qwen3.5-9b while fixing the skill representation extraction layer at ℓ = 24. Average accuracy peaks at 
+
+𝐾 = 16, which also gives the highest accuracy on ALFWorld ,
+
+SearchQA , and LiveMath among the tested budgets. The highest average accuracy also does not ensure improvements on every benchmark. Although 𝐾 = 16 gives the best average result, its accuracy on OfficeQA falls below No Skill in Table 1. In contrast, 𝐾 = 32 improves over No Skill on all six benchmarks. This comparison supports the default choice in Section 5, which favors consistent gains across tasks over the highest average score.  
+
+> 12 ANT INTERNATIONAL RESEARCH CompactSkills: From Textual Skills to Latent Steering for LLM Agents
+
+ALFWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet 
+
+No Skill 142.09 ± 3.75 615.66 ± 3.69 162.81 ± 2.36 189.09 ± 3.36 135.60 ± 3.62 151.34 ± 1.95 LLM Skill 341.11 ± 7.55 723.52 ± 4.76 249.28 ± 3.63 326.89 ± 3.98 180.83 ± 4.64 341.25 ± 4.35 CompactSkills 153.30 ± 7.09 625.67 ± 164.75 179.46 ± 7.81 217.61 ± 7.90 145.41 ± 3.19 163.08 ± 2.45 
+
+Table 8: Time to first token of No Skill, LLM Skill, and CompactSkills on Qwen3.5-9b across six benchmarks. Each entry reports the mean and standard deviation in milliseconds over 1,000 repeated measurements. Lower values indicate shorter latency. 
+
+ALFWorld DocVQA OfficeQA SearchQA LiveMath sSpreadsheet 
+
+All Variants 42.54 81.02 22.67 76.64 32.00 20.71 Original skill only 23.88 80.21 20.93 69.79 36.00 14.93 Original + paraphrase 29.85 80.75 23.26 70.36 29.60 17.86 Original + compression 32.84 79.95 20.35 76.14 36.80 15.00 Original + reorder 33.58 81.02 20.47 74.29 33.60 15.71 Original + subskill 20.90 79.68 20.93 69.29 38.40 18.93 
+
+Table 9: Accuracy of CompactSkills on Qwen3.5-9b with different skill variants used for training. Each row combines the original skills with the indicated variant type. All Variants includes paraphrasing, compression, reordering, and subskill extraction. All scores are percentages. token budget 𝜇 all ALFWorld DocVQA OfficeQA SearchQA LiveMath Spreadsheet 
+
+4 44.81 42.54 79.68 16.28 74.00 36.00 20.36 8 43.91 35.82 80.48 19.77 74.21 29.60 23.57 16 49.06 47.01 80.21 20.93 77.57 47.20 21.43 24 44.82 41.04 78.88 21.51 73.36 32.00 22.14 32 45.93 42.54 81.02 22.67 76.64 32.00 20.71 40 44.96 43.28 82.35 20.93 75.71 26.40 21.07 48 45.18 42.54 81.02 12.21 74.14 37.60 23.57 
+
+Table 10: Accuracy of CompactSkills on Qwen3.5-9b with different latent token budgets 𝐾 . Each skill is represented by 𝐾 continuous vectors. 𝜇 all denotes mean accuracy across the six benchmarks.

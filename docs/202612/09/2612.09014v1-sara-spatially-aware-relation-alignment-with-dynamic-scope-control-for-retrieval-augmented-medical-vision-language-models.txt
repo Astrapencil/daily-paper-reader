@@ -1,0 +1,492 @@
+Title: SARA: Spatially-Aware Relation Alignment with Dynamic Scope Control for Retrieval-Augmented Medical Vision-Language Models
+
+URL Source: https://arxiv.org/pdf/2612.09014v1
+
+Published Time: Tue, 08 Dec 2026 02:42:10 GMT
+
+Number of Pages: 11
+
+Markdown Content:
+# SARA: Spatially-Aware Relation Alignment with Dynamic Scope Control for Retrieval-Augmented Medical Vision-Language Models 
+
+## Hong Wu a, Yajing Wu b,∗, Yongqiang Tang b,∗ and Wensheng Zhang a,b,c 
+
+> a
+
+College of Computer Science, Nankai University, Tianjin, 300350, China 
+
+> b
+
+Institute of Automation, Chinese Academy of Sciences, Beijing, 100190, China 
+
+> c
+
+Guangzhou University, Guangzhou, 510006, China 
+
+A R T I C L E I N F O 
+
+Keywords :Medical vision-language models Retrieval-augmented generation Cross-modal retrieval Relation alignment Adaptive retrieval 
+
+A B S T R A C T 
+
+Retrieval-Augmented Generation (RAG) provides medical vision-language models (Med-VLMs) with external clinical evidence to reduce factual errors. However, retrievers in existing medical RAG approaches may be insufficiently sensitive to differences in the locations of similar pathological findings and their spatial relationships with surrounding anatomical structures. Moreover, fixed retrieval depths may exclude useful reports or retain distracting ones, while adaptive alternatives may incur additional supervised annotation costs or require preset truncation thresholds. To address these challenges, we propose SARA, a Spatially-Aware Relation Alignment framework with dynamic scope control for retrieval-augmented Med-VLMs. Specifically, for medical evidence retrieval and matching, SARA aligns within-modality feature associations with targets induced by cross-modal correspondences, incorporating a position-guided spatial prior into the visual target to preserve local spatial associations. SARA further introduces an unsupervised scope control mechanism that determines the query-adaptive retrieval depth by detecting the largest adjacent gap in the ranked evidence similarity distribution, which does not require annotation. Extensive experiments on three benchmark datasets spanning radiology and ophthalmology demonstrate that the proposed SARA achieves more favorable performance across medical VQA and report generation. 
+
+1. Introduction 
+
+Medical Vision-Language Models (Med-VLMs) have shown strong promise in medical visual question answer-ing and report generation [1–3], where reliable and verifi-able outputs are essential for supporting clinical decision-making. However, Med-VLMs may still generate factually incorrect responses, as their parametric knowledge is often insufficient to support the clinical evidence required at in-ference time [4]. Retrieval-Augmented Generation (RAG) complements this parametric knowledge with clinically rel-evant reports retrieved from external medical repositories, providing auxiliary evidence to improve factuality [5–7]. Research on retrieval-augmented Med-VLMs has made advances in two aspects: (1) medical evidence retrieval and matching, and (2) retrieved evidence selection and utiliza-tion [8]. The former focuses on retrieving clinically relevant evidence from external resources to improve its alignment with input medical images. The latter emphasizes the ap-propriate selection of retrieved evidence for effective use during generation. Regarding medical evidence retrieval and matching, RAMM [9] strengthens multimodal representa-tions by integrating retrieved image–text cases into visual representations through retrieval attention. To incorporate clinical facts into matching, FactMM-RAG [7] improves clinical evidence matching by training a retriever on report pairs that share clinical facts identified through RadGraph. 
+
+> ∗
+
+Corresponding author.  
+
+> 1120210224@mail.nankai.edu.cn
+
+(H. Wu); yajing.wu@ia.ac.cn (Y. Wu); yongqiang.tang@ia.ac.cn (Y. Tang); zhangwenshengia@hotmail.com (W. Zhang) 
+
+> ORCID
+
+(s): 0009-0006-9218-9999 (H. Wu); 0000-0003-4735-0377 (Y. Wu); 0000-0001-9333-8200 (Y. Tang); 0000-0003-0752-941X (W. Zhang) 
+
+Beyond case reports, HeteroRAG [10] supports heteroge-neous evidence retrieval using modality-specific CLIP mod-els for reports and corpus-specific query generation for medical documents. Regarding retrieved evidence selection and utilization, RULE [6] calibrates retrieval depth through factuality-risk estimation. MMed-RAG [11] optimizes evi-dence selection through domain-aware retrieval and adap-tive context selection. Rethinking RAG [12] improves ev-idence utilization through gated cross-attention, reducing over-reliance on retrieved text during generation. Despite these advances, challenges remain in retrieval-augmented Med-VLMs. First , at the retrieval stage, repre-sentations need to distinguish reports with similar findings but different anatomical relationships. Fig. 1(a) illustrates this requirement: global image–report similarity and lo-cal matches for “left lung base opacity” and “left hemidi-aphragm” alone do not establish whether the “obscuring” relation described in the report is supported by the spa-tial relationship between the corresponding image regions. Existing studies model relations among local image–text matches [13], supervise entity locations [14], or use report graphs to construct factual training pairs [7]. However, these objectives do not explicitly constrain consistency between within-modality feature associations and those implied by cross-modal correspondences. Strong image–report match-ing alone does not ensure that the learned representations preserve the local associations needed to distinguish reports with similar findings but different anatomical contexts. Sec-ond , improved retrieval ranking does not by itself determine how many reports should enter the generation context. As illustrated in Fig. 1(b), a fixed retrieval depth may retain weakly relevant reports for some images while excluding 1arXiv:2612.09014v1 [cs.CV] 5 Dec 2026 Report ： … There  is         
+
+> increased opacity in the left
+> lung base opacity obscuring
+> the left hemidiaphragm
+> consistent with left lower
+> lobe collapse and pleural
+> effusion .
+> Globally alignment ：
+> Report ：... There is increased
+> opacity in the left lung base opacity
+> obscuring the left hemidiaphragm
+> consistent with …
+> Local alignment ：
+> Relation alignment ：
+> left hemidiaphragm
+> left lung base opacity
+> left lower lobe collapse and
+> pleural effusion
+> obscuring
+> ×
+> (a)
+> Output B
+> (b)
+> Image B
+> Fixed k, introduces noise
+> Fixed k, misses support
+> Question B ：…
+> Image A
+> Question A ：…
+> Med-LVLM
+> Output A
+
+Fig. 1. Two bottlenecks in medical RAG. (a) For retrieval relevance, global and local image–text matching captures individual clinical findings but does not explicitly establish their spatial relationships. (b) For retrieval scope, a fixed top-𝑘 either introduces noise or misses needed evidence. 
+
+useful references for others [15, 16]. RULE [6] calibrates retrieval depth using factuality-risk estimates from labeled data, whereas MMed-RAG [11] truncates a top-𝑘 list when the log-ratio of adjacent similarity scores exceeds a pre-set threshold. Both approaches regulate reference scope, but retain additional requirements for labeled calibration or threshold specification. To address these challenges, we propose SARA, a Spatially-
+
+Aware Relation Alignment framework for retrieval-augmented Med-VLMs. Specifically, SARA regularizes a dual-encoder retriever by aligning within-modality feature associations with targets induced by cross-modal correspondences. The visual target incorporates a position-guided spatial prior that favors nearby patches, encouraging the learned retrieval representations to preserve local spatial associations. For retrieval scope control, SARA applies a largest-gap crite-rion to the ranked image–report similarity scores. Reports preceding this gap are retained, adapting the reference scope to each image without labeled calibration data or a preset truncation threshold. Extensive experiments on three bench-marks spanning radiology and ophthalmology demonstrate that SARA achieves more favorable performance on most evaluated metrics for medical VQA and report generation. Our main contributions are as follows: • We propose spatially aware relation regularization for a dual-encoder retriever in retrieval-augmented Med-VLMs, aligning within-modality feature associations with cross-modally induced targets and incorporating a position-guided spatial prior into the visual target. • We introduce dynamic scope control into SARA, using the largest adjacent gap in ranked similarity scores to de-termine the number of reference reports for each image, without labeled calibration data or a preset truncation threshold. • Extensive experiments on three benchmark datasets spanning radiology and ophthalmology demonstrate that SARA achieves more favorable performance on most evaluated metrics for medical VQA and report gener-ation. The remainder of this paper is organized as follows. Sec-tion 2 reviews related work on medical retrieval-augmented generation, multimodal retrieval, and adaptive retrieval strate-gies. Section 3 introduces the proposed SARA framework, focusing on spatial relation alignment and dynamic retrieval scope control. Section 4 presents experimental results and analyses to evaluate the effectiveness of SARA. Finally, Section 5 concludes the paper. 
+
+2. Related Work 
+
+In this section, we first review retrieval augmentation in Med-VLMs to situate SARA within existing frameworks. We then examine multimodal retrieval models and adaptive retrieval strategies, focusing on evidence matching and ref-erence selection. 
+
+2.1. Retrieval Augmentation in Medical Vision-Language Models 
+
+Representative open-source Med-VLMs, including Med-Flamingo, MedVInT, RadFM, and LLaVA-Med [17–20], have established strong foundations for medical multimodal understanding and generation. Despite their strong perfor-mance on medical VQA and report generation, factual in-consistency remains a persistent concern due to the inherent limitations of parametric knowledge [2, 21]. Existing studies have explored various approaches to improving factuality. One line modifies the decoding process without introducing external evidence, including DoLa [22], OPERA [23], and VCD [24]. The other line, RAG, supplements the generator with externally grounded information [5]. Early medical RAG research focused on improving generation with exter-nal clinical knowledge, including retrieval-enhanced mul-timodal representations of image–report cases [9] and sys-tematic evaluations of biomedical knowledge sources and re-trievers [25]. Subsequent studies emphasized evidence reli-ability by calibrating retrieval and refining preference-based learning [6], improving clinical evidence matching through fact-aware retriever training [7], and adapting retrieval and context selection to medical domains [11]. Further research has explored deeper evidence utilization through structured 
+
+2Global image embedding 
+
+Global text embedding 
+
+Patch tokens 
+
+Token embeddings 
+
+## +𝓛 𝑰𝑻𝑪 
+
+> Image
+> Encoder
+> 𝑺𝒊𝒎𝒊𝒍𝒂𝒓𝒊𝒕𝒚
+> Retrieved Reports
+
+Retriever 
+
+Retrieved Reports  Med-LVLM 
+
+> Question ：
+> Can pneumothorax
+> be seen on the
+> X-ray ?
+
+(b) Spatially-aware Relation Alignment for Retriever Training  (c) Adaptive-k Retrieval 
+
+(a) Retrieval-Augmented Med-VLM 
+
+> Text
+> Encoder
+> Text
+> Encoder
+
+Adaptive-k Retrieval 
+
+> Maximum Drop
+> Medical Image
+> Query Image
+> Image
+> Encoder
+> Medical Images
+> Medical Reports
+> 𝑨𝒕𝒕
+> 𝑷𝒐𝒐𝒍
+> 𝑨𝒕𝒕
+> 𝑷𝒐𝒐𝒍
+
+𝓛 𝑺𝑨𝑹𝑨            
+
+> 𝜶 · 𝑷 +𝟏 −𝜶 ·𝑺 𝑽𝑳 ⨂𝑺 𝑳𝑽 =𝑹𝒗 𝒕𝒈𝒕
+
+## =
+
+## = 
+
+> ..
+> .. Mild
+> cardiomegaly
+> pulmonary
+> vascular
+> congestion
+> ..
+
+α· + (1 -α)·       
+
+> v2l cross-relation l2v cross-relation
+> language target relation l2v cross-relation v2l cross-relation
+> visual target relation spatial prior
+> 𝑹𝒗 𝒐𝒃𝒔
+> 𝑹𝒍 𝒐𝒃𝒔
+> visual self-relation
+> language self-relation
+> 𝑲𝑳 𝑹𝒗 𝒐𝒃𝒔 , 𝑹𝒗 𝒕𝒈𝒕
+> 𝑲𝑳 𝑹𝒍 𝒐𝒃𝒔 , 𝑹𝒍 𝒕𝒈𝒕
+> 𝑺 𝑳𝑽 ⨂𝑺 𝑽𝑳 =𝑹𝒍 𝒕𝒈𝒕
+> ..
+> ..
+> ..
+> ..
+> Mild
+> cardiomegaly
+> pulmonary
+> vascular
+> congestion
+> ..
+> .. Mild
+> cardiomegaly
+> pulmonary
+> vascular
+> congestion
+> ..
+> ..
+> ..
+> Mild
+> cardiomegaly
+> pulmonary
+> vascular
+> congestion
+> ..
+> ..
+> ..
+> ..
+> Similarity Score
+> Maximum
+> Drop
+> Database
+
+…
+
+> Similarity
+> Image-Report Pairs
+
+Fig. 2. Overview of the proposed SARA framework. (a) Retrieval-augmented Med-VLM inference using the input image, task-specific text query, and selected reference reports. (b) Dual-encoder retriever training with spatial relation alignment, which aligns within-modality feature associations with targets induced by cross-modal correspondences and incorporates a position-guided spatial prior into the visual target. (c) Dynamic retrieval scope control, which retains the top-ranked reports preceding the largest adjacent gap in image–report similarity scores. 
+
+knowledge-guided clinical reasoning [26] and gated integra-tion of retrieved evidence into visual representations [12]. 
+
+2.2. Medical Multimodal Retrieval Models 
+
+The retriever plays a critical role in RAG systems, as the quality of retrieved evidence directly affects downstream generation. Dual-encoder architectures [27] are widely adopted for their efficiency and scalability in large-scale retrieval. ConVIRT [28] learns visual representations through bidi-rectional contrastive learning on paired medical images and reports, while MedCLIP [29] extends contrastive learning to unpaired data and mitigates false negatives through med-ical semantic matching. These methods primarily focus on global image–text alignment, whereas fine-grained matching calls for more detailed alignment [30]. GLoRIA [31] learns global and local representations by aligning image regions with report words, while FILIP [32] introduces token-wise late interaction for fine-grained image–text alignment. Pub-MedCLIP and BioMedCLIP [21, 33] further demonstrate the benefits of domain-specific representation learning for biomedical image–text retrieval. Recent studies have further explored relational and spa-tial information. RECLF [13] constructs a graph of local image–text matches and uses attention-based reasoning to model their semantic relationships, while weighting matches according to their clinical importance. MedKLIP [14] uses knowledge-enhanced entity descriptions to align medical entities with image regions for spatial localization. Beyond the medical domain, ADGIN [34] uses dynamic graph struc-tures and bidirectional cross-modal interactions to model associations among visual regions and semantic relation-ships between image regions and textual tokens. However, modeling relations among local matches, establishing entity-level correspondences, or enabling graph-based cross-modal interactions does not necessarily ensure explicit alignment between visual and textual feature associations. 
+
+2.3. Adaptive Retrieval in Medical Multimodal RAG 
+
+The amount of retrieved evidence directly affects the balance between information sufficiency and contextual noise. Conventional RAG systems typically adopt a fixed top-𝑘 retrieval strategy [6, 11, 16, 35], which overlooks the varying evidence requirements of different queries. To address this limitation, recent studies have explored adaptive retrieval mechanisms. Self-RAG [15] uses self-reflection to determine when retrieval is needed, while 
+
+3Active RAG [16] dynamically retrieves information dur-ing generation. Adaptive-RAG [35] selects among no re-trieval, single-step retrieval, and iterative retrieval accord-ing to question complexity. ACRA [36] regulates retrieval depth through depth-aware adaptive beam search, progres-sively increasing the matching threshold with search depth. Adaptive-𝑘 [37], proposed for long-context text question answering, uses similarity-based context selection to adapt retrieval depth to query-specific evidence requirements. In medical RAG, RULE [6] calibrates retrieval depth using factuality-risk estimates derived from labeled validation data, while MMed-RAG [11] adaptively truncates retrieved reports based on a preset threshold applied to the log-ratio of adjacent similarity scores. Nevertheless, adaptive retrieval scope control without labeled calibration or preset truncation thresholds remains less explored in medical image–report retrieval. 
+
+3. Method 
+
+As illustrated in Fig. 2(a), SARA retrieves and selects reference reports for an input image and provides them, to-gether with the image and task-specific text query, to a Med-VLM. During retriever training (Fig. 2(b)), SARA regular-izes within-modality feature associations in the dual-encoder retriever through spatial relation alignment. At inference, the trained dual-encoder retriever ranks candidate reports from the external database according to their similarity to the input image. Dynamic retrieval scope control (Fig. 2(c)) then retains the top-ranked reports preceding the largest adjacent gap in similarity scores. 
+
+3.1. Spatial Relation Alignment for Medical Multimodal Retrieval 
+
+SARA constructs target relation distributions by com-posing bidirectional cross-modal correspondences and in-corporates a position-guided spatial prior into the visual tar-get. The observed within-modality relations are then aligned with these targets. 
+
+3.1.1. Image–Text Relation Modeling 
+
+Since dual-encoder retrievers encode images and texts independently, they lack joint attention maps. We therefore construct within-modality self-relation matrices and bidirec-tional cross-modal relation matrices. Let 𝐕 = [ 𝐯 1, … , 𝐯 𝑀 ]⊤ ∈
+
+ℝ𝑀 ×𝑑 and 𝐋 = [𝐥 1, … , 𝐥 𝑁 ]⊤ ∈ ℝ𝑁 ×𝑑 denote the 𝑀 
+
+visual patch features and 𝑁 textual token features in the shared embedding space, respectively. After row-wise 𝓁 2
+
+normalization of 𝐕 and 𝐋 , we define the within-modality self-relation matrices for visual patches and textual tokens as 
+
+𝐒  = 𝐕𝐕 ⊤, 𝐒  = 𝐋𝐋 ⊤. (1) Their entries quantify within-modality feature associations through pairwise cosine similarity. The bidirectional cross-modal relation matrices are de-fined as 
+
+𝐒  = 𝑔 (𝐕𝐋 ⊤), 𝐒  = 𝑔 (𝐋𝐕 ⊤), (2) 0 1 2 3 4 5 6Grid Column 0123456Grid Row Patch 22 -> (3, 1)        
+
+> 0123456Grid Column 0123456Grid Row Patch 24 -> (3, 3)
+> 0.00 0.01 0.02 0.03
+> Fig. 3. Position-guided spatial prior for two example patches. Warmer colors denote larger prior weights; black denotes exact zeros outside the truncated neighborhood.
+
+where 𝑔 (⋅) denotes a row-wise normalization function that converts each row into a probability distribution. The rows of 𝐒  and 𝐒  represent patch-to-token and token-to-patch relation distributions, respectively. 
+
+3.1.2. Position-Guided Spatial Prior Construction 
+
+Nearby visual patches often share local anatomical struc-tures in medical images [38]. Motivated by this spatial locality, we construct a position-guided spatial prior that favors nearby patches during spatial relation alignment. For the 𝑀 = 𝐻𝑊 visual patches arranged on an 𝐻 × 𝑊 
+
+grid, let 𝐜 𝑖 denote the two-dimensional grid coordinate of patch 𝑖 , where 𝑖 ∈ {1 , … , 𝑀 }. The normalized grid distance between patch 𝑖 and patch 𝑗 is defined as 
+
+𝑑 𝑖𝑗 = ‖𝐜 𝑖 − 𝐜 𝑗 ‖2
+
+√(𝐻 − 1) 2 + ( 𝑊 − 1) 2
+
+, (3) where the denominator normalizes the distance by the max-imum possible distance on the grid. Based on this distance, the position-guided spatial prior is defined as 
+
+𝑃 𝑖𝑗 = exp(− 𝑑 𝑖𝑗 ) I(𝑑 𝑖𝑗 ≤ 𝑇 )
+
+∑𝑀 𝑘 =1 exp(− 𝑑 𝑖𝑘 ) I(𝑑 𝑖𝑘 ≤ 𝑇 ) , (4) where 𝑇 ≥ 0 is the truncation threshold and I(⋅) denotes the indicator function. The prior assigns larger weights to nearby patches and zero weight beyond 𝑇 , with each row summing to one. As illustrated in Fig. 3, for each reference patch (e.g., patch 22 at a near-boundary location and patch 24 at the grid center), Eq. (4) computes a prior distribution centered on that patch over all other patches on the grid. This prior is later injected into the visual relation target in Eq. (6). 
+
+3.1.3. Relation Alignment Objective 
+
+Since 𝐒  and 𝐒  index visual patches and textual tokens, respectively, they cannot be directly compared en-trywise. Instead, we construct dimension-matched target relation distributions for each modality by composing the bidirectional cross-modal relation matrices: ̃𝑅 𝑣 = Normalize( 𝐒  𝐒  ),̃ 𝑅 𝑙 = Normalize( 𝐒  𝐒  ), (5) 
+
+> 4
+
+where ̃ 𝑅 𝑣 and ̃ 𝑅 𝑙 are the visual and textual target relation dis-tributions, respectively, and Normalize( ⋅) normalizes each row into a probability distribution. The visual product maps visual patches to textual tokens and back to visual patches, while the textual product applies the reverse composition. The position-guided spatial prior 𝑃 is defined on the visual patch grid and is incorporated only into the visual target: 
+
+𝑅 𝑡𝑔𝑡 𝑣 = (1 − 𝛼 )̃ 𝑅 𝑣 + 𝛼𝑃 , 𝑅 𝑡𝑔𝑡 𝑙 =̃ 𝑅 𝑙 , (6) where 𝛼 ∈ [0 , 1] controls the contribution of the spatial prior. SARA obtains the observed relation distributions by applying row-wise softmax to the visual and textual self-relation matrices: 
+
+𝑅 𝑜𝑏𝑠 𝑣 = sof tmax( 𝐒  ),𝑅 𝑜𝑏𝑠 𝑙 = sof tmax( 𝐒  ), (7) where 𝑅 𝑜𝑏𝑠 𝑣 and 𝑅 𝑜𝑏𝑠 𝑙 denote the observed visual and textual relation distributions, respectively. We align the observed relation distributions with their corresponding target relation distributions using a symmetric KL regularizer [39]: 
+
+SARA = m -KL( 𝑅 𝑜𝑏𝑠 𝑣 , 𝑅 𝑡𝑔𝑡 𝑣 )+ m -KL( 𝑅 𝑜𝑏𝑠 𝑙 , 𝑅 𝑡𝑔𝑡 𝑙 ), (8) where m-KL denotes the row-wise mean symmetric Kullback-Leibler divergence. This regularizer encourages within-modality feature associations to agree with the target relation distributions, with spatial guidance on the visual side. Finally, the retriever is trained with the standard image– text contrastive loss and the proposed SARA regularizer: 
+
+ = ITC + 𝜆 SARA , (9) where ITC denotes the standard image–text contrastive loss and 𝜆 controls the strength of the SARA regularizer. 
+
+3.2. Dynamic Retrieval Scope Control 
+
+A fixed retrieval depth retains the same number of ref-erence reports for every input image, potentially excluding useful reports in some cases while retaining weakly relevant ones in others. To address this limitation, SARA uses dy-namic retrieval scope control to determine the number of reference reports from the ranked image–report similarity scores. At inference, the trained dual-encoder retriever (Sec-tion 3.1) encodes the input image as a global representation 𝐯 
+
+and each of the 𝐶 candidate reports in the external database as 𝐥 𝑝 . The image–report similarity score is computed as 
+
+𝑠 𝑝 = 𝜏 ⋅ 𝐯 ⊤𝐥 𝑝 , 𝑝 ∈ {1 , … , 𝐶 }, (10) where 𝜏 > 0 is a learned temperature scalar. We sort these scores in descending order to obtain 𝑠 ′1 ≥ ⋯ ≥ 𝑠 ′ 
+
+> 𝐶
+
+, where 𝑠 ′
+
+> 𝑝
+
+denotes the 𝑝 -th largest score. A pronounced drop between adjacent scores indicates that extending the reference set would include a report with substantially lower image–report similarity. SARA uses this score separation to define a heuristic retrieval boundary at the largest adjacent score gap. Specifically, the adjacent score gaps are computed as 
+
+Δ𝑞 = 𝑠 ′ 
+
+> 𝑞
+
+− 𝑠 ′
+
+> 𝑞 +1
+
+, 𝑞 = 1 , … , 𝐶 − 1 . (11) The retrieval boundary is determined by 
+
+𝑘 = arg max 
+
+> 𝑞 ∈{1 ,…,𝐶 −1}
+
+Δ𝑞 , (12) where 𝐶 ≥ 2 and 𝑘 denotes the number of retained reference reports. After sorting, SARA computes all 𝐶 − 1 adjacent score gaps in a single pass and retains the reports corre-sponding to 𝑠 ′1, … , 𝑠 ′ 
+
+> 𝑘
+
+as the reference set for Med-VLM generation. The selected retrieval scope therefore depends on the position of the largest score drop for each input image, without labeled calibration data, a preset truncation threshold, or additional learnable parameters. 
+
+4. Experiments 
+
+In this section, we evaluate the performance of the pro-posed SARA framework on medical visual question an-swering and report generation across three benchmarks. We present comparisons with representative baselines, ablation studies, and hyperparameter sensitivity analysis. 
+
+4.1. Experimental Setup 4.1.1. Datasets 
+
+We evaluate SARA on medical visual question answer-ing and report generation using three public datasets: IU-Xray [40], MIMIC-CXR [41], and Harvard-FairVLMed [42]. IU-Xray and MIMIC-CXR are widely used chest X-ray benchmarks in radiology, while Harvard-FairVLMed ex-tends the evaluation to ophthalmology. Following prior studies [6, 11], we adopt the original training, validation, and test splits, as summarized in Table 1. We train and validate the retriever on the corresponding splits and construct the retrieval database exclusively from training reports. Both tasks are evaluated on the same test set, where each record contains a VQA question, its ground-truth answer, and a reference report. Multiple records may correspond to the same image. 
+
+4.1.2. Baselines 
+
+We compare SARA with two categories of baselines using LLaVA-Med-1.5 (7B) [20] as the common generator backbone. First, we include standard decoding strategies (greedy decoding and beam search) and hallucination miti-gation methods (DoLa [22], OPERA [23], and VCD [24]), all without external retrieval. Second, retrieval-augmented baselines include the retrieval strategy of MedDr [43], FactMM-RAG [7], RULE [6], and MMed-RAG [11]. For a separate model-level comparison, we include representative standalone open-source Med-VLMs: Med-Flamingo [17], MedVInT [18], RadFM [19], and LLaVA-Med-1.5 without retrieval. 
+
+> 5
+
+Table 1 
+
+Dataset statistics. Training and validation counts refer to im-age–report pairs, while evaluation counts represent test records and unique images. Retriever Evaluation Dataset Train Val Records Images IU-Xray 1,034 1,035 2,573 589 MIMIC-CXR 3,000 1,000 3,470 700 Harvard-FairVLMed 7,000 1,000 4,285 713 
+
+Table 2 
+
+Prompt templates for medical VQA and report generation.    
+
+> Task Prompt Template VQA You are provided with a medical image, an image-related question and {topk} reference summaries: {reference} Please answer the question based on the image and the reference summaries and choose from the following two options: [yes, no]. It should be noted that the diagnostic information in the reference summaries cannot be directly used as the basis for diagnosis, but should only be used for reference and comparison. Question: {question} <image> RG You are provided with a medical image, an image-related question and {topk} reference summaries: {reference} Please generate a clinical summary based on the image and the reference summaries. It should be noted that the diagnostic information in the reference summaries cannot be directly used as the basis for diagnosis, but should only be used for reference and comparison. Question: Please describe this medical image. <image>
+
+4.1.3. Evaluation Metrics 
+
+Following previous studies [7, 11], we evaluate closed-ended medical VQA using accuracy (Acc), F1 score, and area under the receiver operating characteristic curve (AUC). Acc measures the proportion of correct answers, F1 is the harmonic mean of precision and recall, and AUC measures discrimination across decision thresholds. For report genera-tion, we evaluate generated reports against reference reports using BLEU [44], ROUGE-L [45], and METEOR [46]. BLEU combines modified 𝑛 -gram precision with a brevity penalty, ROUGE-L measures overlap based on the longest common subsequence, and METEOR uses unigram align-ment with stemming and synonym matching. To assess the effectiveness of adaptive-𝑘 retrieval, we compute Relative Error Reduction (RER) following the error evaluation in RULE [6], where task error is defined as 1 − 𝐴𝑐𝑐 for VQA. RER measures the percentage reduction in this error achieved by adaptive-𝑘 retrieval compared to the best fixed-𝑘 
+
+baseline. 
+
+4.1.4. Implementation Details 
+
+In contrast to RULE [6], which relies on a medical ClinicalBERT as its text encoder, we initialize our retriever from an OpenCLIP checkpoint pretrained on CC12M, with a ResNet-50 vision encoder and a general Transformer text encoder. Global embeddings are 𝓁 2-normalized and ranked by cosine similarity. To preserve fine-grained anatomical correspondence, local visual and textual features are mapped into the shared CLIP space via the existing attention-pooling and text projections, without additional heads. We set the shared embedding dimension to 𝑑 = 1024 to match the native embedding width of the RN50-CC12M checkpoint, updating all dual-encoder parameters during training and optimizing the retriever with 𝜆 = 0.1, 𝛼 = 0.75 , and 
+
+𝑇 = 0 .5. Training runs for 360 epochs using AdamW with a learning rate of 5e-5, weight decay 0.05, batch size 32, and a 50-step linear warmup followed by cosine decay. For each dataset a retriever is trained independently with random seed 0, and we adopt the final-epoch checkpoint as the trained retriever. All experiments run on four NVIDIA A40 GPUs (48 GB each) with PyTorch 2.1.2, OpenCLIP 2.23.0, and Transformers 4.37.2. At inference, following RULE [6] and MMed-RAG [11], we use the publicly released LLaVA-Med-1.5 (7B) [20] as the common generator backbone. For each dataset, candi-date reports are drawn from its training set, and at most 30 are retrieved without truncating report text. VQA uses sampling with temperature 0.2; report generation uses 15-beam search. Prompt templates are given in Table 2. 
+
+4.2. Experimental Results 4.2.1. Medical VQA and Report Generation Results 
+
+Tables 3 and 4 show that SARA achieves the best re-sults in 16 of the 18 dataset-metric comparisons against decoding-time and retrieval-augmented baselines using the same LLaVA-Med-1.5 backbone. For medical VQA, SARA leads on all three metrics on MIMIC-CXR and Harvard-FairVLMed, improving ac-curacy over the strongest baseline on each dataset by 6.92 and 5.58 percentage points, respectively. On IU-Xray VQA, SARA trails MMed-RAG in accuracy by 0.82 percentage points but improves F1 and AUC by 1.03 and 3.41 points. This indicates stronger score discrimination without a cor-responding advantage in overall answer accuracy. For report generation, SARA leads on all three metrics on IU-Xray and MIMIC-CXR, with BLEU gains of 3.47 and 8.67 points over MMed-RAG, respectively. On Harvard-FairVLMed, SARA scores 0.46 points lower than MMed-RAG in BLEU but improves ROUGE-L by 0.54 points and METEOR by 1.99 points. Higher scores under subsequence and flexible unigram matching need not yield higher BLEU, which com-bines n-gram precision with a brevity penalty. 
+
+4.2.2. Comparison with Standalone Med-VLMs 
+
+While Tables 3 and 4 compare decoding-time and retrieval-augmented methods using the same LLaVA-Med-1.5 back-bone, Table 5 compares SARA with standalone open-source Med-VLMs, including Med-Flamingo [17], MedVInT [18], 
+
+6Table 3 
+
+Comparison with baselines on medical VQA. The best results are highlighted in bold. Method IU-Xray MIMIC-CXR Harvard-FairVLMed Acc F1 AUC Acc F1 AUC Acc F1 AUC LLaVA-Med-1.5 75.47 64.04 67.46 75.79 80.49 68.84 63.03 74.11 63.05 + Greedy 76.88 65.59 68.74 78.32 86.75 71.13 82.54 85.98 70.09 + Beam Search 76.91 66.06 68.77 81.56 86.36 73.79 80.93 88.08 68.94 + DoLa 78.00 66.75 72.19 81.35 85.73 72.73 76.87 85.53 67.10 + OPERA 70.59 61.54 63.22 69.34 76.66 62.46 71.41 81.37 65.59 + VCD 68.99 54.35 61.08 70.89 75.57 64.61 65.88 77.20 64.16 + MedDr 83.33 67.80 77.15 55.16 56.18 58.47 70.17 80.72 64.15 + FactMM-RAG 84.51 68.51 77.07 77.58 81.86 70.09 83.67 87.21 72.20 + RULE 87.84 78.00 85.78 83.92 87.49 83.44 87.12 92.89 77.08 + MMed-RAG 89.54 80.72 87.13 83.57 88.49 85.08 87.94 92.78 80.81 
+
+SARA (Ours) 88.72 81.75 90.54 90.84 92.35 91.12 93.52 96.24 86.37 Table 4 
+
+Comparison with baselines on medical report generation. The best results are highlighted in bold. Method IU-Xray MIMIC-CXR Harvard-FairVLMed BLEU ROUGE-L METEOR BLEU ROUGE-L METEOR BLEU ROUGE-L METEOR LLaVA-Med-1.5 9.64 12.26 8.21 12.11 13.05 11.16 18.11 11.36 10.75 + Greedy 11.47 15.38 12.69 16.63 14.26 14.19 17.98 11.49 13.77 + Beam Search 12.10 16.21 13.17 16.97 14.74 14.43 18.37 12.62 14.50 + DoLa 11.79 15.82 12.72 17.11 14.89 14.81 18.26 12.51 14.51 + OPERA 10.66 14.70 12.01 15.40 12.52 13.72 16.59 11.47 13.63 + VCD 10.42 14.14 11.59 15.18 12.30 13.38 16.73 11.38 13.89 + MedDr 12.37 16.45 13.50 18.59 15.72 16.77 19.82 13.72 15.40 + FactMM-RAG 14.70 18.05 15.92 18.71 15.84 16.82 20.82 14.17 15.31 + RULE 27.53 23.16 27.99 18.61 15.96 17.42 22.35 14.93 17.74 + MMed-RAG 31.38 25.59 32.43 23.25 12.34 20.47 24.82 16.59 19.85 
+
+SARA (Ours) 34.85 29.28 33.78 31.92 19.34 24.18 24.36 17.13 21.84 Table 5 
+
+Comparison with representative open-source Med-VLMs on VQA accuracy (%). Model IU-Xray MIMIC-CXR FairVLMed Med-Flamingo 26.74 61.27 42.06 MedVInT 73.34 66.06 35.92 RadFM 26.67 69.30 52.47 LLaVA-Med-1.5 75.47 75.79 63.03 
+
+SARA (Ours) 88.72 90.84 93.52 
+
+RadFM [19], and LLaVA-Med-1.5 [20]. SARA achieves the highest VQA accuracy across all three datasets, outper-forming its underlying LLaVA-Med-1.5 backbone by 13.25, 15.05, and 30.49 percentage points on IU-Xray, MIMIC-CXR, and Harvard-FairVLMed, respectively. These results demonstrate that SARA achieves higher VQA accuracy 
+
+Table 6 
+
+Ablation study of SARA components. R, SRA, and DSC denote retrieval, spatial relation alignment, and dynamic retrieval scope control. Fixed retrieval uses 𝑘 = 15 .                  
+
+> Model IU-Xray MIMIC-CXR FairVLMed LLaVA-Med-1.5 75.47 75.79 63.03 + R 76.70 82.20 86.14 + R + SRA 83.03 89.76 91.38 + R + DSC 77.89 84.80 87.33
+> + R + SRA + DSC (Ours) 88.72 90.84 93.52
+
+than the evaluated standalone Med-VLMs across radiology and ophthalmology while retaining the LLaVA-Med-1.5 backbone. 
+
+4.3. Ablation Study 
+
+We conduct ablation studies on the two proposed mod-ules, spatial relation alignment (SRA) and dynamic retrieval 
+
+7Table 7      
+
+> Effects of spatial relation alignment and retrieval depth on medical VQA and report generation. R, SRA, and DSC denote retrieval, spatial relation alignment, and dynamic retrieval scope control, respectively. Fixed retrieval uses 𝑘 = 5 ,10 , or 15 as specified.
+
+Model Retrieval Depth IU-Xray MIMIC-CXR FairVLMed VQA RG VQA RG VQA RG LLaVA-Med-1.5 – 75.47 9.64 75.79 12.11 63.03 18.11 + R Fixed 𝑘 = 5 76.76 19.16 82.25 17.23 85.81 17.56 Fixed 𝑘 = 10 77.16 19.06 81.01 16.61 85.93 18.63 Fixed 𝑘 = 15 76.70 18.77 82.20 14.53 86.14 17.68 + R + DSC Adaptive-𝑘 77.89 24.75 84.80 21.81 87.33 20.03 + R + SRA Fixed 𝑘 = 5 81.21 30.43 89.48 23.71 91.22 21.59 Fixed 𝑘 = 10 83.20 30.47 89.76 24.17 91.22 21.09 Fixed 𝑘 = 15 83.03 29.50 89.76 24.22 91.38 20.31 
+
++ R + SRA + DSC (Ours) Adaptive-𝑘 88.72 34.85 90.84 31.92 93.52 24.36 (a) IU-Xray hyperexpanded lungs    
+
+> Manual ROI OpenCLIP Ours
+> (b) MIMIC-CXR pleural effusion
+> (c) FairVLMed nuclear sclerosis
+> Fig. 4. Activation maps for image–text matching before and after SARA fine-tuning. Red boxes indicate regions manually marked for visualization purposes.
+
+scope control (DSC). Table 6 summarizes the VQA re-sults under different component configurations. With fixed retrieval, incorporating SRA improves accuracy by 6.33, 7.56, and 5.24 percentage points on IU-Xray, MIMIC-CXR, and Harvard-FairVLMed, respectively, demonstrating the effectiveness of constraining within-modality feature asso-ciations using cross-modal correspondences. DSC improves accuracy by 1.19, 2.60, and 1.19 percentage points on the three datasets, compared with fixed retrieval. Combining SRA with DSC yields further accuracy gains of 10.83, 6.04, and 6.19 percentage points over DSC alone. The complete SARA model achieves the highest accuracy on all three datasets, demonstrating the effectiveness of combining spa-tial relation alignment with dynamic retrieval scope control. The following subsections examine the two modules sep-arately through controlled comparisons and further analyses to understand their effectiveness. 
+
+4.3.1. Effectiveness of Spatial Relation Alignment 
+
+Table 7 shows that spatial relation alignment improves VQA accuracy and report-generation BLEU across all three datasets at fixed retrieval depths ( 𝑘 = 5 , 10 , and 15 ) and under adaptive retrieval. These gains persist with the number of retained reports held constant, supporting the usefulness of the learned retrieval representations. The distinction lies in the supervision applied to local features. Global image–text alignment optimizes the com-patibility of entire image–report pairs but does not explicitly constrain within-modality feature associations through the paired modality. Spatial relation alignment introduces these constraints through cross-modal correspondences, while the position-guided spatial prior favors associations between neighboring patches. Together, they make local relational structure and image geometry explicit parts of retriever training. Such supervision can help distinguish candidate reports that describe similar findings in different anatomical contexts, even though inference still uses global image– report similarity. Fig. 4 provides qualitative evidence consistent with this interpretation. In the IU-Xray example, SARA’s activations align more closely with the manually marked region than OpenCLIP’s localized responses. In the MIMIC-CXR and Harvard-FairVLMed examples, SARA produces more local-ized responses around the marked regions, whereas Open-CLIP exhibits activations near the lower image boundary or more dispersed responses. These changes illustrate how the learned representations become more spatially focused in the displayed cases, while the fixed-depth comparisons establish their benefit for downstream generation. 
+
+4.3.2. Effectiveness of Dynamic Retrieval Scope Control 
+
+To isolate the contribution of dynamic retrieval scope control, Table 7 compares dynamic selection with fixed   
+
+> 8510 15
+
+Fixed retrieval size k  
+
+> 80 85 90 95
+> VQA accuracy
+> 510 15
+
+Fixed retrieval size k
+
+> 20 25 30 35
+> RG BLEU score
+> IU-Xray fixed-k
+> IU-Xray adaptive-k
+> MIMIC-CXR fixed-k
+> MIMIC-CXR adaptive-k
+> FairVLMed fixed-k
+> FairVLMed adaptive-k
+
+Fig. 5. Fixed-𝑘 sensitivity analysis across datasets and tasks. Solid lines denote fixed retrieval depths with 𝑘 ∈ {5 , 10 , 15} , while dashed lines denote adaptive-𝑘 results. IU-Xray VQA IU-Xray RG MIMIC-CXR VQA MIMIC-CXR RG FairVLMed VQA FairVLMed RG    
+
+> 0246810
+> Performance gain
+> +5.52 +4.38 +1.08 +7.70 +2.14 +2.77
+> Best fixed-k:k∈ {5, 10, 15}
+
+Fig. 6. Adaptive-𝑘 gain over the best fixed-𝑘 strategy. The best fixed 
+
+𝑘 is chosen per dataset and task from 𝑘 ∈ {5 , 10 , 15} .
+
+depths 𝑘 ∈ {5 , 10 , 15} while keeping each retriever un-changed. Dynamic retrieval scope control outperforms all tested fixed depths in VQA accuracy and BLEU across the three datasets, both with and without spatial relation alignment. Fig. 5 further examines the effect of fixed retrieval depth using the retriever trained with spatial relation alignment. On Harvard-FairVLMed, increasing 𝑘 from 5 to 15 raises VQA accuracy from 91.22 to 91.38 but reduces BLEU from 21.59 to 20.31. This contrast shows that retaining more reports does not consistently improve performance, and the best tested fixed depth can differ between tasks on the same dataset. Dynamic retrieval scope control allows the reference count to vary with each image’s similarity-score distribution, providing flexibility beyond a uniform retrieval depth. For the same retriever, Fig. 6 compares dynamic retrieval scope control with the best fixed depth for each dataset and task within 𝑘 ∈ {5 , 10 , 15} . VQA accuracy improves by 1.08-5.52 percentage points, while BLEU increases by 2.77-7.70 points. The corresponding VQA error reductions are 32.86%, 10.55%, and 24.83% on IU-Xray, MIMIC-CXR, and Harvard-FairVLMed, respectively, as reported in Ta-ble 8. These gains demonstrate the effectiveness of dynamic retrieval scope control even against the best tested fixed-depth alternatives. 
+
+Table 8 
+
+Relative error reduction (RER) of adaptive-𝑘 retrieval on medical VQA, relative to the best fixed 𝑘 ∈ {5 , 10 , 15} .Metric IU-Xray MIMIC-CXR FairVLMed RER (%) 32.86 10.55 24.83 0.01 0.03 0.05 0.1 0.3 0.5 86 88 90 92                    
+
+> VQA Accuracy
+> 85.2 88.14 90.84 90.14 89.75 86.1 0.01 0.25 0.5 0.75 189.5 90.0 90.5 91.0
+> 89.73 90.01 90.52 90.8490.79 0.25 0.4 0.5 0.6 0.75 90.0 90.4 90.8 91.2
+> 90.38 90.1 90.61 90.84 90.18 0.01 0.03 0.05 0.1 0.3 0.5
+> (a) λ
+> 21 24 27 30 33
+> RG BLEU Score
+> 22.47 26.89 30.46 31.92 28.36 27.47 0.01 0.25 0.5 0.75 1
+> (b) α
+> 28.5 30.0 31.5 33.0
+> 28.61 30.34 31.37 31.92 31.29 0.25 0.4 0.5 0.6 0.75
+> (c) T
+> 29.6 30.4 31.2 32.0
+> 30.06 29.82 31.92 30.49 29.67
+
+Fig. 7. Hyperparameter sensitivity of SARA on VQA accuracy (top) and RG BLEU (bottom). (a) Effect of the SARA regularizer weight 𝜆 . (b) Effect of the spatial-prior mixing coefficient 𝛼 . (c) Ef-fect of the spatial neighborhood threshold 𝑇 . The default setting is 
+
+𝜆 = 0 .1, 𝛼 = 0 .75 , and 𝑇 = 0 .5.
+
+4.4. Hyperparameter Sensitivity Analysis 
+
+We examine the sensitivity of SARA to the regularizer weight 𝜆 , the spatial-prior mixing coefficient 𝛼 , and the spa-tial neighborhood threshold 𝑇 . Fig. 7 reports VQA accuracy and report-generation BLEU when each hyperparameter is varied while the others remain at their default values. Fig. 7(a) shows that moderate regularizer weights out-perform the smallest and largest tested values. VQA accu-racy peaks at 𝜆 = 0 .05 , whereas BLEU reaches its maximum of 31.92 at 𝜆 = 0.1. This pattern suggests that relation alignment benefits from an appropriate balance with the image–text contrastive objective: insufficient weighting lim-its its contribution, while excessive weighting may reduce the benefit of global matching supervision. In Fig. 7(b), both metrics improve as 𝛼 increases to 0.75 and decline slightly at 𝛼 = 1 . At 𝛼 = 1 , the visual relation target contains only the spatial prior, removing the cross-modally induced component. The observed peak at 𝛼 = 0 .75 
+
+therefore favors combining spatial locality with cross-modal correspondences when constructing the visual target. The effect of 𝑇 is nonmonotonic, as shown in Fig. 7(c). BLEU peaks at 𝑇 = 0 .5, while VQA accuracy peaks at 𝑇 =0.6. Since 𝑇 determines the spatial extent of the prior, these differing optima suggest that the preferred neighborhood range depends on the downstream task. 
+
+5. Conclusion 
+
+In this work, we address two key challenges in retrieval-augmented Med-VLMs: insufficient sensitivity to spatial relationships among similar pathological findings and the 
+
+9difficulty of determining an appropriate retrieval scope with-out additional annotations or preset truncation thresholds. To address these challenges, we propose SARA, a Spatially-Aware Relation Alignment framework with dynamic re-trieval scope control. SARA regularizes within-modality feature associations using cross-modal correspondences and incorporates a position-guided spatial prior into the visual target. It further determines the retrieval depth for each query by identifying the largest adjacent gap in the ranked similar-ity distribution. Extensive experiments on three benchmarks spanning radiology and ophthalmology show that SARA improves medical VQA accuracy and medical report gener-ation quality relative to representative retrieval-augmented baselines. 
+
+CRediT authorship contribution statement Hong Wu: Conceptualization, Methodology, Software, Investigation, Visualization, Writing – original draft. Yajing Wu: Conceptualization, Methodology, Supervision, Writing – review & editing. Yongqiang Tang: Conceptualization, Methodology, Supervision, Writing – review & editing. 
+
+Wensheng Zhang: Supervision, Resources, Writing – re-view & editing. 
+
+References 
+
+[1] I. Hartsock, G. Rasool, Vision-language models for medical report generation and visual question answering: A review, Front. Artif. Intell. 7 (2024) 1430984. [2] Z. Chen, M. Varma, J.-B. Delbrouck, M. Paschali, L. Blankemeier, D. Van Veen, J.M.J. Valanarasu, A. Youssef, J.P. Cohen, E.P. Reis, et al., CheXagent: Towards a foundation model for chest X-ray interpretation, in: Proceedings of the 2024 AAAI Spring Symposium on Clinical Foundation Models, AAAI Press, 2024. [3] H. Li, H. Wang, X. Sun, H. He, J. Feng, Context-enhanced frame-work for medical image report generation using multimodal contexts, Knowl.-Based Syst. 310 (2025) 112913. [4] A. Pal, L.K. Umapathi, M. Sankarasubbu, MED-HALT: Medical do-main hallucination test for large language models, in: Proceedings of the 27th Conference on Computational Natural Language Learning, Association for Computational Linguistics, 2023, pp. 314–334. [5] P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, H. Küttler, M. Lewis, W. Yih, T. Rocktäschel, et al., Retrieval-augmented generation for knowledge-intensive NLP tasks, Adv. Neural Inf. Process. Syst. 33 (2020) 9459–9474. [6] P. Xia, K. Zhu, H. Li, H. Zhu, Y. Li, G. Li, L. Zhang, H. Yao, RULE: Reliable multimodal RAG for factuality in medical vision language models, in: Proceedings of the 2024 Conference on Empirical Meth-ods in Natural Language Processing, Association for Computational Linguistics, 2024, pp. 1081–1093. [7] L. Sun, J.J. Zhao, W. Han, C. Xiong, Fact-aware multimodal retrieval augmentation for accurate medical radiology report generation, in: Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the Association for Computational Linguistics, Associa-tion for Computational Linguistics, 2025, pp. 643–655. [8] S. Liu, A.B. McCoy, A. Wright, Improving large language model applications in biomedicine with retrieval-augmented generation: A systematic review, meta-analysis, and clinical development guide-lines, J. Am. Med. Inform. Assoc. 32 (2025) 605–615. [9] Z. Yuan, Q. Jin, C. Tan, Z. Zhao, H. Yuan, F. Huang, S. Huang, RAMM: Retrieval-augmented biomedical visual question answering with multi-modal pre-training, in: Proceedings of the 31st ACM International Conference on Multimedia, 2023, pp. 547–556. [10] Z. Chen, Y. Liao, Z. Zhu, H. Li, H. Liu, Y. Wang, Y. Wang, HeteroRAG: A heterogeneous retrieval-augmented generation frame-work for medical vision language tasks, in: Findings of the Asso-ciation for Computational Linguistics: ACL 2026, Association for Computational Linguistics, 2026, pp. 3592–3613. [11] P. Xia, K. Zhu, H. Li, T. Wang, W. Shi, S. Wang, L. Zhang, J. Zou, H. Yao, MMed-RAG: Versatile multimodal RAG system for medical vision language models, in: Proceedings of the 13th International Conference on Learning Representations, 2025. [12] Y. Kim, S. Kim, S. An, S.H. Park, Rethinking RAG: Mitigating text-driven hallucinations via feature-level retrieval integration in medical LVLMs, in: Proceedings of the 29th International Conference on Medical Image Computing and Computer-Assisted Intervention, Springer, 2026, pp. 538–547. [13] M. Li, M. Meng, M. Fulham, D.D. Feng, L. Bi, J. Kim, Enhancing medical vision-language contrastive learning via inter-matching rela-tion modeling, IEEE Trans. Med. Imaging 44 (2025) 2463–2476. [14] C. Wu, X. Zhang, Y. Zhang, Y. Wang, W. Xie, MedKLIP: Medical knowledge enhanced language-image pre-training for X-ray diagno-sis, in: Proceedings of the 2023 IEEE/CVF International Conference on Computer Vision, 2023, pp. 21372–21383. [15] A. Asai, Z. Wu, Y. Wang, A. Sil, H. Hajishirzi, Self-RAG: Learning to retrieve, generate, and critique through self-reflection, in: Proceedings of the 12th International Conference on Learning Representations, 2024. [16] Z. Jiang, F.F. Xu, L. Gao, Z. Sun, Q. Liu, J. Dwivedi-Yu, Y. Yang, J. Callan, G. Neubig, Active retrieval augmented generation, in: Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing, Association for Computational Linguistics, 2023, pp. 7969–7992. [17] M. Moor, Q. Huang, S. Wu, M. Yasunaga, Y. Dalmia, J. Leskovec, C. Zakka, E.P. Reis, P. Rajpurkar, Med-Flamingo: A multimodal med-ical few-shot learner, in: Proceedings of the 3rd Machine Learning for Health Symposium, PMLR, 2023, pp. 353–367. [18] X. Zhang, C. Wu, Z. Zhao, W. Lin, Y. Zhang, Y. Wang, W. Xie, De-velopment of a large-scale medical visual question-answering dataset, Commun. Med. 4 (2024) 277. [19] C. Wu, X. Zhang, Y. Zhang, H. Hui, Y. Wang, W. Xie, Towards generalist foundation model for radiology by leveraging web-scale 2D&3D medical data, Nat. Commun. 16 (2025) 7866. [20] C. Li, C. Wong, S. Zhang, N. Usuyama, H. Liu, J. Yang, T. Naumann, H. Poon, J. Gao, LLaVA-Med: Training a large language-and-vision assistant for biomedicine in one day, Adv. Neural Inf. Process. Syst. 36 (2023) 28541–28564. [21] S. Zhang, Y. Xu, N. Usuyama, H. Xu, J. Bagga, R. Tinn, S. Preston, R. Rao, M. Wei, N. Valluri, et al., A multimodal biomedical founda-tion model trained from fifteen million image-text pairs, NEJM AI 2 (2024). [22] Y.-S. Chuang, Y. Xie, H. Luo, Y. Kim, J.R. Glass, P. He, DoLA: Decoding by contrasting layers improves factuality in large language models, in: Proceedings of the 12th International Conference on Learning Representations, 2024. [23] Q. Huang, X. Dong, P. Zhang, B. Wang, C. He, J. Wang, D. Lin, W. Zhang, N. Yu, OPERA: Alleviating hallucination in multi-modal large language models via over-trust penalty and retrospection-allocation, in: Proceedings of the 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition, 2024, pp. 13418–13427. [24] S. Leng, H. Zhang, G. Chen, X. Li, S. Lu, C. Miao, L. Bing, Miti-gating object hallucinations in large vision-language models through visual contrastive decoding, in: Proceedings of the 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition, 2024, pp. 13872–13882. [25] G. Xiong, Q. Jin, Z. Lu, A. Zhang, Benchmarking retrieval-augmented generation for medicine, in: Findings of the Association for Computational Linguistics: ACL 2024, Association for Computa-tional Linguistics, 2024, pp. 6233–6251. [26] X. Zhao, S. Liu, S.-Y. Yang, C. Miao, MedRAG: Enhancing retrieval-augmented generation with knowledge graph-elicited reasoning for 
+
+10 healthcare copilot, in: Proceedings of the 34th ACM Web Conference, 2025, pp. 4442–4457. [27] A. Radford, J.W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal, G. Sastry, A. Askell, P. Mishkin, J. Clark, et al., Learning transferable visual models from natural language supervision, in: International Conference on Machine Learning, PMLR, 2021, pp. 8748–8763. [28] Y. Zhang, H. Jiang, Y. Miura, C.D. Manning, C.P. Langlotz, Con-trastive learning of medical visual representations from paired images and text, in: Proceedings of the 7th Machine Learning for Healthcare Conference, PMLR, 2022, pp. 2–25. [29] Z. Wang, Z. Wu, D. Agarwal, J. Sun, MedCLIP: Contrastive learning from unpaired medical images and text, in: Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing, Association for Computational Linguistics, 2022, pp. 3876–3887. [30] Y. Suo, F. Ma, L. Zhu, Y. Yang, Knowledge-enhanced dual-stream zero-shot composed image retrieval, in: Proceedings of the 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition, 2024, pp. 26951–26962. [31] S.-C. Huang, L. Shen, M.P. Lungren, S. Yeung, GLoRIA: A multimodal global-local representation learning framework for label-efficient medical image recognition, in: Proceedings of the 2021 IEEE/CVF International Conference on Computer Vision, 2021, pp. 3942–3951. [32] L. Yao, R. Huang, L. Hou, G. Lu, M. Niu, H. Xu, X. Liang, Z. Li, X. Jiang, C. Xu, FILIP: Fine-grained interactive language-image pre-training, in: Proceedings of the 10th International Conference on Learning Representations, 2022. [33] S. Eslami, C. Meinel, G. De Melo, PubMedCLIP: How much does CLIP benefit visual question answering in the medical domain?, in: Findings of the Association for Computational Linguistics: EACL 2023, Association for Computational Linguistics, 2023, pp. 1181– 1193. [34] P. Li, M. Ibrayim, A. Mardan, P. Jiang, Adaptive dynamic graph interaction network for fine-grained image–text retrieval, Knowl.-Based Syst. (2026) 116008. [35] S. Jeong, J. Baek, S. Cho, S.J. Hwang, J.C. Park, Adaptive-RAG: Learning to adapt retrieval-augmented large language models through question complexity, in: Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics, Association for Computational Linguistics, 2024, pp. 7036–7050. [36] Z. Zhang, S. Yang, X. Wu, J. Zhao, Q. Chen, J. Yang, L. He, ACRA: An adaptive chain retrieval architecture for multi-modal knowledge-augmented visual question answering, Knowl.-Based Syst. (2025) 115136. [37] C. Taguchi, S. Maekawa, N. Bhutani, Efficient context selection for long-context QA: No tuning, no iteration, just adaptive-𝑘 , in: Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing, Association for Computational Linguistics, 2025, pp. 20105–20130. [38] F. Wang, Y. Zhou, S. Wang, V. Vardhanabhuti, L. Yu, Multi-granularity cross-modal alignment for generalized medical visual representation learning, Adv. Neural Inf. Process. Syst. 35 (2022) 33536–33549. [39] S. Ren, J. Lin, G. Zhao, R. Men, A. Yang, J. Zhou, X. Sun, H. Yang, Learning relation alignment for calibrated cross-modal retrieval, in: Proceedings of the 59th Annual Meeting of the Association for Com-putational Linguistics, Association for Computational Linguistics, 2021, pp. 514–524. [40] D. Demner-Fushman, M.D. Kohli, M.B. Rosenman, S.E. Shooshan, L. Rodriguez, S. Antani, G.R. Thoma, C.J. McDonald, Preparing a collection of radiology examinations for distribution and retrieval, J. Am. Med. Inform. Assoc. 23 (2016) 304–310. [41] A.E.W. Johnson, T.J. Pollard, S.J. Berkowitz, N.R. Greenbaum, M.P. Lungren, C.-y. Deng, R.G. Mark, S. Horng, MIMIC-CXR, a de-identified publicly available database of chest radiographs with free-text reports, Sci. Data 6 (2019) 317. [42] Y. Luo, M. Shi, M.O. Khan, M.M. Afzal, H. Huang, S. Yuan, Y. Tian, L. Song, A. Kouhana, T. Elze, et al., FairCLIP: Harnessing fairness in vision-language learning, in: Proceedings of the 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition, 2024, pp. 12289–12301. [43] S. He, Y. Nie, H. Wang, S. Yang, Y. Wang, Z. Cai, Z. Chen, Y. Xu, L. Luo, H. Xiang, et al., Towards generalizable AI in medicine via generalist-specialist collaboration, Nat. Biomed. Eng. (2026). [44] K. Papineni, S. Roukos, T. Ward, W.-J. Zhu, BLEU: A method for automatic evaluation of machine translation, in: Proceedings of the 40th Annual Meeting of the Association for Computational Linguistics, Association for Computational Linguistics, 2002, pp. 311–318. [45] C.-Y. Lin, ROUGE: A package for automatic evaluation of sum-maries, in: Proceedings of the 2004 ACL Workshop on Text Sum-marization Branches Out, Association for Computational Linguistics, 2004, pp. 74–81. [46] S. Banerjee, A. Lavie, METEOR: An automatic metric for MT evaluation with improved correlation with human judgments, in: Proceedings of the 2005 ACL Workshop on Intrinsic and Extrinsic Evaluation Measures for Machine Translation and/or Summarization, Association for Computational Linguistics, 2005, pp. 65–72. 
+
+11

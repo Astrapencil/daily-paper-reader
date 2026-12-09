@@ -1,0 +1,1751 @@
+Title: PathoVERA: Learning and Using Visual Evidence for Generalizable Pathology Reasoning
+
+URL Source: https://arxiv.org/pdf/2612.07869v1
+
+Published Time: Mon, 07 Dec 2026 03:33:03 GMT
+
+Number of Pages: 35
+
+Markdown Content:
+# PathoVERA: Learning and Using Visual Evidence for Generalizable Pathology Reasoning 
+
+Sameer Ambekar 1,2,3,4 Gexin Huang 5,6 Myeongkyun Kang 5 Beidi Zhao 5,6 Zu-hua Gao 5
+
+Daniel M. Lang 1,2 Julia A. Schnabel 1,2,3,4,7# Xiaoxiao Li 5,6# 
+
+1School of Computation, Information and Technology, Technical University of Munich, Germany 
+
+2Institute of Machine Learning in Biomedical Imaging, Helmholtz Munich, Germany 
+
+3Munich Center for Machine Learning (MCML), Germany 
+
+4relAI – Konrad Zuse School of Excellence in Reliable AI, Germany 
+
+5University of British Columbia, Canada 6Vector Institute, Canada 
+
+7School of Biomedical Engineering and Imaging Sciences, King’s College London, UK 
+
+Abstract 
+
+Pathology vision-language models (VLMs) can answer di-agnostic questions accurately while failing to recognize the visual evidence needed to support their predictions. We study this gap through two complementary tasks: localizing tissue regions described in text and recognizing fine-grained mor-phology in visual question answering. We find that existing models often mislocalize relevant regions and retain sub-stantial question-answering performance even without the image. Increasing decoder capacity offers limited improve-ment, suggesting that visual learning remains an important bottleneck. To address both failures, we propose PathoVERA, a perception-centered approach to learning and using visual evidence in pathology. First, we adapt the vision encoder with region-level supervised fine-tuning, so that its repre-sentations capture both the morphology and the location of the evidence a query refers to. Second, we introduce perception-based reinforcement learning with pathology-specific rewards that also shape how the model reasons about the evidence before answering. Finally, at inference, PathoVERA selects a consensus box across rotated and re-flected views for grounding and reasons before answering for VQA, with no labels or parameter updates. Across public pathology grounding and question-answering benchmarks, PathoVERA improves grounding over baselines and shows greater performance gains from the presence of the image in our image-dependence comparisons. Extensive comparisons show that strengthening visual learning improves grounding more than increasing the decoder’s capacity. The improve-ments also transfer to out-of-distribution datasets, support-ing the value of learning visual evidence for generalizable 
+
+#Shared last-authorship a) Existing VLMs miss the visual evidence             
+
+> Spatial localization Morphology recognition (VQA)
+> Qwen3-VL/ Q: Tumor cells cluster loosely at the tissue section’s edge. Prediction · IoU 0.01 Target missed.
+> Reference: A Qwen3-VL/ Patho-R1 Q: Identify inflammatory cells in the dermis. B · Diffuse lymphocytic infiltrate Morphology misread.
+> b) PathoVERA learns and uses visual evidence
+> Spatial localization Morphology recognition (VQA)
+> PathoVERA Q: Tumor cells cluster loosely at the tissue section’s edge. Prediction · IoU 0.90 Target found.
+> Reference: A PathoVERA Q: Identify inflammatory cells in the dermis. A · Predominantly neutrophilic infiltrate Morphology read correctly.
+> c) Beyond answer accuracy
+> Where learning helps
+> Visual grounding: longer bars mean more targets are localized.
+> Base training 45.6 Larger decoder adapter 45.4 Stronger visual learning 51.6 030 60 RefPath Acc@0.5 (%) ↑
+> What the image adds
+> VQA: PathCLS balanced accuracy:
+> real image minus blank image. Patho-R1 18.4 Qwen3-VL 16.7 PathoVERA 24.5 015 30 Image gain (points) ↑
+> Ground truth Existing prediction PathoVERA prediction Plausible answers, wrong evidence: pathology VLMs mislocalize and misread morphology. PathoVERA learns where the evidence is and rewards its use, for localization and recognition. Patho-R1: no valid box
+
+Figure 1. Learning and using visual evidence for pathology understanding on PathVG [133] and PathCLS [80]. (a) Existing VLMs can generate plausible responses despite errors in morpho-logical recognition and spatial grounding (b) PathoVERA leverages visual representations and strengthens visual evidence use for mor-phological recognition and spatial grounding (c) Visual learning, not decoder capacity, improves localization (+6.0 vs. −0.2 pts, Sec. 4.4). On PathCLS [80], where only the image can answer, PathoVERA relies more strongly on visual evidence than existing VLMs. 
+
+pathology reasoning. 
+
+1. Introduction 
+
+Vision–language models (VLMs) now serve as general-purpose visual assistants that answer open-ended questions about images, read documents and charts, and localize the 1arXiv:2612.07869v1 [cs.CV] 4 Dec 2026 objects a phrase refers to [3, 4]. Pathology VLMs use these abilities for image captioning [73, 81], visual question an-swering [34, 127], slide-level diagnosis [10, 55] and region grounding [122, 133]. Despite this, their value for pathologi-cal assessment hinges on two steps that remain difficult: (i) recognizing subtle morphological evidence, namely cellular features, their spatial arrangement and their relationship to the surrounding tissue, and (ii) using this visual evidence for reasoning towards making a decision. A correct answer, how-ever, is useful to a pathologist only if it can be traced back to the histomorphologic findings that support it [69, 130]. To assess those findings, pathologists interpret cellular mor-phology in the context of tissue architecture and evaluate the lesion’s relationship to adjacent structures [78]. Current VLMs fall short of this standard. As illustrated in Fig. 1a, they can miss a clearly specified tissue region or misidentify the cellular composition of an inflammatory infiltrate, failures that undermine diagnostic reliability. More-over, models retain substantial question-answering accuracy when the input is replaced with a blank image, particularly on questions answerable from textual priors (Fig. 1c). Cor-rect answers alone therefore do not show that a model uses visual evidence, since question wording and answer statistics can suffice on benchmark questions [2, 7, 22, 119, 120]. Recent pathology VLMs have advanced through domain-specific image–text pretraining [55, 73], instruction tun-ing [81], and reasoning-oriented training [34, 127]. These advances have expanded the range of diagnostic questions that models can answer. However, supervision based on image–text correspondence or generated responses provides only indirect constraints on the local morphological evi-dence or spatial relationships required by a particular ques-tion. This leaves a key bottleneck underaddressed: How to strengthen visual learning so that pathology VLMs recognize and use fine-grained, task-relevant evidence. 
+
+Our experiments suggest a practical direction: strength-ening visual learning yields larger gains than increasing decoder-adapter capacity (Fig. 1c). This observation points to the visual pathway as an important target for improve-ment, because grounding depends on representations that resolve the morphology and location described by the query. It motivates treating the learning of task-relevant visual evi-dence as an explicit training objective, rather than assuming that this capability improves alongside answer performance. We therefore focus on two complementary goals: improv-ing the visual representations available to the model and encouraging predictions that depend on the evidence they contain. Guided by this insight, we propose PathoVERA, a perception-centered training approach for pathology VLMs. We begin by focusing supervised fine-tuning (SFT) on the vision encoder, so that its representations capture the evi-dence a question refers to. We then reinforce the use of that evidence with perception-based rewards: for grounding, the overlap of the predicted box with the target, and for ques-tion answering, correctness balanced across answer letters together with verifiable perception queries that are built from the image itself and cannot be answered from text. Finally, at inference time and without labels or parameter updates, we refine grounding across views of the tissue and let the model reason before it answers. Rather than adding parameters or data, PathoVERA targets perception errors directly, which makes it complementary to scaling. Our focus on morpho-logical recognition and spatial grounding is illustrated in Fig. 1b, and our models improve both question answering and grounding, in distribution and on held-out datasets. To improve perception for pathology, we make three con-tributions: • Characterizing incomplete use of visual evidence in pathology VLMs. We combine blank-image evalua-tion with regional interventions and visual-feature analy-sis to examine limitations obscured by answer accuracy. Substantial VQA accuracy persists without visual input, while case-level analyses reveal uneven support from task-relevant regions, motivating explicit training of visual evi-dence use. • A perception-centered training approach with SFT and RL. For perception, we first emphasize training the vision encoder more than the language decoder with SFT. Next, we propose perception-based RL for pathology tasks. Dur-ing inference, we select a consensus box across rotated and reflected views for grounding, and perform reasoning over the input image to answer VQA queries, without labels or parameter updates. • Extensive evaluation across tasks and data distribu-tions. For perception-based evaluation, we design and evaluate our method and baselines for visual question an-swering and visual grounding, both in-domain and out-of-distribution, using public pathology datasets. Moreover, we design and use metrics that go beyond accuracy, includ-ing balanced accuracy, image dependence, robustness, and size-stratified localization, with qualitative comparisons. 
+
+2. Related Work 
+
+Medical and Pathology VLMs. Pathology assistants adapt image–language models with caption and instruction data [13, 55, 73, 81, 82], build on encoders pretrained on ever larger collections [8, 54, 90, 108], and extend to whole slides [10, 46]. Broader medical models span biomedical and clinical imaging [40, 71, 110], and MedMO adds box-level grounding with verifiable rewards [17]. Post-training targets reasoning: Patho-R1, PathVLM-R1, and PathReasoner-R1 use RL with rewards on answers, reasoning, or knowledge-aligned entities [34, 99, 127], MedVR rewards visual ex-ploration via a consensus-based tool reward [35], ASPECT 2couples pathology-encoder-distilled visual supervision with pathology reasoning [122], CGPO rewards sensitivity to localized evidence via counterfactual masking [126], and PathBind examines whether answers are bound to visual evidence [123]. Visual question answering (VQA) [102] revealed re-liance on language priors [22] and still questions how much instruction-tuned VLMs [3, 4, 48, 95] see [2, 7, 86]; medical and pathology VQA [21, 26, 59, 80, 119, 120, 123] rarely trains the encoder on where the evidence lies. Referring-expression grounding [63, 104] on natural images uses trans-former regressors [14, 16, 77], sequence prediction [134], CLIP adaptation [105], context disentangling [84], open-set detectors [50], and VLMs that ground natively [3, 4] or via IoU rewards and test-time compute [121]. In medical imag-ing, it began with chest radiographs [5] and reached medical VLMs [17], location-aware pretraining [38], PathVG [133], and grounded pathology reasoning [122], yet always as the end task rather than a training signal. These methods mainly reward or regularize the answer, the reasoning, or the vi-sual actions, in addition to the visual representation. De-spite these advances, different from them, we use explicit region-level supervision to improve visual representations and reason with evidence for diverse pathology tasks using smaller VLMs. 
+
+Perception-centric VLMs and verifiable rewards. In natural vision, recent work treats perception as a train-ing target of its own [24, 57, 100]. Some methods sepa-rate perception from reasoning as an earlier post-training stage [9, 41, 94, 100]. Others reward it directly with percep-tion rewards [45, 92, 106], shift the policy gradient toward perception-relevant tokens [30, 53, 97, 114, 129], penalize image-contradicted claims at the token level [57], or use counterfactual and evidence-based signals [29, 109, 118]. Grounded-reasoning models interleave boxes, crops, or tool calls with their reasoning [6, 19, 31, 70, 132], and VLMs are pretrained with grounding data [3, 4]. Reinforcement learn-ing with verifiable rewards [15, 74, 116] has been carried to perception as well, with box-overlap rewards for grounding and detection [52, 75, 107, 115]. These RL methods act on the policy or the reward and largely leave the encoder unchanged, especially for medical or pathology tasks. We first adapt the encoder to pathology, then reward perception queries that promote the policy to rely on visual representa-tions rather than text shortcuts. 
+
+3. Method 
+
+3.1. Problem Setting 
+
+Model. A VLM maps an image x and a text query q to a token sequence s. It is the composition of three modules, 
+
+pΘ(s | x, q ) = Dψ
+
+ Cϕ(Eθ (x)) , q , Θ = ( θ, ϕ, ψ ),
+
+(1) where the vision encoder Eθ extracts visual tokens from x,the connector Cϕ projects them into the embedding space of the language decoder, and the decoder Dψ generates s
+
+autoregressively. 
+
+Tasks. We consider two standard VLM tasks [124]. In 
+
+referring-expression grounding [104], the query q is an ex-pression r, and the model writes the box ˆb of the region it refers to, scored by IoU( ˆb, b⋆) with the target b⋆ ∈ [0 , 1] 4.In multiple-choice question answering [102], the query holds a question and K options, and the model selects an index ˆy
+
+against the answer y⋆ ∈ { 1, . . . , K }. Grounding cannot be solved from the text alone, whereas question answering, in principle, can. The training sets are Dg and Dqa .
+
+VLM Training. The standard way to train such a VLM, for either task, is to minimize the empirical risk over the given targets, 
+
+min 
+
+> Θ
+
+ˆR(Θ) = E(x,q,s ⋆)∼D 
+
+h
+
+− log pΘ
+
+ s⋆ | x, q i
+
+,
+
+D ∈ {D g, Dqa },
+
+(2) where s⋆ is the target text, a box or an answer. Eq. (2) fits the targets, but it does not require a prediction to depend on the visual evidence. In contrast, we now detail how we train for perception in pathology, using SFT and RL for both grounding and VQA, without adding parameters (Fig. 2a). Perception SFT adapts the vision encoder to the evidence a query refers to (Section 3.2), perception-based RL additionally rewards answers that use it (Section 3.3), and test-time inference uses it (Section 3.4): view consensus over transformed views of the tissue for grounding, thinking tokens for VQA. 
+
+3.2. Perception SFT: Learning Where the Evidence Is 
+
+In this stage, we learn under supervision for the respective grounding or visual question answering task, with greater emphasis on the vision encoder. For grounding, this stage (Fig. 2a,b) adapts the vision pathway so that the visual tokens retain the morphology and location a query refers to. Each box is serialized as text, s⋆ = ser( b⋆), and the model is trained with the token-level negative log-likelihood 
+
+LI(Θ) = − E(x,r, b⋆)∼D g
+
+> |s⋆|
+
+X
+
+> t=1
+
+log pΘ
+
+ s⋆t | s⋆<t , x, r . (3) Most of the update is placed on the vision side: the encoder receives low-rank updates θ = θ0 + BE AE of rank rE at the full learning rate, the number of visual tokens is raised so that small structures remain resolvable, and the decoder receives at most a small low-rank update of rank rD ≪ rE .
+
+Orientation-consistent augmentation. Tissue has no canonical orientation, but expressions often contain spatial words. As shown in Fig. 2b, we apply each element g of the 3a) PathoVERA: a perception-centered learning paradigm 
+
+I Perception SFT 
+
+> Learning Where the Evidence Is
+
+II Perception-based RL 
+
+> Rewarding the Use of Evidence
+
+III Test-time     
+
+> Grounding and VQA
+> Image
+> + query
+> Encoder Decoder
+> Visual updates Box / answer
+> Sampled responses
+> Box Box Box
+> Reward
+> GRPO update Box or answer
+> Multiple views
+> Map back
+> Select
+> medoid
+> Medoid: highest mean IoU to the other views
+> Fixed parameters
+> Grounding
+> box
+> A
+> with <think>
+> VQA answer
+
+b) Perception SFT 
+
+Orientation-consistent supervision 
+
+> Original
+> “bottom edge”
+> 90°clockwise
+> “left edge”
+> 180°
+> “top edge”
+> Image, query and box transform together.
+
+Encoder 
+
+> LoRA, full LR
+
+Decoder 
+
+> LoRA, low rank
+> Output tokens
+> GT box /
+> answer tokens
+
+SFT loss      
+
+> L= −log p(s*|x,q)
+> Visual updates
+> emphasized
+
+c) Perception-based RL and reward construction   
+
+> Image +
+> query Policy G sampled
+> responses
+
+Task-specific reward         
+
+> Grounding 𝑅 𝑖 =Rg= IoU
+> VQA 𝑅 𝑖 =w(ℓ) 𝑅 𝑐
+
+GRPO 
+
+update 
+
+> KL to Stage I
+
+Verifiable VQA queries: construction and scoring 
+
+Rotation  
+
+> Q: Which transformation was applied?
+> Target: 90°clockwise
+> From applied rotation
+> Sampled: 90° CW → 1; 180 °→ 0
+> Left Right
+
+Nuclear density  
+
+> Q: Which panel has more haematoxylin?
+> Target: Right
+> From H-channel OD
+> Sampled: Right → 1; Left → 0
+> Left Right
+
+Stain  
+
+> Q: Which panel is more eosinophilic?
+> Target: Left
+> From E-channel OD
+> Sampled: Left → 1; Right → 0
+> Left Right
+
+Crop matching             
+
+> Q: Which crop is cut from the large image?
+> Target: B
+> From crop coordinates
+> Sampled: B → 1; C → 0
+> Parent ABCD
+> Target region Predicted region Perception queries: Rotation Nuclear density Stain Crop matching
+> VQA response <think> compare the options with the image … </think> B
+
+Figure 2. Overview of PathoVERA. (a) The three stages: perception SFT, perception-based RL and test-time grounding and VQA, applied separately to grounding and to VQA (b) orientation-consistent grounding supervision transforms image, expression and box together, with the update placed on the vision side (c) Stage II rewards: box IoU for grounding; for VQA, letter-balanced correctness, with verifiable perception queries mixed into the training questions. 
+
+dihedral group G = D4 (four rotations and four reflections) jointly to the image, the target and the text, 
+
+(x, r, b⋆) 7 →  g · x, π g (r), g · b⋆, (4) where πg rewrites image-frame words ( e.g ., “upper left”) to their image under g. Expressions whose spatial words have no safe rewrite ( e.g ., “above”) are left unaugmented. Equation (4) makes the training signal depend on where the structure is in the transformed image rather than on a memorized position (Fig. 2b, “bottom edge” becomes “left edge” under a 90 ◦ rotation). 
+
+Question answering. For question answering (Fig. 2a), the same objective (Eq. (3)) is applied on Dqa , with s⋆ the answer text. Some free-text answers are re-asked as multiple-choice questions, so that the training format matches the evaluation, and 20% medical reasoning traces [32] are added. The encoder is updated at a reduced learning rate here, since question answering also draws on knowledge held in the decoder. 
+
+3.3. Perception-based RL: Rewarding the Use of Evidence 
+
+Supervised training teaches what to output, but not that the output must follow the image. The second stage (Fig. 2a,c) therefore optimizes the Stage I model with Group Relative Policy Optimization (GRPO) [74] and keeps it close to its starting point through a KL term; all parameters are updated. For each query, G responses {si}Gi=1 are sampled from the current policy pΘold and scored by a reward Ri. With the group-centred advantage Ai = Ri − ¯R, where ¯R is the mean reward of the group and the advantage is not divided by the group standard deviation σR, and the probability ratio 
+
+ρi,t = pΘ(si,t | si,<t , x, q )/p Θold (si,t | si,<t , x, q ), the objective is 4J (Θ) = E
+
+h 1
+
+> G
+
+PGi=1 1
+
+> |si|
+
+P|si| 
+
+> t=1
+
+min  ρi,t Ai, ¯ρi,t Ai
+
+i
+
+− β KL  pΘ ∥ pΘref 
+
+,
+
+(5) where ¯ρi,t = clip( ρi,t , 1 − ϵ, 1 + ϵ) and pΘref is the Stage I model. The stage is defined by its reward, which depends on the evidence and not only on the answer text: for grounding, on where the predicted box lies (Fig. 2c), and for question answering, on verifiable perception queries and a balance across answer letters. 
+
+Grounding reward. For grounding, the reward is the overlap of the first predicted box with the target (Fig. 2c, 
+
+Ri = Rg), 
+
+Rg(s) = IoU  ˆb(s), b⋆, (6) with Rg = 0 when no box can be parsed. Unlike a binary hit at a fixed threshold, Eq. (6) rewards every improvement in localization, which matters most for small structures. 
+
+Question-answering reward. For multiple-choice ques-tions, the policy generates its reasoning between <think> </think> tags and then the option letter. The task reward is correctness, Rc(s) = 1[ˆ y(s) = y⋆], granted only to well-formatted responses, with Rc = − 14 when no listed option is selected. As correctness alone can reinforce answer priors, we add two perception-aware terms. First, to remove the in-centive to favour frequent answer positions, a correct answer on option letter ℓ is reweighted by 
+
+w(ℓ) = clip 
+
+ 1
+
+> K
+
+P 
+
+> k
+
+mk
+
+mℓ
+
+, 12 , 2
+
+
+
+, (7) where mk is an exponential moving average of the selection frequency of letter k, and Ri = w(ℓ) Rc (Fig. 2c). Without the σR division, the letter weight rescales each question’s advantage and is not cancelled; with a standard-deviation nor-malization, the common factor w(ℓ) of all correct responses would divide out. Second, we incorporate verifiable per-ception queries on synthetically constructed images, whose answers are determined by the design we create. In the ro-tation query, the right view is the left view under a sampled rotation or mirroring, and the model must identify the trans-formation. The reward compares the chosen option with this known label, requiring no judge or annotation. Since the question text reveals nothing, above-chance accuracy requires perceiving the image. The other queries follow the similar construction. 
+
+3.4. Test-time Grounding and VQA 
+
+The last stage (Fig. 2a) uses the learned perception at infer-ence, without labels or parameter updates. For grounding ,we use view consensus (Fig. 2a, third box). Tissue has no canonical orientation, so every g ∈ G yields a valid view of the same evidence, and a model that perceives it should agree with itself across views. Each view’s box is mapped back to the original frame, ˆbg = g−1 · ˆb(g · x, π g (r)) , and we keep the medoid, the box that agrees most with the oth-ers, ˆb = arg max ˆbg
+
+> 1
+> |G|− 1
+
+P  
+
+> g′̸=g
+
+IoU( ˆbg , ˆbg′ ), a box that some view actually predicted, so only the model’s own pre-dictions are used. MedVR uses rollout consensus at training time to reward zoom-in actions [35]; we instead fuse views of one image at inference, with no labels or updates. For ques-tion answering , we use no view consensus: the model writes its reasoning between <think> and </think> tags and then the option letter (Fig. 2a), as in Stage II, and the answer is read after the closing tag. Grounding is answered with the box alone, without thinking tokens. 
+
+4. Experiments 
+
+Perceiving pathology images for reliable outcomes is the ca-pability we aim to build and measure. We therefore evaluate PathoVERA and baseline pathology VLMs on grounding, which requires localizing a precise region within a large field of tissue, and on VQA datasets chosen to require evidence that only the image contains. 
+
+Datasets. We use public pathology data only, with an out-of-distribution test per task. Visual Question Answering. 
+
+We train on PathInstruct [81] and Quilt-LLaVA-Instruct-107K [73] (records overlapping PathMMU removed) and on Scale-VQA [66] (3,230 pathologist-checked multi-view questions), and test on PathMMU [80] consisting of 8,237 questions (1,428 PathCLS). Grounding. PathVG [133] pro-vides 24,757 training images with 30,452 boxes and 3,048 test expressions at 40 × and 20 ×; BCSS [1] adds 1,324 out-of-distribution expressions on held-out TCGA cases. 
+
+4.1. Baselines and Metrics 
+
+We compare with both public zero-shot VLMs and also fine-tuned VLMs by us: Qwen2.5-VL-3B [4], Qwen3-VL-2B (4B for grounding) [3], InternVL3.5-4B-Instruct [95], Patho-R1-3B [127], MedGemma-4B-it [71], MediX-R1-2B [58], and AdaptLLM BioMed-Qwen2-VL-2B-Instruct [11]. We also include MedGemma-1.5-4B-it [72] for VQA and Grounding DINO [50] for grounding. For VQA, we report balanced accuracy (letter-balanced accuracy: the mean recall over ground-truth answer letters) and macro F1, robustness to re-ordered options, and image dependence, i.e., the same questions with a uniform grey image (blank) or another ques-tion’s image (shuffled). Grounding reports Acc@0.5 (IoU ≥
+
+0.5) and mIoU, over all expressions (All) and by target size, where Avg. is the unweighted mean over small, medium and large targets. On BCSS, boxes covering at least 80% of the image count as misses; pointing is the share of boxes whose center lies on the asked tissue. We do not compare with the original PathVG method [133] or the methods re-ported in its paper. These are detector-based models rather than LLM-decoder models like ours and the baselines in this work, hence their metrics are not directly comparable to ours. 5Table 1. VQA with Balanced accuracy (letter-balanced) and macro F1 (%) on PathCLS and PathMMU also under six challenging option orders using PathMMU [80]. PathCLS can only be answered from the image. Medical train. data counts pathology samples after general pretraining (green: ours), Qwen3-VL-2B [3] is fine-tuned by us on our VQA data. PathoVERA performs best (bold) across size-matching comparisons 2B/4B, despite using fewer pathology training samples. (See Fig. 4a and the appendix for qualitative comparisons.) 
+
+Methods Size Medical train. data PathCLS [80] PathMMU-All [80] Option order (Bal. Acc.) Bal. Acc. ↑ Macro F1 ↑ Bal. Acc. ↑ Macro F1 ↑ Worst ↑ Mean ↑
+
+(a) General-purpose VLMs, zero-shot 
+
+Qwen2.5-VL-3B [4] 3B – 19.7 16.9 23.9 21.5 22.2 24.1 Qwen3-VL-2B [3] 2B – 26.6 18.3 29.5 21.4 22.6 27.7 InternVL3.5-4B-Instruct [95] 4B – 31.1 34.2 34.4 38.1 34.4 35.2 
+
+(b) Pathology and Medical VLMs, zero-shot 
+
+Patho-R1-3B [127] 3B 4.0M 21.2 16.9 28.0 24.5 21.9 30.8 MedGemma-4B-it [71] 4B 33.6M 20.8 19.6 21.2 20.7 19.5 24.0 MedGemma-1.5-4B-it [72] 4B 35.2M 19.7 17.7 23.1 21.3 23.1 27.2 MediX-R1-2B [58] 2.1B – 18.3 16.1 21.3 20.6 21.3 26.8 AdaptLLM BioMed-Qwen2-VL-2B [11] 2.2B – 10.6 9.9 13.9 13.4 12.9 15.7 
+
+(c) Finetuned VLM by us on public pathology data 
+
+Qwen3-VL-2B [3], finetuned 2B 0.60M 30.8 22.9 33.8 25.0 26.4 30.3 
+
+(d) Ours, trained on public pathology data PathoVERA (w/ default Siglip and Qwen1.7B) 2.1B 0.62M 35.6 34.3 37.9 36.1 30.4 35.1 
+
+PathoVERA (w/ InternVL3.5 Instruct 4B) 4B 0.62M 39.7 41.6 42.1 45.0 39.8 41.5 
+
+Table 2. Grounding on PathVG [133] and out-of-distribution BCSS [1]. PathVG: Acc@0.5 for small, medium and large targets, all expressions (All), their mean (Avg.), and mIoU. PathoVERA performs best on PathVG and is competitive on BCSS while returning fewer whole-image boxes (See Fig. 4b and the appendix for qualitative comparisons.) 
+
+PathVG test [133] BCSS test [1] , out of distribution Methods Size S ↑ M ↑ L ↑ All ↑ Avg. ↑ mIoU ↑
+
+Whole-image box ↓ Acc@0.5 ↑ Pointing ↑
+
+Whole image as box (without any model) – — — — — — — 100.0 0.0 21.1 
+
+(a) General-purpose VLMs and detectors, zero-shot 
+
+Grounding DINO [50] 0.2B 0.0 1.6 11.4 5.2 4.3 8.8 99.8 0.1 21.1 Qwen3-VL-2B [3] 2B 0.0 0.5 13.8 5.5 4.8 10.1 66.5 6.8 27.6 Qwen2.5-VL-3B [4] 3B 1.1 7.2 29.3 15.2 12.5 18.5 87.1 5.7 26.4 Qwen3-VL-4B [3] 4B 0.0 0.6 20.0 7.9 6.9 14.0 71.9 10.0 26.1 InternVL3.5-4B-Instruct [95] 4B 0.0 0.5 3.4 1.5 1.3 4.7 0.0 3.2 23.3 
+
+(b) Pathology and medical VLMs, zero-shot 
+
+Patho-R1-3B [127] 3B 0.0 0.1 0.1 0.1 0.0 0.4 0.0 0.1 13.8 MedGemma-4B-it [71] 4B 0.0 0.1 2.5 1.0 0.9 4.9 0.0 6.3 21.1 MediX-R1-2B [58] 2.1B 0.0 8.8 38.4 19.5 15.7 20.7 77.0 9.3 30.1 AdaptLLM BioMed-Qwen2-VL-2B [11] 2.21B 0.0 0.0 0.2 0.1 0.1 0.3 0.0 0.1 0.7 
+
+(c) Finetuned VLM by us on public pathology data 
+
+Qwen3-VL-2B [3], finetuned 2B 17.5 50.7 67.4 55.1 45.2 47.7 26.3 16.3 36.2 
+
+(d) Ours, trained on public pathology data PathoVERA (w/ default Siglip and Qwen1.7B) 2.1B 54.6 65.5 79.9 70.3 66.7 62.1 9.7 13.3 29.6 
+
+PathoVERA (w/ InternVL3.5-4B-Instruct) 4B 47.5 64.9 77.1 68.5 63.2 60.4 9.2 9.1 35.3 
+
+Implementation details. PathoVERA default variant uses a SigLIP2-400M encoder [87] with a Qwen3-1.7B de-coder [111] (2.1B parameters); similar training also applies to InternVL3.5-4B-Instruct [95]. Both are adapted with LoRA [27] (for grounding, the encoder gets the larger rank and the full learning rate). Grounding and question answer-ing are separate models, each trained with Stages I and II on its own data; the regional diagnostic in Sec. 4.2 also probes the grounding-trained InternVL model on PathCLS. Stage I runs 50 epochs on PathVG and 15 on the question-answering mixture, which includes 20% medical reasoning traces [32], with AdamW, cosine decay. Stage II uses GRPO [74] in verl [76] with vLLM [39] rollouts (8 responses per query, KL weight 0.01, learning rate 10 −6). For VQA, the policy reasons in <think> tags before the option letter and the re-ward is letter-balanced correctness, with perception queries 6a) PathVG · 3036.jpg PathoVERA Qwen3-VL-2B Patho-R1-3B MedGemma-4B                              
+
+> Query
+> Loosely arranged tumor cells with micropapillary pattern in alveoli.
+> Ground-truth region
+> Intervention Feature PCA
+> Δ log P -0.22 -0.0044 00.0044 0.22 Qwen2.5-VL-3B, zero-shot Start: general encoder
+> + Stage I (SFT) + Stage II (RL) + Stage III (D4 views)
+> 1.1 7.2 29.3 15.2 8.2 38.3 62.2 45.6 48.1 62.4 77.1 67.1 +21.5
+> 54.6 65.0 78.0 69.3 +2.2 54.6 65.5 79.9 70.3 +1.0
+> 050 100
+> PathoVERA-2.1B
+> Qwen3-VL-2B Qwen3-VL-8B MedGemma-1.5-4B Patho-R1-3B
+> 77%
+> 54% 53% 29% 28% 010 20 30
+> +7.5
+> +14.3 +17.0 +23.9 +29.3
+> b) c) Acc@0.5 (%); Δ All: change from previous row General VLM Pathology/medical VLM PathoVERA-2.1B
+> Small Medium Large All Δ All
+> Target size
+> Recall on Rare Letters ↑
+> Relative recall (%)
+> Acc. − Balanced Acc. ↓
+> Points
+
+Figure 3. (a) Visual evidence use under regional intervention and feature PCA on PathVG [133]. Top: signed change in mean ground-truth coordinate-token log probability under regional blur (red: reduced target support; blue: increased support). Bottom: three-component vision-feature PCA, fitted separately per model. Cyan boxes: ground truth. The gain of PathoVERA originates in the vision encoder, recovers small structures, and is independent of answer position. (b) Stage-wise grounding accuracy across target sizes. (c) 
+
+Answer-position sensitivity: rare option recall (left) and the gap between accuracy and balanced accuracy (right). 
+
+making up 25% of the questions. Ablations use the 2.1B model unless specified. Each model trains on a single GPU. We will release the code and models. We have included more implementation details in the appendix. 
+
+4.2. Diagnosing Visual Evidence Use in Pathology VLMs 
+
+We examine whether answering pathology questions is ac-companied by effective use of the image, first by removing visual content and then by perturbing individual regions. 
+
+Substantial accuracy persists without the image. On 1,000 seeded PathMMU test questions, we replace each im-age with a uniform grey input and keep the question and de-coding fixed. Patho-R1-3B retains 46.7% accuracy (62.1% with real images; 24.2% chance), i.e. 75.2% of its origi-nal accuracy, and our Stage-I VQA model retains 69.4%. Question–answer supervision alone thus does not remove reliance on non-visual cues. 
+
+Regional sensitivity: PathoVERA concentrates support on the annotated region. Figure 3a blurs each cell of an 8×8
+
+grid on PathVG [133] and measures the change in teacher-forced log probability of the reference box coordinates. In the baselines, effects are weak or spill onto surrounding tis-sue and background, and spatially smooth PCA features [64] alone do not establish recognition. For PathoVERA, blur-ring the whole annotated region lowers support for the ref-erence box far more than for any baseline, and its effects stay centered on the target. This is one illustrative case, and individual cells inside the region still vary in sign. Together with the accuracy that persists without images, it shows that answer-level success does not ensure use of task-relevant evidence, and that PathoVERA’s explicit evidence learning changes this. Full-region controls and a PathCLS diagnostic are in the appendix. 
+
+4.3. Reliable Visual Question Answering for Pathol-ogy 
+
+In Table 1 we compare PathoVERA with general-purpose, pathology, and medical VLMs on the image-only PathCLS subset, the full test set of Path-MMU, and balanced accuracy when the answer options are reordered. 
+
+PathoVERA answers from the image and performs well on challenging settings. On the original evaluation cohort, PathoVERA (2.1B) achieves balanced accuracy on PathCLS of 35.6%, +14.4 points above Patho-R1-3B. Such scores can, however, reflect positional preference rather than knowledge, so we re-evaluate every model under six option orders. Under the worst order, PathoVERA reaches 30.4% balanced accuracy (35.1% on average over the six orders), against 21.9% (30.8%) for Patho-R1-3B. On the added local cohort, InternVL SFT and RL use the same brief-reasoning prompt: RL improves PathMMU balanced accuracy from 35.3 to 42.1% and macro F1 from 36.7 to 45.0%. 
+
+Letter bias inflates accuracy but does not explain every lead. To probe letter bias, we compare per-option recall on PathMMU [80] for the dominant letters A–D against the rare letters E–P (Fig. 3c) and raw with balanced accuracy. Patho-R1-3B keeps only 28% of its A–D recall on E–P questions, against 77% for PathoVERA, so its raw accuracy is twice its balanced accuracy. Letter bias does not explain every lead: the four caption-derived subsets contain no E–P answers, and Patho-R1-3B’s advantage there persists under balanced accuracy. Where rare letters do occur, in PathCLS, PathoVERA recalls them far better and leads in accuracy. As in previous experiments, perception-based rewards condition the reward on visual evidence, making PathoVERA more reliable for pathology tasks. We also ablate the stages on VQA. Stage I: adapting the encoder gives 37.5% balanced accuracy on PathMMU, against 23.3% when it is frozen. Stage II: the letter-balanced reward and perception queries give 37.9% balanced accuracy and 36.1% macro F1, 35.6% on PathCLS, and 30.4% (35.1% on average) over six option orders. 7a               
+
+> This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates:
+> A) Adipose B) Background C) Debris D) Lymphocytes E) Mucus F) Smooth muscle
+> G) Normal colon mucosa
+> H) Cancer-associated stroma I) Colorectal adenocarcinoma epithelium
+> PathoVERA reasoning <think> …</think>
+> …The image shows a normal colon mucosa with a specific type of cell. The cells are arranged in a glandular pattern, which is typical for the colon. The nuclei of these cells are round and have a uniform appearance. … The uniformity of the cells and the absence of any signs of malignancy indicate a healthy tissue sample.
+> PathoVERA
+> G
+> PathoVERA
+> blank image
+> I
+> Patho-R1-3B
+> I
+> Qwen3-VL-2B
+> I
+> bLocate “the necrotic debris”
+> Ground truth
+> tissue to find
+> PathoVERA Qwen3-VL-2B FT Grounding DINO Qwen3-VL-2B Qwen2.5-VL-3B Qwen3-VL-4B Patho-R1-3B
+> Ground truth PathoVERA Baselines
+> IoU 0.80 IoU 0.03
+> Whole image
+> IoU 0.09
+> Whole image
+> IoU 0.00 IoU 0.09
+> Whole image
+> IoU 0.09
+> Whole image
+> No box
+
+Figure 4. PathoVERA answers from the image and boxes the tissue. (a) A PathMMU [80] question that only PathoVERA answers correctly, with reasoning grounded in visible image content in green; (b) On BCSS [1], the baselines of Table 2, including Qwen3-VL-2B finetuned on PathVG (FT), return the whole image or miss (amber), whereas PathoVERA (cyan) localizes the referred tissue. 
+
+4.4. Localizing Pathology Evidence In and Out of Distribution 
+
+In Table 2, we evaluate the model’s grounding performance on both in-distribution and out-of-distribution data on PathVG and BCSS. 
+
+Pathology VLMs cannot localize the regions they describe. Patho-R1-3B localizes almost none of the referred regions (0.1% Acc@0.5), although it answers PathMMU questions well. General VLMs, trained with boxes on natural images, do better but remain low, especially on small targets. These models can name a structure without finding it, which is what a pathologist needs to verify an answer. 
+
+Out of distribution, PathoVERA does not return the whole image as box. BCSS ground-truth boxes are large, diffuse regions, so a whole-image box already overlaps many of them. Grounding DINO and Qwen3-VL-8B return one for 99.8% and 64.8% of the expressions, against 9.7% for PathoVERA 2.1B, which still reaches 13.3% Acc@0.5 when such boxes count as misses. Diffuse classes remain harder than the compact structures of PathVG, and the Fig. 4b illustrates the difference: released models return the whole image, PathoVERA boxes the tissue. As no out-of-distribution pathology grounding benchmark exists, we derive one from BCSS [1] masks. In each 512 px tile, each of the six tissue classes yields the box of its largest connected region, kept if the class covers 3–70% of the tile and the box at most 80%. Expressions follow a fixed template ( e.g ., “the tumor region”); targets are automatic, not expert-validated. This conversion is strict: any over- or under-extent of the predicted box lowers IoU, even when it covers the intended tissue. We treat these scores as a conservative estimate of our grounding ability and provide additional qualitative results in the appendix. 
+
+Each stage of PathoVERA improves grounding. 
+
+PathoVERA 2.1B reaches 70.3% Acc@0.5 on PathVG, +55.1 points above the strongest general VLM of its size. Stage I contributes most of this gain: grounding supervision adapts the vision encoder to the evidence a query refers to (Fig. 3b). The IoU reward of Stage II then teaches the de-coder where that evidence lies, and test-time view consensus over the eight D4 views (Stage III) refines the box further, without labels or parameter updates. Each stage has its own benefit: the encoder learns to see the evidence, the decoder to point to it, and consensus corrects the rest, so grounding emerges from perception rather than scale. 
+
+The gain comes from the vision side and lands on small structures. Fig. 3b reports Acc@0.5 by target size after each stage. Stage I contributes most of the gain, and nearly all of it comes from the visual pathway: full-rate encoder training, a higher LoRA rank, more visual tokens, and orientation-consistent augmentation account for 87.9% of it, whereas a four times larger decoder adapter changes accuracy by −0.2. Stage II improves small targets, and Stage III refines mostly large ones. Small-target Acc@0.5 rises from 8.2% to 54.6%, far above general VLMs. Grounding is thus limited by the visual representation, which our encoder-side techniques improve. 85. Conclusion 
+
+We established that visual perception remains a critical bot-tleneck and a key reason why existing pathology VLMs underperform. Even when they answer correctly, they are un-reliable because they often depend on language priors rather than the image. To address this, we propose perception-centric SFT and RL for smaller VLMs, trained on limited pathology data. Our approach achieves stronger qualitative and quantitative results for clinically meaningful pathology downstream tasks. Moreover, our perception-focused evalu-ation on real-world datasets shows that accuracy and similar metrics can fail to reveal whether a VLM would work reli-ably in practice. Our evaluation is limited to patch-level multiple-choice questions and box-level grounding, as public pathology datasets offer little beyond these. Whole-slide reasoning and free-form reports remain unexplored, though we expect our findings to extend to them and treat it as future work. Notably, with improved perception, the language decoder draws on more visual information when making a decision. Our findings also suggest that this training paradigm can make smaller models competitive with larger alternatives. By adapting the vision encoder to localized evidence and rewarding the model for using it, our approach offers a practi-cal route to VLMs that answer from the image, and we hope it serves as a foundation for building more reliable VLMs. 
+
+Acknowledgments 
+
+This work is supported by DAAD programme Konrad Zuse Schools of Excellence in Artificial Intelligence, Munich Cen-ter for Machine Learning, both sponsored by the Federal Ministry of Research, Technology, Bavaria California Tech-nology Center (BaCaTeC) under BaCaTeC-F¨ orderprojekt Nr. 20 [2026-1], Deutsche Forschungsgemeinschaft (DFG, German Research Foundation) – 515279324 / SPP 2177, and the German Federal Ministry of Research, Technology and Space (DECIPHER-M, 01KD2420G). Additionally, this work is also supported, in part, by the Natural Sciences and Engineering Research Council of Canada (NSERC) through the Discovery Grant (RGPIN-2022-05316) and Alliance Grant (ALLRP 60263324); the IITP grants (RS-2024-00445087, RS-2025-25464461); the Canada CIFAR AI Chairs program; and the Canada Research Chair pro-gram. DML and JAS received funding from HELMHOLTZ IMAGING, a platform of the Helmholtz Information and Data Science Incubator. 
+
+References 
+
+[1] Mohamed Amgad, Habiba Elfandy, Hagar Hussein, Lamees A. Atteya, et al. Structured crowdsourcing enables convolutional segmentation of histology images. Bioinfor-matics , 35(18):3461–3467, 2019. 5, 6, 8, 16, 18, 19, 24, 28, 35 [2] Mohammad Asadi, Jack W O’Sullivan, Fang Cao, Tahoura Nedaee, Kamyar Rajabalifardi, Fei-Fei Li, Ehsan Adeli, and Euan Ashley. Mirage: The illusion of visual understanding. 
+
+arXiv preprint arXiv:2603.21687 , 2026. 2, 3 [3] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao, Chunjiang Ge, et al. Qwen3-vl technical report. arXiv preprint arXiv:2511.21631 , 2025. 2, 3, 5, 6, 19, 24, 25, 26 [4] Shuai Bai et al. Qwen2.5-VL technical report. arXiv preprint arXiv:2502.13923 , 2025. 2, 3, 5, 6 [5] Benedikt Boecking, Naoto Usuyama, Shruthi Bannur, Daniel C. Castro, Anton Schwaighofer, Stephanie Hyland, Maria Wetscherek, Tristan Naumann, Aditya Nori, Javier Alvarez-Valle, Hoifung Poon, and Ozan Oktay. Making the most of text semantics to improve biomedical vision– language processing. In European Conference on Computer Vision (ECCV) , 2022. 3 [6] Meng Cao, Haoze Zhao, Can Zhang, Xiaojun Chang, Ian Reid, and Xiaodan Liang. Ground-R1: Incentivizing Grounded Visual Reasoning via Reinforcement Learning. 
+
+arXiv preprint arXiv:2505.20272 , 2025. 3 [7] Lin Chen, Jinsong Li, Xiaoyi Dong, Pan Zhang, et al. Are we on the right way for evaluating large vision-language models? In NeurIPS , 2024. 2, 3 [8] Richard J. Chen, Tong Ding, Ming Y. Lu, Drew F. K. Williamson, Guillaume Jaume, Andrew H. Song, Bowen Chen, Andrew Zhang, Daniel Shao, Muhammad Shaban, and Faisal Mahmood. Towards a general-purpose founda-tion model for computational pathology. Nature Medicine ,30:850–862, 2024. 2, 16 [9] Yan Chen, Long Li, Teng Xi, Long Zeng, and Jingdong Wang. Perception Before Reasoning: Two-Stage Reinforce-ment Learning for Visual Reasoning in Vision-Language Models. arXiv preprint arXiv:2509.13031 , 2025. 3 [10] Ying Chen, Guoan Wang, Yuanfeng Ji, Yanjun Li, Jin Ye, Tianbin Li, Ming Hu, Rongshan Yu, Yu Qiao, and Junjun He. SlideChat: A large vision-language assistant for whole-slide pathology image understanding. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 5134–5143, 2025. 2 [11] Daixuan Cheng, Shaohan Huang, Ziyu Zhu, Xintong Zhang, Wayne Xin Zhao, Zhongzhi Luan, Bo Dai, and Zhenliang Zhang. On domain-adaptive post-training for multimodal large language models. In Findings of the Association for Computational Linguistics: EMNLP 2025 , pages 274–296. Association for Computational Linguistics, 2025. 5, 6 [12] Junsuk Choe, Seong Joon Oh, Seungho Lee, Sanghyuk Chun, Zeynep Akata, and Hyunjung Shim. Evaluating weakly supervised object localization methods right. In 
+
+Proceedings of the IEEE/CVF Conference on Computer Vi-sion and Pattern Recognition (CVPR) , 2020. [13] Dawei Dai, Yuanhui Zhang, Long Xu, Qianlan Yang, Xiao-jing Shen, Shuyin Xia, and Guoyin Wang. PA-LLaVA: A large language-vision assistant for human pathology image understanding. In 2024 IEEE International Conference on 
+
+9Bioinformatics and Biomedicine (BIBM) , pages 3138–3143. IEEE, 2024. 2 [14] Ming Dai et al. SimVG: A simple framework for visual grounding with decoupled multi-modal fusion. In Advances in Neural Information Processing Systems (NeurIPS) , 2024. 3[15] DeepSeek-AI. DeepSeek-R1: Incentivizing reasoning capa-bility in LLMs via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. 3 [16] Jiajun Deng et al. TransVG: End-to-end visual grounding with transformers. In Proceedings of the IEEE/CVF Interna-tional Conference on Computer Vision (ICCV) , 2021. 3 [17] Ankan Deria, Komal Kumar, Adinath Madhavrao Dukre, Eran Segal, Salman Khan, and Imran Razzak. MedMO: Grounding and understanding multimodal large language model for medical images, 2026. 2, 3 [18] Yizhuo Ding, Mingkang Chen, Zhibang Feng, Tong Xiao, Wanying Qu, Wenqi Shao, and Yanwei Fu. VTPerception-R1: Enhancing Multimodal Reasoning via Explicit Vi-sual and Textual Perceptual Grounding. arXiv preprint arXiv:2509.24776 , 2025. [19] Yue Fan, Xuehai He, Diji Yang, Kaizhi Zheng, Ching-Chen Kuo, Yuting Zheng, Sravana Jyothi Narayanaraju, Xinze Guan, and Xin Eric Wang. GRIT: Teaching MLLMs to Think with Images. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. 3 [20] Shujian Gao, Yuan Wang, Jiangtao Yan, Zuxuan Wu, and Yu-Gang Jiang. Thinking with deltas: Incentivizing rein-forcement learning via differential visual reasoning policy. 
+
+arXiv preprint arXiv:2601.06801 , 2026. [21] Nauman Ullah Gilal, Rachida Zegour, Khaled Al-Thelaya, Erdener ¨Ozer, Marco Agus, Jens Schneider, and Sabri Boughorbel. Pathvlm-eval: Evaluation of open vision lan-guage models in histopathology. Journal of Pathology Infor-matics , 18:100455, 2025. 3 [22] Yash Goyal, Tejas Khot, Douglas Summers-Stay, Dhruv Batra, and Devi Parikh. Making the V in VQA matter: Elevating the role of image understanding in visual question answering. In CVPR , 2017. 2, 3 [23] Simon Graham, David Epstein, and Nasir Rajpoot. Dense steerable filter cnns for exploiting rotational symmetry in histology images. IEEE Transactions on Medical Imaging ,39(12):4124–4136, 2020. 16 [24] Tongkun Guan, Zhibo Yang, Mingkun Yang, Haocheng Wang, Wei Shen, and Xiaokang Yang. Perceptrl: Mak-ing visual perception rewardable in mllms from answers to interactions. arXiv preprint arXiv:2610.37471 , 2026. 3 [25] Peizheng Guo, Jingyao Wang, Wenwen Qiang, Jiahuan Zhou, Changwen Zheng, and Gang Hua. COPO: Causal-Oriented Policy Optimization for Hallucinations of MLLMs. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 2026. [26] Xuehai He, Zhuo Cai, Wenlan Wei, Yichen Zhang, Luntian Mou, Eric Xing, and Pengtao Xie. Towards visual ques-tion answering on pathology images. In Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing (Volume 2: Short Papers) ,pages 708–718. Association for Computational Linguistics, 2021. 3 [27] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. Lora: Low-rank adaptation of large language models. arXiv preprint arXiv:2106.09685 , 2021. 6, 17, 18, 23 [28] Ruina Hu, Chen Wang, Lai Wei, Jionghao Bai, Bin Yu, Weiran Huang, Kai Wang, and Yue Wang. Attend to Evi-dence: Evidence-Anchored Spatial Attention Supervision for Multimodal RLVR. In Proceedings of the Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2026. [29] Haojie Huang, Xinlei Yu, Chengming Xu, Zhangquan Chen, Cheng Yang, Qingdong He, Yu Yang, Jiangning Zhang, and Xiaobin Hu. Evidence-RL: Towards Evidence-intensive Visual Reasoning. In Advances in Neural Information Pro-cessing Systems (NeurIPS) , 2026. 3 [30] Siyuan Huang, Xiaoye Qu, Yafu Li, Yun Luo, Zefeng He, Daizong Liu, and Yu Cheng. Spotlight on Token Perception for Multimodal Reinforcement Learning. In International Conference on Learning Representations (ICLR) , 2026. 3 [31] Xinyu Huang, Yuhao Dong, Weiwei Tian, Bo Li, Rui Feng, and Ziwei Liu. High-Resolution Visual Reasoning via Multi-Turn Grounding-Based Reinforcement Learning. In Find-ings of the Association for Computational Linguistics: ACL 2026 , 2026. 3 [32] X. Huang et al. m1: Unleash the potential of test-time scaling for medical reasoning with large language models. 
+
+arXiv preprint arXiv:2504.00869 , 2025. 4, 6, 18 [33] Bingqing Jiang and Difan Zou. Structured Role-Aware Pol-icy Optimization for Multimodal Reasoning. arXiv preprint arXiv:2605.07274 , 2026. [34] Songhan Jiang, Fengchun Liu, Ziyue Wang, Linghan Cai, and Yongbing Zhang. PathReasoner-R1: Instilling struc-tured reasoning into pathology vision-language model via knowledge-guided policy optimization, 2026. 2 [35] Zheng Jiang, Heng Guo, Chengyu Fang, Changchen Xiao, Xinyang Hu, Lifeng Sun, and Minfeng Xu. Medvr: Annotation-free medical visual reasoning via agentic rein-forcement learning. arXiv preprint arXiv:2604.08203 , 2026. 2, 5 [36] Senjie Jin, Peixin Wang, Boyang Liu, Xiaoran Fan, Shuo Li, Zhiheng Xi, Jiazheng Zhang, Yuhao Zhou, Tao Gui, Qi Zhang, and Xuanjing Huang. Entropy Is Not Enough: Unlocking Effective Reinforcement Learning for Visual Rea-soning via Vision-Anchored Token Selection. arXiv preprint arXiv:2606.03937 , 2026. [37] Sai Srinivas Kancheti, Aditya Kanade, Rohit Sinha, Vi-neeth N Balasubramanian, and Tanuja Ganu. Faithful GRPO: Improving Visual Spatial Reasoning in Multimodal Lan-guage Models via Constrained Policy Optimization. In Con-ference on Language Modeling (COLM) , 2026. [38] Myeongkyun Kang, Yanting Yang, and Xiaoxiao Li. Location-aware fine-grained representation learning for medical vision foundation models. arXiv preprint arXiv:2608.00976 , 2026. 3 
+
+10 [39] Woosuk Kwon et al. Efficient memory management for large language model serving with PagedAttention. In Pro-ceedings of the ACM Symposium on Operating Systems Prin-ciples (SOSP) , 2023. 6, 18 [40] Chunyuan Li, Cliff Wong, Sheng Zhang, Naoto Usuyama, Haotian Liu, Jianwei Yang, Tristan Naumann, Hoifung Poon, and Jianfeng Gao. LLaVA-Med: Training a large language-and-vision assistant for biomedicine in one day. In Advances in Neural Information Processing Systems , 2023. 2 [41] Hongxing Li, Xiufeng Huang, Dingming Li, Wenjing Jiang, Zixuan Wang, Haolei Xu, Hanrong Zhang, Haiwen Hong, Longtao Huang, Hui Xue, Weiming Lu, Jun Xiao, Yueting Zhuang, and Yongliang Shen. Perceive-to-Reason: Decou-pling Perception and Reasoning for Fine-Grained Visual Reasoning. arXiv preprint arXiv:2607.01191 , 2026. 3 [42] Qiming Li, Tianlun Li, Xiaolong Cheng, Hangyu Li, Ruiyan Gong, Kangning Niu, Kaitao Jiang, and Mu Xu. PRPO: Perception-Reinforced Policy Optimization via Token-Level Dynamic Advantage Reshaping. arXiv preprint arXiv:2606.08708 , 2026. [43] Yuting Li, Lai Wei, Kaipeng Zheng, Jingyuan Huang, Guilin Li, Bo Wang, Linghe Kong, Lichao Sun, and Weiran Huang. Revisiting Visual Understanding in Multimodal Reason-ing through a Lens of Image Perturbation. arXiv preprint arXiv:2506.09736 , 2025. [44] Yunheng Li, Hangyi Kuang, Hengrui Zhang, Jiangxia Cao, Zhaojie Liu, Qibin Hou, and Ming-Ming Cheng. Rethinking Token-Level Policy Optimization for Multimodal Chain-of-Thought. arXiv preprint arXiv:2603.22847 , 2026. [45] Zongxia Li, Wenhao Yu, Chengsong Huang, Zhenwen Liang, Rui Liu, Fuxiao Liu, Jingxi Che, Dian Yu, Jordan Boyd-Graber, Haitao Mi, and Dong Yu. Self-Rewarding Vision-Language Model via Reasoning Decomposition. arXiv preprint arXiv:2508.19652 , 2025. 3 [46] Yuci Liang, Xinheng Lyu, Wenting Chen, Meidan Ding, Jipeng Zhang, Xiangjian He, Song Wu, Xiaohan Xing, Sen Yang, Xiyue Wang, and Linlin Shen. WSI-LLaVA: A mul-timodal large language model for whole slide image. In 
+
+Proceedings of the IEEE/CVF International Conference on Computer Vision , pages 22718–22727, 2025. 2 [47] Hangui Lin, Yan Shu, Zhengyang Liang, Chi Liu, Xian-grui Liu, Minghao Qin, Derek Li, Bryan Dai, Teng Long, Zheng Liu, and Nicu Sebe. DyCo-RL: Dynamic Cross-Modal Coordination for Visual Reasoning. arXiv preprint arXiv:2606.08035 , 2026. [48] Haotian Liu, Chunyuan Li, Yuheng Li, and Yong Jae Lee. Improved baselines with visual instruction tuning. In Pro-ceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 2024. 3 [49] Rui Liu, Dian Yu, Haolin Liu, Yucheng Shi, Tong Zheng, Runpeng Dai, Haitao Mi, Pratap Tokekar, and Leoweiliang. Reinforcing Multimodal Reasoning Against Visual Degra-dation. arXiv preprint arXiv:2605.09262 , 2026. [50] Shilong Liu et al. Grounding DINO: Marrying DINO with grounded pre-training for open-set object detection. In Eu-ropean Conference on Computer Vision (ECCV) , 2024. 3, 5, 6[51] Xiangyan Liu, Jinjie Ni, Zijian Wu, Chao Du, Longxu Dou, Haonan Wang, Tianyu Pang, and Michael Qizhe Shieh. NoisyRollout: Reinforcing Visual Reasoning with Data Aug-mentation. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. [52] Ziyu Liu, Zeyi Sun, Yuhang Zang, Xiaoyi Dong, Yuhang Cao, Haodong Duan, Dahua Lin, and Jiaqi Wang. Visual-RFT: Visual reinforcement fine-tuning. In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV) , 2025. 3, 20 [53] Jinda Lu, Junkang Wu, Jinghan Li, Kexin Huang, Shuo Yang, Guoyin Wang, Jiancan Wu, Xiang Wang, and Xi-angnan He. Bridging Perception and Reasoning: Token Reweighting for RLVR in Multimodal LLMs. arXiv preprint arXiv:2603.25077 , 2026. 3 [54] Ming Y. Lu, Bowen Chen, Drew F. K. Williamson, Richard J. Chen, Ivy Liang, Tong Ding, Guillaume Jaume, Igor Odintsov, Long Phi Le, Georg Gerber, Anil V. Parwani, An-drew Zhang, and Faisal Mahmood. A visual-language foun-dation model for computational pathology. Nature Medicine ,30:863–874, 2024. 2 [55] Ming Y. Lu, Bowen Chen, Drew F. K. Williamson, Richard J. Chen, Melissa Zhao, Aaron K. Chow, Kenji Ikemura, Ahrong Kim, Dimitra Pouli, Ankush Patel, Amr Soliman, Chengkuan Chen, Tong Ding, Judy J. Wang, Georg Gerber, Ivy Liang, Long Phi Le, Anil V. Parwani, Luca L. Weishaupt, and Faisal Mahmood. A multimodal generative AI copilot for human pathology. Nature , 634(8033):466–473, 2024. 2 [56] Ziqi Miao, Haonan Jia, Lijun Li, Chen Qian, Yuan Xiong, Wenting Yan, and Jing Shao. Seeing with You: Perception-Reasoning Coevolution for Multimodal Reasoning. arXiv preprint arXiv:2603.28618 , 2026. [57] Yingqian Min, Kun Zhou, Yifan Li, Yuhuan Wu, Han Peng, Yifan Du, Wayne Xin Zhao, Min Yang, and Ji-Rong Wen. Improving vision-language models with perception-centric process reward models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 33099–33109, 2026. arXiv:2604.24583. 3 [58] Sahal Shaji Mullappilly, Mohammed Irfan Kurpath, Omair Mohamed, Mohamed Zidan, Fahad Khan, Salman Khan, Rao Anwer, and Hisham Cholakkal. MediX-R1: Open ended medical reinforcement learning. arXiv preprint arXiv:2602.23363 , 2026. 5, 6 [59] Dung Nguyen, Minh Khoi Ho, Huy Ta, Thanh Tam Nguyen, Qi Chen, Kumar Rav, Quy Duong Dang, Satwik Ramchan-dre, Son Lam Phung, Zhibin Liao, et al. Localizing before answering: A benchmark for grounded medical visual ques-tion answering. In Thirty-Fourth International Joint Con-ference on Artificial Intelligence (IJCAI-25) . International Joint Conferences on Artificial Intelligence Organization, 2025. 3 [60] Tim Nielen, Sameer Ambekar, Daniel M. Lang, and Julia Schnabel. Entropy minimization without model collapse: Mitigating prediction bias in medical imaging. In The Forti-eth Annual Conference on Neural Information Processing Systems , 2026. [61] Mehdi Noroozi and Paolo Favaro. Unsupervised learning of 
+
+11 visual representations by solving jigsaw puzzles. In Euro-pean Conference on Computer Vision (ECCV) , 2016. [62] Siqu Ou, Tianrui Wan, Zhiyuan Zhao, Junyu Gao, and Xue-long Li. Do MLLMs Really See It: Reinforcing Visual Atten-tion in Multimodal LLMs. arXiv preprint arXiv:2602.08241 ,2026. [63] Georgios Pantazopoulos and Eda B ¨ Ozyi˘ git. Towards under-standing visual grounding in visual language models. arXiv preprint arXiv:2509.10345 , 2025. 3 [64] Fabian Pedregosa, Ga¨ el Varoquaux, Alexandre Gramfort, Vincent Michel, Bertrand Thirion, Olivier Grisel, Mathieu Blondel, Peter Prettenhofer, Ron Weiss, Vincent Dubourg, et al. Scikit-learn: Machine learning in python. the Journal of machine Learning research , 12:2825–2830, 2011. 7, 25 [65] Lei Peng, Shuai Lv, and Wei Hu. ReGround: Restoring Visual Grounding in Multi-Step Reasoning through Self-Diagnosis and Visual Re-Examination. In Proceedings of the ACM International Conference on Multimedia (ACM MM) , 2026. [66] C. Phan et al. Enhancing pathological VLMs with cross-scale reasoning. arXiv preprint arXiv:2606.17412 , 2026. 5, 18 [67] Ahmad Rezaei, Mohsen Gholami, Saeed Ranjbar Alvar, Kevin Cannons, Mohammad Asiful Hossain, Zhou Weimin, Yong Zhang, and Mohammad Akbari. CPPO: Contrastive Perception Policy Optimization for VLM Agents. arXiv preprint arXiv:2601.00501 , 2026. ICML 2026 Workshop (AIWILD). [68] Hamid Rezatofighi, Nathan Tsoi, JunYoung Gwak, Amir Sadeghian, Ian Reid, and Silvio Savarese. Generalized in-tersection over union: A metric and a loss for bounding box regression. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 658–666, 2019. [69] Cynthia Rudin. Stop explaining black box machine learn-ing models for high stakes decisions and use interpretable models instead. Nature Machine Intelligence , 1(5):206–215, 2019. 2 [70] Gabriel Sarch, Snigdha Saha, Naitik Khandelwal, Ayush Jain, Michael J. Tarr, Aviral Kumar, and Katerina Fragki-adaki. Grounded Reinforcement Learning for Visual Reason-ing. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. 3 [71] Andrew Sellergren, Sahar Kazemzadeh, Tiam Jaroensri, Atilla Kiraly, et al. MedGemma technical report, 2025. 2, 5, 6, 24, 25, 26 [72] Andrew Sellergren, Chufan Gao, Fereshteh Mahvar, Timo Kohlberger, Fayaz Jamil, Madeleine Traverse, Alberto Tono, Bashir Sadjad, Lin Yang, Charles Lau, et al. MedGemma 1.5 technical report. arXiv preprint arXiv:2604.05081 , 2026. 5, 6 [73] Mehmet Saygin Seyfioglu, Wisdom O. Ikezogwo, Fatemeh Ghezloo, Ranjay Krishna, and Linda Shapiro. Quilt-LLaVA: Visual instruction tuning by extracting localized narratives from open-source histopathology videos. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 13183–13192, 2024. 2, 5, 18 [74] Zhihong Shao et al. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. 3, 4, 6, 17, 18 [75] Haozhan Shen et al. VLM-R1: A stable and generaliz-able R1-style large vision-language model. arXiv preprint arXiv:2504.07615 , 2025. 3, 20 [76] Guangming Sheng et al. HybridFlow: A flexible and ef-ficient RLHF framework. In Proceedings of the Euro-pean Conference on Computer Systems (EuroSys) , 2025. arXiv:2409.19256; verl. 6, 18 [77] Fengyuan Shi et al. Dynamic MDETR: A dynamic mul-timodal transformer decoder for visual grounding. IEEE Transactions on Pattern Analysis and Machine Intelligence ,2024. 3 [78] Andrew H. Song, Guillaume Jaume, Drew F. K. Williamson, Ming Y. Lu, Anurag Vaidya, Tiffany R. Miller, and Faisal Mahmood. Artificial intelligence for digital and computa-tional pathology. Nature Reviews Bioengineering , 1(12): 930–949, 2023. 2 [79] Xinxin Song, Siyuan Li, Tingxiong Xiao, and Jinli Suo. Anchoring What Matters: A Dual-Level Learning Frame-work for Visually-Grounded Multimodal Reasoning. arXiv preprint arXiv:2609.18057 , 2026. [80] Yuxuan Sun, Hao Wu, Chenglu Zhu, Sunyi Zheng, Qizi Chen, Kai Zhang, Yunlong Zhang, Dan Wan, Xiaoxiao Lan, Mengyue Zheng, Jingxiong Li, Xinheng Lyu, Tao Lin, and Lin Yang. PathMMU: A massive multimodal expert-level benchmark for understanding and reasoning in pathology. In European Conference on Computer Vision , 2024. 1, 3, 5, 6, 7, 8, 16, 18, 19, 20, 21, 23, 24, 25, 26, 27, 29, 30, 31, 32, 33, 34 [81] Yuxuan Sun, Chenglu Zhu, Sunyi Zheng, Kai Zhang, Lin Sun, Zhongyi Shui, Yunlong Zhang, Honglin Li, and Lin Yang. PathAsst: A generative foundation AI assistant to-wards artificial general intelligence of pathology. Proceed-ings of the AAAI Conference on Artificial Intelligence , 38 (5):5034–5042, 2024. 2, 5, 18 [82] Yuxuan Sun, Yunlong Zhang, Yixuan Si, Chenglu Zhu, Kai Zhang, Zhongyi Shui, Jingxiong Li, Xuan Gong, Xinheng Lyu, Tao Lin, and Lin Yang. PathGen-1.6M: 1.6 million pathology image-text pairs generation through multi-agent collaboration. In The Thirteenth International Conference on Learning Representations , 2025. 2 [83] Cheng Tang, Junzhi Ning, Min Cen, Wei Li, Xinyi Zeng, Pinxian Zeng, Rongbin Li, Qiming Zhu, Yuqiang Li, Junjun He, Yirong Chen, and Ming Hu. SIVA-RL: Sensitivity-Invariance Visual Alignment for Multimodal Reinforcement Learning. arXiv preprint arXiv:2607.13931 , 2026. [84] Wei Tang et al. Context disentangling and prototype inher-iting for robust visual grounding. IEEE Transactions on Pattern Analysis and Machine Intelligence , 2024. 3 [85] Xinyu Tian, Shu Zou, Zhaoyuan Yang, Mengqi He, Fabian Waschkowski, Lukas Wesemann, Peter Tu, and Jing Zhang. More Thought, Less Accuracy? On the Dual Nature of Reasoning in Vision-Language Models. In International Conference on Learning Representations (ICLR) , 2026. [86] Shengbang Tong, Zhuang Liu, Yuexiang Zhai, Yi Ma, Yann LeCun, and Saining Xie. Eyes wide shut? exploring the 
+
+12 visual shortcomings of multimodal LLMs. In CVPR , pages 9568–9578, 2024. 3 [87] Michael Tschannen, Alexey Gritsenko, Xiao Wang, Muham-mad Ferjad Naeem, Ibrahim Alabdulmohsin, Nikhil Parthasarathy, Talfan Evans, Lucas Beyer, Ye Xia, Basil Mustafa, et al. Siglip 2: Multilingual vision-language en-coders with improved semantic understanding, localization, and dense features. arXiv preprint arXiv:2502.14786 , 2025. 6, 19 [88] Songjun Tu, Qichao Zhang, Jingbo Sun, Yuqian Fu, Lin-jing Li, Xiangyuan Lan, Dongmei Jiang, Yaowei Wang, and Dongbin Zhao. Perception-Consistency Multimodal Large Language Models Reasoning via Caption-Regularized Pol-icy Optimization. arXiv preprint arXiv:2509.21854 , 2025. [89] Bastiaan S. Veeling, Jasper Linmans, Jim Winkens, Taco Cohen, and Max Welling. Rotation equivariant CNNs for digital pathology. In Medical Image Computing and Com-puter Assisted Intervention (MICCAI) , 2018. [90] Eugene Vorontsov, Alican Bozkurt, Adam Casson, George Shaikovski, Michal Zelechowski, others, and Thomas J. Fuchs. A foundation model for clinical-grade computational pathology and rare cancers detection. Nature Medicine , 30: 2924–2935, 2024. 2 [91] Eugene Vorontsov, George Shaikovski, Adam Casson, Julian Viret, Eric Zimmermann, Neil Tenenholtz, Yi Kan Wang, Jan H. Bernhard, Ran A. Godrich, Juan A. Retamero, Jinru Shia, Mithat Gonen, Martin R. Weiser, David S. Klimstra, Razik Yousfi, Nicol` o Fusi, Thomas J. Fuchs, Kristen Sever-son, and Siqi Liu. End-to-end multimodal pathology foun-dation model with clinical dialogue. Nature Medicine , 32 (9):3203–3213, 2026. 16 [92] Haozhe Wang, Qixin Xu, Changpeng Wang, Taofeng Xue, Chong Peng, Wenhu Chen, and Fangzhen Lin. Bad Seeing or Bad Thinking? Rewarding Perception for Multimodal Rea-soning. In International Conference on Machine Learning (ICML) , 2026. 3 [93] Jinwang Wang, Chang Xu, Wen Yang, and Lei Yu. A normal-ized gaussian wasserstein distance for tiny object detection. 
+
+arXiv preprint arXiv:2110.13389 , 2021. [94] Sihan Wang, Xiyao Liu, Lianqing Liu, and Zhi Han. See-ing Before Reasoning: Decoupling Perception and Rea-soning for Shortcut-Resilient Multimodal On-Policy Self-Distillation. arXiv preprint arXiv:2606.19120 , 2026. 3 [95] Weiyun Wang et al. InternVL3.5: Advancing open-source multimodal models in versatility, reasoning, and efficiency. 
+
+arXiv preprint arXiv:2508.18265 , 2025. 3, 5, 6, 24 [96] Xiyao Wang, Zhengyuan Yang, Chao Feng, Yongyuan Liang, Yuhang Zhou, Xiaoyu Liu, Ziyi Zang, Ming Li, Chung-Ching Lin, Kevin Lin, Linjie Li, Furong Huang, and Lijuan Wang. ViCrit: A Verifiable Reinforcement Learning Proxy Task for Visual Perception in VLMs. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. [97] Zhenhailong Wang, Xuehang Guo, Sofia Stoica, Haiyang Xu, Hongru Wang, Hyeonjeong Ha, Xiusi Chen, Yangyi Chen, Ming Yan, Fei Huang, and Heng Ji. Perception-Aware Policy Optimization for Multimodal Reasoning. In Inter-national Conference on Learning Representations (ICLR) ,2026. 3 [98] Zengbin Wang, Feng Xiong, Liang Lin, Xuecai Hu, Yong Wang, Yanlin Wang, Man Zhang, and Xiangxiang Chu. Visually-Guided Policy Optimization for Multimodal Rea-soning. In Proceedings of the Annual Meeting of the Associ-ation for Computational Linguistics (ACL) , 2026. [99] Jianyu Wu, Hao Yang, Xinhua Zeng, Guibing He, Zhiyu Chen, Zihui Li, Xiaochuan Zhang, Yangyang Ma, Run Fang, and Yang Liu. Pathvlm-r1: A reinforcement learning-driven reasoning model for pathology visual-language tasks. arXiv preprint arXiv:2504.09258 , 2025. 2 [100] Juncheng Wu, Hardy Chen, Haoqin Tu, Xianfeng Tang, Freda Shi, Hui Liu, Hanqing Lu, Cihang Xie, and Yuyin Zhou. From seeing to thinking: Decoupling perception and reasoning improves post-training of vision-language models. In Proceedings of the 43rd International Conference on Machine Learning , pages 135672–135690. PMLR, 2026. 3 [101] Penghao Wu, Yushan Zhang, Haiwen Diao, Bo Li, Lewei Lu, and Ziwei Liu. Visual jigsaw post-training improves MLLMs. In The Fourteenth International Conference on Learning Representations , 2026. 16 [102] Qi Wu, Damien Teney, Peng Wang, Chunhua Shen, Anthony Dick, and Anton van den Hengel. Visual question answering: A survey of methods and datasets. Computer Vision and Image Understanding , 163:21–40, 2017. 3 [103] Jiaer Xia, Yuhang Zang, Peng Gao, Sharon Li, and Kaiyang Zhou. Visionary-R1: Mitigating Shortcuts in Visual Reason-ing with Reinforcement Learning. Transactions on Machine Learning Research , 2026. [104] Linhui Xiao, Xiaoshan Yang, Xiangyuan Lan, Yaowei Wang, and Changsheng Xu. Towards visual grounding: A survey. 
+
+IEEE Transactions on Pattern Analysis and Machine Intelli-gence , 2025. arXiv:2412.20206. 3 [105] Linhui Xiao et al. CLIP-VG: Self-paced curriculum adapt-ing of CLIP for visual grounding. IEEE Transactions on Multimedia , 2023. 3 [106] Tong Xiao, Xin Xu, Zhenya Huang, Hongyu Gao, Quan Liu, Qi Liu, and Enhong Chen. Perception-R1: Advancing Multimodal Reasoning Capabilities of MLLMs via Visual Perception Reward. In International Conference on Learn-ing Representations (ICLR) , 2026. 3 [107] Jiahao Xie, Alessio Tonioni, Nathalie Rauschmayr, Federico Tombari, and Bernt Schiele. Ssl-r1: Self-supervised visual reinforcement post-training for multimodal large language models. arXiv preprint arXiv:2604.20705 , 2026. 3 [108] Hanwen Xu, Naoto Usuyama, Jaspreet Bagga, Sheng Zhang, Rajesh Rao, Tristan Naumann, others, and Hoifung Poon. A whole-slide foundation model for digital pathology from real-world data. Nature , 630:181–188, 2024. 2 [109] Tianrun Xu, Haoda Jing, Ye Li, Yuquan Wei, Jun Feng, Guanyu Chen, Haichuan Gao, Tianren Zhang, and Feng Chen. Defacto: Counterfactual thinking with images for enforcing evidence-grounded and faithful reasoning. arXiv preprint arXiv:2509.20912 , 2025. 3 [110] Weiwen Xu, Hou Pong Chan, Long Li, Mahani Aljunied, Ruifeng Yuan, Jianyu Wang, Chenghao Xiao, Guizhen Chen, Chaoqun Liu, Zhaodonghui Li, Yu Sun, Junao Shen, Chao-jun Wang, Jie Tan, Deli Zhao, Tingyang Xu, Hao Zhang, 
+
+13 and Yu Rong. Lingshu: A generalist foundation model for unified multimodal medical understanding and reasoning, 2025. 2 [111] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, Chen-gen Huang, Chenxu Lv, et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. 6, 19 [112] Shuo Yang, Yuwei Niu, Yuyang Liu, Yang Ye, Bin Lin, and Li Yuan. Look-Back: Implicit Visual Re-focusing in MLLM Reasoning. arXiv preprint arXiv:2507.03019 , 2025. [113] Siqi Yang, Zilve Gao, Haibo Qiu, Fanfan Liu, Peng Shi, Zhixiong Zeng, Qingmin Liao, and Lin Ma. Learning When to Look: A Disentangled Curriculum for Strategic Percep-tion in Multimodal Reasoning. In Findings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR Findings) , 2026. [114] Zekai Ye, Qiming Li, Xiaocheng Feng, Ruihan Chen, Zim-ing Li, Haoyu Ren, Kun Chen, Dandan Tu, and Bing Qin. Not all tokens see equally: Perception-grounded policy opti-mization for large vision-language models. arXiv preprint arXiv:2604.01840 , 2026. 3 [115] En Yu et al. Perception-R1: Pioneering perception policy with reinforcement learning. In Advances in Neural Infor-mation Processing Systems (NeurIPS) , 2025. 3 [116] Qiying Yu et al. DAPO: An open-source LLM reinforcement learning system at scale. arXiv preprint arXiv:2503.14476 ,2025. 3 [117] Yang Yu, Zhuangzhuang Chen, Lanqing Li, and Xiaomeng Li. Boosting RL-Based Visual Reasoning with Selec-tive Adversarial Entropy Intervention. arXiv preprint arXiv:2512.10414 , 2025. [118] Zhangyuan Yu, Wanran Sun, Guangjing Yang, Xiaohu Wu, and Qicheng Lao. Cfpo: Counterfactual policy optimization for multimodal reasoning. arXiv preprint arXiv:2606.23206 ,2026. 3 [119] Anas Zafar, Leema Krishna Murali, Siddhant Bharadwaj, Ashish Vashist, and Jia Wu. Do medical vision language models actually see? a counterfactual grounding framework and hard-negative contrastive training for visually-reliant medical vlms. arXiv preprint arXiv:2607.03647 , 2026. 2, 3 [120] Anas Zafar, Leema Krishna Murali, and Ashish Vashist. Be-yond accuracy: Evaluating visual grounding in multimodal medical reasoning. arXiv preprint arXiv:2603.03437 , 2026. 2, 3 [121] Guanqi Zhan, Changye Li, Zhijian Liu, Yao Lu, Yi Wu, Song Han, and Ligeng Zhu. Egm: efficient visual grounding language models. In European Conference on Computer Vision , pages 300–317. Springer, 2026. 3 [122] Chengyang Zhang, Wenchuan Zhang, Bo Li, Mengran Li, Xinyu Liu, Jiaming Yang, Jie Chen, Zhang Zhang, Yuhao Yi, Hong Bu, and Jiancheng Lv. See, measure, and reason: Learning visually grounded reasoning in pathology, 2026. 2, 3[123] Chengyang Zhang, Wenchuan Zhang, Bo Li, Xinyu Liu, Jiaming Yang, Mengran Li, Chenxun Deng, Jie Chen, Yang Zhang, Wei Ju, Yuhao Yi, Hong Bu, and Jiancheng Lv. Do pathology vision-language models truly see pathology?, 2026. 3, 16 [124] Jingyi Zhang, Jiaxing Huang, Sheng Jin, and Shijian Lu. Vision-language models for vision tasks: A survey. IEEE Transactions on Pattern Analysis and Machine Intelligence ,46(8):5625–5644, 2024. 3 [125] Junkai Zhang, Yihe Deng, Kai-Wei Chang, and Wei Wang. Thinking with Visual Grounding. arXiv preprint arXiv:2606.16122 , 2026. [126] Shengxuming Zhang, Linyun Zhou, Hengrui Lou, Zhenyang Wang, Xiuming Zhang, and Zunlei Feng. Cgpo: Counter-factual grounding policy optimization for evidence-sensitive pathology vision-language reasoning. In Proceedings of the 34th ACM International Conference on Multimedia , pages 14712–14721, 2026. 3 [127] Wenchuan Zhang, Penghao Zhang, Jingru Guo, Tao Cheng, Jie Chen, Shuwan Zhang, Zhang Zhang, Yuhao Yi, and Hong Bu. Patho-R1: A multimodal reinforcement learning-based pathology expert reasoner. Proceedings of the AAAI Conference on Artificial Intelligence , 40(33):28418–28426, 2026. 2, 5, 6, 18, 19, 24, 25, 26 [128] Wenhao Zhang, Zhongliang Zhou, Shiyuan Zhang, Yiqing Yang, Pinqiao Wang, Lehan Yang, Hanyin Wang, John Kang, and Sheng Li. Contamination, prior, or evidence? decompos-ing and training evidence use in whole-slide vision-language models. arXiv preprint arXiv:2609.32185 , 2026. 16 [129] Zhihan Zhang and Lizi Liao. Reinforcing Multimodal Rea-soning via Token-Level Perception-Grounded Advantage Estimation. In Proceedings of the ACM International Con-ference on Multimedia (ACM MM) , 2026. 3 [130] Zizhao Zhang, Pingjun Chen, Mason McGough, Fuyong Xing, Chunbao Wang, Marilyn Bui, Yuanpu Xie, Manish Sapkota, Lei Cui, Jasreman Dhillon, et al. Pathologist-level interpretable whole-slide cancer diagnosis with deep learn-ing. Nature Machine Intelligence , 1(5):236–245, 2019. 2 [131] Chujie Zheng, Hao Zhou, Fandong Meng, Jie Zhou, and Min-lie Huang. Large language models are not robust multiple choice selectors. In International Conference on Learning Representations (ICLR) , 2024. 16 [132] Ziwei Zheng, Michael Yang, Jack Hong, Chenxiao Zhao, Guohai Xu, Le Yang, Chao Shen, and Xing Yu. DeepEyes: Incentivizing ”Thinking with Images” via Reinforcement Learning. In International Conference on Learning Repre-sentations (ICLR) , 2026. 3 [133] Chunlin Zhong, Shuang Hao, Junhua Wu, Xiaona Chang, Jiwei Jiang, Xiu Nie, He Tang, and Xiang Bai. PathVG: A new benchmark and dataset for pathology visual grounding. In Medical Image Computing and Computer Assisted Inter-vention , pages 454–463, 2025. 1, 2, 3, 5, 6, 7, 17, 18, 19, 22, 23, 24, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35 [134] Chaoyang Zhu et al. SeqTR: A simple yet universal network for visual grounding. In European Conference on Computer Vision (ECCV) , 2022. 3 [135] Yuxin Zuo, Kaiyan Zhang, et al. TTRL: Test-time reinforce-ment learning. arXiv preprint arXiv:2504.16084 , 2025. 
+
+14 PathoVERA: Learning and Using Visual Evidence for Generalizable Pathology Reasoning 
+
+Supplementary Material 
+
+Contents of the Supplementary Material 
+
+A. Rationales . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16 B. Algorithm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 C. Training Data and Stages . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 D. Experimental Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 D.1. Datasets . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 D.2. Implementation Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 D.3. Metrics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 D.4. Efficiency . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 E. Ablations and Failure Analysis . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 E.1. Image Dependence and Grounding Behavior . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 E.2. Benefits of Using Visual Evidence . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 E.3. Rewards and Perception Queries . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 F. Decoder Capacity and Additional Experiments . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21 G. Visual-Evidence Diagnostics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 G.1. Additional Insights into PathoVERA . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 G.2. Image-Removal Protocol . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 G.3. Regional Intervention and Visual Feature PCA . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 H. Additional Qualitative Insights . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 H.1. Qualitative Insights for Grounding and VQA tasks . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 H.2. Qualitative Diagnostics: Interventions, Predictions, and Case Studies . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 H.3. PathoVERA with Thinking Text for Grounding . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35 
+
+15 A. Rationales 
+
+Visual information for Pathology VLM tasks. Pathology questions about a tissue image require evidence from cellular morphology, the arrangement of cells within tissue and the relationships between a lesion and adjacent structures. Answering these questions requires identifying the relevant findings in the image and using them to support a decision while none of them are solely contained in the question text. Benchmarks nevertheless contain regularities that enable correct answers without examining the relevant tissue, such as unequal answer frequencies, linguistically implausible distractors, and question wording that hints at the answer [123, 128]. A model can therefore score well without examining the tissue, so benchmark accuracy alone is insufficient to establish its ability to use case-specific visual evidence for pathological assessment. We therefore treat the image as the explicit focus of both learning and evaluation: we add perception queries whose reward labels are derived from the image itself and therefore cannot be inferred from the question text. We also eval-uate models with blank and swapped images in addition to the real ones, which makes the contribution of the image measurable. 
+
+Training the vision encoder more than the language decoder. Pathological assessment depends on fine-grained morphology and its spatial location, and this information must therefore be encoded in the visual tokens before the decoder can use it. Reinforcement learning of VLMs, despite operating on large amounts of data, typically keeps the vision encoder frozen and adapts only the language model [101]. Encoders pretrained on natural images, however, lack the representations that pathology requires and do not transfer well to tasks that depend on such detail [8]. Increasing decoder capacity primarily adds linguistic capacity rather than visual capacity; we therefore place the adaptation on the encoder, where the improvement in grounding originates. 
+
+Balanced accuracy as the primary metric. Answer distributions in benchmarks are seldom balanced, so accuracy favors models that preferentially predict the frequent answers and can be inflated by answer priors without any use of the image. In a multiple-choice benchmark, the label that a model outputs is the option letter, and the correct letters are far from uniform: on PathMMU [80], most answers are A–D, while PathCLS uses letters up to P. We therefore compute balanced accuracy over option letters (Eq. (S1)): it averages the recall of each letter that occurs as a correct answer. Each ground-truth letter contributes equally to the score, regardless of its frequency. Letters are the one label space shared by all subsets, whereas the tissue classes behind them differ between questions. Balanced accuracy is widely used for imbalanced evaluation in computational pathology [91]; we additionally report macro F1 and accuracy. 
+
+Orientation consistency in training and at inference. The morphological identity of histological structures generally does not depend on their orientation in the image plane [23]. Rotations by multiples of 90 ◦ and reflections preserve cellular morphology and tissue architecture, providing alternative views of the same visual evidence. During training, we jointly transform the image, the target box, and image-relative spatial terms in the expression, preserving reference to the same tissue region. This encourages localization based on tissue evidence across orientations and discourages reliance on fixed image positions. At inference, we use this property: a model that perceives the evidence should produce consistent predictions across views, where they should identify the same tissue region. We take the consensus over views to refine the box, without labels or parameter updates. 
+
+Rewarding perception beyond answer correctness. A reward based on correctness alone can reinforce answer priors and a preference for frequent answer positions. We balance the reward across answer letters to remove this incentive, and we add perception queries, whose labels are derived from the image itself and cannot be answered from the text. Together, these terms encourage the decoder to rely on the visual tokens provided by the encoder before producing an answer. For grounding, we use an overlap-based reward that credits every improvement in localization, which is particularly important for small structures. 
+
+Evaluation protocols that measure image dependence. We use questions that can be answered only from the image to distinguish visual recognition from guessing, and permuted answer options to reveal a preference for particular answer positions [131]. We evaluate with blank and swapped images to quantify the portion of a score that does not depend on the image. Finally, we use BCSS [1], with an organ, institutions and scanners unseen in training, to assess whether grounding generalizes beyond the training distribution. 16 Algorithm 1 PathoVERA 
+
+Input: VLM pΘ with vision encoder Eθ ; task data Dg (grounding) or Dqa (VQA); perception queries Dp (VQA); dihedral group G = D4
+
+of the eight views; G rollouts per query (GRPO [74]); KL weight β
+
+Output: two models, one per task, trained separately with their own data: grounding returns a box ˆb, VQA returns an option letter 
+
+ˆy 
+
+> 1:
+
+Stage I: perception SFT ▷ Sec. 3.2  
+
+> 2:
+
+Encoder LoRA [27] of rank rE , decoder LoRA of rank rD < r E (64 vs. 4 for grounding, 32 vs. 16 for VQA)  
+
+> 3:
+
+for each minibatch of Dg or Dqa do  
+
+> 4:
+
+if grounding: apply a random g ∈ G to (x, r, b⋆) and rewrite the spatial words by πg ▷ Eq. (4)  
+
+> 5:
+
+Θ ← Θ − η∇ΘLI on the serialized target s⋆ (box or answer) ▷ Eq. (3)  
+
+> 6:
+
+end for  
+
+> 7:
+
+Stage II: perception-based RL , with Θref ← Θ ▷ Sec. 3.3  
+
+> 8:
+
+for each query (x, q ); for VQA, part of the queries are drawn from Dp do  
+
+> 9:
+
+Sample G rollouts {si} ∼ pΘold (· | x, q ) 
+
+> 10:
+
+if grounding then  
+
+> 11:
+
+Ri ← IoU( ˆb(si), b⋆), and 0 without a parsed box ▷ Eq. (6)  
+
+> 12:
+
+else if VQA then  
+
+> 13:
+
+Ri ← w(ˆ y(si)) if si is well formatted and ˆy(si) = y⋆; − 14 if si is well formatted and chooses no listed option; 0 otherwise. For a perception query, y⋆ is the label computed from the image ▷ Eq. (7)  
+
+> 14:
+
+end if  
+
+> 15:
+
+if all Ri are equal: drop the group and sample another query  
+
+> 16:
+
+Ai ← Ri − ¯R; update Θ with the objective J ▷ Eq. (5)  
+
+> 17:
+
+end for  
+
+> 18:
+
+Stage III: test-time inference , without labels or parameter updates ▷ Sec. 3.4  
+
+> 19:
+
+if grounding then  
+
+> 20:
+
+ˆbg ← g−1 · ˆb(g · x, π g (r)) for every g ∈ G  
+
+> 21:
+
+return the medoid ˆb = arg max ˆbg
+
+> 1
+> |G|− 1
+
+P  
+
+> g′̸=g
+
+IoU( ˆbg , ˆbg′ ) 
+
+> 22:
+
+else if VQA then  
+
+> 23:
+
+Generate the reasoning in <think> . . . </think> ; return the option letter after </think>  
+
+> 24:
+
+end if 
+
+B. Algorithm 
+
+We summarize PathoVERA in Algorithm 1 (Sec. 3 of the main paper): perception SFT (Stage I), perception-based RL (Stage II), and test-time inference (Stage III). We train a separate model for grounding and for VQA, each through Stages I and II on its own data, and run the algorithm once per task, branching where they differ. 
+
+C. Training Data and Stages 
+
+In Fig. 2 of the main paper we show how each stage of PathoVERA trains perception (Sec. 3) and on which data (Sec. 4.1). In Stage I, we teach the model where the evidence is: we train the vision encoder, connector and decoder to output the box for a referring expression from PathVG [133] (grounding) or the answer to a pathology question (VQA). In Stage II, we teach it to use that evidence with GRPO. For grounding, the reward is the IoU of the predicted box with the target box (Eq. (6)). For VQA, a well-formatted response receives the letter weight w(ℓ) of Eq. (7) if its option is correct, − 14 if it chooses no listed option, and 0 otherwise; in addition, 25% of the training questions are perception queries whose labels we compute from the image (Sec. 3.3). In Stage III, we check the evidence at inference time across views of the tissue, without labels or parameter updates. Together, these stages add three perception signals: box supervision of the encoder, a reward on the predicted region, and a cross-view check. The training strategy follows the same principle. In Stage I, we adapt the vision encoder with LoRA [27] at a higher rank than the decoder (rank 64 vs. 4 for grounding, trained at the full learning rate with image and expression augmentation; rank 32 vs. 16 for VQA), so that most of the update goes to perception. In Stage II, we train all parameters with GRPO on the rewards above. 17 D. Experimental Details 
+
+D.1. Datasets 
+
+We give the dataset details here. Question answering. We merge PathInstruct [81] and Quilt-LLaVA-Instruct-107K [73] after re-moving exact duplicates and every record that overlaps PathMMU [80]. We split Scale-VQA [66] by patient (3,230/450/1,005); each question becomes one 2 ×2 composite with the 10 × view at the top left, the 40 × view at the top right and the 200 ×
+
+view at the bottom left; the bottom-right cell is white, as is the cell of a magnification that a question does not provide. No image is shared with PathMMU. We never train on PathMMU and never use its test set for any choice. Grounding. We use the PathVG [133] test set, with 1,342 expressions at 40 × and 1,706 at 20 × (3,048 in total), and the BCSS [1] test set, with 946 expressions at 40 × and 378 at 20 × on 512-px tiles, split by case. Each BCSS target is the box of the largest connected region of a tissue class; we keep it only when the tile lies at least 90% inside the annotated region of interest, the class covers 3–70% of the tile, its largest region holds at least 75% of the class and 2% of the tile, and the box covers at most 80% of the tile; the expressions follow six templates (tumor, stroma, lymphocytic infiltrate, necrosis, adipose tissue, blood vessel). 
+
+PathMMU [80] subsets. The five subsets differ in how much the question text reveals. PathCLS questions are fixed templates over tissue-classification datasets whose options are the tissue classes, so they can be answered only from the image; we therefore report PathCLS separately in the tables and use it to measure how much of a score depends on the image. The PubMed, SocialPath, educational-content and atlas subsets pair an image with a caption-like question, and part of their answers can be reached from the wording, which a blank image makes visible (Sec. G.2). 
+
+Perception queries. We build the queries of Stage II (Sec. 3.3 of the main paper) from 512-px PathVG [133] training tiles, never from test tiles, and compute each label from the image. There are five types, each shown as one image of 336-px panels: 
+
+rotation , where the right panel is the left one unchanged, rotated by 90 ◦ or 180 ◦, or mirrored; zoom , where the right panel is a magnified crop from one quarter of the left panel and the model names the quarter; nuclear density and stain , where two crops from different tiles are compared by their mean hematoxylin or eosin optical density over tissue pixels after color deconvolution with the standard H&E stain matrix; and crop matching , where one of four labeled crops is cut from the large tile above them and the other three from three other randomly drawn training tiles. To avoid ambiguous labels, we keep a density pair only if the larger mean exceeds the smaller one by at least 35% (hematoxylin) or 30% (eosin), and we reject crops with less than 60% tissue. For the default model, the 1,785 queries (357 per type) make up 25% of the 7,139 Stage II training questions and are mixed into the curriculum order of the other questions. 
+
+D.2. Implementation Details 
+
+We provide the settings beyond those of Sec. 4 of the main paper. Each run uses one 80 GB GPU, and we evaluate with vLLM [39] in bf16 with greedy decoding. Stage I, grounding: we use vision LoRA [27] of rank 64 at the full learning rate, 1,024 visual tokens, decoder LoRA of rank 4 on the query and value projections, AdamW with learning rate 3 · 10 −4 and cosine decay to 0.1 ×, weight decay 0.01, batch 32, a two-epoch connector-only warm-up and 50 epochs; we keep the last epoch. Stage I, question answering: we use vision LoRA [27] of rank 32 at 0.1 × the learning rate, 256 visual tokens, decoder LoRA of rank 16 on the attention and MLP projections, and add medical reasoning traces from m23k [32]. Stage II: we use GRPO [74] in verl [76] with eight rollouts per query at temperature 1.0, learning rate 10 −6, KL weight β = 0 .01 (low-variance KL estimator), asymmetric clipping with ϵlow = 0 .2 and ϵhigh = 0 .28 , advantages Ri − ¯R without division by the standard deviation, and a loss averaged over all response tokens of the batch. Groups with equal rewards have zero advantage; we drop them from both the policy and the KL term and sample new queries. Grounding uses batch 64, question answering uses batch 32. The question-answering reward reads the option after a closed <think> block of at least five words, with a thinking budget of 400 words, and the letter frequencies mk of Eq. (7) are an exponential moving average with decay 0.995, starting from a uniform distribution. 
+
+Baselines: we prompt every public model zero-shot through its own chat template with the same task instruction, and reasoning models such as Patho-R1 [127] with their provided reasoning prompt. For question answering, all models are scored by the same letter parser; an unparseable answer is wrong. For grounding, we take the first box of the reply and read it in four coordinate conventions (normalized to 1,000, normalized to 1, pixels of the resized input, original pixels); for each model we keep the convention with the highest mIoU on 200 PathVG [133] validation expressions, so no baseline is penalized for its coordinate format. Seeds: We trained each configuration for a single run with a fixed random seed (42), and use greedy decoding for deterministic evaluation. As a result, we did not report error bars across multiple training runs. 
+
+D.3. Metrics 
+
+In this section, we detail the metrics used in the main paper. 18 Question answering. For N questions with ground-truth option letters yi and parsed answers ˆyi (an unparseable answer is wrong), and L the letters that occur as ground truth, balanced accuracy is the mean recall over letters, 
+
+BalAcc = 1
+
+|L| 
+
+X
+
+> l∈L
+
+P 
+
+> i
+
+1[yi = l, ˆyi = l]
+
+P 
+
+> i
+
+1[yi = l] , F1 l = 2PlRl
+
+Pl + Rl
+
+, (S1) and macro F1 averages F1 l over letters that occur as ground truth or prediction; an unparseable answer counts as a miss for its ground-truth letter and never a false positive. We score each model under six option orders: original, reversed, three cyclic rotations, and one fixed random shuffle. Questions whose options reference other options ( e.g . “both A and B”) keep their original order. Worst and Mean are the minimum and mean BalAcc over the six orders. 
+
+Grounding. With predicted box ˆbi (the first box of the answer; 0 if none is parsed) and target b⋆i ,
+
+Acc@0 .5 = 1
+
+N
+
+X
+
+> i
+
+1IoU( ˆbi, b⋆i ) ≥ 0.5, (S2) over all expressions (All) and by target size, in COCO area bins at 512 px (small ≤32 2, medium 32 2–96 2, large >96 2); Avg. is the mean of the three bins, and mIoU the mean IoU. We use the threshold 0.5 at both magnifications so that 40 × and 20 × are scored alike. 
+
+BCSS [1] grounding dataset. We call a box whole-image if it covers at least 80% of the tile, and Acc@0.5 counts such boxes as misses. Pointing accuracy is the share of expressions whose box center lies inside the asked tissue. 
+
+Image-dependence controls. A blank image is a uniform gray image (RGB 200, 200, 200) of the original size. A swapped image comes from another PathMMU test question: we shuffle the questions once with a fixed seed and give each question the image of the next one, so no question keeps its own image and every image is used once. The prompt, options, and greedy decoding are unchanged, and all models see the same blank and swapped images. 
+
+D.4. Efficiency 
+
+PathoVERA is efficient in data, model size and compute, and each task trains on a single GPU. We train question answering on 0.62M public samples and grounding on 24,757 images from PathVG [133], whereas some of the public pathology VLMs are trained on millions of image–text pairs. The default model has 2.1B parameters (a SigLIP2 [87] encoder and a 1.7B Qwen3 [111] decoder). On a single 80 GB GPU (A100 or H100), question answering trains in about 29 hours and grounding in about 34 hours, and inference is fast: about 9 minutes for the full PathMMU [80] test and about 4 minutes for the PathVG test. The code and trained models will be publicly released. 
+
+E. Ablations and Failure Analysis 
+
+E.1. Image Dependence and Grounding Behavior 
+
+In Fig. S1, we ask six PathCLS [80] questions, whose answers have to come from the image, once with the real image and once with a blank one, as in Fig. 1 of the main paper. PathoVERA usually changes its answer when the image is blank, whereas Patho-R1-3B [127] often repeats it. 
+
+E.2. Benefits of Using Visual Evidence 
+
+We train PathoVERA so that its answers cannot be inferred from the question text. We therefore ask a fixed sample of 600 PathCLS [80] test questions, which only ask which tissue class an image shows, with the real image, with a blank one and with the image of another question, and compare the final PathoVERA model of Table 1 with three models of similar size. Because this is a sample and each model uses its own prompt (Sec. D.2), the real-image values differ from the full PathCLS column of Table 1. Without the real image, all models fall to a similar low level, so what matters is how much the image adds (Fig. S2a). It adds the most for PathoVERA, 24.5 points of balanced accuracy, the value of Fig. 1c of the main paper, against 18.4 for Patho-R1-3B [127] and 16.7 for Qwen3-VL-2B [3]. The same holds for the answers themselves: with a blank image, fewer of the correct answers of PathoVERA stay unchanged than of the baselines (Fig. S2b), which means that more of its correct answers depend on the image. The test covers one task, but the full PathMMU [80] test points the same way (Sec. G.2). 19 Skin, 16 answer options  
+
+> Real Blank
+> Correct: Non-tumor dermis
+
+Patho-R1-3B Same answer  
+
+> Real
+
+✓ Non-tumor dermis  
+
+> Blank
+
+✓ Non-tumor dermis 
+
+PathoVERA (ours) Answer changes  
+
+> Real
+
+✗ Non-tumor vessel Blank ✗ Non-tumor epidermis 
+
+Skin, 16 answer options  
+
+> Real Blank
+> Correct: Non-tumor skeletal muscle
+
+Patho-R1-3B Answer changes  
+
+> Real
+
+✓ Non-tumor skeletal muscle  
+
+> Blank
+
+✗ Non-tumor dermis 
+
+PathoVERA (ours) Answer changes  
+
+> Real
+
+✓ Non-tumor skeletal muscle  
+
+> Blank
+
+✗ Non-tumor epidermis 
+
+Colorectal, 9 answer options  
+
+> Real Blank
+> Correct: Adipose
+
+Patho-R1-3B Same answer  
+
+> Real
+
+✗ Colorectal adenocarcinoma… Blank ✗ Colorectal adenocarcinoma… 
+
+PathoVERA (ours) Answer changes  
+
+> Real
+
+✗ Normal colon mucosa Blank ✗ Colorectal adenocarcinoma… 
+
+Colorectal, 2 answer options  
+
+> Real Blank
+> Correct: Hyperplastic Polyp
+
+Patho-R1-3B Same answer  
+
+> Real
+
+✗ Sessile Serrated Adenoma Blank ✗ Sessile Serrated Adenoma 
+
+PathoVERA (ours) Same answer  
+
+> Real
+
+✓ Hyperplastic Polyp  
+
+> Blank
+
+✓ Hyperplastic Polyp 
+
+Skin, 16 answer options  
+
+> Real Blank
+> Correct: Non-tumor sweat glands
+
+Patho-R1-3B Answer changes  
+
+> Real
+
+✓ Non-tumor sweat glands  
+
+> Blank
+
+✗ Non-tumor dermis 
+
+PathoVERA (ours) Answer changes  
+
+> Real
+
+✓ Non-tumor sweat glands  
+
+> Blank
+
+✗ Non-tumor epidermis 
+
+Skin, 16 answer options  
+
+> Real Blank
+> Correct: Non-tumor sweat glands
+
+Patho-R1-3B Answer changes  
+
+> Real
+
+✓ Non-tumor sweat glands  
+
+> Blank
+
+✗ Non-tumor dermis 
+
+PathoVERA (ours) Answer changes  
+
+> Real
+
+✓ Non-tumor sweat glands  
+
+> Blank
+
+✗ Non-tumor epidermis Figure S1. PathoVERA changes its answer when the image is blank; a pathology VLM often repeats it. The same six PathCLS [80] questions asked with the real and with a blank image (the first six of a seeded pool). Both models fall back on one class for skin tissue. 
+
+E.3. Rewards and Perception Queries 
+
+Grounding. Stage II (perception-based RL) updates the policy only on groups of responses whose rewards differ. We measure this on groups of eight predictions for the same expression, with the eight D4 views of the Stage I model standing in for sampled responses: the reward varies within 37.2% of the groups for a binary hit at IoU 0.5, against 86.3% for the IoU reward of Eq. (6), and the IoU reward gives more such groups at every target size (Fig. S3a); overlap rewards of this kind are also used for grounding in general-domain VLMs [52, 75]. We show why in Fig. S6: the IoU reward grows as a box moves towards the target, whereas a binary hit is zero outside the region where IoU ≥ 0.5. 
+
+Question answering. We find that the letter-balanced reward of Eq. (7) brings the share of answers per option letter closer to the share of correct answers on PathMMU [80] (Fig. S3b). We compute the labels of the five verifiable perception queries (rotation, zoom, nuclear density, stain and crop matching; Sec. D.1) from the image itself: from the applied transformation, the quarter that was magnified, the hematoxylin or eosin optical density, or the location of the correct crop (Fig. S4). When only the image changes and the question stays word for word the same, the rewarded option changes with it (Fig. S5). 20 0 5 10 15 20 25 30 35 40 45  
+
+> Balanced accuracy on PathCLS (%) ↑
+> PathoVERA (ours)
+> Patho-R1-3B Qwen3-VL-2B Qwen2.5-VL-3B
+
+19.3 27.4 28.3 
+
+33.9 
+
+a What the image adds         
+
+> 010 20 30 40 50 60 70 80
+> Correct answers kept with a blank image (%) ↓
+
+71 52 46 
+
+34 
+
+b Same answer without the image 
+
+Real image Blank image Another question's image Figure S2. Impact of using an image compared to without an image on PathCLS [80] questions. A fixed sample of 600 PathCLS test questions; PathoVERA is the final model of Table 1. (a) Balanced accuracy with the real, a blank and another question’s image. (b) Share of the correct real-image answers that stay the same with a blank image: 46% for a pathology VLM and 34% for PathoVERA. a) Grounding: Groups With a Learning Signal b) Question Answering: Answer-Letter Bias                    
+
+> Small (n=183) Medium (n=1,704) Large (n=1,156) All (n=3,043) 025 50 75 100
+> Groups (%)
+> 53 42 28 37
+> 78 84 91 86
+> Binary Hit (IoU ≥ 0.5) IoU Reward (Ours) ABCDEFGHIJKLMNOP
+> Option Letter
+> −3 −2 −1 0123
+> Chosen − Correct Share (pts)
+> Stage I: total 11.3 pts Stage II (Ours): total 7.1 pts
+
+Figure S3. The Stage II rewards give GRPO a learning signal where a binary reward gives none. (a) Share of groups of eight predictions whose reward varies, by target size, for a binary hit (IoU ≥ 0.5) and the IoU reward of Eq. (6); the eight D4 views of the Stage I model stand in for sampled rollouts. We use 3,043 of the 3,048 PathVG test expressions; the other 5 contain words such as ‘above’ that we do not rotate (Sec. D.1). (b) Share of answers per option letter minus its correct share on PathMMU [80]: the letter-balanced reward of Eq. (7) brings the chosen shares closer to the correct ones. 
+
+F. Decoder Capacity and Additional Experiments 
+
+A larger decoder does not replace a better encoder. We first ask whether a larger language decoder can make up for a weaker visual representation. Keeping our Stage I SFT method, we replace the default Qwen3-1.7B decoder of PathoVERA with Qwen3-8B (Fig. S7a). Balanced accuracy drops by 5.6 points on PathMMU [80] and by 10.1 on PathCLS, and lower learning rates do not recover the loss. Once we start the 8B decoder from our adapted encoder, however, it matches the default model (38.2% vs. 37.5%). Grounding shows the same pattern (Fig. S7b): with standard fine-tuning of the vision encoder, the 8B decoder stays below the 1.7B one (43.4% vs. 45.6% Acc@0.5), whereas our Stage I training lifts the 1.7B decoder to 67.1%. A larger decoder thus helps only where language can infer the answer; in pathology, the visual evidence has to come from the encoder. We then trace where this Stage I gain of 21.5 points comes from (Sec. 4.4 and Fig. 1c of the main paper). Most of it lies on the vision side: training the encoder at the full learning rate adds 6.0 points (to 51.6%), a higher encoder LoRA rank 5.7, and more visual tokens 3.6. Together these give 71.2% of the gain, and 87.9% with orientation-consistent augmentation (+3.6); a 21 a) Rotation 
+
+Which transformation? → Mirrored 
+
+Query Label source 
+
+b) Nuclear Density 
+
+More hematoxylin? → Left 
+
+Query Label source 
+
+c) Stain 
+
+More eosinophilic? → Right 
+
+Query Label source 
+
+d) Crop Matching 
+
+Which crop is cut from it? → D 
+
+Query Label source 
+
+Mean H OD 0.39 Mean H OD 0.05 Mean E OD 0.19 Mean E OD 0.26 
+
+A B
+
+C DFigure S4. Perception rewards are labeled from the image, not from the question. Top: one query from several types as the policy sees it. Bottom: the image content the label is computed from (marker positions, hematoxylin (H) and eosin (E) optical density, location of the correct crop). Green: correct answer. PathVG [133] tiles. a) Nuclear Density 
+
+> Which panel has the higher nuclear density?
+> As asked Label source Reward Same question, image changed Reward
+
+b) Stain 
+
+> Which panel is more eosinophilic, i.e. stronger pink eosin staining?
+> As asked Label source Reward Same question, image changed Reward
+
+c) Crop Matching                      
+
+> Which crop is cut from the large image above?
+> As asked Label source Reward Same question, image changed Reward
+> Mean H OD 0.24 Mean H OD 0.46 Mean E OD 0.32 Mean E OD 0.20 Correlation of crop D
+> Mean H OD 0.46 Mean H OD 0.24 Mean E OD 0.20 Mean E OD 0.32
+> Left Right 01
+> Left Right 01
+> AB
+> CD
+> ABCD01
+> Left Right 01
+> Left Right 01
+> AB
+> CD
+> ABCD01
+
+Figure S5. Changing the image changes the rewarded option. Three of the five perception queries (Sec. D.1), built from PathVG [133] tiles, shown as asked (top) and after swapping the two panels or moving the correct crop to another letter (bottom); the question text is unchanged. Green marks the option that the Stage II reward accepts, computed from the image. H/E OD: mean hematoxylin/eosin optical density over tissue pixels. 
+
+22 a) IoU Reward, Zoom on the Target b) Binary Hit Reward, Zoom on the Target    
+
+> “Compact cell cluster with dense, irregular nuclei in alveoli.”
+> IoU 0.00 → 0.95
+> “Dense cell cluster with irregular nuclei in alveolar space.”
+> IoU 0.83 → 0.92
+> “Micropapillary tumor cluster in alveolar space, center-right image.”
+> IoU 0.47 → 0.46
+> “Glandular tumor cells with irregular nuclei on image's left.”
+> IoU 0.00 → 0.00
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Reward Ground Truth Stage I Stage II IoU = 0.5 Contour
+
+Figure S6. The IoU reward increases as a box approaches the target, whereas a binary hit reward stays zero below IoU 0.5. Reward of Eq. (6) for a target-sized box centered at each position: (a) IoU reward, zoomed on the target, with the IoU = 0.5 contour; (b) binary hit reward, zero outside that contour. White: target; gray dashed: Stage I; purple: Stage II (single view). Numbers: IoU of Stage I → Stage II. PathVG [133] test. a) Question Answering: Decoder Scale b) Grounding: Decoder Scale 
+
+PathMMU PathCLS (Image Only) 010 20 30 40 50 
+
+> Balanced Accuracy (%)
+
+37.5 36.8 31.9 26.7 38.2 35.0 PathoVERA Default (Qwen3-1.7B) Qwen3-8B Qwen3-8B + Our Encoder 1.7B 4B 8B 
+
+Decoder Size (Qwen3) 
+
+020 40 60 80 
+
+> PathVG Acc@0.5 (%)
+
+45.6 24.6 43.4 67.1 68.1 Common Fine-Tuning PathoVERA Stage I Training 
+
+Figure S7. A larger decoder adds language, not vision. (a) For VQA, with SFT, an 8B decoder scores below the default 1.7B decoder of PathoVERA on PathMMU [80] and PathCLS unless it starts from our adapted encoder. (b) For grounding, PathVG [133] Acc@0.5 against decoder size: common fine-tuning (vision LoRA [27] rank 32, 256 tokens) against the Stage I training of PathoVERA (rank 64, 1,024 tokens). 
+
+longer schedule accounts for the rest. By contrast, a four times larger decoder adapter changes accuracy by only −0.2 points (45.4%). 23 G. Visual-Evidence Diagnostics 
+
+In this section, we provide additional diagnostics for whether models localize the evidence correctly. 
+
+G.1. Additional Insights into PathoVERA 
+
+The main paper shows a VQA response from PathoVERA and a BCSS [1] box comparison (Fig. 4), plus a regional intervention on one PathVG [133] case (Fig. 3a). The additional figures below show how PathoVERA and the baselines perceive the image: • Figs. S1 and S2: answers with a real and a blank image on PathCLS [80] (Sec. E); • Figs. S3–S6: what the Stage II rewards and perception queries are computed from (Sec. E.3); • Figs. S8 and S9: question-answering and grounding cases next to the baselines of Tables 1 and 2 (Sec. H); • Figs. S10–S13: regional intervention and feature PCA on PathVG and PathCLS, with the protocol and full-region controls in Sec. G.3; • Figs. S14–S16: paired PathCLS answers and PathVG boxes of PathoVERA and the baselines; • Fig. S17: grounding with thinking text (Sec. H.3). 
+
+G.2. Image-Removal Protocol 
+
+A VLM that reads the tissue should see its score drop substantially when the image is removed. We therefore evaluate every model on all PathMMU [80] test questions and on the image-only PathCLS subset, once with the real image and once with a uniform gray image of the same size, keeping the prompt and greedy decoding unchanged. We report plain accuracy on PathMMU, since the share of questions still answered correctly without the image reveals answer priors, and balanced accuracy on the PathCLS questions, as in Table 1. We compare Patho-R1-3B and PathoVERA here: both lose accuracy, but not in the same way. Patho-R1-3B [127] still answers many questions correctly without seeing anything: 46.1% on PathMMU [80] vs. 57.3% with the real image (chance is 24.0%), and 71.5% of its correct answers are unchanged. PathoVERA starts lower but depends more on the image: its accuracy drops from 45.4% to 31.5%, and only 52.2% of its correct answers are unchanged. On PathCLS, where the image is the only evidence, the balanced accuracy of PathoVERA falls from 35.6% to 9.8%, matching Patho-R1-3B without the image (9.5%), so its advantage on this subset comes from the image. Thus, the score of PathoVERA rests on the tissue it sees, a property that benchmark accuracy alone cannot show and that matters most when the image is the only evidence. 
+
+G.3. Regional Intervention and Visual Feature PCA 
+
+Purpose and experimental setting. In the case studies of Figs. S10–S13, we examine two complementary questions: which image regions affect support for a task-specific reference response, and how visual features vary across the image. We use held-out PathVG [133] grounding examples and PathCLS questions from PathMMU [80]. For all of the case studies in this section, we used InternVL3.5-4B-Instruct [95] as the backbone for our PathoVERA, distinct from the 2.1B model used elsewhere in the paper. For comparison, we use the public Qwen3-VL-2B-Instruct [3], Patho-R1-3B [127], and MedGemma-4B-it [71] VLMs, which we prompt without demonstrations or further task-specific training. 
+
+Regional causal intervention. We divide the original image x into an 8 × 8 grid and intervene on one cell r at a time. We replace its pixels by the corresponding region of a globally Gaussian-blurred copy of the image, with blur radius 
+
+0.06 max( H, W ); the question and all other pixels remain fixed. For a reference response y∗, we compute 
+
+s(x, q, y ∗) = 1
+
+|y∗|
+
+> |y∗|
+
+X
+
+> t=1
+
+log p(y∗ 
+
+> t
+
+| x, q, y ∗
+
+> <t
+
+), (S3) 
+
+∆r = s(x, q, y ∗) − s(xblur( r), q, y ∗). (S4) The target is the annotated box serialized as a fenced, nested JSON coordinate list in the requested 0–1000 system for PathVG [133], and the correct option letter for PathCLS [80]. Scores are teacher-forced mean token log probabilities, excluding EOS. All models receive a common direct task instruction through their native chat templates. The spatial diagnostic uses one whole-image 448 × 448 tile for InternVL, a native patch-aligned resize bounded near 512 pixels for Qwen3-VL [3] and Patho-R1 [127], and a 896 × 896 image for MedGemma [71] without pan-and-scan. 
+
+Reading the intervention maps. For each dataset example, each map displays the intervention change ∆r, wherein red means that blurring the cell reduces support for the reference response while blue means that it increases support. A cyan 24 dashed box marks the PathVG [133] ground-truth region; PathCLS [80] has no region annotation. A signed symmetric-log color scale is shared across models within each example, with its numerical range shown alongside the maps. Mean-RGB cell replacements, whole-image and whole-GT-region replacements, gray-image and text-only controls, and repeated/no-op inputs provide additional checks. The no-op effects are numerically zero within 10 −5 nats/token. 
+
+Full-region controls. Table S1 gives the controls for the PathVG [133] case of Fig. 3a of the main paper and for PathCLS [80] question 308 (Fig. S13), in the sign convention of Eq. (S4): a positive value means that the intervention lowers support for the reference response. On PathVG, blurring the whole annotated region lowers the support of PathoVERA for the reference box by +0.62 nats/token, and replacing it by its mean color by +0.67, whereas the support of the three baselines barely changes. On the PathCLS case, the reference letter has low support for PathoVERA (the grounding model of this 4B study was not trained for question answering), and removing the image raises it; this case therefore does not show better VQA behavior, and we use the image-removal test of Sec. G.2 for that.                                                   
+
+> Table S1. Full-region controls for the regional intervention. We report the clean minus intervened mean token log probability of the reference response (nats/token); positive values mean the intervention lowers the model’s support for the response. Results are for the PathVG [133] case in Fig. 3a of the main paper and one PathCLS [80] case. GT is the annotated target region, and – marks entries not defined for PathCLS.
+> Case Model GT blur GT mean color Whole-image blur Gray image Text only
+> PathVG [133] Qwen3-VL-2B [3] −0.03 −0.06 +0.15 +0.20 +0.20 Patho-R1-3B [127] −0.01 −0.01 −0.01 +0.03 −0.03 MedGemma-4B [71] +0.01 +0.05 −0.06 0.00 −0.19 PathoVERA (4B) +0.62 +0.67 +0.16 +0.28 −0.60 PathCLS [80] Qwen3-VL-2B ––−2.61 −2.37 +5.75 Patho-R1-3B ––+3.43 +7.54 +8.01 MedGemma-4B ––+4.39 0.00 +8.00 PathoVERA (4B) ––−6.60 −6.98 −6.45
+
+Cell effects need not add to the effect of removing an entire region. The readout measures sensitivity to a specified image intervention and reference target; it does not attribute a freely generated reasoning trace or isolate the vision encoder’s causal contribution. Model-specific tokenization and preprocessing also preclude interpreting effect magnitude as an accuracy ranking. 
+
+Visual feature PCA. To examine the spatial organization of visual representations, we extract spatial embeddings from the final block of the vision encoder, before the connector or merger. For each model, we independently fit PCA to the extracted embeddings using scikit-learn [64]. We retain the first three whitened principal components, computed using randomized SVD with random seed zero, and fix their signs deterministically. We then map the projected coordinates z1, z2, and z3 to the red, green, and blue channels, respectively, using σ(2 zk), where σ denotes the sigmoid function. Similar colors indicate similar projected features within a model’s map. These colors do not represent pathology categories and are not semantically aligned across models. Because whitening can amplify low-variance components, spatial smoothness or fragmentation alone should not be interpreted as evidence of representation quality. 
+
+H. Additional Qualitative Insights 
+
+H.1. Qualitative Insights for Grounding and VQA tasks 
+
+We provide more VQA cases in Fig. S8 and two cases from each grounding set in Fig. S9, with PathoVERA and the baselines of Table 2 on the same expressions. In question answering, PathoVERA reasons about the tissue and changes its answer when the image is blank. In grounding, it boxes the structure, while the baselines miss it, box the whole tile, or return no box. 25 H.2. Qualitative Diagnostics: Interventions, Predictions, and Case Studies 
+
+Regional intervention and feature organization. In Figs. S10–S13, we observe inconsistent correspondence between baseline readouts and the queried tissue. On PathVG [133], Patho-R1 [127] and MedGemma [71] often exhibit negative effects within the GT box, with positive effects elsewhere. Qwen3-VL [3] sometimes overlaps the target, but its responses can extend broadly across the image, as in Fig. S12. Across PathVG and PathCLS [80], baseline PCA maps appear fragmented or repetitive, with limited visible correspondence to tissue structures under this projection. In contrast, PathoVERA shows more localized positive effects around the selected PathVG targets and more contiguous PCA regions. 
+
+Question answering and grounding predictions. Figs. S14–S16 show three paired PathCLS [80]/PathVG comparisons. Across these selected pairs, PathoVERA identifies lymphocytes or sebaceous glands correctly, while replacing the image with a blank input leads to an incorrect answer. Qwen3-VL [3] and Patho-R1 [127] answer the real-image questions incorrectly. The grounding panels show PathoVERA localizations with IoUs of 0.96, 0.94, and 0.92, alongside every box returned by the public VLM baselines. Figs. S15 and S16 show both MedGemma [71] boxes. 
+
+Case studies against general and pathology VLMs. In Figs. S14–S16, we compare PathoVERA with general-purpose Qwen3-VL [3] and pathology-specific Patho-R1 [127] on the same three image pairs. The upper panels show the baselines’ localization and recognition errors; the lower panels show PathoVERA correctly localizing the target and identifying the tissue category for the identical images and queries. These panels reorganize the predictions in Figs. S14–S16 to compare the two tasks directly. 26 a
+
+What is the nature of the stromal tissue observed in the dermis beneath the epidermis in the image? A) Collagenous stroma with vertically oriented fibers 
+
+B) Granulomatous stroma with central necrosis C) Mucoid matrix with scattered lymphocytes D) Edematous stroma with loose fibrous tissue 
+
+PathoVERA reasoning <think> … </think> 
+
+… The image shows a dermal stroma beneath the epidermis. … The fibers are arranged in a parallel fashion, which is typical for collagenous stroma. 
+
+… The other options mention granulomatous, mucoid, or edematous stroma, which don't align with the observed features. So the correct answer should be A. 
+
+PathoVERA 
+
+A · correct 
+
+PathoVERA 
+
+blank image 
+
+D · wrong 
+
+Patho-R1-3B 
+
+D · wrong 
+
+Qwen3-VL-2B 
+
+A · correct 
+
+b
+
+How are the tumor cells primarily arranged in this section? 
+
+A) In sheets or solid masses without structure B) In a trabecular pattern 
+
+C) In nests with a delicate fibrovascular network 
+
+D) In a glandular pattern 
+
+PathoVERA reasoning <think> … </think> 
+
+… The question is about the arrangement of tumor cells in this section. …
+
+The image shows a section of a tumor with a lot of blood vessels. The cells are arranged in a way that they form nests, which are clusters of cells. …
+
+They aren't in a glandular pattern either, so D is out. … So the answer should be C. 
+
+PathoVERA 
+
+C · correct 
+
+PathoVERA 
+
+blank image 
+
+A · wrong 
+
+Patho-R1-3B 
+
+C · correct 
+
+Qwen3-VL-2B 
+
+C · correct c
+
+This is a histopathology colorectal polyp image of: A) Hyperplastic Polyp 
+
+B) Sessile Serrated Adenoma 
+
+PathoVERA reasoning <think> … </think> 
+
+… The image shows a hyperplastic polyp. … The cells are arranged in a way that they form a tubular structure, which is typical for hyperplastic polyps. The nuclei of the cells are uniform and round, which is another characteristic feature of hyperplastic polyps. The stroma surrounding the cells is also visible, and it appears to be normal without any signs of inflammation or atypia. … Hyperplastic Polyp. 
+
+PathoVERA 
+
+A · correct 
+
+PathoVERA 
+
+blank image 
+
+B · wrong 
+
+Patho-R1-3B 
+
+B · wrong 
+
+Qwen3-VL-2B 
+
+B · wrong 
+
+d
+
+This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: 
+
+A) Adipose B) Background C) Debris D) Lymphocytes E) Mucus F) Smooth muscle 
+
+G) Normal colon mucosa 
+
+H) Cancer-associated stroma I) Colorectal adenocarcinoma epithelium 
+
+PathoVERA reasoning <think> … </think> 
+
+… The image shows a normal colon mucosa with a specific type of cell. The cells are arranged in a glandular pattern, which is typical for the colon. The nuclei of these cells are round and have a uniform appearance. … The cells are tightly packed together, forming a single layer. … The uniformity of the cells and the absence of any signs of malignancy indicate a healthy tissue sample. 
+
+PathoVERA 
+
+G · correct 
+
+PathoVERA 
+
+blank image 
+
+I · wrong 
+
+Patho-R1-3B 
+
+I · wrong 
+
+Qwen3-VL-2B 
+
+I · wrong Figure S8. PathoVERA reasons about what the tissue shows, and its answer changes with a blank image. (a, b) Two PathMMU [80] Atlas questions and (c, d) two PathCLS questions that PathoVERA answers correctly; its reasoning is shortened to the sentences that refer to what it sees (green), the other options and the conclusion. With a blank image it answers all four wrongly. The correct option is green. The reasoning is model output shown verbatim and has not been verified by a pathologist. 
+
+27 a PathVG testA (40×) 
+
+Ground truth 
+
+tissue to find 
+
+PathoVERA Qwen3-VL-2B FT Grounding DINO Qwen3-VL-2B Qwen2.5-VL-3B Qwen3-VL-4B Patho-R1-3B Ground truth 
+
+tissue to find 
+
+PathoVERA Qwen3-VL-2B FT Grounding DINO Qwen3-VL-2B Qwen2.5-VL-3B Qwen3-VL-4B Patho-R1-3B 
+
+b PathVG testB (20×) 
+
+Ground truth 
+
+tissue to find 
+
+PathoVERA Qwen3-VL-2B FT Grounding DINO Qwen3-VL-2B Qwen2.5-VL-3B Qwen3-VL-4B Patho-R1-3B Ground truth 
+
+tissue to find 
+
+PathoVERA Qwen3-VL-2B FT Grounding DINO Qwen3-VL-2B Qwen2.5-VL-3B Qwen3-VL-4B Patho-R1-3B 
+
+c BCSS 
+
+Ground truth 
+
+tissue to find 
+
+PathoVERA Qwen3-VL-2B FT Grounding DINO Qwen3-VL-2B Qwen2.5-VL-3B Qwen3-VL-4B Patho-R1-3B Ground truth 
+
+tissue to find 
+
+PathoVERA Qwen3-VL-2B FT Grounding DINO Qwen3-VL-2B Qwen2.5-VL-3B Qwen3-VL-4B Patho-R1-3B 
+
+Ground truth PathoVERA Baselines 
+
+IoU 0.98 IoU 0.31 IoU 0.34 
+
+Whole image 
+
+IoU 0.28 IoU 0.35 IoU 0.44 No box 
+
+IoU 0.98 IoU 0.41 IoU 0.09 
+
+Whole image 
+
+IoU 0.16 IoU 0.40 IoU 0.44 No box 
+
+IoU 1.00 IoU 0.00 IoU 0.02 
+
+Whole image 
+
+IoU 0.00 IoU 0.02 
+
+Whole image 
+
+IoU 0.00 IoU 0.00 
+
+IoU 0.99 IoU 0.48 IoU 0.02 
+
+Whole image 
+
+IoU 0.00 IoU 0.02 
+
+Whole image 
+
+IoU 0.00 No box 
+
+IoU 0.72 IoU 0.21 
+
+Whole image 
+
+IoU 0.21 
+
+Whole image 
+
+IoU 0.21 
+
+Whole image 
+
+IoU 0.21 
+
+Whole image 
+
+IoU 0.21 
+
+Whole image 
+
+No box 
+
+IoU 0.71 IoU 0.32 
+
+Whole image 
+
+IoU 0.32 
+
+Whole image 
+
+IoU 0.32 
+
+Whole image 
+
+IoU 0.32 
+
+Whole image 
+
+IoU 0.32 
+
+Whole image 
+
+IoU 0.05 Figure S9. PathoVERA boxes the target where the baselines miss it, box the whole tile or return no box. Two cases for each of (a) PathVG [133] testA at 40 ×, (b) testB at 20 × and (c) BCSS [1]. Ground truth green, PathoVERA (Table 2 model) cyan, the baselines of Table 2 amber; IoU in each card. 
+
+28 PathVG · testA · image 6019.jpg 
+
+> Q: Central tightly packed cells suggest malignant tumor characteristics. GT: cyan dashed box.
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+> -0.76 -0.015 00.015 0.76 Δ log P (nats) Sym-log
+> PathCLS · test 853
+> Q: This is an image of a skin histology sample. Which category can be determined based on observations made from the image? Reference: E · Non-tumor hair follicle
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+> -4.7 -0.095 00.095 4.7 Δ log P (nats) Sym-log
+
+Figure S10. Regional intervention and feature PCA: tumor localization and hair-follicle recognition. PathVG [133] testA image 6019.jpg paired with PathCLS [80] question 853. Upper maps: effect of blurring each cell on the reference target (red: decreased, blue: increased support); lower maps: visual-feature PCA; cyan dashed: PathVG ground-truth target (unlike Figs. S9 and S17, where cyan marks the PathoVERA box). Scales are shared across models. 
+
+29 PathVG · testA · image 6563.jpg 
+
+Q: Dense, centrally located tumor in alveolar space with irregular nuclei. GT: cyan dashed box. 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-0.22 -0.0044 00.0044 0.22 Δ log P (nats) Sym-log 
+
+PathCLS · test 41 · LYM-DQHQSPNY.tif 
+
+Q: This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: Reference: D · Lymphocytes 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-4.8 -0.095 00.095 4.8 Δ log P (nats) Sym-log Figure S11. Regional intervention and feature PCA: alveolar tumor region and lymphocyte recognition. PathVG [133] testA image 6563.jpg paired with PathCLS [80] question 41; maps as in Fig. S10. Both positive and negative effects are retained. PathVG · testB · image 1103.jpg 
+
+Q: Dense tumor cluster in alveolar space with irregular nuclei. GT: cyan dashed box. 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-0.73 -0.015 00.015 0.73 Δ log P (nats) Sym-log 
+
+PathCLS · test 375 · lungscc1155.jpeg 
+
+Q: This is a histopathological image of the lung. The image reveals: Reference: C · Lung squamous cell carcinoma tissue 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-1.7 -0.035 00.035 1.7 Δ log P (nats) Sym-log 
+
+Figure S12. Regional intervention and feature PCA: tumor localization and lung-tissue recognition. PathVG [133] testB image 1103.jpg paired with PathCLS [80] question 375 (lung squamous cell carcinoma); maps as in Fig. S10. The score measures support for a fixed reference target, independent of the model’s own prediction. 
+
+30 (a) PathVG · testA · image 14958.jpg 
+
+Q: Micropapillary cell cluster within alveolar space suggests tumor spread. GT: cyan dashed box. 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-1.1 -0.022 00.022 1.1 Δ log P (nats) Sym-log 
+
+PathCLS · test 717 
+
+Q: … prostate … Gleason grading system … Reference: B · Gleason grade 3 (includes atrophic well differentiated and dense glandular regions) 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-0.5 -0.01 00.01 0.5 Δ log P (nats) Sym-log 
+
+(b) PathVG · testA · image 3036.jpg 
+
+Q: Loosely arranged tumor cells with micropapillary pattern in alveoli. GT: cyan dashed box. 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-0.22 -0.0045 00.0045 0.22 Δ log P (nats) Sym-log 
+
+PathCLS · test 308 · colonn3809.jpeg 
+
+Q: This is a histopathological image of the colon. The image reveals: Reference: A · Benign colonic tissue 
+
+PathoVERA Qwen3-VL 2B Patho-R1 3B MedGemma 4B 
+
+-0.62 -0.012 00.012 0.62 Δ log P (nats) Sym-log 
+
+Figure S13. Regional intervention and feature PCA: micropapillary cluster and prostate-tissue recognition (a), additional tumor region and benign-colon recognition (b). (a) PathVG [133] testA image 14958.jpg , PathCLS [80] question 717 (Gleason grade 3). (b) testA image 3036.jpg ,PathCLS question 308; each task uses its corresponding PathoVERA model. Maps as in Fig. S10; PCA colors show feature variation, not diagnostic categories. Weak single-cell effects should be read together with whole-image perturbation controls. 
+
+31 (a) a Morphology recognition · PathCLS b Spatial localization · PathVG 
+
+PathCLS · test 44 · LYM-WLSFQYSW.tif 
+
+This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: 
+
+A) Adipose B) Background C) Debris 
+
+D) Lymphocytes 
+
+E) Mucus F) Smooth muscle G) Normal colon mucosa H) Cancer-associated stroma I) Colorectal adenocarcinoma epithelium 
+
+PathoVERA reasoning · model-generated excerpt 
+
+… That's characteristic of lymphocytes, which are small with large nuclei and scant cytoplasm. The other options like adipose tissue would have large empty spaces (lipid vacuoles), smooth muscle would have elongated cells with eosinophilic cytoplasm, and normal colon mucosa would have glandular structures. Cancer-associated stroma might have fibrous tissue and immune cells, but the image seems more cellular. Colorectal adenocarcinoma epithelium would have irregular glandular structures. The presence of numerous small, round cells with dark nuclei fits lymphocytes. The other options don't match as well. So the answer should be D) Lymphocytes. 
+
+PathoVERA DPathoVERA blank image EPatho-R1 3B IQwen3-VL 2B G
+
+PathVG · testA · image 6019.jpg Q: Central tightly packed cells suggest malignant tumor characteristics. 
+
+Ground truth 
+
+Target region 
+
+PathoVERA 
+
+Best IoU 0.96 
+
+Qwen3-VL 2B 
+
+Best IoU 0.07 
+
+Patho-R1 3B 
+
+Best IoU 0.11 
+
+MedGemma 4B 
+
+Best IoU 0.11 Boxes 
+
+Ground truth PathoVERA Baselines Separate grounding and VQA checkpoints; baseline models use zero-shot inference. 
+
+(b) a Existing VLMs 
+
+Spatial localization 
+
+PathVG · testA · image 6019.jpg 
+
+Q: Central tightly packed cells suggest malignant tumor characteristics. 
+
+Qwen3-VL 2B 
+
+Prediction · best IoU 0.07 
+
+Patho-R1 3B 
+
+Prediction · best IoU 0.11 
+
+Morphology recognition 
+
+PathCLS · test 44 · LYM-WLSFQYSW.tif 
+
+Reference: D Q: This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: 
+
+Qwen3-VL 2B 
+
+G · Normal colon mucosa 
+
+Patho-R1 3B 
+
+I · Colorectal adenocarcinoma epithelium 
+
+b PathoVERA 
+
+Spatial localization 
+
+PathVG · testA · image 6019.jpg 
+
+Q: Central tightly packed cells suggest malignant tumor characteristics. 
+
+PathoVERA 
+
+Prediction · best IoU 0.96 
+
+Morphology recognition 
+
+PathCLS · test 44 · LYM-WLSFQYSW.tif 
+
+Reference: D Q: This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: 
+
+PathoVERA 
+
+D · Lymphocytes Ground truth Qwen3-VL prediction Patho-R1 prediction PathoVERA prediction 
+
+Figure S14. Question answering and grounding on one image pair (PathVG [133] testA image 6019.jpg , PathCLS [80] question 44). (a) Predictions: PathoVERA identifies lymphocytes, while its blank-image answer and the answers of the general and pathology VLMs are incorrect; boxes show GT, PathoVERA and the baselines with best IoU. (b) The same pair as a case study: both comparators miss the target and choose an incorrect tissue, whereas PathoVERA localizes it and identifies lymphocytes. 
+
+32 (a) a Morphology recognition · PathCLS b Spatial localization · PathVG 
+
+PathCLS · test 880 
+
+This is an image of a skin histology sample. Which category can be determined based on observations made from the image? 
+
+A) Non-tumor chondral tissue B) Non-tumor dermis C) Non-tumor elastosis D) Non-tumor epidermis E) Non-tumor hair follicle F) Non-tumor skeletal muscle G) Non-tumor necrosis H) Non-tumor nerves 
+
+I) Non-tumor sebaceous glands 
+
+J) Non-tumor subcutis K) Non-tumor sweat glands L) Non-tumor vessel M) Tumor epithelial basal cell carcinoma N) Tumor epithelial squamous cell carcinoma O) Tumor melanoma P) Tumor naevus 
+
+PathoVERA reasoning · model-generated excerpt 
+
+The image shows a histological section with glandular structures that are characteristic of sebaceous glands. These glands are typically found in the dermis and secrete sebum, an oily substance that lubricates the skin and hair. The presence of these glandular structures, along with the absence of any malignant features, suggests that this is a non-tumor sebaceous gland. 
+
+PathoVERA I
+
+PathoVERA blank image B
+
+Patho-R1 3B K
+
+Qwen3-VL 2B D
+
+PathVG · testB · image 11395.jpg Q: Clustered glandular tumor cells near top-left, separated from stroma. 
+
+Ground truth 
+
+Target region 
+
+PathoVERA 
+
+Best IoU 0.94 
+
+Qwen3-VL 2B 
+
+Best IoU 0.39 
+
+Patho-R1 3B 
+
+Best IoU 0.10 
+
+MedGemma 4B 
+
+Best IoU 0.47 · 2 boxes Boxes 
+
+Ground truth PathoVERA Baselines Separate grounding and VQA checkpoints; baseline models use zero-shot inference. 
+
+(b) a Existing VLMs 
+
+Spatial localization 
+
+PathVG · testB · image 11395.jpg 
+
+Q: Clustered glandular tumor cells near top-left, separated from stroma. 
+
+Qwen3-VL 2B 
+
+Prediction · best IoU 0.39 
+
+Patho-R1 3B 
+
+Prediction · best IoU 0.10 
+
+Morphology recognition 
+
+PathCLS · test 880 
+
+Reference: I Q: This is an image of a skin histology sample. Which category can be determined based on observations made from the image? 
+
+Qwen3-VL 2B 
+
+D · Non-tumor epidermis 
+
+Patho-R1 3B 
+
+K · Non-tumor sweat glands 
+
+b PathoVERA 
+
+Spatial localization 
+
+PathVG · testB · image 11395.jpg 
+
+Q: Clustered glandular tumor cells near top-left, separated from stroma. 
+
+PathoVERA 
+
+Prediction · best IoU 0.94 
+
+Morphology recognition 
+
+PathCLS · test 880 
+
+Reference: I Q: This is an image of a skin histology sample. Which category can be determined based on observations made from the image? 
+
+PathoVERA 
+
+I · Non-tumor sebaceous glands Ground truth Qwen3-VL prediction Patho-R1 prediction PathoVERA prediction 
+
+Figure S15. Question answering and grounding on one image pair (PathVG [133] testB image 11395.jpg , PathCLS [80] question 880). 
+
+(a) Predictions: PathoVERA selects sebaceous glands and changes to an incorrect answer with a blank image, and it localizes the target while the baselines return less-overlapping boxes (best IoU; extra detections are not penalized). (b) The same pair as a case study: the general and pathology VLMs receive the same images and instructions; the displayed boxes and answers are their actual predictions. 
+
+33 (a) a Morphology recognition · PathCLS b Spatial localization · PathVG 
+
+PathCLS · test 50 · LYM-DPEFDTVT.tif 
+
+This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: 
+
+A) Adipose B) Background C) Debris 
+
+D) Lymphocytes 
+
+E) Mucus F) Smooth muscle G) Normal colon mucosa H) Cancer-associated stroma I) Colorectal adenocarcinoma epithelium 
+
+PathoVERA reasoning · model-generated excerpt 
+
+… with high nuclear-to-cytoplasmic ratios. The other options like adipose tissue would have larger cells with clear cytoplasm due to fat vacuoles. Smooth muscle would have elongated cells with eosinophilic cytoplasm. Cancer-associated stroma might have fibrous tissue and inflammatory cells, but the dense lymphocytic infiltration here seems more specific. The presence of lymphocytes in colorectal tissue could indicate an immune response, maybe due to inflammation or a tumor microenvironment. Since the question is about identifying the component in the image, the answer should be lymphocytes. The other options don't fit the dense, small, dark nuclei seen here. 
+
+PathoVERA DPathoVERA blank image EPatho-R1 3B IQwen3-VL 2B G
+
+PathVG · testA · image 9393.jpg Q: Loosely arranged malignant cells in upper-right alveolar space. 
+
+Ground truth 
+
+Target region 
+
+PathoVERA 
+
+Best IoU 0.92 
+
+Qwen3-VL 2B 
+
+Best IoU 0.05 
+
+Patho-R1 3B 
+
+Best IoU 0.00 
+
+MedGemma 4B 
+
+Best IoU 0.00 · 2 boxes Boxes 
+
+Ground truth PathoVERA Baselines Separate grounding and VQA checkpoints; baseline models use zero-shot inference. 
+
+(b) a Existing VLMs 
+
+Spatial localization 
+
+PathVG · testA · image 9393.jpg 
+
+Q: Loosely arranged malignant cells in upper-right alveolar space. 
+
+Qwen3-VL 2B 
+
+Prediction · best IoU 0.05 
+
+Patho-R1 3B 
+
+Prediction · best IoU 0.00 
+
+Morphology recognition 
+
+PathCLS · test 50 · LYM-DPEFDTVT.tif 
+
+Reference: D Q: This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: 
+
+Qwen3-VL 2B 
+
+G · Normal colon mucosa 
+
+Patho-R1 3B 
+
+I · Colorectal adenocarcinoma epithelium 
+
+b PathoVERA 
+
+Spatial localization 
+
+PathVG · testA · image 9393.jpg 
+
+Q: Loosely arranged malignant cells in upper-right alveolar space. 
+
+PathoVERA 
+
+Prediction · best IoU 0.92 
+
+Morphology recognition 
+
+PathCLS · test 50 · LYM-DPEFDTVT.tif 
+
+Reference: D Q: This is a hematoxylin & eosin (H&E) stained histological images of human colorectal image. The image indicates: 
+
+PathoVERA 
+
+D · Lymphocytes Ground truth Qwen3-VL prediction Patho-R1 prediction PathoVERA prediction 
+
+Figure S16. Question answering and grounding on one image pair (PathVG [133] testA image 9393.jpg , PathCLS [80] question 50). (a) Predictions: PathoVERA answers correctly, while its blank-image answer and the baseline answers are incorrect; GT is compared with the predictions of PathoVERA and the baselines using the protocol of Fig. S14. (b) The same pair as a case study: the errors of the general and pathology VLMs and the corresponding PathoVERA predictions, the same outputs as in (a). 
+
+34 H.3. PathoVERA with Thinking Text for Grounding 
+
+For the task of grounding, we also provide the results of the thinking-based model at inference qualitatively in Fig. S17. On PathVG [133] it reaches 67.8 Acc@0.5 against 70.3 for our default model (Table 2). The drop per target is largest on small targets (40.4 against 54.6), where an IoU of 0.5 needs sub-tile precision that words such as “upper left” cannot carry, so the reasoning does not improve the box. Small targets are only 183 of the 3,048 expressions, however, so they explain about a third of the gap; most of the rest comes from the far more numerous medium targets (63.2 against 65.5), while large targets are nearly unchanged (79.0 against 79.9). On BCSS [1] the two are comparable (Acc@0.5 of 15.0 with thinking text against 13.3 without). a
+
+Locate “Dense, irregularly nucleated cell cluster suggests potential tumor focus.” 
+
+> Green: target; cyan: PathoVERA
+
+PathoVERA reasoning <think> … </think> 
+
+… First, the image shows a dense, irregularly nucleated cell cluster. Tumor focus usually has a high concentration of abnormal cells, maybe with irregular shapes, high nuclear-to-cytoplasmic ratio, and maybe some atypia. Looking at the image: the area with the dense cluster is in the center. … So the correct region is the one in the center, with the dense, irregular cell cluster. 
+
+PathoVERA 
+
+thinking text 
+
+IoU 0.91 
+
+Qwen3-VL-2B FT 
+
+IoU 0.23 
+
+Patho-R1-3B 
+
+IoU 0.00 
+
+Qwen3-VL-2B 
+
+IoU 0.00 
+
+b
+
+Locate “Malignant tumor cluster found in image's lower-right corner.” 
+
+> Green: target; cyan: PathoVERA
+
+PathoVERA reasoning <think> … </think> 
+
+… Looking at the image, the lower-right corner. … The lower-right corner: the area there has a cluster of cells that are more densely packed, with some dark purple (hematoxylin) staining, which is typical for malignant tumors. 
+
+The other regions: the upper part has more normal-looking tissue with less cellularity, and the left parts have some pinkish areas (maybe stroma or normal tissue). … So the region is the lower-right part of the image. 
+
+PathoVERA 
+
+thinking text 
+
+IoU 0.98 
+
+Qwen3-VL-2B FT 
+
+IoU 0.00 
+
+Patho-R1-3B 
+
+IoU 0.00 
+
+Qwen3-VL-2B 
+
+IoU 0.00 c
+
+Locate “Disseminated tumor cells in middle-right alveolar space.” 
+
+> Green: target; cyan: PathoVERA
+
+PathoVERA reasoning <think> … </think> 
+
+… First, the image shows a lung tissue with alveolar spaces. … Tumor cells are often larger, irregular, and may have abnormal nuclei. … The other regions don't have that specific cluster in the middle-right. 
+
+PathoVERA 
+
+thinking text 
+
+IoU 0.79 
+
+Qwen3-VL-2B FT 
+
+IoU 0.31 
+
+Patho-R1-3B 
+
+IoU 0.00 
+
+Qwen3-VL-2B 
+
+IoU 0.28 
+
+Figure S17. PathoVERA with thinking text writes out its reasoning and localizes the target. Three PathVG [133] test expressions, (a, c) from testA and (b) from testB: target (green), box of PathoVERA with thinking text (cyan), its <think> text shortened to the sentences that refer to what it sees (green), and its IoU next to general and pathology VLMs (Table 2). 
+
+35

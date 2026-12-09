@@ -1,0 +1,557 @@
+Title: HRFlowNet: Hierarchical Reaction-Driven GFlowNet for Million-Scale Building-Block Libraries
+
+URL Source: https://arxiv.org/pdf/2612.10833v1
+
+Published Time: Tue, 08 Dec 2026 05:47:11 GMT
+
+Number of Pages: 16
+
+Markdown Content:
+# HRFlowNet: Hierarchical Reaction-Driven GFlowNet for Million-Scale Building-Block Libraries 
+
+# Kai Zhao 1,2 , Haiyang Yu 1∗, Renjie Wang 3,2 , Guodong Wu 4, Xinxin Su 3,Jiacai Yi 5, JunYuan Chen 1, Yidong Song 6∗, Yunxiang Zhao 2∗
+
+> 1
+
+Beijing University of Technology 
+
+> 2
+
+Academy of Military Medical Sciences 
+
+> 3
+
+National University of Defense Technology 
+
+> 4
+
+Shandong Agricultural University 
+
+> 5
+
+Hong Kong Baptist University 
+
+> 6
+
+Nankai University yuhaiyang@bjut.edu.cn, laliofchina@gmail.com, zhaoyx1993@163.com 
+
+Abstract 
+
+Deep generative models have shown considerable promise for molecular design, but the limited synthetic accessibil-ity of generated molecules remains a major obstacle to practical application. Reaction-driven Generative Flow Net-works (GFlowNets) incorporate synthesis constraints by con-structing molecules through reaction templates and build-ing blocks (BBs), yet million-scale BB libraries induce ex-tremely large flat action spaces. We propose the Hierarchical Reaction-Driven GFlowNet (HRFlowNet), a framework for reaction-driven molecular generation over large BB libraries. HRFlowNet employs a reaction-aware hierarchical policy that factorizes action selection into reaction, role-specific cluster, and leaf decisions, enabling structured full-library BB selec-tion without random BB subsampling during action selection. It further introduces a reaction-depth-aware reward designed to discourage unnecessarily long reaction trajectories and bal-ance target-property optimization with retrosynthetic recover-ability. HRFlowNet operates over approximately 1.5 million BBs and 71 reaction templates. Across five Uni-Dock-guided target optimization tasks under a common budget of 64 ,000 
+
+requested generation attempts per run, HRFlowNet achieves more favorable docking scores than RxnFlow while maintain-ing comparable AiZynthFinder planning success rates. These results show that hierarchical action-space factorization and reaction-depth-aware reward shaping together enable effec-tive reaction-driven molecular generation over million-scale BB libraries. 
+
+Code — https://github.com/KaiZhao-bjut/HRFlowNet 
+
+# 1 Introduction 
+
+Deep generative models enable de novo molecular design (Guan et al. 2023; Qu et al. 2024; Lee et al. 2025; Li et al. 2025; Ruiz-Botella, Sales-Pardo, and Guimerà 2026) be-yond predefined screening libraries (Zhou et al. 2024; Graff, 
+
+> ∗
+
+Corresponding author. Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. 
+
+Shakhnovich, and Coley 2021). However, strong computa-tional scores do not ensure practical synthesizability. The synthetic accessibility (SA) score, SCScore, and DFRscore (Ertl and Schuffenhauer 2009; Coley et al. 2018; Kim et al. 2024) are inexpensive proxies for synthesizability, with SA widely used as an evaluation metric for generated molecules (Jain et al. 2023; Schneuing et al. 2024). These proxies nei-ther provide explicit synthesis routes nor fully capture chem-ical constraints (Gao and Coley 2020). Reaction-driven methods instead construct molecules through predefined reactions and available building blocks (BBs), yielding explicit forward routes (Vinkers et al. 2003; Bradshaw et al. 2019, 2020; Seo, Lim, and Kim 2023; Cretu et al. 2025; Koziarski et al. 2024; Seo et al. 2025; Gaiński et al. 2025). Scaling remains challenging because large BB libraries induce extremely large action spaces. RxnFlow (Seo et al. 2025) handles this large action space by subsampling candidate actions at each update; consequently, each update evaluates only a sampled subset of the full action space, mo-tivating a structured policy for million-scale action spaces. We propose HRFlowNet, a Generative Flow Network (GFlowNet) framework (Bengio et al. 2021, 2023) that factorizes full-library action selection into reaction, role-specific cluster, and leaf decisions. Its reaction-depth-aware reward discourages unnecessarily long trajectories and bal-ances property optimization with retrosynthetic recoverabil-ity. We evaluate docking affinity, drug-likeness (QED) (Bick-erton et al. 2012), and AiZynthFinder planning success on five Uni-Dock-guided tasks. Our contributions are: 
+
+• Reaction-aware hierarchical policy. We introduce a pol-icy that factorizes action selection into reaction, role-specific cluster, and leaf decisions, enabling full-library BB selection without random BB subsampling. 
+
+• Reaction-depth-aware reward. We introduce a reaction-depth-dependent route reward designed to discourage un-necessarily long trajectories and balance target-property optimization with retrosynthetic recoverability. 
+
+• Target-guided and library-size evaluation. We evaluate five protein targets, study ADRB2 across BB-library sizes arXiv:2612.10833v1 [cs.LG] 7 Dec 2026 from 7K to 1.49 M, and analyze the relationship between reaction depth and retrosynthetic planning success. 
+
+# 2 Background 
+
+2.1 Generative Flow Networks 
+
+GFlowNets define stochastic generative processes over a di-rected acyclic state graph G = ( S, E) (Bengio et al. 2021, 2023). A complete trajectory τ = ( s0, . . . , s n = x) termi-nates at x ∈ X , and, given a positive terminal reward R(x),a GFlowNet targets the following terminal-state distribution: 
+
+PT (x) = R(x)
+
+Z , Z = X
+
+> x′∈X
+
+R(x′). (1) Reward-proportional sampling can cover multiple high-reward modes, which is useful when molecular design re-quires diverse, competitive candidates (Jain et al. 2022; Shen et al. 2024). A GFlowNet defines forward and backward poli-cies PF (st+1 | st) and PB (st | st+1 ). We adopt the Trajec-tory Balance (TB) objective (Malkin et al. 2022, 2023): 
+
+LTB (τ ) = log Z Qn−1 
+
+> t=0
+
+PF (st+1 | st)
+
+R(x) Qn−1 
+
+> t=0
+
+PB (st | st+1 )
+
+!2
+
+. (2) Here, Z > 0 is learnable; when TB holds over complete trajectories, the terminal-state distribution is proportional to the reward. 
+
+2.2 Reaction-Driven Molecular Generation 
+
+Reaction-driven molecular generation constructs molecules using predefined reaction templates and available BBs (Vinkers et al. 2003; Hartenfeller et al. 2012; Button et al. 2019; Seo, Lim, and Kim 2023). Each generated molecule therefore has an explicit forward route under the template set, although this alone does not guarantee experimental syn-thesizability. Generation first selects an initial BB b0 ∈ B 
+
+and then repeatedly applies a chemically applicable reaction or terminates. Unimolecular reactions transform the current molecule, whereas bimolecular reactions additionally select a compatible second BB; incompatible actions are masked before normalization. Selecting this second reactant from a million-scale library creates the dominant branching factor and motivates a structured policy for large action spaces. 
+
+# 3 Methodology 
+
+3.1 Reaction-Role-Aware Two-Stage Organization of Building Blocks 
+
+To support hierarchical decision making over a million-scale BB library, we organize the BBs offline in two stages (Fig-ure 1(A)). The first stage aligns BB organization with the reactant-side constraints of the reaction templates, while the second divides each role-specific candidate set into compu-tationally manageable, feature-based clusters. In the first stage, each reaction template is parsed using RDKit (RDKit 2024), and every reactant query is reserialized as a SMARTS string. Reactant queries with identical reseri-alized SMARTS strings are merged into a common reaction role , denoted by ρ. Because bimolecular templates contain two reactant positions and the same reactant SMARTS may be shared by multiple templates, the number of unique reac-tion roles is smaller than the total number of reactant posi-tions. We filter the Enamine Comprehensive Catalog to retain BBs that match at least one reaction role. Each retained BB is then assigned, through substructure matching, to every role set Bρ whose SMARTS query it satisfies. Because a BB may match multiple reactant SMARTS patterns, the resulting role sets are overlapping rather than mutually exclusive. This role-aware assignment ensures that all candidates considered under a given role satisfy the same reactant-side applicability constraint. A reaction role may be shared by several reaction templates; the corresponding template–role pairs remain dis-tinct in the policy. In the second stage, we construct a unified 1,202 -dimensional feature vector for each retained BB. It com-prises a 1024 -bit radius-2 Morgan fingerprint (Morgan 1965; Rogers and Hahn 2010), a 167 -bit MACCS fingerprint (Du-rant et al. 2002), and 11 RDKit-computed physicochemical descriptors (RDKit 2024) covering molecular size and com-position, hydrogen bonding, ring and conformational proper-ties, lipophilicity, polarity, and sp 3 character. The 11 physic-ochemical descriptor values are standardized to zero mean and unit variance using statistics computed over the complete retained BB library before being concatenated with the two binary fingerprints. Within each reaction-role set Bρ, we cluster the unified feature vectors by bisecting k-means. We recursively split any cluster containing more than Kmax BBs into two. Within each role, the resulting leaf clusters form a partition of Bρ;across roles, their memberships may overlap because the same BB can satisfy multiple reaction roles. In terms of candidates explicitly scored per decision, flat BB selection for a required reaction role ρ has cost O(|B ρ|).HRFlowNet instead scores the role-specific cluster set Cρ and at most Kmax BBs in the selected cluster, giving a cost of 
+
+O(|C ρ| + Kmax ) without truncating the compatible BB set. 
+
+3.2 Hierarchical Forward Policy 
+
+Let st = ( mt, ℓ t) denote the current state, where mt is the molecular intermediate and ℓt is the number of executed chemical reactions. Let Lmax denote the maximum reac-tion depth and θ the trainable parameters of the hierarchical policy. HRFlowNet computes action scores from mt; when 
+
+ℓt = Lmax , all reaction actions are masked and only termi-nation remains available. For a non-source state, as illustrated in Figure 1(B), we use a Graph Transformer inspired by the molecular encoder of SynFlowNet (Cretu et al. 2024) to encode mt into an initial query representation. At each decision level, candidates are scored and normalized by an independent masked softmax. After a reaction action or cluster is selected, a multilayer per-ceptron (MLP) processes its representation and conditions the next-level query through feature-wise linear modulation (FiLM) (Perez et al. 2018). Reaction actions, role-specific clusters, and individual BBs are represented by concatenated reactant-role and product SMARTS encodings, the mean uni-fied feature of cluster members, and the corresponding BB Figure 1: Overview of HRFlowNet. (A) Reaction-role assignment and role-specific bisecting k-means clustering of BBs. (B) For a non-source state, a Graph Transformer produces the initial query q(1) . The reaction-level computation is expanded, while the cluster- and leaf-level decisions are shown as compact modules; all three levels follow the same candidate-scoring pattern, using independent masked softmaxes over their respective action sets. Query conditioning via MLP and FiLM follows the reaction and cluster selections, whereas the leaf decision executes a reaction or terminates the trajectory. The hierarchical policy, including the Graph Transformer, is jointly trained with log Z by minimizing the TB loss using Adam. (C) Candidate representations for reaction actions, role-specific clusters, and individual BBs. feature, respectively, as shown in Figure 1(C). Generation starts from the source state s∅ = ∅, repre-sented by a learned source embedding. Here, Call is the dis-joint union of all role-specific cluster sets, with reaction-role identities retained. The policy selects a cluster c0 ∈ C all and then an initial BB b0 ∈ B c0 , where Bc denotes the BBs in cluster c. For ainit = ( c0, b 0), the corresponding forward probability factorizes as follows: 
+
+PF (ainit | s∅) = πcluster  
+
+> θ
+
+(c0 | s∅)πBB  
+
+> θ
+
+(b0 | s∅, c 0). (3) This selection yields s0 = ( b0, 0) . Selecting the same BB under different reaction roles constitutes distinct initial choices; the same role-based distinction applies to subse-quent BB reactant choices. The initial role is retained to determine the reactant-role candidates for the first reaction. For a non-source state st, let Rbi (st) and U(st) denote the bimolecular and unimolecular reaction actions, respec-tively, remaining after chemical-applicability and reaction-depth masking. A bimolecular reaction action is defined by a reaction template together with the reactant role assigned to the current molecule; this assignment determines the comple-mentary role from which the second BB is selected. Given the roles matched by mt, the precomputed role–template mask identifies chemically applicable template–role pairs and their complementary roles. If Rbi (st)̸ = ∅, the policy successively selects a bimolec-ular reaction action rt, a cluster ct associated with its com-plementary role, and a leaf action zt. Let astop denote ter-mination. To enforce a minimum of one reaction, astop is masked when ℓt = 0 . Accordingly, zt is selected from the following leaf-level candidate set: 
+
+zt ∈ B ct ⊔ U (st) ⊔ { astop }. (4) Selecting a BB executes the reaction specified by the cho-sen bimolecular action, while selecting a unimolecular action applies the selected unimolecular reaction instead. Either re-action increments ℓt by one, whereas astop terminates the trajectory. Placing unimolecular reactions and termination in the same leaf-level softmax as BB choices allows them to compete with complete BB-specific bimolecular actions, mitigating the imbalance caused by the large number of bi-molecular leaves. When Rbi (st)̸ = ∅, these three decisions form the macro-action at = ( rt, c t, z t), whose forward probability factorizes as follows: 
+
+PF (at | st) = πrxn  
+
+> θ
+
+(rt | mt)
+
+· πcluster  
+
+> θ
+
+(ct | mt, r t)
+
+· πleaf  
+
+> θ
+
+(zt | mt, r t, c t).
+
+(5) If Rbi (st) = ∅, the reaction and cluster selections are skipped, and the macro-action reduces to at = zt, where 
+
+zt ∈ U (st) ⊔ { astop } and PF (at | st) = πleaf  
+
+> θ
+
+(zt | mt).The internal decisions form a single macro-action, and the molecular state is updated only after the leaf action is selected. We apply the TB objective in Equation 2 to these macro-action trajectories, with a fixed full-path back-ward factor 1/N rev (m). Here, Nrev (m) counts the enumer-ated complete reverse routes for terminal molecule m. The reverse-route count approximates labelled forward-path mul-tiplicity; equivalent macro-actions retain distinct labels (see the supplementary material in the extended version of this paper). 
+
+3.3 Reaction-Depth-Aware Reward 
+
+In reaction-driven generation, the number of reachable ter-minal states can grow rapidly with reaction depth. Even when individual terminal states at different depths receive compa-rable rewards, a continuation branch leading to more terminal states at greater depth can receive greater aggregate probabil-ity mass. This can favor continuation and thus longer trajecto-ries without explicitly assigning lower rewards to molecules reached by shorter trajectories. Figure 2 illustrates this effect using a simplified local tree. At the highlighted intermediate state s = s12, exact flow matching in this local tree yields the following branch prob-abilities: 
+
+PF (adeep | s) = R1 + R2
+
+Rsum 
+
+,PF (astop | s) = Rshort 
+
+Rsum 
+
+,
+
+(6) where Rsum = Rshort + R1 + R2. Thus, continuation is favored whenever R1 + R2 > R short .Reaction depth alone does not determine experimental synthesizability. However, prior work has related synthetic complexity to the number or difficulty of the transformations required to obtain a molecule (Gao and Coley 2020; Coley et al. 2018; Kim et al. 2024). We therefore use reaction depth only as a coarse proxy for route complexity. Let τ be a complete macro-action trajectory terminating at molecule m(τ ), and let ℓ(τ ) be its number of executed chem-ical reactions. The initial BB selection, internal hierarchical sub-decisions, and termination action do not contribute to 
+
+ℓ(τ ). Given a positive base property reward Rbase (m(τ )) ,we define the route-conditioned reward as follows: 
+
+Figure 2: Simplified state graph illustrating aggregate termi-nal flow across reaction depths. From s12, the orange branch continues toward terminal rewards R1 and R2, whereas the gray upper branch terminates immediately with Rshort , as analyzed in Equation 6. 
+
+Rγ (τ ) = Rbase (m(τ )) γℓ(τ )step . (7) Here, γstep ∈ (0 , 1] is the reaction-depth discount fac-tor. Routes of different lengths terminating at the same molecule may therefore receive different rewards. The ter-minal object is molecule m. Our TB objective targets a molecule-level weighting proportional to the sum of TB re-wards over all labelled forward paths to m, multiplied by 
+
+1/N rev (m); the derivation is given in the supplementary material. When γstep = 1 , the base reward is unchanged; when γstep < 1, longer routes are exponentially discounted. This favors shorter generation routes while preserving the property signal, with the aim of improving retrosynthetic recoverability rather than guaranteeing experimental synthe-sizability. 
+
+# 4 Experiments 
+
+4.1 Experimental Setup 
+
+We use the December 2025 snapshot of the Building Blocks Stock from the Enamine Comprehensive Catalog as the initial BB pool. We retain molecules that are RDKit-readable, con-tain only atoms from {B, C, N, O, F, P, S, Cl , Br , I}, match at least one reaction role, and permit successful computa-tion of the Morgan, MACCS, and physicochemical features used for clustering. After preprocessing, the resulting library contains 1,491 ,685 BBs. The reaction space comprises 71 templates adopted from SynFlowNet (Cretu et al. 2024), including 58 bimolecular and 13 unimolecular templates. Parsing and merging iden-tical reactant SMARTS patterns as described in Section 3.1 yields 104 unique reaction roles. The retained BBs are as-signed to one or more corresponding role sets through reac-tant SMARTS matching. We set Kmax = 1 ,500 , resulting in 
+
+10 ,042 role-specific feature clusters used by the hierarchical policy of HRFlowNet. We implement HRFlowNet by extending torchgfn (Vi-viano et al. 2026) with the molecular environment, hierar-chical policy, and reward design described above. Model ALDH1 ADRB2 ESR_ago ESR_antago FEN1                                                                                           
+
+> FragGFN −12 .53 ±0.03 −12 .04 ±0.52 −12 .06 ±0.19 −11 .72 ±0.04 −8.55 ±0.06
+> FragGFN+SA −12 .18 ±0.08 −12 .20 ±0.35 −11 .61 ±0.09 −11 .53 ±0.05 −8.24 ±0.06
+> SynFlowNet −10 .13 ±0.14 −11 .04 ±0.28 −10 .61 ±0.41 −9.82 ±0.48 −7.61 ±0.50
+> RGFN −11 .04 ±0.35 −10 .62 ±0.04 −10 .76 ±0.20 −10 .39 ±0.22 −7.87 ±0.04
+> RxnFlow −11 .51 ±0.04 −11 .50 ±0.04 −11 .18 ±0.04 −10 .99 ±0.02 −7.89 ±0.03
+> HRFlowNet −12 .11 ±0.06 −12 .13 ±0.05 −12 .22 ±0.06 −11 .65 ±0.05 −8.28 ±0.02
+
+Table 1: Average Vina score ( kcal /mol , ↓) on the docking-selected top-100 molecules. Mean ± standard deviation over four runs. The best results are shown in bold, and the second-best are underlined.                                                                                                
+
+> Model ALDH1 ADRB2 ESR_ago ESR_antago FEN1
+> FragGFN 0.0±0.03.8±7.50.0±0.00.0±0.00.0±0.0
+> FragGFN+SA 1.8±0.524 .5±13 .85.8±7.01.2±1.50.2±0.5
+> SynFlowNet 49 .2±10 .954 .0±25 .057 .2±25 .551 .5±14 .869 .8±17 .2
+> RGFN 41 .2±19 .347 .5±9.739 .5±15 .146 .5±18 .922 .5±7.0
+> RxnFlow 50 .2±3.063 .8±2.278 .2±9.560 .5±4.463 .2±6.3
+> HRFlowNet 59 .0±7.357 .5±12 .078 .2±12 .378 .5±8.164 .5±4.4
+
+Table 2: AiZynthFinder planning success rate (%, ↑) on the docking-selected top-100 molecules. Mean ± standard deviation over four runs. The best results are shown in bold, and the second-best are underlined.                                                                                    
+
+> Model ALDH1 ADRB2 ESR_ago ESR_antago FEN1
+> FragGFN −3.33 ∗−−−
+> FragGFN+SA 2.62 ±0.75 3.74 ±0.22 3.12 ±0.59 2.83 ±0.24 2.00 ∗
+> SynFlowNet 1.57 ±0.18 1.43 ±0.18 1.53 ±0.33 1.64 ±0.26 1.54 ±0.23
+> RGFN 1.48 ±0.06 1.37 ±0.14 1.39 ±0.16 1.54 ±0.19 1.68 ±0.18
+> RxnFlow 1.57 ±0.15 1.41 ±0.02 1.18 ±0.03 1.46 ±0.20 1.45 ±0.12
+> HRFlowNet 1.27 ±0.10 1.29 ±0.04 1.11 ±0.04 1.17 ±0.06 1.20 ±0.08
+
+Table 3: Planned retrosynthetic steps ( ↓). Mean ± standard deviation across runs containing at least one successful plan; “–” denotes no successful route and ∗ a single such run. The best results are shown in bold, and the second-best are underlined. 
+
+4.2 Target Docking Optimization Task 
+
+Task Setup and Baselines We select five protein targets from LIT-PCBA: ALDH1, ADRB2, ESR_ago, ESR_antago, and FEN1 (Tran-Nguyen, Jacquemard, and Rognan 2020). Uni-Dock (Yu et al. 2023), using the Vina scoring func-tion (Trott and Olson 2010), computes the docking score 
+
+Vvina (m) for each generated molecule. For HRFlowNet, we define the base multi-objective reward as follows: 
+
+Rbase (m | w) = wqed QED( m) − 0.1wvina Vvina (m), (8) where w = ( wqed , w vina ) is independently sampled for each trajectory from Dirichlet(0 .5, 0.5) . Following condi-tional multi-objective GFlowNet training (Jain et al. 2023), TB uses Rγ (τ | w)β ; the policy and learned log-normalizer are conditioned on w and the inverse temperature β, with these dependencies omitted for brevity. The factor −0.1 con-verts the typically negative Vina score into a positive compo-nent comparable in scale to QED. Only successfully docked molecules with Vvina < 0 use Equation 8; invalid conform-ers, docking failures, and nonnegative parsed scores are as-signed a fixed final TB log-reward of −100 after inverse-temperature scaling. We instantiate Rbase (m(τ )) in Equa-tion 7 with Rbase (m(τ ) | w) and use γstep = 0 .6 unless otherwise specified. For the ADRB2 BB-library scaling study, we randomly subsample the preprocessed 1.49 M-BB pool to construct 7K, 
+
+50 K, 200 K, and 750 K libraries, rebuilding the role-specific hierarchy at each size. All four runs at a given size use the same sampled BB subset. For the direct full-library comparison, HRFlowNet and RxnFlow use the same batch size and number of training iterations. Across all methods, targets, and runs, we request 
+
+64 ,000 generation attempts. Only unique, RDKit-valid termi-nal molecules with successful Uni-Dock scores are retained for downstream selection; all requested attempts, including invalid or docking-failed outputs, count toward the budget. We greedily construct a Vina-ranked top-100 set, requiring 
+
+QED( m) > 0.5 and a minimum Morgan–Tanimoto dis-tance greater than 0.5 from the selected set S. Tables 1–3 use this set. For the late-training pool (iterations 600 –999 ), Unique Valid Yield (UVY) is the number of distinct RDKit-valid molecules first discovered and successfully scored by Uni-Dock, divided by 25 ,600 generation attempts. Internal Diversity (IntDiv) is one minus the mean pairwise Morgan– Tanimoto similarity, averaged over five 1,000 -molecule sub-samples per run. The target-guided experiments reported here use four runs. The baselines share QED and −0.1Vvina as target-property Figure 3: Representative ADRB2 molecules and an explicit two-step forward route. (a) Four HRFlowNet outputs with Vina scores ( kcal /mol ) and QED values. (b) Recorded construction of M4 by aryl cyanation and isocyanate–amine addition. components while retaining their native reward construc-tions, auxiliary objectives, and other model-specific settings: 
+
+• SynFlowNet and RGFN. SynFlowNet (Cretu et al. 2025) retains its official 105 reaction templates. For RGFN (Koziarski et al. 2024), we use the authors’ re-leased implementation and replace its reaction and BB data with our 71 -template reaction space and the shared 
+
+7,000 -BB subset used for SynFlowNet and RGFN. Both models allow one to four reactions. 
+
+• RxnFlow. We use the official paper-code implemen-tation from the RxnFlow repository (Seo et al. 2025), with the same protein targets, full BB library, one-to-three-reaction setting, and metric protocol as HRFlowNet, while retaining its native reward transformations and other model-specific components. 
+
+• FragGFN and FragGFN+SA. FragGFN (Bengio et al. 2021) uses fragment-level actions without explicit reac-tion constraints; FragGFN+SA additionally includes the SA score as a synthesis-related objective. RxnFlow is the most directly matched full-library reaction-driven baseline. For retrosynthetic evaluation, all methods use identical AiZynthFinder settings and the same stock constructed from the complete preprocessed 1.49 M-BB library (Genheden et al. 2020). Planning succeeds when a complete route to the predefined stock is found; detailed settings are provided in the supplementary material. 
+
+Results and Discussion Tables 1–3 report Vina scores, AiZynthFinder planning success, and planned retrosynthetic route lengths across the five targets. 
+
+Docking and retrosynthetic recoverability. Fragment-based models achieve competitive docking scores but gener-ally lower AiZynthFinder planning success under the shared setup; the stronger planning performance of reaction-driven methods is consistent with construction from predefined re-actions and BBs. In the direct full-library comparison, HRFlowNet im-proves the macro-averaged Vina score over RxnFlow by                                                   
+
+> BB library Vina ↓UVY (%) ↑IntDiv ↑
+> 7K−11 .795 ±0.026 29 .69 ±4.19 0.854 ±0.005 50 K−12 .268 ±0.061 76 .59 ±4.41 0.858 ±0.005 200 K−12 .318 ±0.145 97 .95 ±0.70 0.865 ±0.006 750 K−12 .310 ±0.131 98 .91 ±0.33 0 .867 ±0.003
+> 1.49 M−12 .128 ±0.053 98 .55 ±0.41 0.862 ±0.004
+
+Table 4: ADRB2 BB-library sensitivity (mean ± standard deviation over four runs). Vina uses the diversity-constrained top-100; UVY and IntDiv use the late-training pool. Best results are in bold.                            
+
+> γstep Sprop ↑Gen. depth IntDiv ↑Plan. (%) ↑
+> 1.01.360 2.72 0.860 21 .70.81.475 1.45 0.860 53 .30.71.524 1.16 0.857 65 .20.6†1.535 1.06 0.857 70 .6
+> 0.51.516 1.04 0.858 67 .9
+
+Table 5: Reaction-depth discount sensitivity, macro-averaged over five targets and four runs. Here, Sprop (m) =QED( m) − 0.1Vvina (m). Gen. depth, IntDiv, and Plan. de-note mean generation depth, Morgan internal diversity, and planning success. Best results are bold; † denotes the default. 
+
+0.66 kcal /mol while maintaining comparable overall plan-ning success ( 67 .5% versus 63 .2% ). It matches or exceeds RxnFlow on four of five targets in planning success and yields shorter planned routes on all five. Table 3 reports the number of steps in successful AiZynthFinder plans, rather than the number of reactions executed during generation. Additional reward-matched comparisons and computa-tional costs are reported in the supplementary material. Figure 3 shows four RDKit-valid, structurally varied ADRB2 candidates with their Vina and QED values, along-side M4’s recorded two-step construction route. 
+
+Sensitivity to BB-library size. HRFlowNet yields a com-Figure 4: Training curves of Sprop for RxnFlow and HRFlowNet ( γstep ∈ { 1.0, 0.6}; default: 0.6). Lines show the mean smoothed by an exponentially weighted moving average (EWMA; α = 0 .2), and shading shows one standard deviation across four runs at each iteration.                                                                       
+
+> Exact Reactions ( ℓ)Random ALDH1 ADRB2 ESR_ago ESR_antago FEN1
+> 147 .75 45 .25 ±13 .96 17 .25 ±3.95 44 .75 ±11 .95 43 .00 ±5.10 33 .00 ±6.48 211 .25 19 .50 ±12 .82 29 .75 ±6.13 29 .75 ±13 .33 35 .75 ±9.00 44 .25 ±10 .78
+> 32.25 19 .50 ±2.65 13 .00 ±1.41 16 .00 ±3.16 23 .00 ±4.76 24 .25 ±7.63 40.50 8.50 ±0.58 8.75 ±2.75 6.75 ±3.30 8.00 ±3.56 8.75 ±6.70
+
+Table 6: AiZynthFinder planning success (%, ↑) at fixed reaction counts. Random: 400 molecules/count; target-driven: mean ±
+
+standard deviation over four runs ( 100 unique molecules/run after iteration 600 ). Column bests are bold. plete diversity-constrained top-100 set at every evaluated BB-library size (Table 4). UVY rises sharply through 200 K and then plateaus near 99% under the fixed generation budget; IntDiv remains high. Vina is non-monotonic, with its best mean at 200 K and competitive performance at 1.49 M. Larger libraries therefore broaden late-training discovery without guaranteeing better docking. 
+
+Reaction-depth discount ablation and sensitivity. To assess both the contribution of the reaction-depth discount and its sensitivity, we train HRFlowNet with γstep ∈{1.0, 0.8, 0.7, 0.6, 0.5} while holding all other settings fixed; 
+
+γstep = 1 removes the discount. For each target, setting, and run, Sprop and generation depth are averaged over unique, successfully scored molecules from iterations 600 –
+
+999 . IntDiv follows the same five-subsample protocol above, while planning success uses 100 randomly sampled unique molecules from the same pool. Table 5 reports macro-averages of five target means, each computed over four runs. Table 5 shows that removing the depth discount ( γstep =1) increases mean generation depth to 2.72 and reduces planning success to 21 .7% . Among the discounted settings, 
+
+γstep = 0 .6 achieves the highest observed macro-averaged 
+
+Sprop and planning success, while IntDiv remains stable across all settings ( 0.857 –0.860 ). A stronger discount at 
+
+γstep = 0 .5 reduces mean depth only marginally ( 1.06 to 
+
+1.04 ) while lowering both property score and planning suc-cess, making 0.6 the best observed trade-off. 
+
+Training convergence. Figure 4 shows that the default 
+
+γstep = 0 .6 attains the highest final Sprop on both displayed targets. The advantage is modest on ADRB2 but larger and persistent on FEN1. 
+
+4.3 Reaction Depth and Retrosynthetic Recoverability 
+
+We evaluate exact reaction counts ℓ ∈ { 1, 2, 3, 4}, with ℓ =4 extending the main one-to-three-reaction benchmark. We compare the supplementary random policy ( 400 molecules per ℓ) with target-driven models for each target–depth pair. Each of four runs contributes 100 unique post-iteration-600 
+
+molecules without docking-based top-k filtering. Table 6 shows that random-policy planning success falls from 47 .75% at ℓ = 1 to 0.50% at ℓ = 4 . The target-driven five-target mean similarly falls from 36 .65% to 31 .80% ,
+
+19 .15% , and 8.15% , although ADRB2 and FEN1 peak at 
+
+ℓ = 2 . The overall decline supports reaction depth as a coarse route-complexity proxy. 
+
+# 5 Conclusion 
+
+HRFlowNet combines hierarchical million-scale BB selec-tion with reaction-depth reward shaping. Across five tar-gets, it improves macro-averaged Vina over RxnFlow by 
+
+0.66 kcal /mol with comparable AiZynthFinder planning success. Fixed-depth results support reaction depth as a coarse route-complexity proxy. Acknowledgments 
+
+This work was supported by the Prevention and Con-trol of Emerging and Major Infectious Diseases-National Science and Technology Major Project (Project No. 2025ZD01904100), the National Natural Science Founda-tion of China (Grant No. 62602029), Beijing Natural Science Foundation (Grant No. L244009), and the National Natural Science Foundation of China (Grant No. 62271456). AI tools were used for grammar checking and language polishing. 
+
+# References 
+
+Bengio, E.; Jain, M.; Korablyov, M.; Precup, D.; and Bengio, Y. 2021. Flow network based generative models for non-iterative diverse candidate generation. In Advances in Neural Information Processing Systems , volume 34, 27381–27394. Bengio, Y.; Lahlou, S.; Deleu, T.; Hu, E. J.; Tiwari, M.; and Bengio, E. 2023. GFlowNet foundations. Journal of Machine Learning Research , 24(210): 1–55. Bickerton, G. R.; Paolini, G. V.; Besnard, J.; Muresan, S.; and Hopkins, A. L. 2012. Quantifying the chemical beauty of drugs. Nature Chemistry , 4(2): 90–98. Bradshaw, J.; Paige, B.; Kusner, M. J.; Segler, M.; and Hernández-Lobato, J. M. 2019. A model to search for syn-thesizable molecules. In Advances in Neural Information Processing Systems , volume 32, 7905–7917. Bradshaw, J.; Paige, B.; Kusner, M. J.; Segler, M.; and Hernández-Lobato, J. M. 2020. Barking up the right tree: An approach to search over molecule synthesis DAGs. In 
+
+Advances in Neural Information Processing Systems , vol-ume 33, 6852–6866. Button, A.; Merk, D.; Hiss, J. A.; and Schneider, G. 2019. Automated de novo molecular design by hybrid machine intelligence and rule-driven chemical synthesis. Nature Ma-chine Intelligence , 1(7): 307–315. Coley, C. W.; Rogers, L.; Green, W. H.; and Jensen, K. F. 2018. SCScore: Synthetic complexity learned from a reaction corpus. Journal of Chemical Information and Modeling ,58(2): 252–261. Cretu, M.; Harris, C.; Igashov, I.; Schneuing, A.; Segler, M.; Correia, B.; Roy, J.; Bengio, E.; and Lio, P. 2025. Syn-FlowNet: Design of diverse and novel molecules with syn-thesis constraints. In International Conference on Learning Representations .Cretu, M.; Harris, C.; Roy, J.; Bengio, E.; and Lio, P. 2024. SynFlowNet: Towards molecule design with guaranteed syn-thesis pathways. In ICLR Workshop on Generative and Ex-perimental Perspectives for Biomolecular Design .Durant, J. L.; Leland, B. A.; Henry, D. R.; and Nourse, J. G. 2002. Reoptimization of MDL keys for use in drug discovery. 
+
+Journal of Chemical Information and Computer Sciences ,42(6): 1273–1280. Ertl, P.; and Schuffenhauer, A. 2009. Estimation of syn-thetic accessibility score of drug-like molecules based on molecular complexity and fragment contributions. Journal of Cheminformatics , 1(1): 8. Gaiński, P.; Boussif, O.; Rekesh, A.; Shevchuk, D.; Parviz, A.; Tyers, M.; Batey, R. A.; and Koziarski, M. 2025. Scal-able and Cost-Efficient de Novo Template-Based Molecular Generation. In Advances in Neural Information Processing Systems , volume 38. Gao, W.; and Coley, C. W. 2020. The synthesizability of molecules proposed by generative models. Journal of Chem-ical Information and Modeling , 60(12): 5714–5723. Genheden, S.; Thakkar, A.; Chadimová, V.; Reymond, J.-L.; Engkvist, O.; and Bjerrum, E. 2020. AiZynthFinder: A fast, robust and flexible open-source software for retrosynthetic planning. Journal of Cheminformatics , 12(1): 70. Graff, D. E.; Shakhnovich, E. I.; and Coley, C. W. 2021. Ac-celerating high-throughput virtual screening through molec-ular pool-based active learning. Chemical Science , 12(22): 7866–7881. Guan, J.; Zhou, X.; Yang, Y.; Bao, Y.; Peng, J.; Ma, J.; Liu, Q.; Wang, L.; and Gu, Q. 2023. DecompDiff: Diffusion models with decomposed priors for structure-based drug design. In 
+
+International Conference on Machine Learning , volume 202, 11827–11846. Hartenfeller, M.; Zettl, H.; Walter, M.; Rupp, M.; Reisen, F.; Proschak, E.; Weggen, S.; Stark, H.; and Schneider, G. 2012. DOGS: Reaction-driven de novo design of bioactive compounds. PLoS Computational Biology , 8(2): e1002380. Jain, M.; Bengio, E.; Hernández-García, A.; Rector-Brooks, J.; Dossou, B. F. P.; Ekbote, C. A.; Fu, J.; Zhang, T.; Kilgour, M.; Zhang, D.; Simine, L.; Das, P.; and Bengio, Y. 2022. Bi-ological sequence design with GFlowNets. In International Conference on Machine Learning , volume 162, 9786–9801. Jain, M.; Raparthy, S. C.; Hernández-García, A.; Rector-Brooks, J.; Bengio, Y.; Miret, S.; and Bengio, E. 2023. Multi-objective GFlowNets. In International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , 14631–14653. Kim, H.; Lee, K.; Kim, C.; Lim, J.; and Kim, W. Y. 2024. DFRscore: Deep learning-based scoring of synthetic com-plexity with drug-focused retrosynthetic analysis for high-throughput virtual screening. Journal of Chemical Informa-tion and Modeling , 64(7): 2432–2444. Koziarski, M.; Rekesh, A.; Shevchuk, D.; van der Sloot, A.; Gaiński, P.; Bengio, Y.; Liu, C.-H.; Tyers, M.; and Batey, R. A. 2024. RGFN: Synthesizable molecular generation us-ing GFlowNets. In Advances in Neural Information Process-ing Systems , volume 37, 46908–46955. Lee, S.; Kreis, K.; Veccham, S. P.; Liu, M.; Reidenbach, D.; Peng, Y.; Paliwal, S. G.; Nie, W.; and Vahdat, A. 2025. GenMol: A drug discovery generalist with discrete diffusion. In International Conference on Machine Learning , volume 267, 33205–33226. Li, M.; Song, K.; He, J.; et al. 2025. Electron-density-informed effective and reliable de novo molecular design and optimization with ED2Mol. Nature Machine Intelligence , 7: 1355–1368. Malkin, N.; Jain, M.; Bengio, E.; Sun, C.; and Bengio, Y. 2022. Trajectory balance: Improved credit assignment in GFlowNets. In Advances in Neural Information Processing Systems , volume 35, 5955–5967. Malkin, N.; Lahlou, S.; Deleu, T.; Ji, X.; Hu, E. J.; Everett, K. E.; Zhang, D.; and Bengio, Y. 2023. GFlowNets and vari-ational inference. In International Conference on Learning Representations .Morgan, H. L. 1965. The generation of a unique machine description for chemical structures: A technique developed at Chemical Abstracts Service. Journal of Chemical Docu-mentation , 5(2): 107–113. Perez, E.; Strub, F.; de Vries, H.; Dumoulin, V.; and Courville, A. 2018. FiLM: Visual reasoning with a gen-eral conditioning layer. In AAAI Conference on Artificial Intelligence , 3942–3951. Qu, Y.; Qiu, K.; Song, Y.; Gong, J.; Han, J.; Zheng, M.; Zhou, H.; and Ma, W.-Y. 2024. MolCRAFT: Structure-based drug design in continuous parameter space. In International Con-ference on Machine Learning , volume 235, 41749–41768. RDKit. 2024. RDKit: Open-source cheminformatics. https: //www.rdkit.org/. Rogers, D.; and Hahn, M. 2010. Extended-connectivity fin-gerprints. Journal of Chemical Information and Modeling ,50(5): 742–754. Ruiz-Botella, M.; Sales-Pardo, M.; and Guimerà, R. 2026. A collaborative constrained graph diffusion model for the generation of realistic synthetic molecules. Nature Machine Intelligence , 8: 749–763. Schneuing, A.; Harris, C.; Du, Y.; Didi, K.; Jamasb, A.; Igashov, I.; Du, W.; Gomes, C.; Blundell, T. L.; Lio, P.; Welling, M.; Bronstein, M.; and Correia, B. 2024. Structure-based drug design with equivariant diffusion models. Nature Computational Science , 4(12): 899–909. Seo, S.; Kim, M.; Shen, T.; Ester, M.; Park, J.; Ahn, S.; and Kim, W. Y. 2025. Generative flows on synthetic pathway for drug design. In International Conference on Learning Representations .Seo, S.; Lim, J.; and Kim, W. Y. 2023. Molecular genera-tive model via retrosynthetically prepared chemical building block assembly. Advanced Science , 10(8): 2206674. Shen, T.; Seo, S.; Lee, G.; Pandey, M.; Smith, J. R.; Cherkasov, A.; Kim, W. Y.; and Ester, M. 2024. TacoGFN: Target-conditioned GFlowNet for structure-based drug de-sign. Transactions on Machine Learning Research , 2024. Tran-Nguyen, V.-K.; Jacquemard, C.; and Rognan, D. 2020. LIT-PCBA: An unbiased data set for machine learning and virtual screening. Journal of Chemical Information and Modeling , 60(9): 4263–4273. Trott, O.; and Olson, A. J. 2010. AutoDock Vina: Improving the speed and accuracy of docking with a new scoring func-tion, efficient optimization, and multithreading. Journal of Computational Chemistry , 31(2): 455–461. Vinkers, H. M.; de Jonge, M. R.; Daeyaert, F. F. D.; Heeres, J.; Koymans, L. M. H.; van Lenthe, J. H.; Lewi, P. J.; Tim-merman, H.; Van Aken, K.; and Janssen, P. A. J. 2003. SYN-OPSIS: Synthesize and optimize system in silico. Journal of Medicinal Chemistry , 46(13): 2765–2773. Viviano, J. D.; Younis, O. G.; Choi, S.; Schmidt, V.; Bengio, Y.; and Lahlou, S. 2026. torchgfn: A PyTorch GFlowNet library. arXiv:2305.14594. Yu, Y.; Cai, C.; Wang, J.; Bo, Z.; Zhu, Z.; and Zheng, H. 2023. Uni-Dock: GPU-accelerated docking enables ultralarge vir-tual screening. Journal of Chemical Theory and Computa-tion , 19(11): 3336–3345. Zhou, G.; Rusnac, D.-V.; Park, H.; Canzani, D.; Nguyen, H. M.; Stewart, L.; Bush, M. F.; Nguyen, P. T.; Wulff, H.; Yarov-Yarovoy, V.; Zheng, N.; and DiMaio, F. 2024. An artificial intelligence accelerated virtual screening platform for drug discovery. Nature Communications , 15(1): 7761. Supplementary Material A Data Preparation and Hierarchical Action Space 
+
+A.1 Building-block filtering and features 
+
+We start from the December 2025 Building Blocks Stock snapshot of the Enamine Comprehensive Catalog used in our experiments, containing 1,664 ,472 entries before fil-tering. SMILES are canonicalized and sanitized with RD-Kit (RDKit 2024). We retain a building block (BB) only when it (i) is RDKit-readable and contains only atoms in {B, C, N, O, F, P, S, Cl , Br , I}, (ii) matches at least one reactant-side SMARTS pattern in the reaction set, and (iii) admits successful feature computation. This procedure re-tains 1,491 ,685 unique BBs. Each retained BB is represented by a 1202-dimensional vector composed of a 1024-bit radius-2 Morgan finger-print (Morgan 1965), a 167-bit MACCS fingerprint (Du-rant et al. 2002), and 11 RDKit-computed physicochemi-cal descriptors. The descriptors are molecular weight, atom count, heavy-atom count, hydrogen-bond acceptor and donor counts, aromatic- and aliphatic-ring counts, LogP, topolog-ical polar surface area, rotatable-bond count, and fraction of sp 3 carbon atoms. All 11 descriptor values are standard-ized to zero mean and unit variance over the retained library before being concatenated with the binary fingerprints. 
+
+A.2 Reaction roles and recursive clustering 
+
+The reaction set contains 71 templates: 58 bimolecular and 13 unimolecular templates. Reactant queries are reserial-ized with RDKit, and exactly matching reactant SMARTS patterns are merged into a common reaction role . This pro-duces 104 unique roles. A BB is assigned to every role whose SMARTS query it matches; role sets therefore overlap, as de-scribed in the main paper. The template identity and the role matched by the current molecule are retained when defin-ing a reaction action, so actions associated with different template–role pairs remain distinct even when they share a role. Within each role set, we recursively apply bisecting k-means with k = 2 to the unified BB features. Oversized sub-sets are recursively divided until every leaf cluster contains at most 1500 members, satisfying the Kmax = 1500 leaf-action bound defined in the main paper. This process yields 10,042 role-specific leaf clusters. The representation of a cluster is the element-wise mean of the 1202-dimensional features of its members. 
+
+A.3 Candidate scoring and masking 
+
+RDKit PatternFingerprint converts each reactant and product query in a reaction SMARTS into a 1202-bit vector, matching the width of the BB features. A bimolecular reaction action concatenates the product fingerprint with the fingerprint of the complementary reactant role; a unimolecular action con-catenates its reactant and product fingerprints. Both reaction-action representations are therefore 2404-dimensional. Clus-ter and individual-BB candidates use 1202-dimensional cen-troid and BB representations, respectively. Type-specific en-coders map these representations to 256-dimensional keys, while the molecular Graph Transformer produces the initial 256-dimensional query q(1) .For the query q(j) at decision level j and candidate key ki
+
+at that level, reaction, cluster, unimolecular, and BB logits use the scaled dot product 
+
+ui = (q(j))⊤ki
+
+√256 . (S1) Termination is scored by a separate MLP applied to the molecular query. For FiLM conditioning between levels, let 
+
+h be the selected reaction representation before cluster se-lection or the selected cluster representation before BB se-lection. The query is updated by 
+
+q(j+1) = αFiLM (h) ⊙ q(j) + δFiLM (h). (S2) Unimolecular reactions and termination compete with BB choices in the same leaf-level softmax. Every softmax is normalized only over valid candidates. Reaction masks enforce template applicability and the max-imum reaction depth. A selected bimolecular action restricts clusters to its complementary role, and the selected cluster restricts the BB candidates. Termination is masked until at least one reaction has been executed. At the source, the selection of a role-specific cluster and a BB defines a labelled initial action. Selecting the same BB through different roles defines distinct actions, both at initialization and when selecting a BB as a later reactant. The initial role is retained as context for the first reaction and determines its candidate reactant roles. When a later leaf decision selects a BB, the model simulates the chosen reac-tion. Its product becomes the current molecule for the next stage, whose candidates are determined from that product. The selected BB’s role applies to the current reaction only. A complete forward trajectory records its labelled initial action and subsequent macro-actions, including its termina-tion decision. If a unimolecular reaction or termination is chosen after a bimolecular reaction and cluster have been selected, the selected prefix remains part of the macro-action label. Such labels distinguish forward paths even when they produce the same molecular outcome. Only executed chem-ical reactions contribute to the reaction count ℓ(τ ).SCENT uses a cost-guided backward policy and a dynamic building-block library that can reuse high-reward intermedi-ates (Gaiński et al. 2025). HRFlowNet uses a reaction-role hierarchy to select building blocks from the preprocessed li-brary and applies a reaction-depth discount to favor shorter generation routes. 
+
+# B Labelled Trajectories and the Full-Path Backward Factor 
+
+B.1 Reverse-route enumeration and backward factor 
+
+For a terminal molecule m, reverse applications of the re-action templates enumerate complete decompositions into the preprocessed BB stock within the same maximum route depth as forward generation. In a bimolecular reverse step, at least one recovered reactant must belong to the stock. If only one reactant is in stock, the search can continue from the other reactant. Unimolecular reverse steps can also be followed recursively. Stock membership is determined by canonical SMILES. Let Erev (m) denote the complete route records returned by this enumeration. Let Lrev (m) be the set of enumerated reaction counts and crev  
+
+> ℓ
+
+(m) the number of records with ℓ
+
+reactions. The total reverse-route count is 
+
+Nrev (m) = |E rev (m)| = X 
+
+> ℓ∈L rev (m)
+
+crev  
+
+> ℓ
+
+(m). (S3) In the original HRFlowNet experiments, the term used in the TB denominator for a complete forward trajectory ending at m is the fixed full-path factor 1/N rev (m) when 
+
+Nrev (m) > 0. It contributes − log Nrev (m) once per tra-jectory in log space. The reverse-route count approximates the multiplicity of labelled forward paths. The reverse-route count is based on the complete decompositions returned by reverse enumeration. Forward paths are distinguished by their sequences of labelled actions. 
+
+B.2 Molecule-level target weighting 
+
+Fix (w, β ) and let F(m) be the set of complete labelled forward trajectories ending at molecule m. The probability 
+
+PF (τ | w, β ) is the product of the selected macro-action probabilities, including initialization and termination. The molecule-level probability sums these probabilities: 
+
+PF (m | w, β ) = X 
+
+> τ∈F (m)
+
+PF (τ | w, β ). (S4) For Nrev (m) > 0, suppose the TB relation holds for every trajectory in F(m) at the fixed condition. With the full-path backward factor, trajectory balance gives 
+
+Z(w, β )PF (τ | w, β ) = eR(τ | w, β )
+
+Nrev (m) . (S5) The same Z(w, β ) applies to all trajectories at this con-dition. Summing over F(m) gives the molecule-level target relation 
+
+Z(w, β )PF (m | w, β ) = 
+
+X 
+
+> τ∈F (m)
+
+eR(τ | w, β )
+
+Nrev (m) . (S6) The inverse reverse-route count is constant across forward trajectories to the same molecule. The sum retains the TB reward for each distinct labelled trajectory. Equation (S6) describes the target under exact TB for the fixed condition. Empirical sampling frequencies depend on how closely the learned policy satisfies this relation. 
+
+# C Model and Training Details 
+
+C.1 Network configuration 
+
+The molecular query tower is a four-layer Graph Transformer with a 256-dimensional hidden representation and four at-Table S1: HRFlowNet model and training configuration for the experiments reported in the main text.                         
+
+> Setting Value Graph Transformer 4 layers; hidden size 256; 4 heads Candidate-key dimension 256 Training iterations 1000 Batch size 64 trajectories Default reaction-count range 1–3 Adam learning rates Policy: 10 −4;log Z:10 −3
+> Preference distribution Dirichlet (0 .5,0.5)
+> Reward inverse temperature βUniform [16 ,64]
+> Default γstep 0.6 Full-path backward factor 1/N rev (m)for Nrev (m)>0
+> (Section B) Failed/nonnegative docking log-reward
+> −100
+> Runs 4
+
+tention heads. Atom and bond inputs use standard categori-cal molecular-graph features. Candidate MLPs produce 256-dimensional keys. Selected reaction-action and cluster rep-resentations condition the next decision level through FiLM (Perez et al. 2018). Table S1 summarizes the remaining training configuration. Unless explicitly varied in the reaction-depth study, the same configuration is used for all five targets. 
+
+C.2 Conditional reward 
+
+For a trajectory τ terminating at molecule m(τ ) after ℓ(τ )
+
+reactions, the two-dimensional discounted reward vector is 
+
+rγ (τ ) = γℓ(τ )step [QED( m(τ )) , −0.1Vvina (m(τ ))] . (S7) The policy and the learned log-normalizer are conditioned on 
+
+(w, β ). We write the log-normalizer as log Z(w, β ). During training, each trajectory draws w = ( wqed , w vina ) indepen-dently from Dirichlet(0 .5, 0.5) . The same uniform distri-bution over [16 , 64] is used to sample β for all targets and discount settings. For a successful docking result with Vvina (m(τ )) < 0,define the scalar route reward as Rγ (τ | w) = w⊤rγ (τ ).The reward entering TB is 
+
+eR(τ | w, β ) = Rγ (τ | w)β . (S8) Invalid conformers, docking failures, and nonnegative parsed Vina scores receive a final TB log-reward log eRfail =
+
+−100 , so eRfail = exp( −100) . This assignment is made di-rectly in the final log-reward space. 
+
+C.3 Training procedure 
+
+At each training iteration, the conditional hierarchical pol-icy samples a batch of complete macro-action trajectories and records their forward log-probabilities. QED and Uni-Dock scores determine the terminal property components. The reaction-count discount, inverse temperature, and failure assignment give the final TB log-reward for each trajectory. Table S2: Docking-box centers derived from the reference ligands. Coordinates are in Å.                   
+
+> Target xyz
+> ALDH1 34.43 -16.88 13.77 ADRB2 -1.96 -12.27 -48.98 ESR_ago -35.22 4.64 20.78 ESR_antago 17.85 35.51 52.49 FEN1 -17.19 -5.05 0.62
+
+With the trajectory’s full-path backward factor, its forward log-probability and final log-reward enter the same TB loss. An Adam update jointly optimizes the hierarchical policy, including the shared Graph Transformer, and the conditional log-normalizer log Z(w, β ).
+
+# D Experimental Protocol 
+
+D.1 Uni-Dock scoring 
+
+We use five targets from LIT-PCBA (Tran-Nguyen, Jacque-mard, and Rognan 2020). For every generated SMILES, RDKit first generates a three-dimensional conformer with srETKDGv3 and random seed 1. Uni-Dock Tools then runs the unidock_pipeline with the Vina scoring function (Yu et al. 2023; Trott and Olson 2010), one output pose, seed 1, and search_mode=balance . The docking box center is the mean coordinate of the atoms in the corre-sponding LIT-PCBA reference ligand. The pipeline default box extent used in the experiments is 22 .5 Å along each axis. The centers are listed in Table S2. Invalid conformers, failed docking jobs, and nonnegative parsed scores are flagged as unsuccessful. During training they receive the failure reward specified in Section C.2. Unsuccessful attempts are excluded from downstream molecular selection. 
+
+D.2 Candidate generation and common selection 
+
+For each method, target, and run in the main compari-son, we request 64 ,000 generation attempts. Invalid con-formers, docking failures, and nonnegative-score attempts count toward this requested-attempt budget but do not en-ter the successful-molecule set. The common postprocessing pipeline retains unique, RDKit-valid molecules with suc-cessful Uni-Dock scores and QED > 0.5, then greedily constructs a Vina-ranked set while enforcing a minimum Morgan–Tanimoto distance greater than 0.5 from the selected set. Unless stated otherwise, evaluation uses the resulting top 100 molecules. The budget is defined on requested attempts rather than successful molecules. For library scaling, Vina, QED, and planning success use the selected top 100. Unique valid yield and diversity statistics use the late-training pool from the final 400 training iterations. The unweighted property score used for the reward curves and reaction-depth sensitivity analysis is 
+
+Sprop (m) = QED( m) − 0.1Vvina (m). (S9) This diagnostic score is evaluated before applying preference weights, reaction-depth discounting, or inverse-temperature scaling. 
+
+D.3 Baseline alignment 
+
+All methods use QED and −0.1Vvina as target-property com-ponents and share the downstream evaluation protocol. Rxn-Flow uses its official implementation with the complete pre-processed BB library. SynFlowNet and RGFN use the same randomly selected 7000-BB subset, with 105 and 71 reaction templates, respectively. The fragment-based baselines retain their original generation spaces. Table S3 summarizes the resulting comparison settings. 
+
+D.4 AiZynthFinder evaluation 
+
+Retrosynthetic planning uses AiZynthFinder v4.4.1 (Gen-heden et al. 2020) with the uspto expansion and filter poli-cies. All methods share a custom stock constructed from the complete preprocessed library of 1,491,685 building blocks. The remaining search settings use the defaults in v4.4.1. Planning success is the fraction of evaluated molecules for which is_solved is true, indicating that the search found a complete route to the predefined stock. We read 
+
+number_of_steps for solved molecules only. For the main comparison, we average the step counts within each run over solved molecules and report the mean and standard deviation of those run means across runs containing at least one solved molecule. Forward generation depth counts the chemical reactions executed during molecule construction. The main comparison and the building-block library scal-ing study evaluate planning on the diversity-constrained, Vina-ranked top 100 for each run. The discount-sensitivity study evaluates planning on 100 unique molecules randomly sampled from the successfully scored pool in iterations 600– 999 for each target, discount, and run. The next subsection describes the planning samples collected at exact forward reaction counts. 
+
+D.5 Fixed reaction-count evaluation 
+
+We evaluated molecules generated by carrying out ex-actly one, two, three, or four chemical reactions. The target-independent random policy contributed 400 unique molecules at each reaction count. The random policy starts from a randomly selected building block and, at each subse-quent step, samples an applicable reaction template and any required compatible co-reactant. For target-guided HRFlowNet, each of four runs per target and reaction count contributed 100 unique molecules sam-pled from the final 400 training iterations. This sample was collected without docking-based top-k selection. We report the fraction of molecules solved by AiZynthFinder. For each target and reaction count, Table 6 of the main text summa-rizes the mean and standard deviation of the four run-level success percentages. 
+
+# E Extended Results for the Original Experiments 
+
+E.1 Building-block-library scaling 
+
+We evaluate the effect of the available BB-library size on ADRB2 using libraries of 7K, 50K, 200K, 750K, and 1.49M BBs. Each setting uses four runs and the same training and Table S3: Generation settings for the original comparison reported in the main text. “Full” denotes the 1,491 ,685 -BB preprocessed library. 
+
+Method Generation space Reaction templates BB set Reaction count FragGFN Fragment based — Native fragments Model specific FragGFN+SA Fragment based — Native fragments Model specific SynFlowNet Reaction driven 105 (native configuration) Shared 7000 subset 1–4 RGFN Reaction driven 71 Shared 7000 subset 1–4 RxnFlow Reaction driven Official configuration Full 1–3 HRFlowNet Hierarchical reaction driven 71 Full 1–3 
+
+Table S4: ADRB2 property, yield, and planning results across BB-library sizes. Values are mean ± standard deviation over four runs. Vina, QED, and planning success (Plan.) use the diversity-constrained top 100; UVY uses the late-stage pool.                             
+
+> BB library Vina ↓QED ↑UVY (%) ↑Plan. (%) ↑
+> 7K −11 .795 ±.026 .698 ±.010 29 .69 ±4.19 68 .50 ±19 .82
+> 50K −12 .268 ±.061 .696 ±.006 76 .59 ±4.41 16 .75 ±5.06
+> 200K −12 .318 ±.145 .680 ±.010 97 .95 ±.70 23 .75 ±9.95
+> 750K −12 .310 ±.131 .693 ±.022 98 .91 ±.33 25 .75 ±14 .22
+> 1.49M −12 .128 ±.053 .703 ±.012 98 .55 ±.41 57 .50 ±12 .04
+
+Table S5: ADRB2 molecular and scaffold diversity across BB-library sizes. IntDiv, unique scaffold count ( Nscaf ), and scaffold diversity (ScafDiv) use five late-stage subsamples per run. Values are mean ± standard deviation over four runs. 
+
+BB library IntDiv ↑ Nscaf ↑ ScafDiv ↑
+
+7K .854 ±.005 968 .8±4.9 .969 ±.005 
+
+50K .858 ±.005 984 .0±2.5 .984 ±.003 
+
+200K .865 ±.006 977 .9±7.2 .978 ±.007 
+
+750K .867 ±.003 975 .6±18 .8 .976 ±.019 
+
+1.49M .862 ±.004 962 .8±7.2 .963 ±.007 
+
+postprocessing protocol. For each reduced size, the same randomly sampled BB subset is shared across the four runs, and the role-specific hierarchy is rebuilt for that subset. Vina and QED are computed on the diversity-constrained top-100 molecules. Unique valid yield (UVY) is the number of dis-tinct RDKit-valid molecules first discovered and successfully scored by Uni-Dock during the final 400 training iterations, divided by 25 ,600 generation attempts. Internal diversity, defined as one minus the mean pairwise Morgan–Tanimoto similarity, and Bemis–Murcko scaffold diversity are com-puted on five random 1,000-molecule subsamples from the same late-stage pool within each run. Planning success is evaluated on the same diversity-constrained top-100 sets as Vina and QED. Tables S4 and S5 extend the compact scaling table in the main paper with QED, scaffold statistics, and planning success. Increasing the library from 7K to 200K sharply improves both docking and UVY. Beyond 200K, UVY largely sat-urates while molecular and scaffold diversity remain high, and the best mean Vina score occurs at 200K rather than 1.49M. Performance therefore does not improve monotoni-cally under a finite training budget. Planning success is like-wise non-monotonic, showing that a larger available BB li-brary alone does not guarantee easier retrosynthetic recovery among docking-ranked candidates. 
+
+E.2 Target-wise reaction-depth discount sensitivity 
+
+Evaluation protocol. We train HRFlowNet with γstep ∈{1.0, 0.8, 0.7, 0.6, 0.5} independently for each target. The common property score and generation depth are computed over the unique, successfully scored molecules generated during iterations 600–999 in every run. Internal and scaffold diversity follow the five-subsample protocol used in the scal-ing study. Planning success uses the random 100-molecule sample described in Section D.4. Tables S6 and S7 report mean and standard deviation over four runs for every tar-get. These target-wise values underlie the macro averages reported in the main paper. Across targets, setting γstep < 1 sharply reduces genera-tion depth and improves planning success. The best target-wise value varies, but γstep = 0 .6 provides the strongest macro-level balance: it attains the best macro-averaged prop-erty score and planning success reported in the main paper, whereas the stronger discount at 0.5 provides only a small additional reduction in mean depth. The target-wise standard deviations also show why se-lecting the default from a single target would be unreliable. Within each target, the difference between the highest and lowest mean IntDiv across the five discounts is at most 0.012. The mean ScafDiv across discounted settings ranges from 0.963 to 0.999. The reductions in route depth and im-provements in planning success are not accompanied by an observed collapse in molecular or scaffold diversity. 
+
+Training curves for all targets. Figure S1 extends the training-convergence figure in the main paper to all five tar-gets. Curves report the common unweighted Sprop rather than the conditional training reward, allowing direct comparison across methods and reward conditions. For HRFlowNet, the figure contrasts the default depth discount ( γstep = 0 .6) with no depth discount ( γstep = 1 .0). Lines show the exponen-tially weighted moving average (EWMA) of the four-run mean with α = 0 .2; shaded regions show one standard devi-ation across runs at each iteration. Table S6: Target-wise sensitivity to the reaction-depth discount. Property score and planning success are higher-is-better; generation depth is the number of forward reactions executed by HRFlowNet. Bold marks the best mean property score and planning success within each target. 
+
+Metric Target γstep = 1 .0 γstep = 0 .8 γstep = 0 .7 γstep = 0 .6 γstep = 0 .5
+
+Sprop 
+
+ADRB2 1.512 ±.012 1.605 ±.045 1.611 ±.024 1.602 ±.027 1.611 ±.041 
+
+ALDH1 1.370 ±.014 1.485 ±.013 1.540 ±.029 1.533 ±.020 1.538 ±.022 
+
+ESR_ago 1.440 ±.002 1.549 ±.018 1.584 ±.048 1.615 ±.006 1.623 ±.026 
+
+ESR_antago 1.345 ±.041 1.504 ±.048 1.585 ±.010 1.598 ±.016 1.519 ±.025 
+
+FEN1 1.134 ±.022 1.232 ±.047 1.302 ±.017 1.327 ±.035 1.289 ±.024 
+
+Gen. depth ADRB2 2.60 ±.02 1.20 ±.04 1.06 ±.01 1.04 ±.00 1.03 ±.01 
+
+ALDH1 2.77 ±.03 1.62 ±.02 1.23 ±.02 1.08 ±.02 1.05 ±.01 
+
+ESR_ago 2.66 ±.01 1.36 ±.05 1.12 ±.04 1.05 ±.01 1.04 ±.00 
+
+ESR_antago 2.79 ±.08 1.49 ±.11 1.18 ±.01 1.08 ±.01 1.04 ±.00 
+
+FEN1 2.78 ±.08 1.58 ±.12 1.23 ±.03 1.07 ±.01 1.04 ±.00 
+
+Plan success (%) ADRB2 23 .5±3.3 43 .2±14 .4 60 .0±13 .4 66 .5±1.7 53 .8±18 .0
+
+ALDH1 21 .0±7.0 53 .8±10 .7 61 .2±6.3 62 .2±3.3 67 .2±1.0
+
+ESR_ago 21 .8±5.4 64 .8±5.2 71 .8±7.3 74 .0±8.7 76 .2±14 .2
+
+ESR_antago 18 .2±9.8 55 .5±9.0 71 .5±2.4 76 .2±2.9 70 .8±6.4
+
+FEN1 23 .8±2.6 49 .2±3.9 61 .2±4.4 73 .8±8.9 71 .2±2.6
+
+Table S7: Target-wise molecular and scaffold diversity in the reaction-depth-discount study. IntDiv denotes Morgan-fingerprint internal diversity and ScafDiv denotes the fraction of unique Bemis–Murcko scaffolds in the late-stage subsamples. Values are mean ± standard deviation over four runs. 
+
+Metric Target γstep = 1 .0 γstep = 0 .8 γstep = 0 .7 γstep = 0 .6 γstep = 0 .5
+
+IntDiv ADRB2 .857 ±.005 .865 ±.003 .864 ±.005 .862 ±.004 .865 ±.004 
+
+ALDH1 .864 ±.002 .862 ±.004 .856 ±.005 .857 ±.004 .856 ±.001 
+
+ESR_ago .857 ±.002 .856 ±.004 .851 ±.008 .855 ±.004 .851 ±.007 
+
+ESR_antago .864 ±.002 .857 ±.003 .852 ±.003 .853 ±.003 .859 ±.003 
+
+FEN1 .861 ±.003 .860 ±.003 .859 ±.002 .858 ±.004 .857 ±.003 
+
+ScafDiv ADRB2 .890 ±.016 .977 ±.015 .973 ±.015 .963 ±.007 .977 ±.015 
+
+ALDH1 .992 ±.006 .998 ±.001 .997 ±.001 .994 ±.002 .996 ±.002 
+
+ESR_ago .962 ±.005 .990 ±.001 .991 ±.004 .991 ±.003 .990 ±.002 
+
+ESR_antago .991 ±.006 .995 ±.003 .994 ±.001 .993 ±.003 .993 ±.002 
+
+FEN1 .998 ±.002 .999 ±.001 .995 ±.005 .996 ±.003 .994 ±.003 
+
+# F Reward-Matched Comparisons and Computational Cost 
+
+In the additional ADRB2 comparison, both methods used the same building-block set, reaction templates, property rewards, and top-100 selection rules. We evaluated each method with reaction-depth discounts γstep of 1.0 and 0.6. During migration to the A800 setup for the rebuttal ex-periments, we rebuilt the building-block hierarchy. These HRFlowNet runs used the refactored implementation with 10,025 clusters and a full-path TB backward factor of 1 (PB=none ). The original full-library HRFlowNet experi-ments used 10,042 clusters and the reverse-route-count fac-tor 1/N rev (m). RxnFlow retained its native backward policy and building-block subsampling. Because the encoders and backward factors differ, the observed differences apply to these framework configurations. Table S8 reports the selected top-100 results and training costs. Table S9 summarizes all unique successfully docked molecules from the same runs. Starting from the input SDF, preparing the building-block data and the 10,025-cluster hierarchy for the refactored HRFlowNet took 49 min 23 s. The sampled peak CPU pro-portional set size (PSS) of the preprocessing process group was 8.53 GiB. The prepared data and hierarchy can be reused when the building blocks, reaction templates, and prepro-cessing settings are fixed. Figure S1: Training curves of the common property score Sprop on all five targets. Each panel shows the RxnFlow baseline and two HRFlowNet settings from the original experiments, γstep = 1 .0 and γstep = 0 .6. Lines denote the EWMA-smoothed four-run mean ( α = 0 .2), and shading denotes one standard deviation across runs at each iteration. Table S8: ADRB2 reward-matched comparison and training costs. 
+
+Diversity-constrained top 100 Training cost Method γstep 
+
+Mean Vina (kcal/mol) Mean QED Mean forward reactions One-step (%) Wall time (h) Peak GPU memory (GiB) RxnFlow 1.0 -11.742 0.6442 1.71 52 11.11 6.64 RxnFlow 0.6 -12.110 0.6751 1.02 99 10.03 7.18 HRFlowNet (refactored, PB=none ) 1.0 -12.059 0.6841 2.49 10 12.62 16.87 HRFlowNet (refactored, PB=none ) 0.6 -12.243 0.7027 1.01 99 11.78 17.64 Each condition used one seed and 64,000 generation attempts. Molecular scores and forward reaction counts are reported for the diversity-constrained top 100 selected from the successful, deduplicated pool. Training wall time sums the elapsed time of the training segments and includes docking. GPU memory is the sampled peak attributed to the training process group, including its scoring subprocesses. Each run used one NVIDIA A800 80 GB GPU. 
+
+Table S9: ADRB2 generation statistics before top-100 selection. 
+
+Method γstep 
+
+Unique successfully docked molecules Mean forward reactions Mean Vina (kcal/mol) RxnFlow 1.0 59,878 1.808 -8.178 RxnFlow 0.6 60,489 1.055 -8.595 HRFlowNet (refactored, PB=none ) 1.0 62,461 2.552 -8.300 HRFlowNet (refactored, PB=none ) 0.6 62,698 1.119 -8.533 Both means use all unique molecules successfully docked during each run, before QED and diversity filtering. The reaction count is the number of reactions executed during forward generation. The planning lengths in Table 3 of the main paper are the step counts of successful AiZynthFinder plans. 
+
+# G Software and Computing Environment 
+
+Training and Uni-Dock scoring for the main-paper experi-ments were performed on a server running Ubuntu 24.04.4 LTS with two Intel Xeon Platinum 8357B CPUs at 2.70 GHz (64 physical cores and 128 logical CPUs in total), 251.5 GiB of system memory, and three NVIDIA GeForce RTX 4090 GPUs. Each GPU reported 49,140 MiB (approximately 48 GiB) of device memory, and each training or Uni-Dock run used a single GPU. The NVIDIA driver version was 570.211.01. The training environment used Python 3.10.19, PyTorch 2.9.1 with a CUDA 12.8 build, PyTorch Geomet-ric 2.7.0, torchgfn 2.3.1, RDKit 2023.9.6, and Uni-Dock Tools 0.0.1. Retrosynthetic evaluation was performed on the same op-erating system with Python 3.12.13, AiZynthFinder 4.4.1, RDKit 2023.9.6, and ONNX Runtime 1.26.0.

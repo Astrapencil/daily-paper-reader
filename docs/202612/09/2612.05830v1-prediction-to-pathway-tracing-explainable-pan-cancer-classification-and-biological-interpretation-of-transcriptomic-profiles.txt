@@ -1,0 +1,593 @@
+Title: Prediction-to-Pathway Tracing: Explainable Pan-Cancer Classification and Biological Interpretation of Transcriptomic Profiles
+
+URL Source: https://arxiv.org/pdf/2612.05830v1
+
+Published Time: Fri, 04 Dec 2026 03:27:26 GMT
+
+Number of Pages: 24
+
+Markdown Content:
+# PREDICTION -TO -P ATHWAY TRACING : E XPLAINABLE 
+
+# PAN -C ANCER CLASSIFICATION AND BIOLOGICAL INTERPRETATION OF TRANSCRIPTOMIC 
+
+# PROFILES 
+
+Keniel Peart 
+
+School of Electronics and Computer Science University of Southampton Southampton, United Kingdom 
+
+k.peart@soton.ac.uk 
+
+Joanna Grundy 
+
+School of Electronics and Computer Science University of Southampton Southampton, United Kingdom 
+
+j.grundy@soton.ac.uk 
+
+December 4, 2026 
+
+## ABSTRACT 
+
+Gene-level attribution is widely used to interpret transcriptomic cancer classifiers, yet the biological relevance of attribution-derived gene sets is difficult to separate from the effects of expression abundance. We present Prediction-to-Pathway Tracing, a framework that evaluates gene-level explanations through functional enrichment, expression-based comparisons, model randomisation and feature perturbation. A convolution-and-attention classifier trained on all 60,660 annotated gene features of TCGA RNA-seq profiles reaches 93.1% test accuracy over 33 tumour types and 93.6% when normal tissue is included, comparable to logistic regression on principal components. We compare gradient saliency, gradient ×input and integrated gradients with model-independent expression rankings, untrained networks and expression-matched random genes at equal gene-set size and with identical filtering. Gradient ×input recovers established tissue-of-origin markers such as KLK3, ALB, TG and SFTPB and gives 54 associations with MSigDB perturbation signatures at FDR < 0.05 , compared with a mean of 14.9 for expression-matched random gene sets; plain saliency gives none. Mean-expression rankings and attributions of untrained networks, however, also yield significant, type-specific and tissue-concordant associations above the same null. Feature perturbation distinguishes the trained attribution rankings from these controls: with rankings derived from validation samples, replacing the ten highest-ranked genes per tumour type in test samples lowers the classification margin by 28.6 and 29.3 logits for gradient ×input and integrated gradients, against 19.9 for an untrained network, 17.1 for mean expression and less than 1 for saliency and expression-matched random genes. Attribution-derived marker sets show limited agreement across model configurations and random initialisations (mean Jaccard indices 0.20 and 0.23), and for a model trained on log-transformed expression the attribution method yielding the strongest enrichment does not identify the genes with the greatest perturbation effect. Functional enrichment alone is therefore insufficient to establish that an explanation reflects the classifier; biological interpretation should combine expression-aware controls with direct tests of model dependence, and the recovered signatures predominantly reflect tissue identity rather than malignancy-specific processes. 
+
+Keywords Explainable AI · pan-cancer classification · transcriptomics · feature attribution · gene-set enrichment ·
+
+TCGA 
+
+## 1 Introduction 
+
+RNA sequencing measures the expression of every annotated gene in a tumour sample, and classifiers trained on The Cancer Genome Atlas (TCGA) predict tumour type from these profiles with accuracies above 90% [1–3]. When such a arXiv:2612.05830v1 [cs.LG] 3 Dec 2026 A PREPRINT - D ECEMBER 4, 2026 1 Classify 2 Attribute 3 Trace 4 Control   
+
+> conv. compression self-attention
+> RNA-seq 60,660 genes classifier 33 types grad. × input per sample class-mean gene-effect score markers score > 0.5 CGP enrichment BH-FDR
+> observed
+> uniform random genes expression-matched genes, untrained nets, expression
+> equal list size and filter; specificity, concordance, perturbation
+
+Figure 1: Prediction-to-pathway tracing. A TCGA RNA-seq profile is classified; per-sample gradient ×input attributions are averaged into a gene-effect score for each tumour type; genes above a threshold become markers, which are tested for enrichment in MSigDB CGP signatures with false-discovery-rate correction. Every ranking is then compared with expression-matched random genes, model-free expression rankings and untrained networks, and tested for faithfulness by replacing its top genes. classifier is used to study tumour biology rather than only to label samples, the question is which genes it relies on and whether those genes form biologically coherent programmes. Gene-level attribution methods answer the first part by assigning each input gene a score for each prediction [4–7], and gene-set enrichment analysis is the standard way to answer the second [8]. Combining the two raises three problems that are rarely tested together. First, attribution methods differ in what they measure, and an attribution can look plausible while depending little on the trained model [9, 10]. Second, per-sample attributions must be aggregated into a gene list per class, and the aggregation rule determines how long that list is and, as a consequence, how many gene sets it overlaps by chance. Third, a list of genes that separate tumour types can often be obtained without any model, from mean expression or differential expression, so an attribution-derived list is informative only if it is compared with those simpler rankings and with random gene sets matched for size and expression [11]. We evaluate whether gene-level explanations of a pan-cancer classifier identify biologically relevant signatures, and how the attribution method affects that evaluation. We train a convolution-and-attention classifier on all 60,660 genes of TCGA RNA-seq profiles, with 33 tumour types (Task A) and with 33 tumour types plus pooled normal tissue (Task B). For every test sample we compute gene attributions, average them per tumour type, select marker genes, and test the markers for enrichment in the 3,384 chemical and genetic perturbation (CGP) signatures of MSigDB [12] against random gene sets of the same size (Figure 1). We then hold the number of genes per tumour type fixed and compare gradient ×input, integrated gradients and plain saliency with mean-expression and differential-expression rankings, with gradient ×input on untrained networks, and with expression-matched random genes, and we measure how strongly the classifier depends on each ranking by replacing the selected genes and recording the change in its classification margin. With identical filtering, the trained attributions, the untrained networks and mean expression all exceed expression-matched nulls in type-specific and tissue-concordant associations, so enrichment alone does not distinguish trained attributions from model-independent rankings; under a feature-replacement protocol, the perturbation test does separate them, and input-weighted attributions produce the largest changes in the model’s predictions. The contributions of this work are threefold: 1. Prediction-to-Pathway Tracing, a framework that combines full-transcriptome cancer classification, gene-level attribution, class-specific marker selection and statistically controlled functional enrichment (Section 3). 2. An evaluation protocol for attribution-derived gene sets that accounts for gene-set size, expression abundance and model dependence, through expression-matched random genes, model-free expression rankings and model randomisation (Section 3.7). 3. A systematic evaluation across 33 tumour types of how the attribution method, the aggregation rule, the input transformation and the model configuration change the biological interpretation (Sections 5 and 5.7). It identifies expression abundance as a confounder of enrichment-based evaluation and separates recurring tissue-of-origin signatures from model-dependent explanations. 2A PREPRINT - D ECEMBER 4, 2026 Table 1: Datasets. Splits are stratified by class; class-weighted sampling is used during training.             
+
+> Task Classes Train Validation Test A: tumour types 33 5,091 2,181 3,118 B: tumour types + normal 34 5,450 2,336 3,336
+
+## 2 Related Work 
+
+Pan-cancer classification from expression. Classical pipelines select a subset of genes by statistical filtering or search heuristics and then train support vector machines, random forests or nearest-neighbour classifiers [13–16]. Deep networks remove the selection step: Mostavi et al. [2] trained one- and two-dimensional convolutional networks on 7,091 TCGA genes, Divate et al. [3] trained a dense network on TCGA and reported that its informative genes reflect tissue of origin, and attention models have been applied to high-dimensional expression without feature selection [17]. Foundation models pretrained on single-cell transcriptomes treat genes as tokens [18]; at 60,660 genes per bulk sample such tokenisation is expensive, and our network instead compresses the profile into a few learned tokens before attention. Our classifier performs comparably to these models and provides the predictive model for the attribution analysis. 
+
+Attribution methods and their evaluation. Gradient saliency [4], gradient ×input [5], DeepLIFT [19], integrated gradients [6] and SHAP [7] assign importance to input features; Ancona et al. [20] relate the gradient-based methods formally. Their outputs can be insensitive to the model parameters [9], and in genomics their agreement with known biology varies with the method, the model and the data [11, 21, 22]. For gene-expression classifiers specifically, Bontonou et al. [10] showed that ranking genes by integrated-gradient scores does not reliably identify the genes that carry class information, and Padron-Manrique et al. [23] showed that tissue-of-origin signal dominates attributions of pan-cancer models unless it is removed during training. We compare attribution-derived gene lists at equal size and with identical filtering against model-free rankings, untrained networks and expression-matched random genes, and we test their faithfulness by perturbation. 
+
+From gene scores to pathways. Several studies map gene-level scores from expression models to biological functions: by interpreting hidden units through gene sets [24, 25], by building pathway structure into the network [26], or by scoring patients with interpretable architectures [27]. Multimodal pan-cancer models have been interpreted with integrated gradients over genomic features [28]. These works rarely report how many enrichment results a random gene list of the same size would produce; we report that number for every configuration. 
+
+Positioning. Tissue-of-origin signal in pan-cancer models [3, 23] and the limitations of attribution rankings for expression data [10] have been reported before, and this work does not claim either finding. Enrichment-based evaluations of attributions can, however, conflate information learned by the model with properties of the expression distribution: input-weighted attribution methods favour highly expressed genes, which are over-represented in gene-set databases. We address this by evaluating attribution-derived signatures against expression-matched random genes, model-free expression rankings and attributions of untrained networks, and by measuring their tumour-type specificity. 
+
+## 3 Materials and Methods 
+
+3.1 Data 
+
+RNA-seq gene-expression profiles were downloaded from the Genomic Data Commons in June 2022 [29]. Each profile contains FPKM values for 60,660 genes, ordered by Ensembl gene identifier. No genes were removed and no log transformation was applied; about half of all entries are zero and the largest exceed 4 × 10 5. Of 10,391 tumour samples from 33 TCGA projects (35 cholangiocarcinomas to 1,113 breast carcinomas), one has missing values. Task A uses the 33 tumour types; Task B adds 732 normal-tissue samples pooled into one class (Table 1). Both datasets are split with stratification into train+validation and test (70/30, seed 69) and train+validation into train and validation (70/30, seed 21), giving 49/21/30% overall. The sample with missing values is excluded from every analysis; it falls in the Task A validation split and in the Task B test split. The splits are made at the level of samples. The expression matrices carry anonymised sample identifiers, so the splits could not be made disjoint by TCGA participant; in Task B in particular, a normal-tissue sample and a tumour sample of the same participant may fall into different splits. As a proxy, no validation or test profile is a near-duplicate of a training profile (Appendix A.1). 3A PREPRINT - D ECEMBER 4, 2026 Input  Convolutional Compression  Self-attention Encoder  Classification Head    
+
+> RNA-seq
+> profile
+> 60,660 genes
+> Conv1d ×2
+> + ReLU
+> 4 channels
+> dropout · max-pool
+> Linear
+> Projection
+> shared across
+> channels
+> most of the parameters
+> 4 tokens
+> channel
+> summaries
+> token mixing, 4 heads
+> LayerNorm 4-head Attention
+> Residual add LayerNorm
+> no feed-forward · no positional encoding
+> flatten
+> MLP
+> Linear
+> ReLU · Linear
+> · Dropout
+> ×2, shared
+> ReLU · Linear softmax
+> 33 tumour types
+> gradient of the predicted-class logit w.r.t. every gene
+> Gradient × Input
+> one score per gene,
+> per sample
+> Gene-effect Matrix
+> mean score per
+> tumour type
+> Marker Genes
+> high-scoring; no mitochondrial;
+> specific to ≤ 3 types
+> Gene-set Enrichment
+> MSigDB CGP sets,
+> vs random sets
+> types  Explanation Path
+> post hoc, not trained
+
+Figure 2: Classifier and attribution path. Two 1D convolutions with four channels compress the 60,660-gene profile, a linear projection shared across channels maps each channel to a 512-dimensional token, one self-attention layer mixes the four tokens and an MLP head predicts the class. Attribution (bottom) is computed after training from the gradient of the predicted-class logit with respect to every gene. 
+
+3.2 Model architecture 
+
+Let x ∈ RG, G = 60 ,660 , be an expression profile (Figure 2). Two one-dimensional convolutions with h output channels and kernel size h, each followed by a ReLU, and a max-pooling layer of width 10 and stride 1 give 
+
+u = pool( σ(conv 2(σ(conv 1(x))))) ∈ Rh×G′
+
+with G′ = 60 ,645 . A linear map shared across channels turns each channel into a token, tk = W u k + b with W ∈ Rd×G′
+
+, giving Z = [ t1, . . . , t h]⊤ ∈ Rh×d. The convolutions run along the gene index, and that order (Ensembl identifier) carries no functional or positional meaning, so neighbouring positions are mostly unrelated genes. The convolutions, ReLU activations and max-pooling are a nonlinear mixing of neighbouring inputs, and each token tk is a linear projection of the resulting channel; because neighbouring genes are functionally unrelated, the tokens are best viewed as learned nonlinear summaries of the whole transcriptome rather than as detectors of local patterns. A pre-norm self-attention layer with h heads lets the tokens exchange information, 
+
+Z ← Z + MHA(LN( Z)) , Attention( Q, K, V ) = softmax 
+
+ QK ⊤
+
+√dk
+
+
+
+V, (1) where each of the h heads applies Attention to its own linear projections Q, K, V of LN( Z) with dk = d/h , and the head outputs are concatenated and projected back to dimension d, followed by layer normalisation; there is no feed-forward sublayer and no positional encoding. The flattened h × d output passes through a multilayer perceptron that returns logits z(x) ∈ RC for C classes. The analysed models use h = 4 , d = 512 and one attention layer, and have 33.4 M parameters, 31.0 M of them in the shared projection W . The attention layer is therefore a small part of the model; Section 4 tests its contribution by removing it. Attention operates on the h tokens, not on genes, so gene-level resolution comes from the attribution step and not from attention weights. 
+
+3.3 Training and evaluation 
+
+Models were trained with Adam (learning rate 10 −4), batch size 1, dropout 0.3 and Xavier initialisation [30] for 100 epochs on NVIDIA GTX 1080 Ti (11 GB) and Tesla P100 GPUs, under two regimes: class-balanced sampling with class-weighted cross-entropy, and plain sampling with label smoothing 0.1. Five architectures ( d = 512 with 
+
+(h, L ) ∈ { 4, 8} × { 1, 4}, and d = 1024 with h = 4 , L = 1 ) were trained in each regime, giving ten checkpoints per task. The analysed models are the balanced d = 512 , h = 4 , L = 1 checkpoints, a choice fixed before the attribution analysis. The models added for this study (the attention-free and log 2-input variants and four further random initialisations of the analysed configuration) were trained with a reimplementation of the same procedure (balanced regime, early stopping after 15 epochs without improvement in validation accuracy) on an NVIDIA RTX 5080 (16 GB). We report accuracy, weighted precision, recall and F1, macro F1, the multiclass Matthews correlation coefficient (MCC) [31] and macro one-vs-rest AUC, computed with scikit-learn [32]. Baselines are a linear support vector machine, multinomial logistic regression and a random forest on principal components fitted to the training split, on raw and on log 2(x + 1) 
+
+expression, with the number of components and the regularisation chosen on the validation split. 4A PREPRINT - D ECEMBER 4, 2026 
+
+3.4 Gene-level attribution 
+
+For a sample x with predicted class ˆc = arg max c zc(x), the gradient ×input attribution of gene g is 
+
+ag (x) = xg
+
+∂z ˆc(x)
+
+∂x g
+
+. (2) Let x(−g) denote x with gene g set to zero and all other genes unchanged. A first-order Taylor expansion of the logit around the observed sample gives zˆc(x(−g)) ≈ zˆc(x) − xg ∂z ˆc(x)/∂x g , so 
+
+zˆc(x) − zˆc(x(−g)) ≈ xg
+
+∂z ˆc(x)
+
+∂x g
+
+: (3) gradient ×input is a local first-order approximation of the change in the logit when the expression of g is set to zero. The approximation is poor when the logit is strongly nonlinear between x(−g) and x, which is one reason to compare it with integrated gradients. We take the absolute value, so ag measures the magnitude of the contribution and not its direction: a gene that lowers the logit of ˆc scores as high as one that raises it by the same amount. We differentiate the logit rather than the softmax probability, because for 51% of test samples the probability is saturated and its gradient is zero in single precision. Two alternatives enter the comparisons. Plain saliency, |∂z ˆc/∂x g | [4], measures the sensitivity of the logit to a small change of gene g, independent of how much g is expressed. Integrated gradients [6] average the gradient along the straight path from the all-zero profile to x,
+
+aIG  
+
+> g
+
+(x) = xg
+
+1
+
+m
+
+> m
+
+X
+
+> k=1
+
+∂z ˆc
+
+∂x g
+
+  km x , m = 32 , (4) which reduces to gradient ×input when the logit is linear along that path. 
+
+3.5 Aggregation and marker selection 
+
+Each attribution vector is divided by its maximum, ˜ag (x) = ag (x)/ max g′ ag′ (x), so that the largest attribution of every sample is one; this equalises the attribution scale across samples but not the total attribution mass, which still differs between samples whose attribution is concentrated on few genes and samples whose attribution is spread over many. For tumour type c with test samples Sc, the gene-effect score is the class mean, rescaled to a maximum of one, 
+
+ec,g = ¯ac,g 
+
+max g′ ¯ac,g ′
+
+, ¯ac,g = 1
+
+|Sc|
+
+X
+
+> x∈Sc
+
+˜ag (x). (5) Samples are grouped by their true class, while the attribution explains the predicted class, so misclassified samples contribute attributions for the class the model chose; Section 5.4 compares this with grouping by predicted class, with correctly classified samples only, and with attributions of the true-class logit. Genes with ec,g > τ are markers of c,with τ = 0 .5 (0.7 and 0.9 for sensitivity). Abundant housekeeping transcripts receive large input-scaled attributions in every tissue, so we remove mitochondrially encoded genes (symbols beginning MT-) and genes that are markers of more than three classes. In Task A this removes 12 genes and leaves 102 class–marker pairs over 88 unique genes. The alternative per-sample union rule, used in the comparison, makes g a marker of c when ˜ag (x) > τ for at least one 
+
+x ∈ Sc.
+
+3.6 Functional enrichment analysis 
+
+Markers of each class are tested against the 3,384 CGP signatures of MSigDB C2 [8, 12] with a one-sided hypergeometric test. The background universe is the 20,572 measured genes that occur in at least one CGP signature; markers outside it are not tested. All class–signature p-values ( 33 × 3,384 = 111 ,672 in Task A) are corrected together with the Benjamini–Hochberg procedure [33]; we call a class–signature pair with q < 0.05 an association and also report counts after Bonferroni correction. CGP signatures are gene sets from perturbation and expression experiments, not curated pathways, and they overlap heavily; an association states that a marker list shares more genes with a signature than chance predicts, not that the pathway is active. 
+
+3.7 Controls and comparison rankings Random gene sets. For uniform random sets, each class’s gene list is replaced by a random set of the same size from the universe, and the full enrichment analysis, including the correction, is repeated 100 times. Expression-matched 5A PREPRINT - D ECEMBER 4, 2026 random sets replace every selected gene of class c by a random universe gene of similar mean log(1 + x) expression in the test samples of c, under two rules. The bin rule divides the universe into 50 quantile bins of that expression (about 411 genes per bin) and draws from the bin of the selected gene. The nearest rule draws from the ten universe genes closest to the selected gene in expression rank, that is, within about 0.05 percentile points. In both rules the draws are made without replacement within a class and exclude the genes of the original selection. For selections that pass the specificity filter we also use a constrained version of the nearest-rank rule, in which classes are processed in random order and a gene already drawn for three classes is not drawn again, so that the random sets obey the same cross-class constraint as the selections (mitochondrially encoded genes are excluded from all draws). The nearest rule matches abundance much more tightly at the top of the expression distribution, where attribution-derived genes lie (median expression percentile above 99), and is the stricter control; we report both, with 50 draws for the matched-size setting and 20 for kc = 50 .
+
+Known cancer genes. For each tumour type we count markers that occur in that type’s list of frequently mutated genes from the GDC Data Portal (up to 712 genes per type) and compare the count with 1,000 size-matched random draws from the universe. Mutation frequency and differential expression capture distinct aspects of tumour biology, so this is a weak test; we report it for completeness. 
+
+Rankings compared at equal size. For every class c the comparison methods select the same number kc of universe genes as the gradient ×input marker list of c contains, and, in a second setting, kc = 50 for every class. The rankings are: mean log(1 + x) expression of class c; differential expression, as Cohen’s d of log(1 + x) between class c and all other classes; class-mean saliency; class-mean integrated gradients; class-mean gradient ×input; and class-mean gradient ×input of a randomly initialised network with the same architecture. The untrained-network ranking is computed for ten random initialisations (seeds 0–9). Expression rankings are computed on the training split, attributions on the test split. Mitochondrially encoded genes are excluded from every ranking. Each ranking is evaluated twice: as a plain top-kc list, and with the specificity filter of the markers applied in the same way (genes selected for more than three classes are removed and each list is refilled to kc, repeated until no gene exceeds the limit). For each selection we report the gene specificity (fraction of selected genes chosen for one class only), the median expression percentile of the selected genes within their class, the number of associations, and the number of type-specific associations, whose signature is significant for one class only. 
+
+Tissue concordance. An association (c, s ) is tissue-concordant when the name of signature s contains one of the keywords listed for class c in Appendix Table 11 (for example PROSTATE or ANDROGEN for PRAD, LIVER or HEPAT for LIHC). The keyword list was fixed before concordance was computed but after the main enrichment results had been inspected, and it is applied identically to every ranking and to its expression-matched random sets. The rule is coarse: it misses concordant signatures with uninformative names and counts every name match as concordant, so it is used only to compare rankings with each other and with their nulls. 
+
+Linear baseline. The PCA and logistic-regression baseline of Section 3.3 is linear in t = log 2(x + 1) , zc(t) = P 
+
+> g
+
+Wcg tg + bc, where W combines the regression coefficients, the principal axes and the two standardisations. We rank genes by the coefficient magnitude |Wcg |, the linear analogue of plain saliency, and by the class mean of the per-sample gradient ×input |Wˆcg tg |, normalised as in Section 3.5, and compare both with the controls above. 
+
+Perturbation. To test whether the genes a ranking selects contribute to the classifier’s predictions, the model-based rankings (gradient ×input, integrated gradients, saliency and the untrained network) are recomputed on the validation split, so that every ranking is derived from samples other than those it is evaluated on (mean and differential expression use the training split). The k highest-ranked genes of class c are then replaced, in every test sample of class c, by their mean in the training samples of all other classes, for k ∈ { 1, 5, 10 , 20 , 50 , 100 , 200 }. Replacing a gene by a value observed in other tissues keeps the profile closer to the data distribution than setting it to zero. We record the mean decrease of the true-class logit and of the margin (true-class logit minus the largest other logit) and the test accuracy after perturbation, for every ranking and for expression-matched random genes (nearest rule on validation expression, applied to the gradient ×input ranking, mean of three draws). We report means over test samples and over tumour types, with 95% bootstrap intervals from 1,000 resamples of the test samples stratified by type, and paired intervals for differences between rankings. 
+
+## 4 Classification Performance 
+
+The Task A model classifies the 3,118 test samples with 93.07% accuracy, macro F1 0.914, MCC 0.928 and macro AUC 0.994; the Task B model classifies 3,336 test samples with 93.62% accuracy, macro F1 0.912, MCC 0.933 and 6A PREPRINT - D ECEMBER 4, 2026 Table 2: Test performance. Baselines: principal components fitted on the training split, then a linear SVM, logistic regression (LR) or random forest (RF); the number of components and the regularisation are chosen on the validation split, and log 2(x + 1) input is better than raw FPKM on validation for all three. Attention-free: the same network without the attention layer. log 2 input: the same network trained on log 2(x + 1) .
+
+Task Model Acc. Macro F1 MCC A Network (analysed) 0.931 0.914 0.928 Network, attention-free 0.930 0.908 0.926 Network, log 2 input 0.935 0.909 0.932 PCA + linear SVM 0.936 0.907 0.933 PCA + LR 0.937 0.908 0.934 PCA + RF 0.923 0.887 0.920 B Network (analysed) 0.936 0.912 0.933 PCA + linear SVM 0.935 0.903 0.932 PCA + LR 0.937 0.916 0.934 PCA + RF 0.923 0.887 0.919 ACC BLCA BRCA CESC CHOL COAD DLBC ESCA GBM HNSC KICH KIRC KIRP LAML LGG LIHC LUAD LUSC MESO OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC UCS UVM 
+
+predicted   
+
+> ACC BLCA BRCA CESC CHOL COAD DLBC ESCA GBM HNSC KICH KIRC KIRP LAML LGG LIHC LUAD LUSC MESO OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC UCS UVM
+> true
+> .20 .10 .10 .12 .24 .46 .29
+
+(a) Task A: 33 tumour types 
+
+> ACC BLCA BRCA CESC CHOL COAD DLBC ESCA GBM HNSC KICH KIRC KIRP LAML LGG LIHC LUAD LUSC MESO NORMAL OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC UCS UVM
+
+predicted  
+
+> ACC BLCA BRCA CESC CHOL COAD DLBC ESCA GBM HNSC KICH KIRC KIRP LAML LGG LIHC LUAD LUSC MESO NORMAL OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC UCS UVM
+> true
+> .10 .10 .12 .90
+
+(b) Task B: 33 types + normal 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> fraction of true class
+
+Figure 3: Row-normalised test confusion matrices. Off-diagonal cells ≥ 0.10 are labelled. Errors concentrate in COAD/READ, UCEC/UCS, ESCA/STAD and CHOL, which is confused with liver and other gastrointestinal types. macro AUC 0.994 (Table 2). The network achieves performance comparable to tuned linear baselines, which makes it a suitable model for studying the biological relevance and faithfulness of gene-level attributions: logistic regression on 200 principal components of log 2 expression reaches 93.71% in both tasks (MCC 0.934), 0.6 points above the network in Task A and 0.1 points in Task B, and the linear SVM is within 0.2 points of it. On raw FPKM, which the network receives, the two linear baselines reach 92.6–93.1%; the log 2 transform was preferred on the validation split for every baseline. Removing the attention layer changes test accuracy by 0.1 points (93.0%), and training the same network on 
+
+log 2(x + 1) input raises it by 0.4 points (93.5%), the same direction as for the baselines. Errors concentrate in tumour types that share a tissue of origin or histology (Figure 3). In Task A, 46% of rectal adenocarcinomas (READ) are predicted as colon adenocarcinoma (COAD), 29% of uterine carcinosarcomas (UCS) as endometrial carcinoma (UCEC) and 24% of oesophageal carcinomas (ESCA) as stomach adenocarcinoma (STAD), and lung adenocarcinoma, lung squamous carcinoma and head-and-neck squamous carcinoma exchange 8–9% of samples. Adding the normal class does not resolve these pairs: in Task B 90% of READ samples are predicted as COAD. The pooled normal class reaches precision 0.91 and recall 0.90. Across the ten checkpoints per task, test accuracy ranges from 91.8% to 94.2% in Task A and from 92.2% to 93.9% in Task B (Appendix Table 6); the analysed configuration lies in the middle of both ranges. 7A PREPRINT - D ECEMBER 4, 2026 Table 3: Attribution method and aggregation rule (Task A test set, threshold 0.5, specificity filter). Markers: unique genes at thresholds 0.5 / 0.7 / 0.9. Known: markers in their own type’s frequently mutated gene list (mean of 1,000 size-matched random draws). Assoc.: class–signature pairs with BH q < 0.05 (mean over 100 size-matched random controls). Bonf.: after Bonferroni correction.                          
+
+> Attribution Aggregation Markers Known (random) Assoc. (random) Bonf. Saliency per-sample union 8,784 / 3,626 / 912 28 (48.3) 0 (0) 0Saliency class mean 1,132 / 262 / 66 3 (2.7) 0 (0.02) 0Gradient ×input per-sample union 1,524 / 915 / 600 69 (60.1) 425 (0.03) 55 Gradient ×input class mean 88 / 35 / 25 6 (2.5) 54 (0) 13
+
+## 5 Gene-Level Attribution Analysis 
+
+5.1 Effect of attribution and aggregation methods 
+
+Table 3 varies the attribution method (saliency or gradient ×input) and the aggregation rule (per-sample union or class mean) on the Task A model, with the threshold, the specificity filter, the test samples, the enrichment test and the controls fixed. Marker-list size is determined mainly by the aggregation rule. Under the union rule a gene needs to exceed the threshold in one sample only, which gives 8,784 unique genes for saliency and 1,524 for gradient ×input; the class mean requires the gene to dominate across the samples of a type, which gives 1,132 and 88. The attribution method changes the biological coherence of the resulting gene sets. Saliency yields no statistically significant association under either rule and no enrichment of known cancer genes (28 against 48.3 expected; 3 against 2.7). Its highest-scoring genes are transcripts with near-zero expression: in a glioblastoma test sample, 81 of the 100 genes with the highest saliency have expression below 1 FPKM, against none of the top 100 by gradient ×input (Appendix Figure 12). The gradient alone does not reflect how much of a gene is present: a barely expressed gene can have a large gradient while contributing almost nothing to the logit, and this persists for a network trained on log 2 input (Section 5.7). Gradient ×input gives 425 associations with the union rule and 54 with the class mean, against at most 0.03 for random sets of the same sizes, and only the class-mean markers contain more known cancer genes than uniform random genes (6 against 2.5, p = 0 .045 ), and not more than expression-matched random genes (3.4, p = 0 .12 over 1,000 draws; Section 5.3). The remaining analyses use gradient ×input with the class mean, which gives a short list per type that can be inspected gene by gene. In Task B the same configuration gives 137 markers, 9 known genes against 3.7 for uniform random genes ( p = 0 .010 )and 60 associations (8 after Bonferroni correction) against 0.02 for random sets. Uniform random genes are, however, a weak reference, because they are mostly lowly expressed; Sections 5.2 and 5.3 test the rankings against the classifier itself and against expression-matched genes. 
+
+5.2 Faithfulness of the rankings 
+
+Before comparing biological coherence, we test whether the genes a ranking selects contribute substantially to the classifier’s predictions (Figure 4d, Appendix Table 13). The model-based rankings for this test are computed on the validation split and the expression rankings on the training split, and the perturbation is applied to the test split only, so no ranking is derived from the samples it is evaluated on. Replacing the single highest-ranked gene of each type by its mean in the other types lowers the classification margin by 12.2 logits on average for gradient ×input and 11.9 for integrated gradients, against 5.8 for mean expression, 3.5 for gradient ×input of an untrained network, 1.1 for differential expression and 0.1 or less for saliency and expression-matched random genes. At k = 10 the values are 28.6 (95% bootstrap interval 27.6–29.7) and 29.3 against 19.9, 17.1, 11.4, 0.2 and 0.4; averaging over tumour types instead of samples gives the same order (27.6, 28.8, 21.2, 17.2, 9.1, 0.3 and 0.4). The trained attributions remain highest up to k = 200 , where differential expression approaches them. Gradient ×input and integrated gradients have similar perturbation effects at small k: their paired difference is below one logit for up to ten replaced genes (0.3 at 
+
+k = 1 and −0.6 at k = 10 , with 95% intervals excluding zero), and integrated gradients are ahead by 3.0 logits at 
+
+k = 50 . At k = 10 , gradient ×input exceeds the untrained network by 8.8 logits (paired 95% interval 8.3–9.2) and mean expression by 11.5 (10.9–12.2); the corresponding differences for integrated gradients are 9.4 and 12.2. Saliency and expression-matched random genes have almost no effect at any k: the genes ranked highest by plain saliency have comparatively little influence on the predictions under this feature-replacement protocol. Abundant genes do contribute: the lists of the untrained network and of mean expression, which consist of highly expressed genes, lower the margin far more than expression-matched random genes. The classifier is robust to these changes: replacing 200 genes per type lowers test accuracy from 93.1% to 89.2% for gradient ×input, so class information is spread over many genes. Under this feature-replacement protocol, input-weighted attributions show greater faithfulness than the alternative rankings, whereas plain saliency produces much smaller changes in the predictions. The measure depends on the replacement 8A PREPRINT - D ECEMBER 4, 2026 value and on correlations between genes, so it is one operational definition of faithfulness, not the only one, and the intervals reflect sampling of test samples for fixed rankings, not variation between trained models. 
+
+5.3 Comparison with expression-based rankings 
+
+Table 4 and Figure 4 compare rankings at equal list size, either kc genes per type equal to the size of the gradient ×input marker list (101 genes over 28 types) or 50 genes per type, with the specificity filter applied identically to every ranking (Section 3.7); Appendix Table 14 gives the same comparison without the filter. The genes selected by gradient ×input, integrated gradients, the untrained networks and mean expression lie at the 99.7th to 99.99th expression percentile of their type. Against uniform random genes every ranking except saliency appears highly significant, because uniform random genes give no association at either size. Expression-matched random genes give many more: for the 54 associations of the gradient ×input markers, 3.0 are expected under the bin rule and 14.9 (95th percentile 24) under the nearest-rank rule. The expected counts are therefore sensitive to the expression-matching procedure, and we use the stricter nearest-rank null below. Association counts do not distinguish trained attributions from model-independent rankings. Gradient ×input of untrained networks gives 143.5 associations on average over ten random initialisations (range 90–201) and the mean-expression ranking 156, against 54 for the trained gradient ×input markers and 109 for integrated gradients, and all four exceed their expression-matched nulls (Figure 4a). Without the filter, untrained networks and mean expression select the same abundant transcripts for nearly every type (FTL, TMSB10, ACTB, GAPDH and ribosomal proteins), so only 28% and 18% of their genes are specific to one type against 57–58% for the trained attributions (Appendix Table 14). Without the filter the comparison depends on list size. At k = 50 the trained attributions exceed the nearest-rank null in type-specific associations (377 and 424 against 95th percentiles of 290 and 297), whereas mean expression does not (164 against 257) and the untrained networks exceed their own nulls only narrowly (233–267 against 95th percentiles of 199–245 over ten seeds; 233 against 235 for seed 0 with more draws). At matched size the untrained network exceeds it as well (63 against 46), and total association counts do not separate trained from untrained models in either setting. Tissue-concordant associations at matched size exceed the null for the trained attributions (5 and 9 against null means of 0.6 and 2.2, empirical p = 0 .02 ) but not at p < 0.05 for the untrained network (9 against 5.0, p = 0 .08 ) or mean expression (5 against 6.4, p = 0 .69 ). Applying the specificity filter consistently removes most of this difference. Once genes selected for more than three types are excluded from every ranking, the untrained networks and mean expression become lists of abundant genes restricted to a few tissues, and they too exceed their nulls: at k = 50 they give 478 (ten-seed mean 455) and 497 type-specific associations against 95th percentiles of 293 and 325, more than gradient ×input (307 against 204) and integrated gradients (305 against 225). At matched size their tissue-concordant associations (13 and 14) equal those of the trained attributions (11 and 14), and mean expression recovers the prostate androgen-response and prostate-cancer signatures as well. Gene specificity still separates the trained attributions from abundance-based rankings at matched size (74% and 72% against 50%), but the difference shrinks at k = 50 (45% and 43% against 41% and 40%). The same holds against random genes that obey the cross-class constraint of the filter (Section 3.7): in a separate run of 50 draws with both rules, the constraint had a negligible effect on the expected counts (a mean of 15.5 associations under both nulls for the gradient ×input markers, 65.7 against 66.4 for the untrained network and 72.3 against 68.6 for mean expression; the value of 14.9 reported above comes from an independent set of 50 unconstrained draws), and every filtered ranking except saliency exceeds its 95th percentile in type-specific and tissue-concordant associations, as do all ten untrained networks at both list sizes. A ranking of genes that are abundant and restricted to few tumour types, which requires no trained model, thus reproduces the enrichment statistics of the trained attributions, including type-specific and tissue-concordant associations above an expression-matched null. Differential expression selects the most specific genes (90% unique to one type, for example CDX1, CDX2 and GPA33 for colon, CYP11B1 for adrenocortical carcinoma and UPK2 for bladder) at a lower expression level (91st percentile). It gives 4 associations at matched size and 172 type-specific associations at k = 50 , far above its null (95th percentile 35), but it shares few genes with the attribution lists (Jaccard 0.04 with gradient ×input) and, apart from saliency, it is the least faithful ranking at small k. The classifier therefore does not rank genes by expression difference; it relies most on genes that are both type-specific and abundant. Integrated gradients and gradient ×input agree closely (Jaccard 0.45 at matched size, 0.49 at k = 50 without the filter), as expected when the logit is close to linear along the path from zero. No ranking recovers significantly more frequently mutated genes than expression-matched random genes (6 against 3.4 for the gradient ×input markers, empirical p = 0 .12 over 1,000 draws). 9A PREPRINT - D ECEMBER 4, 2026 Table 4: Gene rankings at equal size with the specificity filter applied to every ranking (Task A). Unique: selected genes chosen for one type only; Expr.: median expression percentile within the type; Assoc.: associations at BH 
+
+q < 0.05 over all 111,672 tests; Conc.: tissue-concordant associations (all at matched size, kc genes per type, 101 in total). Type-spec.: associations significant for one type only, k = 50 genes per type. Parentheses: mean (Assoc., Conc.) or 95th percentile (Type-spec.) of expression-matched random genes, nearest-rank rule. Margin: decrease of the classification margin when the 10 highest-ranked genes of each type are replaced (Section 5.2); this column uses rankings without the specificity filter, computed on the validation split, and test samples only. Untrained: seed 0; mean over ten seeds in brackets. Uniform random genes give no association in any setting. 
+
+Ranking Unique Expr. Assoc. Type-spec. Conc. Margin Gradient ×input (markers) 74% 99.7 54 (14.9) 307 (204) 11 (0.3) 28.6 Integrated gradients 72% 99.9 109 (25.1) 305 (225) 14 (0.9) 29.3 Saliency 68% 20.9 0 (0) 0 (0) 0 (0) 0.2 Gradient ×input, untrained 50% [53%] 99.9 141 (69.6) [144] 478 (293) [455] 13 (4.1) 19.9 Mean expression 50% 99.9 156 (72.2) 497 (325) 14 (2.9) 17.1 Differential expression 90% 90.7 4 (0.5) 172 (35) 1 (0.0) 11.4 Expression-matched random – – – – – 0.4 0 50 100 150 200 250                   
+
+> BH q < 0.05
+> gradient × input integrated gradients saliency gradient × input, untrained network mean expression differential expression
+> 54 109 0141 156 4
+> (a) associations, matched size
+> 020 40 60 80 100
+> selected genes unique to one type (%)
+> 74% 72% 68% 50% 50% 90%
+> (b) gene specificity, matched size
+> 0200 400 600
+> associations of one type only
+> 307 305 0478 497 172
+> (c) type-specific, k = 50
+> 1510 20 50 100 200
+> genes replaced per type (k)
+> 020 40 60 80
+> margin decrease (logits)
+> (d) perturbation: replacing the top-k genes of a type
+> gradient × input integrated gradients saliency gradient × input, untrained mean expression differential expression expression-matched random
+> 0510 15 20
+> tissue-concordant associations
+> 11 (6 types) 14 (6 types) 0 (0 types) 13 (8 types) 14 (7 types) 1 (1 type)
+> (e) tissue concordance (rows as in a)
+
+Figure 4: Gene rankings compared at equal size (Task A), specificity filter applied to every ranking. (a) Associations at BH q < 0.05 , matched size; black marks: 95th percentile of expression-matched random genes (nearest rank); grey line: range over ten untrained networks. (b) Fraction of selected genes chosen for one type only. (c) Associations significant for one type only, 50 genes per type. (d) Decrease of the classification margin when the top-k genes of each type are replaced by their mean in the other types (rankings without filter, model-based rankings computed on the validation split, test samples perturbed); shaded: 95% bootstrap intervals over test samples; saliency and expression-matched random genes overlap near zero. (e) Tissue-concordant associations at matched size and the number of types they cover. 
+
+5.4 Aggregation by true or predicted class 
+
+The main analysis explains the predicted class and groups samples by their true class. Grouping the same attributions by predicted class gives 78 markers and 45 associations, using only correctly classified samples 93 markers and 52 associations, and explaining the true-class logit 82 markers and 53 associations; random sets give none in every case. The marker lists overlap the main list with Jaccard indices of 0.74, 0.75 and 0.87, and READ keeps a long list of 10 A PREPRINT - D ECEMBER 4, 2026 Table 5: Gradient ×input markers per tumour type (Task A, score > 0.5, after the specificity filter). Bold: in the type’s frequently mutated gene list. Types without markers: ESCA, KIRC, LAML, LUSC, STAD.                                
+
+> Type Markers ACC DLK1, TBX3
+> BLCA S100P BRCA XBP1, AZGP1 CESC KRT17, SFN, PCNA, S100A8, MCM3, MRPL18, HSPB1 CHOL TM4SF4, ALB, SPP1, CRP COAD PRR15L, PSMG1, HNRNPAB, PSMA7, GSTK1 DLBC RPS12, CD79B
+> GBM CLU, SPP1, CHI3L1, TUBA1A HNSC KRT14, KRT17, S100A9 KICH / KIRP / LGG APLP2 / SPP1 / CLU LIHC ALB, APOA2 LUAD SFTPB MESO ITLN1, UPK3B, AP2M1, TM4SF1 OV FTH1 PAAD INS, PRSS2, CHPF, TM4SF4, ACTB PCPG CHGA PRAD ACP3, MSMB, KLK2 , KLK4, KLK3, NPY READ PSMA7, PSMG1, RPS3, SF3B6, EI24, LLGL2, PRELID3B, PHGR1, TMC5, RPS21, CAPN5, GSTK1, IMPDH2, GDI2, DRAP1, JUNB, HNRNPAB, SRRM2, ATP1B1, LAD1, IL32, ODC1, FABP1, MEP1A SARC COL3A1 ,COL1A1 , ACTB, LGALS1, SPARC, MYL9 SKCM / UVM PMEL / PMEL TGCT HLA-C, RPL12, POU5F1, CNBP , ACTB, APOE, EIF3D THCA TG THYM CCL25, PLTP, TRBC1 UCEC WFDC2, UCP2, DRAP1 UCS C19orf53, PSMB1, HMGB2
+
+colorectal epithelial and housekeeping genes in all four variants. Because 93% of test samples are classified correctly, the choice of grouping changes the lists little; it matters most for the types the model confuses. 
+
+5.5 Marker genes 
+
+For most tumour types the highest-scoring genes are established markers of the tissue of origin [34] (Figure 5a, Table 5). Prostate adenocarcinoma is led by ACP3 (prostatic acid phosphatase, formerly ACPP), MSMB, KLK2, KLK4 and KLK3; liver hepatocellular carcinoma by ALB and APOA2; thyroid carcinoma by TG; lung adenocarcinoma by SFTPB; melanoma by PMEL; pheochromocytoma and paraganglioma by CHGA; head-and-neck squamous carcinoma by KRT14, KRT17 and S100A9; glioblastoma by CLU, SPP1 and CHI3L1; and sarcoma by COL3A1, COL1A1, SPARC and LGALS1. These genes differ strongly in expression between their type and the rest: the median absolute Cohen’s d (own type against all other test samples, log(1 + x)) is 1.61 for markers and 0.20 for other genes (one-sided Mann–Whitney p = 1 .2 × 10 −54 ; Task B 1.24 against 0.20), and the difference is significant in 26 of 28 types with markers (Figure 5b). This is a consistency check rather than independent validation, because a classifier is expected to rely on discriminative genes. Types without markers above 0.5 (ESCA, KIRC, LAML, LUSC and STAD) have evidence spread over many genes, and READ, the type with the most errors, has the longest and least specific list, consisting of colorectal epithelial and housekeeping genes shared with COAD. In a t-SNE embedding the 88 markers separate the test samples by type at least as well as all 60,660 genes (silhouette 0.37 against 0.31; Appendix Figure 13); the embedding is descriptive only. 
+
+5.6 Functional enrichment 
+
+The 54 Task A associations cover nine tumour types (Figure 5c, Appendix Table 10); expression-matched ran-dom genes give 14.9 on average under the nearest-rank rule (95th percentile 24), and 52 of the 54 are specific to one type. Several match the tissue or tumour of origin: prostate markers overlap the androgen-response signature  
+
+> NELSON_RESPONSE_TO_ANDROGEN_UP
+
+(q = 8 × 10 −3) and YEGNASUBRAMANIAN_PROSTATE_CANCER (q = 0 .019 ), liver mark-ers LIU_LIVER_CANCER (q = 0 .012 ), cholangiocarcinoma markers HSIAO_LIVER_SPECIFIC_GENES (q = 0 .022 ), and glioblastoma markers COLIN_PILOCYTIC_ASTROCYTOMA_VS_GLIOBLASTOMA_DN (q = 0 .030 ). Sarcoma markers give the most associations, led by ANASTASSIOU_MULTICANCER_INVASIVENESS_SIGNATURE (q = 1 .4 × 10 −4) and TGF-β-induced 11 A PREPRINT - D ECEMBER 4, 2026 0.00 0.25 0.50 0.75 1.00 
+
+> KLK3 KLK4 KLK2 MSMB ACP3
+
+(a) PRAD     
+
+> 0.00 0.25 0.50 0.75 1.00
+> APOE AMBP SERPINA1 APOA2 ALB
+
+LIHC     
+
+> 0.00 0.25 0.50 0.75 1.00
+> CLU FN1 SLC34A2 S100A6 TG
+
+THCA     
+
+> 0.00 0.25 0.50 0.75 1.00
+> FTL ANP32B RPL35 IGKC SFTPB
+
+LUAD     
+
+> 0.00 0.25 0.50 0.75 1.00
+> KRT5 RPL35 S100A9 KRT17 KRT14
+
+HNSC     
+
+> 0.00 0.25 0.50 0.75 1.00
+> GFAP TUBA1A CHI3L1 SPP1 CLU
+
+GBM     
+
+> 0.00 0.25 0.50 0.75 1.00
+> FTL ACTB TMSB10 COL1A1 COL3A1
+
+SARC     
+
+> 0.00 0.25 0.50 0.75 1.00
+> NPY DLK1 DBH CHGB CHGA
+
+PCPG 
+
+0 2 4 6
+
+> |Cohen's d|, own type vs. rest
+
+012
+
+> density
+
+(b) median 1.61 vs 0.20 
+
+> other genes markers
+
+0 1 2 3 4
+
+> −log10 BH q
+> PAAD: cancer microenvironment, up CHOL: liver-specific genes GBM: pubertal mammary gland, up LIHC: liver cancer HNSC: metastasis, down READ: progesterone response (cluster 17) PRAD: androgen response, up CESC: MYB targets SARC: multi-cancer invasiveness
+> 2/27 3/248 3/212 2/35 3/258 5/184 3/83 5/323 4/64
+
+(c) strongest CGP association per type 
+
+Figure 5: Biological interpretation of attribution-derived gene sets for the Task A model, using class-mean gradient ×input attributions. (a) Five highest gene-effect scores for eight tumour types, mitochondrially encoded genes omitted; the dotted line is the marker threshold. (b) Absolute Cohen’s d (own type against the rest, log(1 + x))for markers and for other expressed genes; values above 6 are shown at 6. (c) Strongest CGP association per tumour type with BH q < 0.05 ; labels give marker overlap / signature size. epithelial–mesenchymal transition signatures, consistent with their mesenchymal origin, and cervical squamous car-cinoma markers (KRT17, SFN, PCNA, MCM3) overlap TP53/TP63 target signatures. In Task B twelve types have associations, including astrocyte markers for lower-grade glioma ( LEIN_ASTROCYTE_MARKERS , q = 0 .018 ) and neutrophil granule constituents for acute myeloid leukaemia ( q = 0 .011 ). Most associations reflect established tissue-of-origin expression programmes; some, such as head-and-neck markers with breast-cancer signatures, reflect shared epithelial genes. As Section 5.3 shows, abundant tissue-restricted genes selected without a trained model give associations of the same kind, including the prostate androgen-response signature, so these associations describe the tissue identity of the marker genes rather than a mechanism learned by the classifier. None is evidence that a pathway is active in the tumours. 
+
+5.7 Model dependence of the explanations Stability across trained models. We repeated the analysis on the ten Task A checkpoints of Appendix Table 6: five architectures trained with class balancing (B1–B5, B1 being the analysed model) and the same five trained with label smoothing (LS1–LS5). Each checkpoint gives between 37 and 120 type-specific associations, and in all ten this exceeds the 95th percentile of expression-matched random genes (Figure 6a), by a wide margin for the balanced models (for example 52 against 15.1 for B1) and narrowly for some label-smoothing models (44 against 42.7 for LS2). Total 12 A PREPRINT - D ECEMBER 4, 2026 B1 B2 B3 B4 B5 LS1LS2LS3LS4LS5          
+
+> 020 40 60 80 100 120
+> type-specific associations
+> (a) vs expression-matched genes
+> null, 95th pct. null, mean 12345678910
+> checkpoints containing the pair
+> 0100 200 300 400 500
+> class–marker pairs
+> (b) 59 pairs in ≥ 5 of 10
+> B1 B2 B3 B4 B5 LS1 LS2 LS3 LS4 LS5 B1 B2 B3 B4 B5 LS1 LS2 LS3 LS4 LS5
+> (c) marker Jaccard index
+> 0.0 0.1 0.2 0.3 0.4 0.5
+
+Figure 6: Explanation stability over the ten Task A checkpoints (B: class balancing, LS: label smoothing; indices 1–5 denote d/h/L = 512/4/1, 512/4/4, 512/8/1, 512/8/4 and 1024/4/1, Appendix Table 6; B1 is the analysed model). (a) Associations significant for one tumour type only (gradient ×input markers), with the mean and 95th percentile of expression-matched random genes of the same sizes (nearest-rank rule). (b) Number of checkpoints in which each class–marker pair occurs. (c) Jaccard index of class–marker pairs between checkpoints; architectures vary within each block, the regime between blocks. associations exceed the 95th percentile in eight of the ten; for LS2, the most accurate model (94.2%), they fall below it (54 against 88.6), and for B4 they equal it (39 against 38.5). The label-smoothing models select more abundant genes, so their nulls are higher (mean 44–81 associations against 13–24 for the balanced models). The marker lists themselves differ much more than the accuracies (Figure 6c). The mean pairwise Jaccard index of class–marker pairs is 0.34 between balanced models of different architecture, 0.15 between label-smoothing models and 0.16 between models of different regimes (0.20 over all pairs), so the training regime changes the lists more than the architecture does. To separate initialisation from architecture, we retrained the analysed configuration from four further random initialisations with the reimplemented training code (90.7–93.2% accuracy). Three of the four exceed the expression-matched null in type-specific associations (46, 52 and 66 against 95th percentiles of 33.6, 25.1 and 38.5), and one does not (18 against 20.5; 18 total associations against 28.2). These four models differ only in the random seed, and their marker lists overlap at Jaccard indices of 0.13–0.32 (mean 0.23), so the initialisation alone alters the lists about as much as a change of training regime does; their overlap with the analysed model (0.13–0.24) also reflects its different implementation and stopping rule. Fifty-nine class–marker pairs occur in at least five of the ten checkpoints and nine in all ten (Figure 6b); almost all are lineage genes (for example ACP3, KLK2, KLK3 and MSMB in prostate, ALB and APOA2 in liver, TG in thyroid, SFTPB in lung adenocarcinoma, PMEL in melanoma, CHGA in PCPG, KRT14 in head and neck, COL1A1 and COL3A1 in sarcoma). The recurrence of established lineage genes across model configurations suggests that their recovery is tied to the classification task, whereas less consistently selected markers depend on the trained model and should not be interpreted gene by gene from a single model. 
+
+Input transformation. Training the same network on log 2(x + 1) raises test accuracy to 93.5% but changes the attributions. Plain saliency still ranks low-expressed transcripts highest (88% of the 20 highest-scoring genes per type are below 1 FPKM; median expression percentile 37) and its markers give no association. Gradient ×input markers of the log-input model still lie at a high expression percentile (97th) and include lineage genes (MSMB in prostate; ALB, AGT and SERPINC1 in liver), but its class-mean scores are flatter (on average 19 genes per type above 0.5 against 7), its 286 markers are less specific (53% unique to one type), and their 7 associations fall below the expression-matched null (mean 11.0, 95th percentile 21.1). On log input gradient ×input and integrated gradients no longer agree (Jaccard about 0.1): at the matched size with the filter, integrated gradients give 114 associations against a null mean of 25.2, gradient ×input 10 against 12.4, the untrained network 39 against 28.0, and mean expression 364 against 362. Perturbation ranks the log-input rankings differently from enrichment: replacing the ten highest-ranked genes per type lowers the margin by 3.1 logits for gradient ×input, 1.8 for differential expression, 1.3 for integrated gradients, 0.8 for saliency and at most 0.3 for the untrained network, mean expression and expression-matched random genes (Appendix Table 13). Absolute margins are not comparable between the two networks, whose logits have different scales, but the order of the rankings within the log-input model is informative: the ranking it depends on most, gradient ×input, is the 13 A PREPRINT - D ECEMBER 4, 2026 one whose markers show no enrichment beyond the null, while integrated gradients, whose markers exceed the null by a factor of four, are less faithful (paired difference 1.7 logits at k = 10 , 95% interval 1.7–1.8). Whether a gradient-based explanation of the same architecture exceeds an expression-matched null thus depends on the input transform and on the attribution method, even at comparable classification accuracy. 
+
+Linear baseline. The PCA and logistic-regression baseline (93.7% accuracy on log 2 input) is linear in the log-transformed expression, so its attributions are exact (Section 3.7). Its coefficients, the linear analogue of saliency, rank weakly expressed transcripts and pseudogenes highest (median expression percentile 1–3) and give no association. Its gradient ×input ranking selects expressed and type-specific genes (83% unique to one type, 97th percentile), including KLK2 in prostate and TG and TSHR in thyroid, but gives 4 associations at matched size (null mean 1.1, 95th percentile 4.1) and 153 type-specific associations at k = 50 (95th percentile 185). It shares almost no class–gene pairs with the network (Jaccard 0.03). A classifier of comparable accuracy therefore relies on different genes, apart from a few dominant lineage markers, and the same attribution rule applied to it gives no enrichment beyond the expression-matched null. 
+
+Attention-free network. Removing the attention layer leaves accuracy unchanged (93.0%, Table 2). The attention-free network gives 106 markers and 17 associations in eight tumour types (CHOL, GBM, HNSC, LIHC, PAAD, PCPG, SARC, TGCT). It shares 29 class–marker pairs with the analysed model (Jaccard 0.15, within the range between attention models), again mostly lineage genes: ALB and APOA2 in liver, TG in thyroid, SFTPB in lung adenocarcinoma, PMEL in melanoma, MSMB in prostate, CHGA in PCPG, INS and PRSS2 in pancreas, COL1A1 and COL3A1 in sarcoma. The recovery of established lineage markers therefore did not depend on the inclusion of self-attention in the evaluated architecture. 
+
+Specificity filter. Without the filter, gradient ×input also yields 54 associations in Task A, but only 27 coincide with the filtered result: one immune-response signature that contains eight mitochondrially encoded genes becomes significant in eight unrelated types. 
+
+Splits and expression units. Alternative train/validation/test allocations (60/20/20, 70/20/10, 80/10/10), repeated cross-validation and TPM instead of FPKM input change weighted F1 by at most two points (Appendix A.5). 
+
+## 6 Discussion 
+
+Biological relevance and expression abundance. The attribution-derived marker genes predominantly reflect tissue identity. The classifier’s highest-scoring genes are secretory and structural products of the tissue of origin (KLK3, ALB, TG, SFTPB, PMEL, CHGA, keratins, collagens), its significant signatures correspond to that origin (androgen response, liver-specific genes, astrocytoma versus glioblastoma, epithelial–mesenchymal transition in sarcoma), and its errors fall between types that share a tissue (COAD/READ, ESCA/STAD, UCEC/UCS). For predicting tumour type this is the expected solution, and it agrees with earlier reports that pan-cancer models learn tissue-of-origin signatures [3, 23]. The controls show that the enrichment of these genes is not specific to the trained model. Gene-set collections contain abundant genes more often than rare ones, so uniform random genes are a weak reference: against them every ranking of abundant genes appears highly significant. Matching random genes on expression rank raises the expected count from 3.0 to 14.9 associations for the gradient ×input markers, which shows that enrichment estimates are sensitive to the expression-matching procedure. Even against this null, however, genes that are abundant and restricted to a few tumour types, chosen by mean expression or by an untrained network and filtered in the same way, give type-specific and tissue-concordant associations, including the prostate androgen-response signature. An enrichment result of an attribution-derived gene list therefore shows that the list contains tissue-restricted, highly expressed genes; on its own it does not show that the classifier relies on the corresponding programme. 
+
+Faithfulness of the explanations. Two properties of the explanations depend on the model and the attribution rule rather than on the biology. The first is faithfulness: the genes ranked highest by input-weighted attributions are the genes whose replacement changes the classifier most (margin decrease 28.6 and 29.3 for ten genes per type, with rankings derived from validation samples and evaluated on test samples), ahead of abundance-based rankings (17.1–19.9) and differential expression (11.4), whereas plain saliency and expression-matched random genes have almost no effect. Saliency is largest for transcripts close to zero, which have comparatively little influence on the classifier under the evaluated protocol, and its markers give no association on raw or log-transformed input or for the linear baseline. Faithfulness and enrichment can also diverge: the gradient ×input markers of a model trained on log 2 input fall below the expression-matched null while its integrated-gradients markers exceed it, although perturbation shows that this model depends more on the genes ranked by gradient ×input than on those ranked by integrated gradients. 14 A PREPRINT - D ECEMBER 4, 2026 
+
+Stability of the explanations. The second property is stability: the marker lists vary with the trained model. Ten checkpoints of similar accuracy share about a fifth of their class–marker pairs, label smoothing changes the lists more than the architecture, one of four further random initialisations of the analysed configuration gives no associations beyond the expression-matched null, and the linear baseline shares almost none. The genes that recur across models are the dominant lineage markers; the remaining attribution-derived markers should be interpreted as model- and attribution-specific findings. We therefore recommend that attribution-to-pathway analyses report a perturbation test of the selected genes, expression-matched random genes and model-free rankings filtered in the same way, and the analysis repeated over several trained models. 
+
+Implications for cancer biomarker research. The objective of a classifier trained to separate tumour types does not explicitly encourage reliance on genes that distinguish tumour from normal tissue or that predict outcome, and its explanations should not be read as candidates of that kind. Differential expression selects more specific genes (90% unique to one type, for example CDX1, CDX2 and GPA33 in colon), but the classifier relies on them less than on abundant lineage genes. For biomarker discovery in the narrower sense, the model has to be trained on a contrast that excludes tissue identity, for example within one tissue or against matched normal tissue [2, 23], and its attributions evaluated with the controls used here. The frequently-mutated-gene check is not informative for an expression classifier: no ranking recovered more such genes than expression-matched random genes. 
+
+Limitations. The models were trained and evaluated on TCGA only; other cohorts, protocols, normalisations and batch effects were not tested. The distributed expression matrices carry anonymised sample identifiers, so the split could not be verified at the level of TCGA participants; no validation or test profile correlates with a training profile above 
+
+r = 0 .99 (Appendix A.1), but tumour and normal samples of the same participant may fall into different splits in Task B. Attribution measures the dependence of the model on a gene, not a causal role in the tumour, and the absolute value in Eq. (2) discards the direction of the contribution. The perturbation test replaces genes one type at a time by their mean in the other types, which can move samples outside the training distribution. CGP signatures overlap heavily, so associations are not independent, and the tissue-concordance rule matches signature names to keywords that were fixed after the main results had been inspected; it misses concordant signatures with uninformative names. The pooled normal class mixes tissues, several tumour types have fewer than 20 test samples (CHOL, UCS), attributions are computed on the test split, and the split, cross-validation and expression-unit experiments of the appendix were run with the original implementation of the training code. The framework is intended for generating hypotheses, not for diagnosis. 
+
+## 7 Conclusion 
+
+We presented Prediction-to-Pathway Tracing, a framework for evaluating gene-level explanations of transcriptomic classifiers through functional enrichment, expression-aware statistical controls, model randomisation and feature perturbation. Across 33 TCGA tumour types, attribution-derived gene sets recovered established tissue-of-origin markers and coherent expression signatures. Comparable enrichment, however, was obtained from model-independent rankings and from untrained networks, including against expression-matched random genes that obey the same specificity constraint, so statistical enrichment alone cannot establish whether an explanation reflects information used by a classifier. Feature perturbation provided that evidence: with rankings derived from separate samples, input-weighted attributions changed the classification margin more than all alternative rankings under the evaluated protocol, while plain saliency selected genes with little effect on the predictions. The limited agreement between trained models, the effect of the random initialisation and the divergence between enrichment and faithfulness for a model trained on log-transformed input further separate predictive performance, biological coherence and explanation faithfulness. Interpreting transcriptomic classifiers therefore requires evaluating enrichment, expression abundance, model dependence and explanation stability together, and classifiers trained on contrasts that exclude tissue identity are the next step towards tumour-specific signatures. 
+
+Data and code availability. TCGA data are available from the Genomic Data Commons ( https://portal.gdc. cancer.gov ) and MSigDB gene sets from https://www.gsea-msigdb.org (CC BY 4.0). Code, trained models and all analysis outputs are available at https://github.com/keniel123/pathway-tracing .
+
+## References 
+
+[1] John N Weinstein, Eric A Collisson, Gordon B Mills, Kenna R Mills Shaw, Brad A Ozenberger, Kyle Ellrott, Ilya Shmulevich, Chris Sander, and Joshua M Stuart. The cancer genome atlas pan-cancer analysis project. Nature Genetics , 45(10):1113–1120, September 2013. doi: 10.1038/ng.2764. URL https://doi.org/10.1038/ng. 2764 .15 A PREPRINT - D ECEMBER 4, 2026 [2] Milad Mostavi, Yu-Chiao Chiu, Yufei Huang, and Yidong Chen. Convolutional neural network models for cancer type prediction based on gene expression. BMC Med. Genomics , 13(Suppl 5):44, April 2020. [3] Mayur Divate, Aayush Tyagi, Derek John Richard, Prem Anand Prasad, Harsha Gowda, and Shivashankar H. Nagaraj. Deep learning-based pan-cancer classification model reveals tissue-of-origin specific gene expression signatures. Cancers , 14(5):1185, 2022. doi: 10.3390/cancers14051185. [4] Karen Simonyan, Andrea Vedaldi, and Andrew Zisserman. Deep inside convolutional networks: Visualising image classification models and saliency maps. arXiv preprint arXiv:1312.6034 , 2013. [5] Avanti Shrikumar, Peyton Greenside, Anna Shcherbina, and Anshul Kundaje. Not just a black box: Learning important features through propagating activation differences. arXiv preprint arXiv:1605.01713 , 2016. [6] Mukund Sundararajan, Ankur Taly, and Qiqi Yan. Axiomatic attribution for deep networks. In Proceedings of the 34th International Conference on Machine Learning , 2017. [7] Scott M Lundberg and Su-In Lee. A unified approach to interpreting model predictions. In Advances in Neural Information Processing Systems , 2017. [8] Aravind Subramanian, Pablo Tamayo, Vamsi K Mootha, et al. Gene set enrichment analysis: A knowledge-based approach for interpreting genome-wide expression profiles. Proceedings of the National Academy of Sciences ,102(43):15545–15550, 2005. [9] Julius Adebayo, Justin Gilmer, Michael Muelly, Ian Goodfellow, Moritz Hardt, and Been Kim. Sanity checks for saliency maps. In Advances in Neural Information Processing Systems , 2018. [10] Myriam Bontonou, Anaïs Haget, Maria Boulougouri, Jean-Michel Arbona, Benjamin Audit, and Pierre Borgnat. Studying limits of explainability by integrated gradients for gene expression models. arXiv preprint arXiv:2303.11336 , 2023. [11] Gherman Novakovsky, Nick Dexter, Maxwell W. Libbrecht, Wyeth W. Wasserman, and Sara Mostafavi. Obtaining genetics insights from deep learning via explainable artificial intelligence. Nature Reviews Genetics , 24:125–137, 2023. doi: 10.1038/s41576-022-00532-2. [12] Arthur Liberzon, Aravind Subramanian, Reid Pinchback, Helga Thorvaldsd’ottir, Pablo Tamayo, and Jill P Mesirov. Molecular signatures database (MSigDB) 3.0. Bioinformatics , 27(12):1739–1740, 2011. [13] Jiande Wu and Chindo Hicks. Breast cancer type classification using machine learning. J. Pers. Med. , 11(2):61, January 2021. [14] Jun Hou, Joachim Aerts, Bianca den Hamer, Wilfred van Ijcken, Michael den Bakker, Peter Riegman, Cor van der Leest, Peter van der Spek, John A Foekens, Henk C Hoogsteden, Frank Grosveld, and Sjaak Philipsen. Gene expression-based classification of non-small cell lung carcinomas and survival prediction. PLoS One , 5(4):e10312, April 2010. [15] Nour Eldeen M Khalifa, Mohamed Hamed N Taha, Dalia Ezzat Ali, Adam Slowik, and Aboul Ella Hassanien. Artificial intelligence technique for gene expression by tumor RNA-seq data: A novel optimized deep learning approach. IEEE Access , 8:22874–22883, 2020. [16] Sterling Ramroach, Ajay Joshi, and Melford John. Optimisation of cancer classification by machine learning generates an enriched list of candidate drug targets and biomarkers. Mol. Omics , 16(2):113–125, April 2020. [17] Anwar Khan and Boreom Lee. Gene transformer: Transformers for the gene expression-based classification of lung cancer subtypes, 2021. URL https://arxiv.org/abs/2108.11833 .[18] Christina V. Theodoris, Ling Xiao, Anant Chopra, Mark D. Chaffin, Zeina R. Al Sayed, et al. Transfer learning enables predictions in network biology. Nature , 618:616–624, 2023. doi: 10.1038/s41586-023-06139-9. [19] Avanti Shrikumar, Peyton Greenside, and Anshul Kundaje. Learning important features through propagating activation differences. In Proceedings of the 34th International Conference on Machine Learning , 2017. [20] Marco Ancona, Enea Ceolini, Cengiz Öztireli, and Markus Gross. Towards better understanding of gradient-based attribution methods for deep neural networks. In International Conference on Learning Representations , 2018. [21] J. Reynolds and C. Pan. Benchmarking interpretability of deep learning for predictive genomics: Recall, precision, and variability of feature attribution. PLoS Computational Biology , 21:e1013784, 2025. doi: 10.1371/journal.pcbi. 1013784. [22] Y. Zuo, S. Yang, and W. Zhao. A systematic evaluation of explainable AI methods for high-dimensional transcriptome-based cancer survival prediction. Frontiers in Physiology , 17:1830956, 2026. doi: 10.3389/fphys. 2026.1830956. 16 A PREPRINT - D ECEMBER 4, 2026 [23] Cristian Padron-Manrique, Juan José Oropeza Valdez, and Osbaldo Resendis-Antonio. Domain-adversarial neural network and explainable AI for reducing tissue-of-origin signal in pan-cancer mortality classification. arXiv preprint arXiv:2504.10343 , 2025. [24] Blaise Hanczar, Farida Zehraoui, Tina Issa, and Mathieu Arles. Biological interpretation of deep neural network for phenotype prediction based on gene expression. BMC Bioinformatics , 21(1):501, November 2020. [25] Gregory P Way and Casey S Greene. Extracting a biologically relevant latent space from cancer transcriptomes with variational autoencoders. In Biocomputing 2018 . WORLD SCIENTIFIC, January 2018. [26] Haitham A Elmarakeby, Justin Hwang, David Liu, Saud H AlDubayan, Keyan Salari, Camden Richter, Taylor E Arnoff, Jihye Park, William C Hahn, and Eliezer Van Allen. Biologically informed deep neural network for prostate cancer classification and discovery. December 2020. [27] A Beykikhoshk, T P Quinn, S C Lee, T Tran, and S Venkatesh. DeepTRIAGE: interpretable and individualised biomarker scores using attention mechanism for the classification of breast cancer sub-types’. BMC Med. Genomics , 13(S3), 2020. [28] Richard J. Chen, Ming Y. Lu, Drew F. K. Williamson, Tiffany Y. Chen, Jana Lipkova, et al. Pan-cancer integrative histology-genomic analysis via multimodal deep learning. Cancer Cell , 40:865–878.e6, 2022. doi: 10.1016/j.ccell.2022.07.004. [29] Vincent Appiah. Vappiah/dataminer, 2021. URL https://github.com/vappiah/DataMiner.git .[30] Xavier Glorot and Yoshua Bengio. Understanding the difficulty of training deep feedforward neural networks. In Yee Whye Teh and Mike Titterington, editors, Proceedings of the Thirteenth International Conference on Artificial Intelligence and Statistics , volume 9 of Proceedings of Machine Learning Research , pages 249–256, Chia Laguna Resort, Sardinia, Italy, 13–15 May 2010. PMLR. URL https://proceedings.mlr.press/v9/glorot10a. html .[31] Davide Chicco and Giuseppe Jurman. The advantages of the matthews correlation coefficient (MCC) over f1 score and accuracy in binary classification evaluation. BMC Genomics , 21(1), January 2020. doi: 10.1186/ s12864-019-6413-7. URL https://doi.org/10.1186/s12864-019-6413-7 .[32] Lars Buitinck, Gilles Louppe, Mathieu Blondel, Fabian Pedregosa, Andreas Mueller, Olivier Grisel, Vlad Niculae, Peter Prettenhofer, Alexandre Gramfort, Jaques Grobler, Robert Layton, Jake VanderPlas, Arnaud Joly, Brian Holt, and Gaël Varoquaux. API design for machine learning software: experiences from the scikit-learn project. In ECML PKDD Workshop: Languages for Data Mining and Machine Learning , pages 108–122, 2013. [33] Yoav Benjamini and Yosef Hochberg. Controlling the false discovery rate: A practical and powerful approach to multiple testing. Journal of the Royal Statistical Society: Series B , 57(1):289–300, 1995. [34] Mathias Uhl’en, Linn Fagerberg, Björn M Hallström, et al. Tissue-based map of the human proteome. Science ,347(6220):1260419, 2015. [35] Yingshuai Sun, Sitao Zhu, Kailong Ma, Weiqing Liu, Yao Yue, Gang Hu, Huifang Lu, and Wenbin Chen. Identification of 12 cancer types through genome deep learning. Scientific Reports , 9(1), November 2019. doi: 10.1038/s41598-019-53989-3. URL https://doi.org/10.1038/s41598-019-53989-3 .[36] Hanaa Salem, Gamal Attiya, and Nawal El-Fishawy. Classification of human cancer diseases by gene expression profiles. Applied Soft Computing , 50:124–134, 2017. ISSN 1568-4946. doi: https://doi.org/10.1016/j.asoc.2016. 11.026. URL https://www.sciencedirect.com/science/article/pii/S1568494616305956 .
+
+## A Supplementary Material 
+
+This appendix contains secondary results referred to in the main text. 
+
+A.1 Near-duplicate profiles across splits 
+
+The expression matrices carry anonymised sample identifiers, so the participant of each sample cannot be checked directly. As a proxy, for every validation and test sample we computed the largest Pearson correlation of its log 2(x + 1) 
+
+profile (5,000 genes with the highest variance on the training split) with any training profile. The median of this nearest-neighbour correlation is 0.90 in both tasks, as within the training split. No validation or test sample correlates above 0.99 with a training sample (largest value 0.989 in both tasks), whereas the training split itself contains one such pair in Task A and two in Task B. Duplicated or near-identical profiles therefore do not cross the splits. The check cannot detect a tumour sample and a normal-tissue sample from the same participant, whose profiles differ, so whether such pairs cross the splits in Task B remains open. 17 A PREPRINT - D ECEMBER 4, 2026 
+
+A.2 Data and per-class performance BRCA 
+
+> NORMAL
+> UCEC KIRC LUAD LGG THCA HNSC LUSC PRAD COAD SKCM BLCA OV STAD LIHC CESC KIRP SARC PCPG PAAD GBM READ ESCA TGCT LAML THYM MESO UVM ACC KICH UCS DLBC CHOL
+
+0200 400 600 800 1000 1200 samples 
+
+> 1113 732 554 541 539 532 512 504 502 501 480 472 412 381 375 374 306 291 263 184 179 169 167 163 156 150 120 87 80 79 65 57 48 35
+
+train val test 
+
+Figure 7: Samples per class in the Task B dataset, by split. Class sizes range from 35 (CHOL) to 1,113 (BRCA); the pooled normal class has 732 samples. READ CHOL ESCA UCS LUSC COAD KICH HNSC LUAD CESC UVM STAD BLCA SARC KIRP THYM KIRC UCEC PAAD ACC SKCM BRCA MESO DLBC PCPG LIHC LGG TGCT PRAD OV LAML GBM THCA 
+
+0.0 0.2 0.4 0.6 0.8 1.0 
+
+F1 precision recall 
+
+Figure 8: Precision, recall and F1 per tumour type (Task A test set), sorted by F1. Dashed line: 0.9. Twenty-four of 33 types reach F1 ≥ 0.90 ; CHOL, the smallest class (10 test samples), has F1 0.67. 18 A PREPRINT - D ECEMBER 4, 2026 READ CHOL UCS COAD ESCA KICH SARC BLCA NORMAL CESC HNSC STAD UVM LUSC LUAD ACC MESO PAAD LIHC UCEC KIRC SKCM KIRP PRAD TGCT BRCA THYM THCA LGG GBM LAML DLBC OV PCPG 
+
+0.0 0.2 0.4 0.6 0.8 1.0 
+
+F1 precision recall 
+
+Figure 9: Precision, recall and F1 per class (Task B test set), sorted by F1. 
+
+A.3 Model size and training regime 
+
+Table 6: Model-size and training-regime ablation: all ten checkpoints per task on the test split. Balanced: class-balanced sampling and class-weighted loss; LS: label smoothing 0.1. All use dropout 0.3. †: analysed models. 
+
+Task A: 33 types Task B: 33 types + normal Balanced LS Balanced LS 
+
+d h L Params Acc. MCC Acc. MCC Acc. MCC Acc. MCC 512 4 1 33.4 M .931 † .928 .938 .935 .936 † .933 .939 .936 512 8 1 34.5 M .932 .929 .928 .925 .922 .918 .930 .927 512 4 4 36.6 M .937 .934 .942 .939 .933 .930 .937 .934 512 8 4 37.6 M .918 .915 .933 .930 .930 .927 .934 .931 1024 4 1 71.6 M .927 .924 .933 .930 .939 .936 .934 .931 0.915 0.920 0.925 0.930 0.935 0.940 0.945 test accuracy 
+
+> d=512, 4 heads, 1 layer d=512, 8 heads, 1 layer d=512, 4 heads, 4 layers d=512, 8 heads, 4 layers d=1024, 4 heads, 1 layer
+> released model
+
+33 types 0.915 0.920 0.925 0.930 0.935 0.940 0.945 test accuracy 
+
+33 types + normal  
+
+> class-balanced label smoothing
+
+Figure 10: Test accuracy of the ten checkpoints per task by architecture and training regime. 
+
+A.4 Published classifiers 
+
+Table 7 lists per-type results of published classifiers next to ours. The studies differ in cohort, gene set and split, so the comparison is indicative only. 19 A PREPRINT - D ECEMBER 4, 2026 Table 7: Per-type precision, recall and F1 (%) against published classifiers; “–” means not reported. Ours: Task A model on its test split. Published values come from different cohorts, gene sets and splits and are indicative only. 
+
+CNN, 7,091 genes [2] Ours , 60,660 genes GDL, 10,000 genes [35] GA [36] Type P R P R F1 P R F1 P R F1 BLCA 96 96 86 96 91 98 99 98 – – –BRCA 99 99 95 97 96 98 98 99 – – –COAD 83 91 83 88 85 99 99 99 83 63 71 CHOL 74 78 75 60 67 – – – – – –DLBC 96 –∗ 93 100 97 – – – 87 100 93 ESCA 86 85 80 76 78 – – – – – –GBM –∗ 99 100 100 100 98 97 99 – – –KIRC 96 96 97 93 95 100 100 100 – – –KIRP 95 93 92 95 94 – – – – – –KICH 89 86 82 95 88 – – – – – –LAML 100 100 100 100 100 – – – 73 100 85 LUAD 94 94 92 88 90 – – – 13 50 20 LUSC 94 92 82 86 84 100 100 100 – – –LGG 100 100 98 99 98 99 99 99 – – –OV 100 99 100 99 100 100 100 100 – – –PRAD 97 98 99 100 99 97 96 99 59 94 73 SKCM 98 98 99 93 96 98 97 99 – – –THCA 97 99 100 100 100 98 98 98 – – –UCEC 96 98 94 96 95 98 98 98 – – –CNN values were read from Fig. 3 of Mostavi et al. [2], which reports them only graphically; ∗not legible. 
+
+A.5 Splits, cross-validation and expression units 
+
+These experiments were run with the original implementation of the training code. Table 8: Split strategies (train/validation/test; original implementa-tion): weighted precision, recall and F1 (%). 
+
+Setting Metric 60/20/20 70/20/10 80/10/10 Ours, cancer + normal Precision 93 94 94 Recall 91 93 94 F1 91 92 92 Ours, cancer only Precision 92 91 91 Recall 91 90 90 F1 91 90 90 BPSO-DT [15], 5 types Precision 91 91 95 Recall 91 92 95 F1 91 92 95 
+
+Table 9: Expression unit comparison (cancer + normal; original implementation). 
+
+Expression unit Precision Recall F1 FPKM 93% 92% 92% TPM 93% 91% 91% 
+
+Figure 11: MCC over repeated cross-validation (5 repeats of 10-fold) for a random forest, a sup-port vector machine, logistic regression and the network. 20 A PREPRINT - D ECEMBER 4, 2026 
+
+A.6 Enrichment 
+
+Table 10: Representative associations at BH q < 0.05 (Task A unless marked B). 
+
+Type CGP signature q
+
+PRAD NELSON_RESPONSE_TO_ANDROGEN_UP 8 × 10 −3
+
+PRAD YEGNASUBRAMANIAN_PROSTATE_CANCER 0.019 LIHC LIU_LIVER_CANCER 0.012 CHOL HSIAO_LIVER_SPECIFIC_GENES 0.022 GBM COLIN_PILOCYTIC_ASTROCYTOMA_VS_GLIOBLASTOMA_DN 0.030 SARC ANASTASSIOU_MULTICANCER_INVASIVENESS_SIGNATURE 1.4 × 10 −4
+
+SARC FOROUTAN_INTEGRATED_TGFB_EMT_UP 5 × 10 −4
+
+LGG (B) LEIN_ASTROCYTE_MARKERS 0.018 LAML (B) LIAN_NEUTROPHIL_GRANULE_CONSTITUENTS 0.011 
+
+A.7 Tissue-concordance keywords 
+
+Table 11: Keywords defining a tissue-concordant association (Section 3.7). An association of class c with signature s is concordant when the MSigDB name of s contains any keyword of c (case-sensitive substring match on the upper-case names). 
+
+Class Keywords ACC ADRENAL, ADRENOCORT BLCA BLADDER, UROTHEL BRCA BREAST, MAMMARY, ESTROGEN, ESR1, LUMINAL CESC CERVI, HPV, SQUAMOUS, TP63, KERATINOCYTE CHOL CHOLANGIO, BILE, BILIARY, LIVER, HEPAT COAD COLON, COLORECTAL, INTESTIN, CRYPT DLBC LYMPHOMA, B_CELL, BCELL, GERMINAL_CENTER, PLASMA ESCA ESOPHAG, OESOPHAG, SQUAMOUS, GASTRIC GBM GLIOMA, GLIOBLASTOMA, ASTROCYT, BRAIN, NEURAL, NEURON, GLIAL HNSC HEAD_AND_NECK, HNSCC, SQUAMOUS, ORAL, KERATIN, EPIDERM KICH KIDNEY, RENAL KIRC KIDNEY, RENAL, HYPOXIA, VHL KIRP KIDNEY, RENAL LAML LEUKEMIA, AML, MYELOID, NEUTROPHIL, HEMATOP, MONOCYT LGG GLIOMA, GLIOBLASTOMA, ASTROCYT, BRAIN, NEURAL, NEURON, GLIAL, OLIGODEND LIHC LIVER, HEPAT LUAD LUNG, SURFACTANT, ALVEOL, AIRWAY LUSC LUNG, SQUAMOUS, AIRWAY MESO MESOTHELI, PLEURA OV OVAR PAAD PANCREA, ISLET, BETA_CELL, ACINAR PCPG PHEOCHROMO, PARAGANGL, NEUROENDOCRINE, ADRENAL, CHROMAFFIN, NEUROBLAS-TOMA PRAD PROSTATE, ANDROGEN READ COLON, COLORECTAL, INTESTIN, RECT, CRYPT SARC SARCOMA, MESENCHYM, FIBROBLAST, EMT, STROMA, TGFB, MYOFIBRO SKCM MELANOMA, MELANOCYT STAD GASTRIC, STOMACH TGCT GERM_CELL, TESTI, SEMINOMA, EMBRYONIC_STEM, PLURIPOT, ES_CELL THCA THYROID THYM THYM, T_CELL, TCELL UCEC ENDOMETRI, UTER UCS ENDOMETRI, UTER, SARCOMA, MESENCHYM, EMT UVM MELANOMA, MELANOCYT, UVEAL 
+
+21 A PREPRINT - D ECEMBER 4, 2026 
+
+A.8 Attribution example, embedding and case study 05
+
+> log(1+FPKM)
+
+(a) expression of one GBM test sample 
+
+0.0 0.5 1.0 
+
+> saliency
+
+(b) plain saliency |∂z/∂x|, max-normalised 
+
+0 10000 20000 30000 40000 50000 60000 gene index (60,660 genes, fixed order) 0.0 0.5 1.0 
+
+> gradient × input
+
+CLU CHI3L1 PTN C19orf53 
+
+(c) gradient × input |x·∂z/∂x|, max-normalised 
+
+Figure 12: Attributions for one glioblastoma test sample. (a) Expression of the 60,660 genes. (b) Plain saliency is spread over the genome and is highest for genes with near-zero expression. (c) Gradient ×input concentrates on a few expressed genes (CLU, CHI3L1, PTN). BLCA BRCA CESC COAD ESCA GBM HNSC KIRC KIRP LAML LGG LIHC LUAD LUSC MESO OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC 
+
+all genes 60,660 genes · silhouette 0.31 
+
+> BLCA BRCA CESC COAD ESCA GBM HNSC KIRC KIRP LAML LGG LIHC LUAD LUSC MESO OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC
+
+markers, score > 0.5 88 genes · silhouette 0.37 
+
+> BLCA BRCA CESC COAD ESCA GBM HNSC KIRC KIRP LAML LGG LIHC LUAD LUSC MESO OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC
+
+markers, score > 0.7 35 genes · silhouette 0.27  
+
+> BLCA BRCA CESC COAD ESCA GBM HNSC KIRC KIRP LAML LGG LIHC LUAD LUSC MESO OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC
+
+markers, score > 0.9 25 genes · silhouette 0.15 
+
+Figure 13: t-SNE of the Task A test samples on log(1 + x) expression of all genes and of the gradient ×input markers at three thresholds, coloured by true type. Silhouette of the true labels: 0.31 (all genes), 0.37, 0.27 and 0.15 (markers at 0.5, 0.7, 0.9). The embedding is descriptive. Table 12: HNSC case study (Task A): rank among 60,660 genes and gene-effect score in the HNSC column of the evidence matrix. 
+
+Gene Rank Score Note KRT14 1 1.00 basal keratin; marker KRT17 2 0.66 squamous keratin; marker S100A9 3 0.63 squamous/inflammatory; marker KRT5 6 0.43 basal keratin 
+
+22 A PREPRINT - D ECEMBER 4, 2026 ACC BLCA BRCA CESC CHOL COAD DLBC ESCA GBM HNSC KICH KIRC KIRP LAML LGG LIHC LUAD LUSC MESO OV PAAD PCPG PRAD READ SARC SKCM STAD TGCT THCA THYM UCEC UCS UVM                                                                                                                                 
+
+> test F1 markers known genes CGP p<0.001 CGP q<0.05
+> 0.960.910.960.900.670.850.970.781.000.890.880.950.941.000.980.980.900.840.961.000.950.970.990.570.920.960.910.991.000.940.950.800.91 2127452043101012104151624 61071333110000010000000000000001020010000066238 530027 22 4011 053101121414 79 3070221300042000550000010000103330 00000000
+
+Figure 14: Per-type summary (Task A): test F1, number of gradient ×input markers, known cancer genes among them, and CGP associations at p < 0.001 and at BH q < 0.05 . Colour scales per row. 
+
+A.9 Perturbation and rankings without the filter 
+
+Table 13 gives the perturbation results of Section 5.2 for every k and for the log 2-input model, and Table 14 the size-matched comparison of Section 5.3 without the specificity filter, with both expression-matched nulls. The bin rule, with about 411 genes per bin, gives far fewer associations than the nearest-rank rule at matched size, because a bin at the top of the expression range still contains many genes that are less abundant than the selected ones. Table 13: Perturbation faithfulness (Task A; analysed model and, below, the log 2-input model). Model-based rankings are computed on the validation split, expression rankings on the training split, without the specificity filter. For every test sample of type c the k highest-ranked genes of c are set to their mean training expression in the other types. Values: mean decrease of the classification margin (true-class logit minus the largest other logit) over test samples; Macro: mean over tumour types at k = 10 ; Acc.: test accuracy at k = 200 (unperturbed: 93.1% and 93.5%). Expression-matched random: mean over three draws of genes with the nearest validation expression rank. Bootstrap 95% intervals over test samples (stratified by type) are within ±1.1 logits of every value at k = 10 .
+
+Ranking k = 1 k = 5 k = 10 k = 20 k = 50 k = 100 k = 200 Macro Acc. Gradient ×input 12.2 23.3 28.6 33.0 38.9 46.3 55.8 27.6 89.2% Integrated gradients 11.9 23.5 29.3 34.5 41.9 48.8 57.1 28.8 88.7% Saliency 0.1 0.1 0.2 0.4 1.2 2.2 4.9 0.3 92.4% Gradient ×input, untrained (seed 0) 3.5 12.5 19.9 27.5 35.1 39.3 43.3 21.2 90.6% Mean expression 5.8 13.1 17.1 24.3 30.0 36.0 40.4 17.2 90.8% Differential expression 1.1 6.5 11.4 15.0 27.1 37.9 48.4 9.1 88.0% Expression-matched random 0.0 0.2 0.4 0.6 1.1 1.7 2.6 0.4 92.9% 
+
+Network trained on log 2(x + 1) input 
+
+Gradient ×input 0.6 2.0 3.1 4.7 7.7 11.3 15.1 2.9 89.4% Integrated gradients 0.2 0.7 1.3 2.0 3.6 5.8 8.8 1.3 93.0% Saliency 0.0 0.5 0.8 1.2 2.4 4.1 6.5 0.7 91.2% Gradient ×input, untrained (seed 0) 0.0 0.2 0.3 0.5 1.1 1.9 3.0 0.3 93.5% Mean expression 0.1 0.2 0.3 0.6 0.8 1.0 1.4 0.2 93.6% Differential expression 0.4 1.0 1.8 3.0 5.3 8.0 11.7 1.9 90.9% Expression-matched random 0.0 0.0 0.0 0.0 0.0 0.1 0.3 0.0 93.5% 
+
+23 A PREPRINT - D ECEMBER 4, 2026 Table 14: Gene rankings at equal size without the specificity filter (Task A). Columns as in Table 4; Assoc. and Type-spec. give the observed count, in parentheses the mean of expression-matched random genes under the bin and nearest-rank rules and, after the semicolon, the 95th percentile under the nearest-rank rule. Untrained, ten seeds: mean 
+
+± standard deviation over random initialisations 0–9 (nearest-rank null). 
+
+Matched size ( kc, 101 genes) k = 50 per type Ranking Unique Assoc. Type-spec. Unique Assoc. Type-spec. Gradient ×input 57% 33 (3.2 / 20.8; 36) 29 (2.5 / 13.1; 25) 27% 2647 (1446.7 / 2124.3; 2284) 377 (261.6 / 263.3; 290) Integrated gradients 58% 52 (5.3 / 41.6; 61) 38 (4.0 / 22.0; 39) 24% 3594 (1772.9 / 2814.2; 2947) 424 (284.4 / 266.6; 297) Saliency 62% 0 (0.0 / 0.0; 0) 0 (0.0 / 0.0; 0) 26% 0 (0.0 / 0.0; 0) 0 (0.0 / 0.0; 0) Gradient ×input, untrained (seed 0) 27% 117 (7.5 / 73.2; 99) 63 (5.7 / 32.0; 46) 10% 5507 (2452.2 / 3580.4; 3665) 233 (311.6 / 219.8; 235) Mean expression 18% 104 (6.8 / 79.3; 125) 38 (5.3 / 41.6; 75) 8% 5333 (2377.2 / 3497.7; 3549) 164 (317.8 / 240.2; 257) Differential expression 90% 4 (0.1 / 0.6; 3) 4 (0.1 / 0.6; 3) 84% 240 (17.9 / 31.6; 45) 172 (13.3 / 23.3; 32) Gradient ×input, untrained, ten seeds 28 ± 4% 103 ± 26 60 ± 22 11 ± 1% 5504 ± 210 245 ± 12 
+
+24

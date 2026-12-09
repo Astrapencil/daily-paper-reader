@@ -1,0 +1,574 @@
+Title: Bridging Scoring and Generation: Trajectory-Balance Learning for Antibody Affinity Maturation
+
+URL Source: https://arxiv.org/pdf/2612.08387v1
+
+Published Time: Tue, 08 Dec 2026 01:32:24 GMT
+
+Number of Pages: 31
+
+Markdown Content:
+# Bridging Scoring and Generation: Trajectory-Balance Learning for Antibody Affinity Maturation 
+
+Xinyan Zhao 1, Getu T. Fellek 1, Ashwin Kumar Ramesh 2, Zhiqiang An 2,Xiaoqian Jiang 1, and Yejin Kim 1,∗
+
+> 1
+
+McWilliams School of Biomedical Informatics, The University of Texas Health Science Center at Houston, Houston, TX, USA 
+
+> 2
+
+Texas Therapeutics Institute, Brown Foundation Institute of Molecular Medicine, The University of Texas Health Science Center at Houston, Houston, TX, USA 
+
+> ∗
+
+Corresponding author: yejin.kim@uth.tmc.edu 
+
+December 8, 2026 
+
+Abstract 
+
+Computational antibody affinity maturation requires both variant affinity scoring and efficient sampling of multi-mutation variants. However, learning to score variants does not directly specify which mutations to propose or revise. Here we present an antigen-aware trajectory-balance (TB) framework that uses measured affinities to learn variant scores and mutation policies based on frozen protein language model representations. Two policy-guided sampling algorithms, TB-Greedy and TB-Anneal, use these policies to construct and revise candidates. Across nine held-out antibody variant–antigen binding affinity assays, TB adaptation improved affinity ranking for three of four backbone models, increasing macro-average Spearman correlation from 0.001 to 0.196 for ESM-2. Across three antibody maturation tasks—two single-antigen targets and a five-strain influenza hemagglutinin breadth panel— TB adaptation and policy-guided sampling broadly improved predicted binding while maintaining comparable predicted developability-related properties. In addition, TB-Greedy showed higher sampling efficiency than the existing sampling algorithms evaluated, and scaling TB-Greedy and TB-Anneal for broadly cross-reactive antibody C05 yielded variants with improved predicted binding to weakly bound A/Brisbane/10/2007 H3 and preserved structural compatibility across five H3 and H1 hemagglutinins. This work connects experimental affinity learning to mutation-level search, providing a framework for prioritizing antibody variants under limited computational budgets. Experimental validation is required to establish whether newly sampled candidates improve binding and developability. 
+
+Keywords: Antibody design; protein language models; sequence optimization; affinity matura-tion. 1arXiv:2612.08387v1 [q-bio.BM] 4 Dec 2026 a Candidate-generation framework Parental antibody + target antigen PLM based model Pretrained or TB-adapted × Sampling method Antibody variants Conventional methods: pretrained or TB-adapted model scores TB methods: TB-adapted model scores + learned forward / backward policies 
+
+b How each sampling method generates candidates Greedy Propose a local edit; accept only gains. May stall near a local peak. Simulated annealing Sometimes accept a lower score. Reduce acceptance probability as cooling proceeds. Schematic model-score landscape: low → high forward decrease / reversion 
+
+×local peak PA temporary decrease PA 
+
+Genetic algorithm Select parents from a population; recombine sequences, and mutate offspring. 
+
+> crossover PA
+
+TB-Greedy Choose the best of K proposals. On stagnation, revert one mutation. 
+
+> K proposals revert 1 PA
+
+TB-Anneal Construct with annealed acceptance. Revert several edits on stagnation; then rebuild. 
+
+> revert edits rebuild PA
+
+a Bridging scoring and generation Model Sampling method Pretrained PLM Our model TB-adapted PLM Traditional search Greedy · GA · SA 
+
+> PA Rule-based mutation proposals
+
+Our policy-guided sampling TB-Greedy · TB-Anneal 
+
+> PA Learned proposal + revision Scores Scores Policies Antibody variants
+
+Figure 1: Bridging scoring and generation. (a) A pretrained PLM supplies scores to traditional sampling algorithms, which use predefined mutation proposals. Our TB-adapted model can supply scores to the same algorithms or additionally provide learned proposal and revision policies to our two proposed sampling algorithms, TB-Greedy and TB-Anneal. Arrows from models indicate the information supplied to each sampling family; both families sample antibody variants. (b) Five sampling methods: greedy search (Greedy), genetic algorithm (GA), and simulated annealing (SA) in the upper row, and our two trajectory-balance (TB) samplers in the lower row. Burgundy arrows denote score decreases or reversions. On stagnation, TB-Greedy reverts one mutation; TB-Anneal reverts several before reconstruction. Landscapes are schematic. PA denotes the parental antibody. 21 Introduction 
+
+Antibody affinity maturation seeks to improve the binding of an existing antibody while preserving the molecular properties required of a viable therapeutic lead [1–3] . Experimentally, affinity maturation typically proceeds by introducing sequence variation followed by screening and selection. Computational approaches can reduce this experimental burden by prioritizing promising variants before testing. However, the number of possible multi-mutation variants grows rapidly even when mutations are restricted to a small set of positions, making exhaustive evaluation impractical. Computational affinity maturation therefore requires not only identifying promising sequences, but also efficiently navigating the sequence space around an existing antibody lead. This problem involves two related components: scoring , which estimates the quality of a candidate sequence, and sampling , which determines which candidates are constructed and evaluated. Recent advances in protein language models (PLMs) have substantially expanded the information available for scoring protein and antibody sequences by learning representations of sequence, structure, and functional context [4–8] . These representations can be further adapted using experimentally measured properties to improve prediction or optimization toward specific engineering objectives [9, 10] . In antibody affinity maturation, experimental measurements have similarly been used to train models that distinguish or rank variants according to binding-related properties [10] . A learned scoring function, however, does not by itself determine how candidate sequences should be sampled. Existing approaches illustrate this distinction. Li et al. trained sequence-to-affinity models and coupled them with hill climbing, genetic algorithms, and Gibbs sampling to generate antibody libraries with experimentally validated improvements in binding [11] . RESP similarly learned a scoring model from experimental binding categories and coupled it with simulated annealing to identify improved variants [12] . Other PLM-guided approaches use pretrained model likelihoods to prioritize mutations: Hie et al. ranked single-residue substitutions using consensus likelihood ratios across PLMs and subsequently combined experimentally validated mutations [13] , whereas Shanker et al. used structure-conditioned ESM-IF1 likelihood to rank individual substitutions and combinations of beneficial mutations [14] . Together, these studies establish the value of computational scoring for antibody optimization, while also showing that how candidates are sampled remains a consequential and distinct component of the design process . Indeed, Li et al. found that both the scoring model and sampling algorithm influence the affinity and diversity of generated antibody libraries [11]. However, these sampling procedures rely on fixed heuristic rules rather than learning from affinity data which mutations to propose or revise. In many in silico antibody maturation workflows, experimental measurements primarily supervise the scoring function, whereas candidate proposals are generated by a predefined search procedure or mutation rule. This separation raises a complementary possibility: can measured affinities also teach a model how to sample —that is, which mutations to introduce and which existing mutations to revise while constructing new candidates? Such a capability could be particularly useful under limited evaluation budgets, where inefficient proposals consume 3evaluations on uninformative regions of a combinatorial sequence space. We therefore sought a learning framework in which experimentally measured properties of complete antibody variants could inform both their scores and the mutation decisions used to reach them. Here, we address this problem using Trajectory Balance (TB) , a learning objective developed for generative flow networks that relates the probabilities of actions along a trajectory to the reward assigned to its terminal state [15, 16] . In the context of affinity maturation, a trajectory consists of successive mutations connecting a parental antibody to a variant, and the measured affinity of the completed variant provides the terminal reward. TB learning can therefore propagate information from experimentally characterized variants to forward and backward mutation policies without requiring affinity measurements for every intermediate sequence. We apply this principle to frozen PLM representations to learn both trajectory-based variant scores and policies for proposing and revising mutations. We evaluate this framework in two complementary settings. First, we ask whether TB adaptation transfers affinity-related information from measured variants to held-out antibody variant–antigen binding affinity assays. Second, we ask whether the learned mutation policies improve sampling of multi-mutation variants under constrained computational budgets. We develop two policy-guided sampling algorithms, Trajectory-Balance Greedy Search (TB-Greedy) and Trajectory-Balance Annealed Search (TB-Anneal), that use the learned forward and backward policies to construct and revise candidates. Across held-out affinity measurements and three antibody maturation tasks (integrin α1 I-domain, angiopoietin-2, and a five-strain influenza hemagglutinin breadth panel), our results show complementary contributions from TB adaptation and TB-guided sampling, supporting a framework in which experimental affinity measurements inform not only how antibody variants are scored, but also how they are sampled .
+
+## 2 Results 
+
+Our model learns from experimental antibody affinities to support both in silico variant scoring and candidate sampling. It adds five independently parameterized, trainable heads to each frozen pretrained protein model: a forward amino-acid head, a backward amino-acid head, a forward stop head, a backward stop head, and a flow head that estimates Z, whose logarithm enters the Trajectory Balance (TB) objective (Fig. 7). The amino-acid heads parameterize mutation choices, the stop heads parameterize trajectory termination, and the flow head supplies the normalization term. Together, these heads constitute the mutation policy, which specifies a probability distribution over mutating or reverting each site to a particular amino acid in the current antibody and antigen context. We first ask whether the resulting scores capture experimentally relevant affinity differences, then examine candidate sampling, property trade-offs, and sampling efficiency. 
+
+2.1 Trajectory-balance adapter captures experimentally measured antibody affinity 
+
+Before using the learned model to sample new antibody variants, we first asked whether TB learning captures experimentally relevant differences in binding affinity. We evaluated the trained 4models retrospectively on nine antibody variant–antigen binding affinity assays excluded from training, comprising 95,627 variants with measured affinities from AbBibench [17] (Methods, Secs. 4.1 and 4.2). Across these held-out assays, TB adaptation improved the correspondence between model scores and experimental affinity for three of the four backbones (Fig. 2a). The macro-average Spearman correlation increased from 0.001 to 0.196 for ESM-2, from 0.057 to 0.148 for CurrAb, and from 0.018 to 0.126 for SaProt. These improvements indicate that training on affinity-labeled mutation trajectories introduced an affinity-related signal that transferred to held-out assays, though adaptation of ESM-IF1 reduced the macro-average correlation from 0.251 to 0.142. The benefit therefore depends on the underlying protein representation (see Appendix A for a possible explanation); TB learning itself is not restricted to masked language models. Given that pretrained ESM-IF1 captures structure-conditioned inverse-folding likelihoods whereas TB-ESM2 captures sequence-based affinity supervision, we also evaluated a Z-score weighted combination of the two models (Fig. 2a, bottom row; Methods, Sec. 4.2). This combined score increased the macro-average Spearman correlation from 0.251 to 0.274 and improved rank correlation over pretrained ESM-IF1 on six of the nine held-out assays. These gains demonstrate that the sequence-level affinity signal learned by TB-ESM2 complements structure-based inverse-folding likelihoods and can further improve variant ranking over a strong zero-shot baseline. Because antibody affinity maturation ultimately requires prioritizing a small number of variants for experimental testing, we next asked whether the affinity signal was concentrated among the highest-ranked candidates. We therefore evaluated ranking for variants exhibiting at least a 10-fold improvement over the parental antibody in the five held-out assays for which such variants were present (Fig. 2b,c). Averaged with equal weight across the four backbones and five assays, TB adaptation increased 10-fold Improvement@10 from 31.0% to 34.0% and 10-fold Improvement@100 from 29.55% to 32.10%, respectively. Together, these retrospective analyses indicate that TB learning captures an experimentally grounded affinity signal that can transfer to unseen antibody variant–antigen binding assays, particularly when coupled to masked protein language model representations, rather than merely reproducing pretrained protein-language-model likelihoods. 
+
+2.2 Trajectory-balance learning improves binding affinity and diversity in in silico antibody design 
+
+Affinity ranking on previously measured variants does not establish whether a model can sample promising new sequences. TB adaptation trains adapter heads on measured affinities while keeping the pretrained backbone frozen, yielding both trajectory-based variant scores and forward and backward mutation policies. Traditional sampling can use the adapted model to score candidates, whereas TB sampling additionally uses its learned policies to propose mutations and revise existing ones (Fig. 1a). TB sampling therefore builds on the capabilities learned during TB adaptation. We asked whether adaptation improved candidate sampling when used only for scoring, and whether using the learned policies during sampling provided further benefits. We compared four model backbones across three antibody maturation tasks under the same mutation constraints: integrin α1 I-domain, angiopoietin-2, and a five-strain influenza 5−0.4 0.0 0.4 0.8 
+
+> Spearman ρ
+
+0.38 -0.02 -0.13 -0.07 -0.14 0.20 0.03 -0.04 -0.20 0.00 0.67 0.42 0.40 0.14 0.10 0.05 0.12 -0.08 -0.06 0.20 
+
+ESM-2 vs. TB-ESM2 
+
+−0.4 0.0 0.4 0.8 
+
+> Spearman ρ
+
+0.54 0.49 -0.11 0.13 0.27 0.01 0.14 0.39 0.40 0.25 0.65 0.52 0.36 -0.02 0.08 -0.12 -0.06 0.01 -0.14 0.14 
+
+ESM-IF1 vs. TB-IF 
+
+−0.4 0.0 0.4 0.8 
+
+> Spearman ρ
+
+0.23 0.13 -0.39 0.05 0.20 0.12 0.01 0.03 0.14 0.06 0.65 0.49 0.07 0.04 -0.10 0.13 -0.01 0.03 0.04 0.15 
+
+CurrAb vs. TB-CurrAb 
+
+−0.4 0.0 0.4 0.8 
+
+> Spearman ρ
+
+0.60 0.28 0.12 -0.08 0.11 -0.14 -0.11 -0.27 -0.34 0.02 0.75 0.47 -0.23 -0.10 -0.02 0.22 0.10 -0.11 0.06 0.13 
+
+SaProt vs. TB-SaProt 
+
+3gbn_h9 (1,842) 4fqi_h3 (65,535) 1n8z (419) 5a12_ang2 (944) aayl49_ML (8,953) 1mhp (69) aayl50 (11,473) aayl49 (4,312) 4d5_her2 (2,080) Macro-average (N = 95,627) 
+
+−0.4 0.0 0.4 0.8 
+
+> Spearman ρ
+
+0.54 0.49 -0.11 0.13 0.27 0.01 0.14 0.39 0.40 0.25 0.64 0.52 -0.06 0.16 0.33 0.02 0.14 0.35 0.36 0.27 
+
+Pretrained ESM-IF1 vs. Pretrained ESM-IF1 + 0.3 × TB-ESM2 (Z-score) 
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+0% 25% 50% 75% 100% 
+
+> Improved (%)
+
+ESM-2    
+
+> 100 100
+> 070 10 10 000022 36
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+ESM-IF1     
+
+> 100 100 100 100
+> 60 20 000052 44
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+CurrAb    
+
+> 90
+> 100
+> 20 10 10 010 00026 22
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+SaProt    
+
+> 100 100
+> 10 60 010 10 00024 34
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+0% 25% 50% 75% 100% 
+
+> Improved (%)
+
+ESM-2    
+
+> 98 99 052 9 11 111222 33
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+ESM-IF1    
+
+> 100 100
+> 91 80 40 8203047 38
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+CurrAb      
+
+> 82
+> 100
+> 822 21 5121123 26
+
+3gbn_h9 4fqi_h3 aayl49_ML aayl50 aayl49 Macro-avg 
+
+SaProt      
+
+> 100 100
+> 23 51 95130027 32
+
+a Affinity ranking across 9 held-out AbBiBench assays (Spearman ρ) 
+
+b Top-10 enrichment: variants with ≥10-fold improved affinity (%) 5 eligible held-out assays 
+
+c Top-100 enrichment: variants with ≥10-fold improved affinity (%) 5 eligible held-out assays 
+
+Pretrained (zero-shot) TB-adapted Pretrained ESM-IF1 + 0.3 × TB-ESM2 (Z-score) Oracle upper bound (b, c) Figure 2: Affinity ranking and enrichment of experimentally improved antibody variants. (a) Spearman correlation between model scores and measured affinity across nine held-out AbBibench assays ( N = 95 ,627 variants; assay sizes in parentheses) for the four individual backbones and for the Z-score weighted combination of pretrained ESM-IF1 and TB-ESM2 (ZESM-IF1 + 0 .3 ZTB-ESM2 , paired against pretrained ESM-IF1). (b,c) Percentages of the top 10 and top 100 ranked variants, respectively, with at least 10-fold improved affinity over the parental antibody, evaluated on five eligible assays. Paired vertical bars show pretrained zero-shot models (blue) alongside TB-adapted models (orange) or the Z-score weighted combination (terracotta), with point estimates annotated on each bar. Vertical dividers and shaded bands separate the equal-weight macro-average from individual assays. Horizontal dashed segments in (b,c) mark the oracle upper bounds obtained by ranking measured affinities. 6H3/H1 hemagglutinin breadth panel for the broadly cross-reactive receptor-binding-site antibody C05 [18]. On the C05 panel, the multi-strain sampling objective assigns the largest weight to improving affinity against the weakly bound H3 strain A/Brisbane/10/2007, intermediate equal weights to preserving existing binding across three H3 and H1 strains (A/Aichi/2/1968 H3, A/Beijing/262/1995 H1, and A/New Caledonia/20/1999 H1), and a minor weight to monitoring A/Sydney/5/1997 H3 (Methods, Sec. 4.2). We chose GA as the main traditional baseline because previous work demonstrated its effectiveness in sampling antibody variants with experimentally validated affinity improvements [11]. For each backbone, we evaluated three combinations: pretrained models with GA, TB-adapted models with GA, and TB-adapted models with TB-Greedy or TB-Anneal. Separate comparisons using Greedy hill-climbing and simulated annealing (SA) are retained in Appendix B. Predicted binding, interface confidence, sequence plausibility, and aggregation propensity were evaluated after sampling, independently of the model-derived score optimized during sampling (Methods, Secs. 4.4 and 4.5). TB adaptation improved candidate binding predictions even when generation used GA. Relative to pretrained models using GA, TB-adapted models increased median predicted binding (−∆G) in 10 of the 12 backbone–target comparisons, decreased it in two (Fig. 3). Notably, on the five-strain C05 hemagglutinin panel, TB adaptation with GA increased median predicted binding to A/Brisbane/10/2007 across all four backbones. The candidate with the strongest predicted binding on each of the three tasks also came from a TB-adapted model. These observations support the usefulness of the learned affinity signal for generating candidates, beyond its ability to rank measured variants. TB sampling further improved the sampling performance of TB-adapted models. With the TB-adapted model held fixed, switching from GA to the TB sampling group increased median predicted binding in six of the 12 comparisons (Fig. 3): across all four TB-adapted backbones on angiopoietin-2, for TB-ESM2 on integrin α1 I-domain, and for TB-SaProt on the five-strain C05 panel. Using the learned forward and backward policies to propose and revise mutations can therefore improve the candidates obtained from an adapted scoring model. Candidate selection requires considering properties beyond predicted binding affinity. Across the three maturation tasks, sequences obtained with TB-adapted models and TB sampling generally improved predicted binding affinity while maintaining broadly comparable interface confidence, sequence plausibility, and aggregation propensity (Fig. 3). These results show that our pipeline can improve the predicted binding affinity of sampled candidates without substantially compromising developability. To examine how TB adaptation and policy-guided sampling shape residue-level mutation choices among multi-objective trade-off candidates, we computed four-objective Pareto fronts (−∆G, ipSAE, ProteinMPNN log-likelihood, and −SAP total) independently within each model– sampler category and projected substitution frequencies onto the parental variable domains (Fig. 4; Methods, Sec. 4.5). Across all three maturation tasks, pretrained models paired with GA concentrated substitutions onto a subset of allowed CDR sites (21 of 48 sites on integrin α1, 19 of 52 on angiopoietin-2, and 21 of 36 on the C05 panel). TB-adapted models paired with GA broadened mutational coverage to 25, 28, and 23 CDR sites, respectively, whereas policy-guided sampling with TB-Greedy and TB-Anneal expanded productive exploration to 37 of 48, 38 7ESM-2 ESM-IF1 CurrAb SaProt 
+
+> 810 12
+> Binding affinity −ΔG (kcal/mol)  ↑
+
+Integrin α1 I-domain (1MHP)    
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 810 12 14
+
+Angiopoietin-2 (5A12)    
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 12 16 20
+
+5-strain HA panel (C05 breadth)                               
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.0 0.3 0.6 0.9
+> Interface confidence ipSAE  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.00 0.25 0.50 0.75
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.0 0.2 0.4 0.6
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.50 −1.47 −1.44 −1.41
+> Sequence plausibility MPNN log-likelihood  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.30 −1.28 −1.26
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.56 −1.52 −1.48 −1.44
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −10 −8 −6 −4
+> Aggregation resistance −SAP total  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −20 −16 −12
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −10 −8 −6 −4
+> APretrained + GA BTB-adapted + GA CTB-adapted + TB sampling Group maximum Parental antibody (WT)
+
+Figure 3: Four-metric comparison using the genetic algorithm (GA) as the traditional baseline. Rows show post hoc predicted binding ( −∆G), interface confidence (ipSAE), sequence plausibility (ProteinMPNN log-likelihood), and aggregation resistance ( −SAP total; higher values preferred for all four metrics) across the three antibody maturation tasks (columns; C05 evaluated on the primary A/Brisbane/10/2007 complex). For each frozen PLM backbone, groups compare pretrained + GA (A, up to 30 top-ranked candidates), TB-adapted + GA (B, up to 30), and TB-adapted + pooled TB-Greedy/Anneal (C, up to 60). Boxes show medians and interquartile ranges with 1 .5× IQR whiskers (open median circles without boxes for n < 3), overlaid points denote individual candidates, open diamonds mark group maxima, and dashed horizontal lines indicate parental-antibody references. 8TB-adapted + TB-Anneal TB-adapted + TB-Greedy TB-adapted + GA Pretrained + GA 21/48                 
+
+> 25/48 36/48 31/48
+> H1 H2 H3 L1 L2 L3
+> huAQC2 –integrin α1 I-domain
+> TB-adapted + TB-Anneal TB-adapted + TB-Greedy TB-adapted + GA Pretrained + GA 19/52
+> 28/52 32/52 31/52
+> H1 H2 H3 L1 L2 L3
+> 5A12 – angiopoietin-2
+> allowed CDR sites, N-to-C within each loop TB-adapted + TB-Anneal TB-adapted + TB-Greedy TB-adapted + GA Pretrained + GA 21/36
+> 23/36 29/36 24/36
+> H1 H3
+> C05 – five-strain H3/H1 HA panel
+> site in the pretrained + GA front site outside the pretrained + GA front site not mutated in that row dot area ∝ fraction of that row's sequences mutated
+
+Figure 4: CDR sites mutated among the Pareto-optimal candidates of each method. 
+
+One panel per maturation task: huAQC2 (targeting integrin α1 I-domain, PDB: 1MHP), 5A12 (targeting angiopoietin-2, PDB: 4ZFG), and C05 (PDB: 4FQR; sampled against the five-strain HA panel and evaluated on A/Brisbane/10/2007 H3 HA). Within a panel, each column is one allowed CDR site, ordered N-to-C and grouped by loop (grey rules and labels above), and each row is one model–sampler category (pretrained models with GA, TB-adapted models with GA, TB-adapted models with TB-Greedy, and TB-adapted models with TB-Anneal). Dot area scales with the fraction of that row’s Pareto-optimal sequences carrying a substitution at that site; small grey dots mark allowed sites the row never mutates. Dots are teal where the site is also mutated in the pretrained-model–GA Pareto front and orange where it is not, so the sites opened up by TB adaptation and by policy-guided sampling are read off directly; by construction the first row of each panel carries teal dots only. Numbers at the right give sites mutated out of sites allowed. For each task, a four-objective Pareto front ( −∆G, ipSAE, ProteinMPNN log-likelihood, and −SAP total) was computed independently within each of the four model–sampler categories after sequence-based liability filtering. 9of 52, and 33 of 36 allowed CDR sites—introducing substitutions at positions absent from the corresponding pretrained-model GA fronts while attaining higher peak predicted binding affinities (Figs. 3 and 4). Pairing TB-adapted backbones with TB-Greedy and TB-Anneal therefore couples multi-objective candidate quality with broad CDR exploration on its own, motivating our exclusive use of TB-guided sampling in the large-scale C05 maturation campaign below. 
+
+2.3 TB-Greedy improves sampling efficiency under a fixed scoring model 
+
+To assess sampling efficiency, we compared all five sampling algorithms using the same TB-ESM2 scoring model and mutation constraints across the two single-antigen targets, with five independent runs per target. We compared the best scores attained during the first 10 s of elapsed wall-clock time (Fig. 5). 0 2 4 6 8 10      
+
+> Elapsed wall-clock time (s)
+> −0.2 0.0 0.2 0.4 0.6 0.8 1.0
+> Integrin α1 I-domain
+> 0246810
+> Elapsed wall-clock time (s)
+> −0.1 0.0 0.1 0.2 0.3 0.4 0.5
+> Angiopoietin-2
+> Best TB-ESM2 sampling score
+> Genetic algorithm Greedy search Simulated annealing TB-Greedy TB-Anneal
+
+Figure 5: Sampling efficiency during the first 10 seconds. Panels show the two single-antigen targets. The horizontal axis is elapsed wall-clock time in seconds; the vertical axis is the best TB-ESM2 sampling score observed so far. Curves show means across five independent runs, and shaded bands indicate standard error of the mean. Each curve starts when all five runs have an observation. Runs reaching 1,000 score evaluations before 10 s retain their terminal score. End markers identify the mean at 10 s. All methods use the same scoring model and mutation constraints; score-axis ranges vary across targets. At 10 s, TB-Greedy attained the highest mean best sampling score on each target. TB-Anneal exceeded greedy search, the genetic algorithm, and simulated annealing on integrin α1, whereas on angiopoietin-2 it exceeded simulated annealing. These results show that TB-Greedy can identify higher-scoring antibody candidates within a fixed computational budget. 
+
+2.4 Breadth-preserving affinity maturation of cross-subtype antibody C05 
+
+To evaluate whether policy-guided sampling can optimize an antibody against a weakly bound viral strain without sacrificing cross-subtype breadth, we applied TB-Greedy and TB-Anneal to the human receptor-binding-site antibody C05 [18]. C05 engages the conserved hemag-10 glutinin receptor-binding site (RBS) primarily through a 24-residue heavy-chain CDR H3 
+
+β-hairpin supported by CDR H1, binding diverse H1 and H3 influenza strains strongly (including A/Aichi/2/1968 H3, A/Beijing/262/1995 H1, and A/New Caledonia/20/1999 H1) while binding weakly to A/Brisbane/10/2007 H3 ( Kd > 5 μM; Methods, Table 2) [18, 19]. Sampling across all four TB-adapted backbones under heavy-chain CDR H1 and H3 mutation caps ( m ∈ { 3, 5, 8}), followed by three-seed Boltz-2 complex prediction and RBS pose verification across the five H3 and H1 hemagglutinins (Methods, Sec. 4.6), identified six broadly cross-reactive leads, designated C05-M1 through C05-M6 (Fig. 6 and Appendix C, Table C1). Across three-seed Boltz-2 complex predictions, all six leads raised interface confidence on primary target A/Brisbane/10/2007 relative to parental C05, from ipSAE = 0 .452 to a mean of 0 .499 (up to 0 .543 for C05-M1), and five of the six also raised predicted binding affinity, from −∆G = 13 .27 to a mean of 14 .99 kcal mol −1 (up to 16 .87 kcal mol −1 for C05-M5, with C05-M4 the exception at 13 .10 kcal mol −1; Fig. 6a and Table C1). Simultaneously, the six leads elevated mean ipSAE across the three protected H3 and H1 strains from 0 .039 to 0 .153 and stabilized native RBS engagement across the entire five-strain panel (Fig. 6b). Specifically, whereas co-folding of parental C05 reproduced the crystallographic RBS binding mode on A/Brisbane/10/2007 (87 .0% epitope contact recall) and partially on A/Sydney/5/1997 (56 .5%) but failed to engage the RBS on the three protected strains (0 .0% recall), C05-M1 through C05-M6 retained the canonical RBS pose on every H3 and H1 strain, achieving five-strain mean epitope contact recalls of 80 .0%–88 .7%. The six leads span three three-mutation variants (C05-M1, C05-M3, and C05-M4), two five-mutation variants (C05-M2 and C05-M6), and one eight-mutation variant (C05-M5), contributed by both TB-Anneal and TB-Greedy across three adapted backbones (TB-ESM-IF1, TB-ESM2, and TB-CurrAb; Table C1). Sequence comparisons show substantial mutational diversity among the six leads (pairwise VH Hamming distance 4–13 residues, mean 7 .5 residues), distributing 23 distinct substitutions across 15 CDR H1 and H3 sites that pair peripheral CDR H1 rim adjustments (Chothia H26, H30, H31C, H31D, and H32) with polar or acidic substitutions along the RBS-inserting CDR H3 β-hairpin (notably at H100C, H100, and H100P). Evaluating inverse-folding log-likelihoods with ProteinMPNN directly on all 15 co-folded complexes per variant showed that multi-strain maturation left sequence–structure compatibility close to parental C05 (five-complex mean −1.4789 across the six leads versus −1.4771 for the parent; Fig. 6c). Paired with the unmodified parental C05 light chain, C05-M1 through C05-M6 provide a compact, structurally diverse set of leads for prospective experimental validation across H3 and H1 hemagglutinins. 
+
+## 3 Discussion 
+
+Together, our results show that trajectory-balance adaptation and proposed policy-guided sampling improve both variant affinity ranking and antibody maturation across single-antigen and multi-strain targets. TB adaptation transferred an affinity-related signal to held-out antibody variant–antigen binding affinity assays for three masked PLM backbones, while the learned forward and backward policies supported policy-guided construction and revision of candidates 11 0.46 0.48 0.50 0.52 0.54 0.56 
+
+A/Brisbane/10/2007 3-seed mean ipSAE 
+
+> 0.025 0.050 0.075 0.100 0.125 0.150 0.175 0.200
+> Protected 3-strain mean ipSAE
+> Parental C05 (13.3 kcal/mol)
+> C05-M1 (13.7) C05-M2 (16.8) C05-M3 (13.8) C05-M4 (13.1) C05-M5 (16.9) C05-M6 (15.7)
+
+a         
+
+> Prioritized lead ( m= 3, n= 3) Prioritized lead ( m= 5, n= 2) Prioritized lead ( m= 8, n= 1) Parental C05 (WT)
+> Brisbane/07 (H3) Aichi/68 (H3) Beijing/95 (H1) NewCal/99 (H1) Sydney/97 (H3)
+> 0.00 0.25 0.50 0.75 1.00
+> 3-seed RBS epitope recall
+
+b RBS docking threshold (0.50) Parental C05 (WT) 6-lead mean (leads overlaid) 
+
+Brisbane/07 (H3 primary) Aichi/68 (H3 hold) Beijing/95 (H1 hold) NewCal/99 (H1 hold) Sydney/97 (H3 watch) 5-complex mean 
+
+> −1.51 −1.50 −1.49 −1.48 −1.47 −1.46 −1.45
+> 3-seed complex ProteinMPNN log-likelihood
+
+c C05-M1 C05-M2 C05-M3 C05-M4 C05-M5 C05-M6 6-lead mean Parental C05 (3-seed Boltz-2 WT) Figure 6: Multi-strain affinity maturation and cross-subtype receptor-binding-site retention for antibody C05. (a) Three-seed mean interface confidence (ipSAE) on primary maturation target A/Brisbane/10/2007 (H3) versus mean ipSAE across the three protected cross-subtype hold strains (A/Aichi/2/1968 H3, A/Beijing/262/1995 H1, and A/New Cale-donia/20/1999 H1) for parental C05 and the six broadly cross-reactive leads (C05-M1 to C05-M6). Marker area scales with three-seed mean predicted binding affinity (PRODIGY −∆G
+
+on A/Brisbane/10/2007, annotated in kcal mol −1); dashed and dotted lines denote the parental C05 baseline. (b) Three-seed mean RBS epitope contact recall across each of the five H3 and H1 hemagglutinins, comparing parental C05 (gray bars) with the six-lead mean (pale teal bars) and individual leads (overlaid symbols). The dashed horizontal line marks the 0 .50 native RBS docking threshold referenced to PDB: 4FQR. (c) Three-seed mean ProteinMPNN log-likelihoods evaluated directly on Boltz-2 co-folded antibody–antigen complexes across each of the five hemagglutinin strains and their five-complex mean, comparing individual leads and their six-lead mean (solid teal segments) against parental C05 (dashed vermilion segments and crosses). Higher values indicate greater sequence–structure compatibility. 12 around an existing antibody lead. The candidate-property and efficiency analyses show that these functions are complementary: adaptation changes the scoring landscape available to a sampler, whereas TB sampling changes how that landscape is explored. Connecting retrospective affinity learning to mutation-level search is therefore the central contribution of this framework. The retrospective ranking results indicate that scores learned through TB capture affinity differences in antibody variant–antigen binding affinity assays excluded from training. Rather than merely reproducing pretrained protein-language-model likelihoods, TB adaptation improved affinity ranking and enrichment for ESM-2, CurrAb, and SaProt on held-out assays. The effect was not universal, because adaptation reduced rank agreement for ESM-IF1. This backbone dependence suggests that the benefit of TB adaptation may depend on how the underlying representation encodes antibody and antigen context. Previous prediction-guided workflows, including those of Li et al. and RESP, use experimental measurements to train scoring models that are subsequently paired with search algorithms [11, 12]. Our framework instead uses measured-affinity supervision to train forward and backward mutation policies, allowing affinity information to influence which mutations are introduced and revised as well as how completed variants are ranked. The sampling and Pareto analyses show why the scoring model and sampling algorithm should be considered jointly. Pairing TB-adapted models with GA often shifted candidate distributions toward higher predicted binding, and using the learned policies provided further gains, although the magnitude depended on the backbone and target (Fig. 3). Across the three maturation tasks, candidates obtained with TB-adapted models and TB sampling generally maintained comparable predicted interface confidence, sequence plausibility, and aggregation propensity, consistent with the need to consider affinity and developability together [3]. Examining within-method Pareto fronts further showed that TB-Greedy and TB-Anneal explored a substantially broader set of productive CDR positions than heuristic search on either pretrained or TB-adapted models (Fig. 4). Scaling these policy-guided samplers in the C05 campaign demonstrated that learned forward and backward policies can navigate mutations to improve predicted binding to a weakly bound H3 strain while preserving cross-subtype structural compatibility across H1 and H3 hemagglutinins (Fig. 6). The controlled efficiency comparison provides a practical complement to these candidate-property results. With the scoring model and mutation constraints held fixed, TB-Greedy attained the highest mean best sampling score within 10 s on both single-antigen targets, whereas the relative performance of TB-Anneal depended on the target (Fig. 5). The performance of TB sampling indicates that a learned mutation policy can concentrate a limited computational budget on model-preferred regions of sequence space, yielding higher-scoring candidates within the same evaluation period. However, we also note that this result establishes improved computational sampling efficiency under the TB-ESM2 score rather than a higher experimental hit rate. The principal boundary of the present study is prospective validity. The binding and developability profiles of the newly sampled candidates are predictions, and optimization can exploit scoring-model errors as well as biologically useful features. The computational assessment of developability is also limited in scope: SAP total is calculated on the bound complex and does not describe hydrophobic exposure in the unbound antibody, while expression, solubility, 13 stability, and polyreactivity require experimental measurement. Prospective studies should therefore compare matched candidate panels selected under explicit rules, including parental antibodies and appropriate baseline candidates, and measure both binding and developability under a common experimental budget. Measurements from these experiments could then inform subsequent rounds of model training and candidate sampling, enabling evaluation of whether iterative experimental feedback will further improve scoring and sampling performance. 
+
+## 4 Methods 
+
+All trajectory-balance models share a bidirectional policy-head architecture, but the backbone representation and input construction follow the corresponding pretrained model. We first describe the shared training and inference procedures, then distinguish the four backbone implementations, and finally detail the sampling algorithms, the in silico antibody-sampling evaluation pipeline, and the large-scale design campaign for broadly cross-reactive antibody C05. 
+
+4.1 Training 
+
+We use an assay-disjoint split of AbBibench: 90,956 mutants from six antibody variant–antigen binding affinity assays are used for training, and 95,627 mutants from nine different assays form the held-out test set for checkpoint evaluation and retrospective ranking, as shown in Table 1. Results are available for all four pretrained and all four trajectory-balance model families on all nine assays. Table 1: Training and retrospective-evaluation data partitions. AbBibench is split by antibody variant–antigen binding affinity assay, so no named assay appears in both the training and held-out test partitions. Each assay or assay group is listed with its antigen and dataset size. The held-out test partition contains nine assays, including both HER2 assays (1n8z and 4d5 her2).                                        
+
+> Partition Assay Antigen Mutants Use AbBibench training 1mlc Hen egg-white lysozyme 2,094 Parameter training 2fjg Vascular endothelial growth factor (VEGF) 4,237 3gbn h1 Influenza A hemagglutinin (H1N1) 1,887 4fqi h1 Influenza A hemagglutinin (H1N1) 65,094 aayl51 SARS-CoV-2 spike HR2 peptide 4,320 aayl52 SARS-CoV-2 spike HR2 peptide 13,324
+> Training total 90,956
+> AbBibench held-out test 1mhp Integrin α1 I-domain 69 Evaluation 1n8z HER2 extracellular domain 419 3gbn h9 Influenza A hemagglutinin (H9N2) 1,842 4d5 her2 HER2 extracellular domain 2,080 4fqi h3 Influenza A hemagglutinin (H3N2) 65,535 5a12 ang2 Angiopoietin-2 944 aayl49 SARS-CoV-2 spike HR2 peptide 4,312 aayl49 ML SARS-CoV-2 spike HR2 peptide 8,953 aayl50 SARS-CoV-2 spike HR2 peptide 11,473
+> Test total 95,627
+
+14 For each measured mutant sequence, the implementation identifies all substitutions by scanning the antibody sequence from the N to the C terminus and constructs one deterministic offline trajectory by applying them in that positional order. It therefore constructs every prefix state along that trajectory, including the parental antibody and measured endpoint. Duplicate intermediate sequences are removed within each mini-batch before backbone inference, and the trajectory batches are shuffled at the start of each epoch. For a trajectory τ = ( s0, s 1, . . . , s T = x), the implemented Trajectory Balance loss is 
+
+LTB (τ ) = 
+
+"
+
+log Z(s0) +  
+
+> T−1
+
+X
+
+> t=0
+
+log PF (st+1 | st) − 
+
+> T−1
+
+X
+
+> t=0
+
+log PB (st | st+1 )+ log PF (STOP | x) − log PB (STOP | x) − ℓR(x)
+
+#2
+
+.
+
+where ℓR(x) is the log-reward target supplied to the trainer. For all four backbones, ℓR(x) = log(affinity( x) + 10 −6). The 10 −6 offset prevents taking the logarithm of zero. The two terminal stop terms reflect the independently parameterized forward and backward stop heads used in the implementation. The pretrained backbones remain frozen and only the five trajectory-balance heads—the forward and backward amino-acid heads, the forward and backward stop heads, and the flow head for log Z— are updated with Adam at a learning rate of 10 −4. ESM-2, CurrAb, and SaProt use a trajectory batch size of 32 and process the deduplicated backbone inputs in chunks of 32; ESM-IF1 uses a trajectory batch size of 8 because full-complex structure encoding requires more memory. All four backbones are trained for three epochs, and save the last checkpoint for evaluation. 
+
+4.2 Inference scoring 
+
+Given a mutant x and parental antibody s0, we construct the same deterministic trajectory by sorting mutations by sequence position, deduplicate its states, and process them through the corresponding frozen backbone. The trajectory-balance score is 
+
+S(x) = X
+
+> t
+
+log PF (st+1 | st) − X
+
+> t
+
+log PB (st | st+1 ),
+
+where the sums include the respective terminal stop terms. The log Z term cancels when the mutant is compared with its parental antibody root, leaving an estimator of ℓR(x) − ℓR(s0) up to model fit. 
+
+Pretrained-model and retrospective benchmark scoring protocols 
+
+The pretrained models are evaluated on the same datasets without trajectory-balance heads. ESM-2 and CurrAb use masked marginal scores relative to the parental antibody: for each mutated antibody position, the log probability of the mutant residue minus that of the parental antibody residue is computed in the model-specific antibody–antigen input and then summed across mutations. SaProt uses the same calculation with lowercase Foldseek three-dimensional 15 interaction (3Di) tokens from the parental antibody structure held fixed for every mutant; each target amino-acid probability is marginalized over all 21 structural-token states. ESM-IF1 uses the inverse-folding log-likelihood over the full complex relative to the parental antibody. In the sequence-optimization experiments, the corresponding pretrained or trajectory-balance score is also the oracle score : the scalar objective queried by every sampling algorithm for that model, with larger values preferred. Thus, “oracle” denotes a model-derived sequence score rather than an experimental measurement or any of the four structure-based post hoc metrics. For single-antigen tasks, this model score is used directly as the oracle score. For the five-strain C05 panel, we score each candidate against five hemagglutinins: A/Brisbane/10/2007 (H3, weight 0 .40), A/Aichi/2/1968 (H3, weight 0 .18), A/Beijing/262/1995 (H1, weight 0 .18), A/New Caledonia/20/1999 (H1, weight 0 .18), and A/Sydney/5/1997 (H3, weight 0 .06). Because raw score scales differ across antigens, we first subtract the parental C05 score on each strain (∆ si(x)) and divide by the median absolute deviation ( σi) computed from 256 random CDR mutants (˜ zi(x) = ∆ si(x)/σ i). The final oracle score is the weighted sum of ˜ zi(x) minus a penalty λfloor 
+
+P 
+
+> i∈P
+
+max(0 , −˜zi(x) − 0.5) on the three experimentally bound strains P =
+
+{Aichi , Beijing , New Caledonia } (λfloor = 2 .0). 
+
+Retrospective affinity-ranking and enrichment metrics 
+
+We calculate Spearman ρ between model scores and experimental affinities separately for each of the nine held-out assays and report the equal-weight macro-average across assays. Their antigen identities and sample sizes are listed in Table 1. The TB objective, reward transformation, and terminal stop terms are defined in Sec. 4.1; the trajectory score above is used for retrospective ranking. For the combined ESM-IF1 + TB-ESM2 ranking evaluated in Fig. 2a, pretrained ESM-IF1 log-likelihoods and TB-ESM2 trajectory scores are standardized within each assay to zero mean and unit standard deviation ( ZESM-IF1 and ZTB-ESM2 ) and combined linearly as 
+
+ZESM-IF1 + 0 .3 ZTB-ESM2 .Following the AbBibench evaluation protocol [17], we additionally report 10-fold Improve-ment@ k for k ∈ { 10 , 100 }. For each assay, variants are ranked by model score, and the metric is the fraction of the top k variants whose experimental affinity is at least 10-fold higher than that of the parental antibody. The oracle upper bound ranks variants directly by measured experimental affinity and therefore gives the maximum attainable value for each assay at the specified k. We report the equal-weight macro-average over the five held-out assays with compa-rable parental antibody p Kd values and at least one 10-fold-improved variant (3gbn h9, 4fqi h3, aayl49, aayl49 ML, and aayl50). The 1n8z library is excluded from this thresholded metric because none of its variants reaches 10-fold improvement over the parental antibody. The results are reported in Fig. 2b,c. 
+
+4.3 Model architecture and backbone variants 
+
+Figure 7 illustrates how frozen representations feed five trainable heads and how measured variants supervise their joint training. The four backbone families are ESM-2, a general protein masked language model; CurrAb, an antibody-specialized masked language model; SaProt, a structure-aware masked language model; and ESM-IF1, an autoregressive inverse-folding model. 16 Thus, masked-token prediction describes three evaluated backbones, rather than a requirement of the TB objective. A possible explanation for their different responses to adaptation is discussed in Appendix A; this mechanism has not been isolated experimentally. 
+
+ESM-2. Our antigen-aware trajectory-balance model operates on the concatenated anti-body–antigen sequence [Ab H][Ab L][Ag] tokenized by the ESM-2 tokenizer. A frozen 650M-parameter ESM-2 backbone 1 (33 transformer layers, hidden dimension 1280) produces a [CLS] embedding hcls ∈ R1280 and per-position embeddings h1, . . . , h L ∈ R1280 . Five trainable heads are attached: 
+
+• Forward amino-acid head: R1280 → R640 → R20 , 20 amino-acid logits per position, with ReLU and dropout ( p = 0 .1) between the two linear layers. 
+
+• Forward stop head: R1280 → R1 on hcls .
+
+• Backward amino-acid head: same shape as forward, independent parameters. 
+
+• Backward stop head: independent parameters. 
+
+• Flow head: R1280 → R640 → R1 with a softplus output that estimates positive flow Z;log Z enters the Trajectory Balance objective. The amino-acid logits form an L × 20 array for each policy. After flattening this array and appending the corresponding STOP logit, a single softmax defines a joint distribution over 20 L + 1 actions, where L is the number of valid sequence positions. Forward and backward policies are normalized separately. Offline training trajectories contain antibody substitutions only; during sampling, the sampling algorithms restrict mutation proposals to the permitted antibody CDR positions and keep the antigen sequence fixed (Sec. 4.4). 
+
+CurrAb. The CurrAb variant uses the antibody-specialized brineylab/CurrAb 2 masked lan-guage model. Heavy chain, light chain, and antigen are encoded as [Ab H]<cls>[Ab L]<cls>[Ag] .The backbone is frozen, and its architecture has the same size as the ESM-2 backbone above (33 transformer layers and hidden dimension 1280); its 1280-dimensional embeddings feed the same five trajectory-balance heads described above. 
+
+SaProt. The SaProt variant uses westlake-repl/SaProt 650M AF2 3. Each residue is paired with its Foldseek 3Di token; the reported experiments keep the parental antibody 3Di context fixed for mutant scoring. The frozen SaProt backbone also has 33 transformer layers and hidden dimension 1280, and its 1280-dimensional embeddings feed the same five trajectory-balance heads described above. 
+
+> 1https://huggingface.co/facebook/esm2_t33_650M_UR50D
+> 2https://huggingface.co/brineylab/CurrAb
+> 3https://huggingface.co/westlake-repl/SaProt_650M_AF2
+
+17 a Frozen representations Antibody + antigen Heavy Light Antigen Frozen PLM Position features Global feature 
+
+b Five trainable heads Forward amino-acid Forward STOP Backward amino-acid Backward STOP Flow ZRoot flow Softmax Softmax Forward policy Mutation actions STOP Backward policy Mutation actions STOP Features Logits 
+
+c Learn from measured variants Parent Intermediate Measured variant Forward Backward Forward Backward STOP Measured affinity Trajectory probabilities Reward TB learning Update heads Figure 7: Architecture and training of the trajectory-balance models. (a) A frozen PLM encodes antibody–antigen inputs into position and global features. (b) Five independent heads produce forward and backward amino-acid logits, two STOP logits, and positive flow. Each policy jointly normalizes its amino-acid and STOP logits. (c) The TB objective combines the root-state flow, forward and backward probabilities along the complete mutation trajectory (including terminal STOP terms), and a reward derived from the measured endpoint affinity. Intermediate states are constructed mutation prefixes and require no measured affinity labels. The bracket spans the complete trajectory; dashed feedback updates only the heads. Network nodes, feature colors, and bar heights are schematic. Exact layer dimensions, activations, input conventions, and the training loss are given in the Methods text. 18 ESM-IF1. The inverse-folding variant uses the frozen esm if1 gvp4 t16 142M UR50 4 model and full antibody–antigen complex coordinates. It comprises a four-layer GVP structure encoder, an eight-layer transformer encoder, and an eight-layer transformer decoder with model dimension 512. The final 512-dimensional decoder representations feed five dimension-matched trajectory-balance heads: each amino-acid head maps R512 → R256 → R20 , each stop head maps R512 → R1,and the flow head maps R512 → R256 → R1. The first decoder representation supplies the global input to the two stop heads and the flow head. 
+
+4.4 Sampling algorithms 
+
+The sampling algorithm pool covers two families, applied with each compatible base model. 
+
+Traditional heuristics 
+
+All three baselines optimize the same oracle score subject to mutation at allowed CDR positions and a maximum Hamming distance of eight substitutions from the parental antibody sequence. Greedy hill-climbing (Greedy) [20] proposes one local edit, chosen either by reverting an existing mutation or by substituting an allowed CDR residue, and accepts it only when the oracle score strictly increases. Simulated Annealing (SA) [21] follows the standard Metropolis-style acceptance rule. In our implementation, SA uses the same proposals but also accepts a non-improving move with probability exp(∆ S/T t), where ∆ S is the proposed change in oracle score and Tt = 2 .0 × 0.95 t, thereby permitting early escape from local optima. Our Genetic Algorithm (GA), based on Holland’s population-based evolutionary generation [22], maintains a population of 20 sequences, retains the two highest-scoring sequences each generation, selects parents by three-way tournament selection, applies one-point crossover, and introduces a single-residue mutation with probability 0.3. In every case, oracle score is the only signal used for acceptance, selection, or best-candidate tracking. 
+
+Trajectory-balance sampling algorithms 
+
+Both trajectory-balance sampling algorithms share a common proposal mechanism. At each step, a single forward pass through the trajectory-balance model produces the full PF distribution over the joint (position, amino acid) action space, restricted to the allowed CDR positions via an additive −∞ mask on all non-CDR positions. K = 5 unique (position, amino acid) pairs are generated using multinomial draws from the distribution defined by the flattened logits (with policy temperature τp = 1 .0), requiring only one forward pass per step regardless of K.
+
+Trajectory-Balance Greedy Search (TB-Greedy). At each step, all K candidates are evaluated by the oracle and the highest-scoring candidate that does not violate the edit-distance cap is accepted greedily. If no candidate improves upon the current sequence for WGreedy = 30 consecutive steps, the backward policy PB is queried to identify the “weakest” existing mutation: specifically, the mutated position p∗ for which PB assigns the highest log-probability to reverting 
+
+sp∗ back to the parental antibody amino acid. That position alone is reverted and the stagnation 
+
+> 4https://github.com/facebookresearch/esm/blob/main/README.md
+
+19 counter resets. This PB -guided escape is structurally analogous to a single step of backward traversal under the TB policy and uses no random restart heuristic. 
+
+Trajectory-Balance Annealed Search (TB-Anneal). TB-Anneal interleaves a construction 
+
+phase driven by PF with a destruction phase driven by PB , enabling structured escapes from local optima. 
+
+Construction. The same K-candidate proposal is used, but candidates are accepted via a Simulated Annealing criterion with a local temperature T (t) = T0 · 0.95 tlocal , where T0 = 2 .0 and 
+
+tlocal counts steps elapsed since the last destruction restart. 
+
+Destruction. When the global best oracle score does not improve for WAnneal = 40 consecutive steps, the algorithm restarts from the current global best and invokes PB -ranked destruction: all existing mutations are scored by their PB log-probability for reverting to the parental antibody residue, and the top d = 2 mutations (those PB is most confident about removing) are simultaneously reverted. The local temperature resets to T0 after each destruction, beginning a fresh construction cycle. The alternation between PF -guided forward sampling and PB -guided partial backward destruction provides systematic population diversity without random restarts, and exploits the dual-policy architecture described in Sec. 4.3 directly during sampling. Hyperparameters for both trajectory-balance sampling algorithms: K = 5, τp = 1 .0, WGreedy = 30, WAnneal = 40, 
+
+T0 = 2 .0, decay = 0 .95, d = 2. The stored trajectories from which candidates were shortlisted for structural evaluation contain three runs per condition and up to 1,000 recorded sampling steps. The dedicated efficiency comparison instead imposes a cap of 1,000 score evaluations per run and uses five independent runs. The edit-distance cap is eight substitutions at permitted antibody CDR positions. 
+
+Controlled sampling-efficiency comparison 
+
+For the dedicated efficiency comparison, all five sampling algorithms use TB-ESM2 on the two single-antigen targets, with identical allowed CDR positions, an eight-substitution cap, at most 1,000 score evaluations per run, and five independent runs. We record the best model score and elapsed wall-clock time. The main figure displays only the first 10 s. To account for within-batch logging, the recorded best-score series is converted to a per-run cumulative maximum. At each plotted time, the last observation at or before that time is used; means and standard error of the mean are computed over all five runs. Curves begin at the latest first-observation time among the five runs for that method and target. Runs completed before 10 s retain their terminal best score, without extrapolating further improvement. 
+
+4.5 In silico antibody-sampling evaluation pipeline 
+
+We evaluated 32 compatible combinations of models and sampling algorithms across three antibody maturation tasks: huAQC2–integrin α1 I-domain (PDB: 1MHP), 5A12–angiopoietin-2 (PDB: 4ZFG), and a five-strain influenza H3/H1 hemagglutinin breadth panel for antibody C05. The three conventional sampling algorithms were paired with the pretrained and TB-adapted 20 scoring models; TB-guided sampling algorithms were paired with compatible TB-adapted models. Sampling used only the model-derived oracle score. The four post hoc metrics described below were not used for proposals, acceptance, or candidate selection by oracle score. For each (model, sampling algorithm, target) combination, candidates from the stored sampling runs are deduplicated and ranked by oracle score, and the 30 highest-ranked unique sequences are selected for structure-based evaluation; if fewer than 30 unique sequences are sampled within the budget, all available unique sequences are evaluated: 1. Structure prediction: Boltz-2 [23] predicts the full antibody–antigen complex for each of the 30 candidates. 2. Binding free energy ( −∆G): PRODIGY [24] is run on the Boltz-2 predicted complex to obtain ∆ G (kcal/mol); parental reference values are computed on the experimental crystal complexes PDB: 1MHP, 4ZFG, and 4FQR (C05 bound to A/Hong Kong/1/1968 H3 hemagglutinin). 3. Interface structural confidence (ipSAE): We quantified interface confidence using ipSAE (interaction prediction Score from Aligned Errors), which restricts scoring to inter-chain residue pairs with low predicted aligned error (PAE) and adjusts length normalization [25]. Scores were computed from Boltz-2 complex structures and PAE outputs using the IPSAE tool, with PAE and distance cutoffs both set to 15 ˚ A. For each complex, we retained the maximum score over antibody–antigen chain pairs and both scoring directions. 4. Sequence naturalness (MPNN-LL): ProteinMPNN log-likelihood is computed on the parental antibody crystal complex backbone after grafting each candidate heavy- and light-chain sequence onto the corresponding antibody chains for huAQC2–integrin α1I-domain (PDB: 1MHP) and 5A12–angiopoietin-2 (PDB: 4ZFG), and directly on the Boltz-2 predicted C05–A/Brisbane/10/2007 complexes for both candidates and parental C05 as A/Brisbane/10/2007 has no experimental C05 complex structure. 5. Aggregation propensity ( −SAP total): We compute the Spatial Aggregation Propen-sity (SAP) of Chennamsetty et al. [26] on the Boltz-2 predicted complex, with parental reference values computed on the experimental crystal complexes (PDB: 1MHP, 4ZFG, and 4FQR). For each antibody residue i, the per-residue SAP score is SAP i = X 
+
+> j∈N(i)
+
+SASA sc (j)SASA ref sc (j) ×  hBM (j) − 0.5,
+
+where N (i) is the set of residues with any heavy atom within a distance cutoff of residue i;SASA sc (j) is the side-chain solvent-accessible surface area computed on the full complex ;SASA ref sc (j) is the reference maximum side-chain SASA in a Gly-X-Gly tripeptide [27]; and hBM (j) ∈ [0 , 1] is the normalized Black–Mould hydrophobicity [28]. SAP total is the sum of positive SAP i values over all antibody residues; higher values indicate greater aggregation propensity. Critically, SASA is computed on the full antibody–antigen complex 21 rather than on the isolated antibody: antigen atoms occlude paratope residues at the binding interface, so SAP total captures only hydrophobic patches that remain solvent-exposed upon binding—the patches genuinely at risk of aggregation—without penalising the hydrophobic contacts that drive affinity. 
+
+Mutation-frequency mapping and Pareto analysis 
+
+These four quantities— −∆G, ipSAE, MPNN-LL, and −SAP total—form the objectives for all downstream Pareto analyses. We join the existing binding, ipSAE, ProteinMPNN, and aggregation evaluations one-to-one by candidate structure path, require complete finite values for the four objectives, and apply sequence-based liability filtering before Pareto analysis. For each maturation task, evaluated candidates are grouped into four categories: pretrained models with GA, TB-adapted models with GA, TB-adapted models with TB-Greedy, and TB-adapted models with TB-Anneal. Within each category, we independently extract the four-objective Pareto front: a candidate is Pareto-optimal if no other eligible candidate in the same category is at least as good on all four metrics and strictly better on at least one. Exact duplicate antibody sequences are counted once within each category. At each residue, the mutation frequency is the number of unique sequences in that source category with a substitution divided by the total number of unique Pareto-optimal sequences in the category. Frequency maps use identical parental coordinates and viewing angles across source categories, with a shared color scale (Fig. 4). 
+
+4.6 Multi-strain affinity maturation and lead selection for broadly cross-reactive antibody C05 
+
+Design space and equal-compute TB sampling. We extracted the parental C05 heavy-chain (VH, 138 residues) and light-chain (VL, 107 residues) sequences from crystal structure PDB: 4FQR (cross-checked against PDB: 4FP8) [18] and numbered them under the Chothia scheme. In 4FQR, the long CDR H3 loop holds VL approximately 12 ˚ A from hemagglutinin without antigen contact, whereas CDR H2 supports CDR H3 from behind [18]. Mutations were therefore restricted to the 36 non-cysteine residues in heavy-chain CDR H1 (12 sites, Chothia H26–H32 including insertions) and CDR H3 (24 sites, Chothia H95–H102 including insertions), keeping VL, VH framework regions, CDR H2, and cysteines fixed. For structure-conditioned sampling with TB-SaProt and TB-ESM-IF1, template complexes for the five target hemagglutinins were constructed by retaining the C05 coordinates from 4FQR and rigidly superimposing each strain’s hemagglutinin ectodomain onto the 4FQR antigen chain over conserved receptor-binding-site (RBS) anchor residues. We applied TB-Greedy and TB-Anneal across all four TB-adapted backbones under three mutation caps ( m ∈ { 3, 5, 8}), matching compute across caps at 112,000 backbone forward passes per run and scoring candidates across the five-strain hemagglutinin panel (Table 2) with the objective defined in Sec. 4.2. After sequence-based liability filtering (excluding unpaired cysteines and N -linked glycosylation motifs) and within-group deduplication (heavy-chain 22 Hamming distance ≥ 2), 500 ( m = 3), 1,000 ( m = 5), and 1,000 ( m = 8) unique variants were retained per backbone, forming an initial library of 10,000 candidate sequences. Table 2: Experimental binding affinity, functional activity, and multi-strain design roles of parental antibody C05 across the five target influenza A hemagglutinin (HA) strains [18, 19]. Dissociation constants ( Kd) were measured for C05 Fab by biolayer interferometry (BLI) and isothermal titration calorimetry (ITC); hemagglutination inhibition (HAI) minimum inhibitory concentrations (MIC) and ELISA EC 50 values were measured for C05 IgG. Protected strains are subject to the non-regression floor penalty ( λfloor = 2 .0 below −0.5 σi) during multi-strain sampling (Sec. 4.2).                                    
+
+> Target strain Subtype C05 Fab affinity ( Kd)C05 IgG activity Panel role Weight A/Brisbane/10/2007 H3N2 >5μM (BLI); ∼10 μM(ITC) HAI MIC = 12 .5μg mL −1
+> Primary target 0.40 A/Aichi/2/1968 aH3N2 430 nM (BLI); 100 nM (ITC) HAI MIC
+> <0.1μg mL −1
+> Protected hold 0.18 A/Beijing/262/1995 H1N1 50–500 nM (BLI, + + +) —Protected hold 0.18 A/New Caledonia/20/1999 H1N1 —HAI MIC
+> <0.1μg mL −1; ELISA EC 50 = 47 ng mL −1
+> Protected hold 0.18 A/Sydney/5/1997 bH3N2 Not determined Not determined Watch strain 0.06
+> aExperimental affinity and HAI measurements correspond to the HK68-lineage reference strain A/Hong Kong/1/1968 (and A/X-31/1968 for in vitro neutralization) [18]. bIncluded as an unprotected breadth monitor carrying the receptor-binding-site substitution Y137.
+
+Multi-seed complex prediction and lead selection criteria. To allocate structure-prediction compute efficiently, all 10,000 candidates were first co-folded with primary target A/Brisbane/10/2007 using Boltz-2 under a single random seed. Candidates achieving single-seed ipSAE > 0.4515 were evaluated across two additional random seeds on A/Brisbane/10/2007, and variants maintaining three-seed mean ipSAE > 0.4515 (the parental three-seed mean) were subsequently co-folded across all three seeds with the remaining four hemagglutinin strains (alongside parental C05 across all five strains and three seeds). On each predicted complex, −∆G
+
+and −SAP total were computed as described in Sec. 4.5, inverse-folding log-likelihoods were evaluated directly on the co-folded three-dimensional complex coordinates with ProteinMPNN, and RBS docking fidelity was quantified by epitope contact recall—defined as the fraction of the 23 crystallographic RBS epitope residues in 4FQR (heavy-atom distance ≤ 4.5 ˚ A from C05) contacted within 4 .5 ˚ A by the predicted antibody chains. Final broadly cross-reactive leads were selected by requiring candidates to satisfy three joint criteria across all 15 co-folded complexes (five strains × three seeds): (i) improved primary-target binding predictions relative to parental C05 on A/Brisbane/10/2007 (three-seed mean ipSAE > 0.4515 and PRODIGY −∆G > 11 .20 kcal mol −1); (ii) non-regression of interface confidence across all three experimentally bound hold strains (ipSAE > 0.0500 on A/Aichi/2/1968 versus 0 .0000 for parental C05, > 0.0400 on A/Beijing/262/1995 versus 0 .0368, and > 0.0804 on A/New Caledonia/20/1999, matching the parental value); and (iii) consistent native RBS engagement across the entire breadth panel, requiring three-seed mean RBS epitope contact 23 recall > 0.50 on every one of the five H3 and H1 hemagglutinins. Inverse-folding log-likelihoods were computed on every co-folded complex and are reported for the parent and all leads (Fig. 6c and Table C1), but were not applied as a selection criterion: among the 85 candidates satisfying criteria (i) and (ii) the five-complex mean spans a narrow, continuous range ( −1.4996 to −1.4636, against −1.4771 for parental C05) with no separation that would locate a threshold. Six mutually non-redundant variants (C05-M1 through C05-M6, ordered by primary-target ipSAE; minimum pairwise VH Hamming distance dH = 4 residues) satisfied all three criteria (Appendix C, Table C1). 
+
+## References 
+
+[1] Sarah C. Cowles, Allison Sheen, Luciano Santollani, Emi A. Lutz, Brianna M. Lax, Joseph R. Palmeri, Gordon J. Freeman, and K. Dane Wittrup. An affinity threshold for maximum efficacy in anti-PD-1 immunotherapy. mAbs , 14(1):2088454, 2022. doi: 10.1080/19420862. 2022.2088454. [2] Huiyu Cai, Zuobai Zhang, Mingkai Wang, Bozitao Zhong, Quanxiao Li, Yuxuan Zhong, Yanling Wu, Tianlei Ying, and Jian Tang. Pretrainable geometric graph neural network for antibody affinity maturation. Nature Communications , 15:7785, 2024. doi: 10.1038/ s41467-024-51563-8. [3] Emily K. Makowski, Patrick C. Kinnunen, Jie Huang, Lina Wu, Matthew D. Smith, Tiexin Wang, Alec A. Desai, Craig N. Streu, Yulei Zhang, Jennifer M. Zupancic, John S. Schardt, Jennifer J. Linderman, and Peter M. Tessier. Co-optimization of therapeutic antibody affinity and specificity using machine learning models that generalize to novel mutational space. Nature Communications , 13:3788, 2022. doi: 10.1038/s41467-022-31457-3. [4] Z. Lin et al. Evolutionary-scale prediction of atomic-level protein structure. Science , 2023. ESM-2. [5] Sarah M. Burbach and Bryan Briney. A curriculum learning approach to training antibody language models. PLOS Computational Biology , 21(9):e1013473, 2025. doi: 10.1371/journal. pcbi.1013473. [6] J. Su et al. Saprot: Protein language modeling with structure-aware vocabulary. ICLR ,2024. [7] C. Hsu et al. Learning inverse folding from millions of predicted structures. ICML , 2022. ESM-IF1. [8] J. Dauparas et al. Robust deep learning–based protein sequence design using proteinmpnn. 
+
+Science , 2022. [9] Talal Widatalla, Ashir A. Borah, Samuel H. King, Claudia L. Driscoll, Rafael Rafailov, and Brian L. Hie. Aligning protein-generative models to experimental fitness with ProteinDPO. 
+
+Nature Methods , 2026. doi: 10.1038/s41592-026-03137-3. 24 [10] Xinyan Zhao, Yi-Ching Tang, Rivaaj Monsia, Victor J. Cantu, Ashwin Kumar Ramesh, Siyu Yang, Xiaozhong Liu, Zhiqiang An, Xiaoqian Jiang, and Yejin Kim. SimBinder-IF: Structure-aware antibody affinity optimization via efficient preference learning. Bioinformatics , 2026. doi: 10.1093/bioinformatics/btag548. [11] L. Li, E. Gupta, J. Spaeth, L. Shing, R. Jaimes, E. Engelhart, et al. Machine learning optimization of candidate antibody yields highly diverse sub-nanomolar affinity antibody libraries. Nature Communications , 14:3454, 2023. doi: 10.1038/s41467-023-39022-2. [12] J. Parkinson, R. Hard, and W. Wang. The RESP AI model accelerates the iden-tification of tight-binding antibodies. Nature Communications , 14:454, 2023. doi: 10.1038/s41467-023-36028-8. [13] Brian L. Hie, Varun R. Shanker, Duo Xu, Theodora U. J. Bruun, Payton A. Weidenbacher, Shaogeng Tang, Wesley Wu, John E. Pak, and Peter S. Kim. Efficient evolution of human antibodies from general protein language models. Nature Biotechnology , 42:275–283, 2024. doi: 10.1038/s41587-023-01763-2. [14] Varun R. Shanker, Theodora U. J. Bruun, Brian L. Hie, and Peter S. Kim. Unsupervised evolution of protein and antibody complexes with a structure-informed language model. 
+
+Science , 385(6704):46–53, 2024. doi: 10.1126/science.adk8946. [15] Y. Bengio et al. Gflownet foundations. JMLR , 2023. [16] N. Malkin et al. Trajectory balance: Improved credit assignment in gflownets. NeurIPS ,2022. [17] Placeholder Authors. Abbibench: a benchmark for antibody affinity scoring. Placeholder Journal , 2024. Placeholder entry. [18] Damian C. Ekiert, Arun K. Kashyap, John Steel, Adam Rubrum, Gira Bhabha, Reza Khayat, Jeong Hyun Lee, Michael A. Dillon, Ryann E. O’Neil, Aleksandr M. Faynboym, Michael Horowitz, Lawrence Horowitz, Andrew B. Ward, Peter Palese, Richard Webby, Richard A. Lerner, Ramesh R. Bhatt, and Ian A. Wilson. Cross-neutralization of influenza A viruses mediated by a single antibody loop. Nature , 489(7417):526–532, 2012. doi: 10.1038/nature11414. [19] Alexander M. Sevy, Nicholas C. Wu, Iuliia M. Gilchuk, Erica H. Parrish, Sebastian Burger, Dina Yousif, Marcus B. M. Nagel, Kevin L. Schey, Ian A. Wilson, James E. Crowe, Jr., and Jens Meiler. Multistate design of influenza antibodies improves affinity and breadth against seasonal viruses. Proceedings of the National Academy of Sciences , 116(5):1597–1602, 2019. doi: 10.1073/pnas.1806004116. [20] Marvin Minsky. Steps toward artificial intelligence. Proceedings of the IRE , 49(1):8–30, 1961. doi: 10.1109/JRPROC.1961.287775. [21] Scott Kirkpatrick, C. Daniel Gelatt, Jr., and Mario P. Vecchi. Optimization by simulated annealing. Science , 220(4598):671–680, 1983. doi: 10.1126/science.220.4598.671. 25 [22] John H. Holland. Genetic algorithms and the optimal allocation of trials. SIAM Journal on Computing , 2(2):88–105, 1973. doi: 10.1137/0202009. [23] Placeholder Authors. Boltz-2: Structure prediction with confidence calibration for antibody– antigen complexes. Placeholder , 2025. [24] L. C. Xue et al. Prodigy: a web server for predicting the binding affinity of protein–protein complexes. Bioinformatics , 2016. [25] Jr. Dunbrack, Roland L. R¯ es ipSAE loquuntur: What’s wrong with AlphaFold’s ipTM score and how to fix it. bioRxiv , 2025. doi: 10.1101/2025.02.10.637595. Preprint, v2 December 15, 2025. [26] Naresh Chennamsetty, Vladimir Voynov, Volker Kayser, Bernhard Helk, and Bernhardt L. Trout. Design of therapeutic proteins with enhanced stability. Proceedings of the National Academy of Sciences , 106(29):11937–11942, 2009. doi: 10.1073/pnas.0904191106. [27] Matthew Z. Tien, Austin G. Meyer, Dariya K. Sydykova, Stephanie J. Spielman, and Claus O. Wilke. Maximum allowed solvent accessibilites of residues in proteins. PLOS ONE , 8(11):e80635, 2013. doi: 10.1371/journal.pone.0080635. [28] S. D. Black and D. R. Mould. Development of hydrophobicity parameters to analyze proteins which bear post- or cotranslational modifications. Analytical Biochemistry , 193(1): 72–82, 1991. doi: 10.1016/0003-2697(91)90045-U. 26 A Path independence and backbone factorization 
+
+A possible mathematical explanation for the different responses of SaProt and ESM-IF1 to Trajectory Balance learning follows from the path independence imposed by the objective. Define the edge log-ratio ∆( s, a ) = log PF (sa | s) − log PB (s | sa),
+
+where sa is obtained by applying mutation a to s. For two mutations a and b that lead to the same endpoint in either order, Trajectory Balance requires ∆( s, a ) + ∆( sa, b ) = ∆( s, b ) + ∆( sb, a ),
+
+equivalently, zero discrete curl around the corresponding mutation square. The Trajectory Balance objective would enforce this equality if alternative orders to the same endpoint were included together. The present implementation, however, uses one canonical position-ordered trajectory per endpoint and therefore does not directly penalize the residual around every mutation square. ESM-IF1 factorizes sequence likelihood autoregressively as pIF (x | C) = Q 
+
+> i
+
+p(xi | x<i , C ). Changing position i can therefore alter every downstream conditional term and induce order-dependent edge representations in the frozen backbone, increasing the variance of the Trajectory Balance residual across paths to the same mutant. SaProt instead supplies bidirectional masked conditionals p(xi | x\i, z ), where z denotes structural tokens. Because these local representations are not tied to a fixed left-to-right factorization, they may more readily satisfy the approximate zero-curl constraint required by mutation-order invariance. This provides a possible mechanism by which model factorization, rather than structural awareness alone, could account for the different responses to Trajectory Balance learning. 27 B Comparisons with additional traditional sampling algorithms 
+
+The main-text comparison uses GA as the traditional baseline. Figures B1 and B2 retain the corresponding comparisons for Greedy hill-climbing and SA separately. The evaluation filters, four metrics, visual encodings, and pooled TB sampling group follow Fig. 3; groups A and B use candidate records from the indicated traditional algorithm. These are descriptive candidate distributions, not independent-run uncertainty estimates. Groups with fewer than three candidate records are shown as median points without percentile intervals. In the pretrained SaProt groups, zero-score parental records use the same parental-reference metrics as the dashed lines. Angiopoietin-2 and the five-strain C05 panel retain only this parental record and therefore coincide with the dashed lines; integrin α1 additionally retains one positive-score mutant under Greedy and SA, so its plotted median summarizes two records. On the five-strain C05 panel, pretrained ESM-2 retains two positive-score mutants under Greedy and SA after applying the protected-strain floor. 28 ESM-2 ESM-IF1 CurrAb SaProt 
+
+> 9.0 10.5 12.0
+> Binding affinity −ΔG (kcal/mol)  ↑
+
+Integrin α1 I-domain (1MHP)    
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 810 12 14
+
+Angiopoietin-2 (5A12)    
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 12 16 20
+
+5-strain HA panel (C05 breadth)                            
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.0 0.3 0.6 0.9
+> Interface confidence ipSAE  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.00 0.25 0.50 0.75
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.0 0.2 0.4 0.6
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.50 −1.47 −1.44 −1.41
+> Sequence plausibility MPNN log-likelihood  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.305 −1.290 −1.275 −1.260
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.53 −1.50 −1.47
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −12 −9 −6
+> Aggregation resistance −SAP total  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −25 −20 −15 −10
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −10 −8 −6 −4
+
+A Pretrained + Greedy B TB-adapted + Greedy C TB-adapted + TB sampling Group maximum Parental antibody (WT) Figure B1: Four-metric comparison using Greedy hill-climbing as the traditional baseline. Rows show the four evaluation metrics and columns show the three antibody maturation tasks. Within each panel, the horizontal axis groups the four PLM backbones, and colors distinguish combinations A (pretrained + Greedy), B (TB-adapted + Greedy), and C (TB-adapted + pooled TB-Greedy/Anneal). Boxes show medians and 25th–75th percentiles (for 
+
+n ≥ 3), overlaid points show individual candidates, open diamonds mark the group maximum, and dashed horizontal lines show parental-antibody references, as in Fig. 3. The same group C candidate records are repeated for comparison across baseline figures. 29 ESM-2 ESM-IF1 CurrAb SaProt 
+
+> 810 12
+> Binding affinity −ΔG (kcal/mol)  ↑
+
+Integrin α1 I-domain (1MHP)    
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 7.5 10.0 12.5 15.0
+
+Angiopoietin-2 (5A12)    
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 12 16 20
+
+5-strain HA panel (C05 breadth)                            
+
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.0 0.3 0.6 0.9
+> Interface confidence ipSAE  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.00 0.25 0.50 0.75
+> ESM-2 ESM-IF1 CurrAb SaProt
+> 0.0 0.2 0.4 0.6
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.48 −1.44 −1.40
+> Sequence plausibility MPNN log-likelihood  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.30 −1.28 −1.26
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −1.56 −1.52 −1.48 −1.44
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −10 −8 −6 −4
+> Aggregation resistance −SAP total  ↑
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −20 −16 −12
+> ESM-2 ESM-IF1 CurrAb SaProt
+> −10 −8 −6 −4
+
+A Pretrained + SA B TB-adapted + SA C TB-adapted + TB sampling Group maximum Parental antibody (WT) Figure B2: Four-metric comparison using simulated annealing (SA) as the traditional baseline. Rows show the four evaluation metrics and columns show the three antibody maturation tasks. Within each panel, the horizontal axis groups the four PLM backbones, and colors distinguish combinations A (pretrained + SA), B (TB-adapted + SA), and C (TB-adapted + pooled TB-Greedy/Anneal). Boxes show medians and 25th–75th percentiles (for n ≥ 3), overlaid points show individual candidates, open diamonds mark the group maximum, and dashed horizontal lines show parental-antibody references, as in Fig. 3. The same group C candidate records are repeated for comparison across baseline figures. 30 C Detailed profiles of prioritized C05 leads 
+
+Table C1 reports the mutational origins, heavy-chain CDR substitutions, three-seed Boltz-2 structural and binding metrics, receptor-binding-site (RBS) epitope contact recalls, and five-complex ProteinMPNN log-likelihoods for parental C05 and each of the six prioritized broadly cross-reactive leads (C05-M1 through C05-M6). Table C1: Sequence, structural, RBS docking, and inverse-folding profiles of parental antibody C05, the six broadly cross-reactive leads (C05-M1 to C05-M6), and their six-lead mean across the five influenza A hemagglutinin (HA) strains. All structural, recall, and ProteinMPNN entries report three-seed Boltz-2 means. 
+
+Metric / attribute Parental C05 C05-M1 C05-M2 C05-M3 C05-M4 C05-M5 C05-M6 6-Lead Mean TB backbone — TB-ESM-IF1 TB-ESM2 TB-ESM-IF1 TB-CurrAb TB-ESM-IF1 TB-ESM-IF1 —Sampler — TB-Anneal TB-Greedy TB-Anneal TB-Anneal TB-Anneal TB-Anneal —Substitutions ( m) 0 3 5 3 3 8 5 4.5 VH CDR mutations (Chothia) Wild type S100CE, A100IG, F100PN G26P, G30D, W100FD, R100HV, G100MF Q100G, S100CE, G100ME G30Q, Q100E, R100HN S31DP, Y32F, Q99Y, V100AN, S100CE, E100GD, A100IQ, F100PV L31CF, Q100D, V100AN, S100CD, F100PV 15 sites / 23 muts A/Brisbane/10/2007 (H3) ipSAE 0.4515 0.5429 0.5199 0.5060 0.4891 0.4714 0.4645 0.4990 A/Brisbane/10/2007 −∆G (kcal mol −1) 13.27 13.70 16.80 13.83 13.10 16.87 15.67 14.99 A/Aichi/2/1968 (H3) ipSAE 0.0000 0.1937 0.2800 0.2274 0.0589 0.1261 0.1328 0.1698 A/Beijing/262/1995 (H1) ipSAE 0.0368 0.1588 0.0733 0.1155 0.1389 0.0601 0.2534 0.1333 A/New Caledonia/20/1999 (H1) ipSAE 0.0804 0.1217 0.0924 0.1907 0.3140 0.1261 0.0972 0.1570 Protected 3-strain mean ipSAE 0.0391 0.1580 0.1486 0.1779 0.1706 0.1041 0.1612 0.1534 A/Sydney/5/1997 (H3) ipSAE 0.1984 0.0484 0.1281 0.0922 0.0990 0.1528 0.1834 0.1173 A/Brisbane/10/2007 RBS recall 0.8696 0.8696 0.8551 0.9275 0.8985 0.8696 0.8261 0.8744 A/Aichi/2/1968 RBS recall 0.0000 0.8551 0.8406 0.7681 0.8116 0.7101 0.8116 0.7995 A/Beijing/262/1995 RBS recall 0.0000 0.9130 0.5507 0.8985 0.8551 0.8841 0.8261 0.8212 A/New Caledonia/20/1999 RBS recall 0.0000 0.9130 0.8696 0.8841 0.9565 0.9420 0.8841 0.9082 A/Sydney/5/1997 RBS recall 0.5652 0.7826 0.8841 0.9565 0.8551 0.8406 0.8116 0.8551 5-strain mean RBS recall 0.2870 0.8667 0.8000 0.8869 0.8754 0.8493 0.8319 0.8517 A/Brisbane/10/2007 ProteinMPNN LL −1.4970 −1.5029 −1.4814 −1.4750 −1.4950 −1.4983 −1.4936 −1.4910 5-complex mean ProteinMPNN LL −1.4771 −1.4873 −1.4681 −1.4667 −1.4759 −1.4904 −1.4848 −1.4789 
+
+31
