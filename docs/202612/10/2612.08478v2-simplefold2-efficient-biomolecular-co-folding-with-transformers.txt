@@ -1,0 +1,1807 @@
+SimpleFold2: Efficient Biomolecular
+Co-folding with Transformers
+Yuyang Wang∗, Rohit Dilip∗†, Joshua M. Susskind, Miguel Ángel Bautista
+Apple
+∗Joint first authorship, †Work done while interning at Apple
+Biomolecular co-folding models jointly predict the 3D atomic structure of systems where a protein interacts with other pro-
+teins, ligands, and nucleic acids. Most modern co-folding models build on the AlphaFold architecture, which designed be-
+spoke components like pair representations, triangle updates, and deep MSA encodings. In this work, we ask if co-folding
+models require these domain specific components or can instead be designed as general purpose generative models. We
+introduce SimpleFold2, a flow matching model for co-folding built exclusively using general purpose transformer blocks.
+Similar to text-to-image generation, we use pre-trained protein language models (pLMs) to embed sequence information,
+and its structure generator does not incorporate triangle updates, template stacks, recycling, or equivariant modules. Be-
+cause every layer in its generator is ordinary attention or an MLP, it inherits the compute efficiency of modern transformer
+architectures. We scale SimpleFold2 to 3B parameters and demonstrate strong performance on protein-ligand co-folding
+and competitive performance on monomers. We then show how the efficiency of SimpleFold2 leads to strong test-time
+scaling behavior. Overall, SimpleFold2’s architecture is highly efficient on modern hardware: SimpleFold2 requires 0.3×
+the memory of AlphaFold-style models, runs 10× faster for 1700-residue complexes, and can predict the structure of a
+4,960-token complex on a single NVIDIA H100 GPU in 42 s per sample using 46 GB of memory including its pLMs, a task
+well beyond most comparable methods.
+Code: https://github.com/apple-aiml-research/ml-simplefold
+Correspondence: Yuyang Wang: yuyangw@apple.com; Miguel Ángel Bautista: mbautistamartin@apple.com
+Date: December 5, 2026
+1
+Introduction
+Determining the 3D atomic structure of biomolecular complexes, where a protein interacts with other proteins,
+nucleic acids, or small-molecule ligands, is a critical challenge in frontier computational biology.
+Many
+downstream tasks in biology and drug discovery, from high-throughput screening to de novo design, are
+directly dependent on knowledge of the atomic structure (for Cell Biology, 2002; Watson et al., 2023; Lyu et al.,
+2019). While experimental methods like X-ray crystallography, cryo-electron microscopy, or nuclear magnetic
+resonance are the gold standard (Berman et al., 2000), they can entail months to years of experimental
+effort (Tunyasuvunakool et al., 2021). To address this cost, several attempts have been made to train ML
+models on publicly available experimental data to estimate protein structures from their corresponding amino-
+acid sequence information. Running inference on these models is much more cost efficient than experimentally
+determining biomolecular structures even when taking into account training cost.
+Most notably, the AlphaFold series of works (Jumper et al., 2021; Abramson et al., 2024) obtained strong
+performance on monomer and complex prediction by carefully designing both network architectures and
+training objectives specifically for biomolecular structure prediction. The original AlphaFold3 architecture
+has now been adopted in several co-folding models (both open and closed source) such as Protenix (Team
+et al., 2025), Boltz-1 (Wohlwend et al., 2024), Chai-1 (Boitreaud et al., 2024), RoseTTAFold (Baek et al.,
+2021), and SeedFold (Zhou et al., 2025), which differ slightly in data and training recipe but share the
+same overall architectural design and training objective. In particular, these AlphaFold-style architectures
+1
+arXiv:2612.08478v2  [cs.LG]  8 Dec 2026
+
+
+Protein–ligand
+50
+60
+70
+80
+90
+success rate (%)
+Runs N' Poses
+(b)  Runs N' Poses & FoldBench
+Protein–protein Protein–DNA
+FoldBench interfaces
+Protein monomer
+0.7
+0.8
+0.9
+monomer LDDT
+FoldBench monomers
+150M
+400M 850M
+3B
+trunk parameters
+20
+30
+40
+prot–ligand success (%)
+(c)  Model scaling
+24.0
+31.1
+34.6
+42.9
+0
+2000
+4000
+residues
+100
+101
+102
+103
+wall-clock (s)
+(d)  Inference time
+11×
+faster
+OpenFold3-p2
+ESMFold2
+SimpleFold2
+8RUC    TM 0.97
+#tokens 4,960    GPU mem 46 GB    wall-clock 42 s
+(a)  SimpleFold2 predicted large assembly
+OpenFold3-p2
+ESMFold2
+SimpleFold2
+oracle (best of 25)
+Figure 1 (a) SimpleFold2 enables scalable prediction of large complexes with O(103) residues on a single NVIDIA H100
+GPU, which is largely intractable using AlphaFold-style architectures (8RUC, 4,960 tokens: 42 s per sample with 600
+sampling steps and a 46 GB peak including the pLMs). (b) Performance of SimpleFold2, OpenFold3-p2 and ESMFold2
+across biomolecules: success rate on Runs N’ Poses and on FoldBench interfaces (protein-protein and protein-DNA),
+and lDDT on FoldBench protein monomers. Solid bars show the sample selected by each model’s confidence ranking;
+hatched extensions show the best of 25 samples (oracle). (c) Scaling SimpleFold2 yields consistent performance gains
+on protein-ligand complexes (FoldBench success rate averaged over 25 samples per target). (d) Wall-clock for different
+co-folding models on a single NVIDIA H100 GPU, over different token counts (crosses on a dotted segment denote
+OOM and estimated usage).
+explicitly encode pairwise interaction tensors and process them via very deep encoders with several blocks of
+Pairformer layers Abramson et al. (2024) with triangular updates, which encode a geometric inductive bias
+but scale cubically with sequence length (Abramson et al., 2024).
+In practical settings, these co-folding models are often deployed in larger pipelines for protein design, virtual
+screening, target identification, lead optimization, etc. These pipelines require running many rounds of infer-
+ence (sometimes in the order of 105 times) in order to select a few reasonably accurate candidate structures
+for downstream experimental validation. As a result, the value of co-folding models is a function of both
+their accuracy and their throughput. This is even more prominent in agentic workloads where agents can run
+co-folding models autonomously via tool calling (Anthropic, 2026; Merchant et al., 2026). In typical settings
+this is evaluated via inference-time scaling, where models are repeatedly run under a certain computational
+budget, expressed either as a number of samples to be generated by a model or the total amount of wall-clock
+time. The ability to maximize the throughput of a co-folding model is therefore very important for real
+deployment scenarios (see Section 4.5 for test-time scaling results).
+In this work, we introduce SimpleFold2. Like SimpleFold (Wang et al., 2026), SimpleFold2 is based on the
+core hypothesis that co-folding is fundamentally a conditional generative modeling problem, not dissimilar
+to problems like text-to-image generation (Rombach et al., 2022) where scaling up generative models has
+yielded success (Peebles & Xie, 2023; Esser et al., 2024). While SimpleFold tackled the protein monomer case,
+SimpleFold2 extends to general biomolecular co-folding, which is a more complicated and challenging task.
+Unlike AlphaFold-style architectures, in SimpleFold2’s structure generator every latent is a single-sequence
+representation, not a pairwise tensor. We do not build any bespoke architectural components (Abramson
+et al., 2024) or optimized kernels (NVIDIA, 2025) and only leverage operators that standard transformer
+blocks already use (Dao et al., 2022). As a result, we can scale up model sizes without large memory or
+compute overhead. SimpleFold2’s sampler uses ∼0.3× the memory of AlphaFold-style models and runs
+2
+
+
+at least ∼10× faster for complexes around 1700 residues, with favorable scaling behavior as the complex
+size increases (see Table 2d for memory usage of SimpleFold2 in comparison to other co-folding models). In
+particular, SimpleFold2-3B folds a 4,960-token complex on a single H100 in 42 s per sample using 46 GB of
+memory including its pLMs (Figure 1a), while AlphaFold-style models hit memory limits (see Figure 14 for
+examples of SimpleFold2 predictions on large protein assemblies). Our contributions are as follows:
+• We introduce SimpleFold2, a co-folding model built using general purpose transformers. SimpleFold2 only
+uses single-token representations, a training objective with only two terms, and no pair representation,
+triangle updates, template stacks or recycling loops in its structure generator.
+• We scale SimpleFold2 to 3B parameters. We benchmark it in three settings – FoldBench, OpenBind, and
+Runs N’ Poses – and find that scale unlocks strong protein-ligand performance and comparable monomer
+performance at a fraction of the memory and runtime of AlphaFold-style models.
+• We characterize the inference-time scaling of SimpleFold2. We find that the efficiency from using a simple
+architecture allows SimpleFold2 to set new Pareto boundaries in GPU time compared to success rate on
+complexes like protein-ligands and protein-DNAs. Ranked by its own confidence module, it stays below
+the strongest baseline, which makes sample ranking the main bottleneck.
+2
+Background and related work
+Diffusion and flow matching: Diffusion and flow matching models (Albergo et al., 2023; Lipman et al.,
+2022; Song & Ermon, 2019) use a neural network to parameterize a time-dependent flow that matches a
+tractable prior distribution to an empirical data distribution. To generate new samples, one samples from
+a prior (conventionally a standard Gaussian) and integrates the time-dependent flow by repeatedly running
+the network. Explicitly, we define the corruption process to be an interpolant between noise ϵ and data
+x1 and train a neural network to predict the instantaneous velocity vθ(xt, t) = E[x1 −ϵ|xt, t]. A common
+choice is the linear interpolant xt = tx1 + (1 −t)ϵ. Samples can be generated by integrating through the flow
+trajectory.
+Biomolecular co-folding: Co-folding models like Boltz (Wohlwend et al., 2024), Chai (Boitreaud et al.,
+2024), Protenix (Team et al., 2025) and OpenFold3 (The OpenFold3 Team, 2025), closely follow the Al-
+phaFold3 (Abramson et al., 2024) network architecture (we refer to these as AlphaFold-style architectures).
+In these architectures, an explicit pair representation z ∈RL×L×c is initialized using features from deep
+MSA stacks, and then updated via a large number of Pairformer blocks. Each Pairformer block consists of a
+sequence of triangular update layers (each of which scales as O(L3), where L is the sequence length). After
+the Pairformer stack, the resulting pair representation is used to condition a lightweight diffusion transformer
+by biasing the attention logits. ESMFold2 (Candido et al., 2026) maintains a similar structure, though the
+pair representation is initialized using features from a pLM pretrained on a large set of amino-acid sequences
+(Candido et al., 2026), optionally with an MSA, as opposed to processing a deep MSA stack (Abramson et al.,
+2024). Earlier, OmegaFold (Wu et al., 2022) and ESMFold (Lin et al., 2023) showed that protein pLMs can
+replace MSAs for monomer folding, ESMFold by conditioning the AlphaFold2 structure module on a large
+pLM, and DiffDock (Corso et al., 2023) framed protein-ligand docking as a generative diffusion problem. We
+refer readers to Tab. 1 for more details on key architectural differences between models and Appendix A for
+a deeper related work discussion.
+Although Pairformers and triangular update layers are powerful, they are also very expensive in both memory
+and compute.
+This has motivated recent work on hardware-aware implementations for these operations.
+Ouyang-Zhang et al. (2026) replaces triangle attention by triangle multiplication, which scales similarly but
+is more efficient to implement. Works like cuEquivariance (NVIDIA, 2025) and Lin et al. (2026) build out
+optimized versions of triangle operations to reduce peak memory load across GPUs. From a methodological
+viewpoint, the question of whether Pairformers are necessary remains open. Practically, the use of triangular
+updates limits both sequence length (a particular problem for multi-chain complexes) and inference scaling.
+3
+
+
+Table 1 Key design comparison. SimpleFold2 discards the pair representation and every block used to process it in
+its structure generator, replacing the roles it played with standard single-sequence attention blocks (§3.1). While
+ESMFold2 also uses a large frozen pLM, it employs it to initialize a pair representation rather than to replace it.
+L = number of tokens.
+Sequence states are per-token vectors (L × c); pair states are features for every pair of
+tokens (L × L × c), updated by triangle operations at O(L3) cost. SimpleFold2’s structure generator keeps no pair
+states.
+Its confidence module builds its own 64-channel pair representation from the generator’s sequence states
+and the predicted inter-atomic distances, and updates it with four blocks of triangle multiplication. The confidence
+modules of AlphaFold-style models and ESMFold2 instead refine their trunk’s pair states: AlphaFold-style models
+with four Pairformer blocks (triangle multiplication and triangle attention), and ESMFold2 with four blocks of triangle
+multiplication.
+SimpleFold2
+AlphaFold-style
+ESMFold2
+Trunk representation
+Sequence states
+Pair states
+Pair states
+Trunk sequence scaling
+O(L2) attention
+O(L3) triangles
+O(L3) triangles
+Evolutionary input
+Shallow in-context MSA
+Deep MSA (trunk)
+pLM + deep MSA
+Trunk passes per evaluation
+One
+Recycling
+Recycling (10 by default)
+Chain/symmetry identity
+Axial RoPE
+Pair biases
+Pair biases
+Chemical graph
+Laplacian eigenvectors
+Pair features
+Pair features
+Generative objective
+Flow matching (velocity)
+Diffusion (EDM)
+Diffusion (EDM)
+Training objective terms
+FM, lDDT
+DM, lDDT, dist, bond
+DM, lDDT, dist, bond
+3
+SimpleFold2
+3.1
+SimpleFold2 design space
+SimpleFold2 is built from standard transformer blocks with adaptive layer norm (Peebles & Xie, 2023), QK-
+normalization (Dehghani et al., 2023) and SwiGLU (Shazeer, 2020). A high level architecture diagram is
+shown in Figure 2. We highlight significant design choices in Tab. 1 and describe them in this section, with
+detailed ablations in Section 4.7.
+Architecture:
+Our primary departure from monomer-only SimpleFold (Wang et al., 2026) is to split the
+architecture into an encoder-decoder model (Figure 2), where the encoder processes protein sequences (and
+other binders when required) and the decoder generates atomic coordinates. Both encoder and decoder are
+standard transformer models. The encoder is independent of t and is amortized across timesteps, while the
+decoder is conditioned on t using adaLN layers (Peebles & Xie, 2023).
+Encoder: Similar to text-to-image models (Rombach et al., 2022; Esser et al., 2024), we combine information
+from multiple pLMs to attain an initial embedding for our trainable encoder. In particular, we concatenate
+features from ESMC-6B (Candido et al., 2026) and E1-600M (Jain et al., 2025) across the channel dimension
+before being consumed by our encoder. E1-600M (Jain et al., 2025) allows us to integrate MSA information
+in-context, providing an efficient and simple way to encode evolutionary information. Different from text-
+to-image, we incorporate the encoder output with in-channel concatenation instead of cross-attention. This
+is both more compute-efficient than cross-attention and provides better-aligned locality information through
+conditioning.
+Decoder:
+The flow matching decoder consumes noisy atomic coordinates xt by Fourier-embedding the
+coordinates (Tancik et al., 2020) (along with element, charge, and atom information). An atom encoder
+projects atomic features and groups them at the residue level tokens. These grouped tokens are concatenated
+with the encoder output and fed to a deep residue trunk. Finally an atom decoder ungroups and projects
+residue tokens to be decoded into atomic coordinates.
+Featurization:
+AlphaFold3-style models encode chain and symmetry IDs using pairwise biases. We instead
+encode chain and symmetry IDs using axial rotary embeddings (Su et al., 2024), where we rotate channels
+using the features (residue_index, entity_id, asym_id, sym_id). This provides relative information (e.g.,
+are these residues from the same chain?) without requiring absolute positional embeddings.
+Ligands: AlphaFold3 encodes ligands using pairwise distances from a reference conformer.
+To generate
+invariant per-token representations, we instead eigendecompose the bond-graph Laplacian and use the k
+lowest eigenvectors to featurize ligand connectivity (Wang et al., 2023).
+4
+
+
+ESMC
+E1
+Atom encoder
+Atom decoder
+t
+Layer-wise sum
+Layer-wise sum
+MSA provided in context
+Residue Trunk
+Encoder
+noised atom
+coordinates
+adaLN
+QVQLQESGPG
+EVQLQ.. EVQLV...
+QVQLQESGPG
+Figure 2 SimpleFold2 architecture. We first independently encode protein sequences via a learned weighted sum
+over hidden states from ESMC-6B and E1, where MSAs are provided in context to the latter. These features are jointly
+processed with other chains (e.g., ligands and nucleic acids) using a trainable encoder. To condition the diffusion
+decoder, we concatenate these features in-channel with a residue-level encoding of the noised atomic coordinates.
+The output of the residue trunk is passed through an atom decoder to return it to atom-space.
+Objective: We train SimpleFold2 using a combination of two objectives: a flow-matching objective and a
+smooth lDDT term. The former regresses the target velocity over heavy atoms with two co-folding-specific
+modifications relative to SimpleFold (Wang et al., 2026).
+ℓFM = Ex,c,ϵ,t
+[︃w(t)
+Na⃦⃦
+vθ(xt, c, t) −v⋆
+t⃦⃦
+2
+]︃
+,
+w(t) = t2 + (1 −t)2,
+(3.1)
+First, the timestep weight w(t) normalizes the expected velocity-MSE to O(1) at every noise level; without
+it the noisy end of the path dominates the gradient. Second, the regression target v⋆
+t is taken against a
+weighted-Kabsch-aligned ground truth: we form the one-step estimate ˆx(xt) = xt + (1 −t)vθ, align x onto
+it, and regress toward the aligned target.
+This removes the global rigid-motion component of the error.
+In addition, we include a smooth lDDT term on the same one-step estimate to capture fine-grained local
+geometry.
+ℓlDDT = E
+[︄
+1 −
+∑︁
+i̸=j 1(δij < Cij) σ(|δij −ˆδij|)
+∑︁
+i̸=j 1(δij < Cij)
+]︄
+,
+(3.2)
+where δij and ˆδij are ground-truth and predicted inter-atomic distances and σ(·) averages four sigmoids at
+thresholds {0.5, 1, 2, 4} Å. The neighbor cutoff Cij is modality-dependent—30 Å for nucleic-acid pairs against
+15 Å elsewhere—since nucleic acids are locally sparser than protein cores. The total objective is ℓ= ℓFM +
+ℓlDDT.
+Self-conditioning.
+At each step the model is shown its own estimate of the clean structure, i.e., ˆx =
+xt + (1 −t) vθ(xt, t) (Chen et al., 2022). We only keep to one coordinate per token by taking the token’s
+representative atom, embed that coordinate with the same Fourier encoding the model uses for positions,
+and concatenate it to the token latent entering the flow trunk. During training the estimate comes from an
+extra forward pass run under no_grad and detached; self-condition is applied on 90% of training steps and
+replaced by the unconditioned null input on the remainder 10%. At inference self-condition is applied for
+free: the denoised output of one integration step is the estimate fed to the next, and only the first step uses
+the null input.
+Timestep sampling. Training timesteps are drawn from a mixed logit-normal and uniform distribution,
+t ←0.98 LN(m, s2) + 0.02 U(0, 1), with m = 1.2, s = 1.5. This shifts the timesteps in training toward clean
+data (close to t = 1), concentrating capacity on the low-noise end of the trajectory where fine atomic detail
+is resolved.
+Inference. At inference we take the variance-exploding EDM schedule in AlphaFold3 and drive it with our
+velocity field. See Appendix B for details on our sampler ablations and exact configuration.
+5
+
+
+Confidence Module:
+The confidence module architecture is similar to Abramson et al. (2024), where it
+reads both latents from encoding-trunk and flow-trunk at t = 1 as well as a binned distance embedding of
+the predicted coordinates. Since SimpleFold2 has no pair track, the confidence module builds its own as a
+rank-64 outer sum. Four blocks alternate pair-biased self-attention with a triangle multiplicative update on
+that pair representation, and emit pAE, pDE, per-atom pLDDT, a resolved mask, and an auxiliary distogram
+supplying the contact probabilities the global pDE needs. It is worth noting that the architecture and training
+process of the confidence module is not the main focus of this work and might be a suboptimal model. In
+Appendix G we analyze different choices of confidence modules.
+4
+Experiments
+4.1
+Setup
+Models. Our largest model SimpleFold2-3B uses hidden size 2048, a 20-block encoding trunk, a 28-block
+flow trunk, and 2- and 6-block atom encoder and decoder respectively. Detailed model configurations can be
+found in Appendix E.
+Training and inference:
+SimpleFold2 is trained with a hybrid optimizer: We use Muon (Jordan et al.,
+2024) on two-dimensional weights and AdamW (Kingma & Ba, 2015) at half the learning rate on every remain-
+ing parameter. The full training contains three training phases. In the first training phase of SimpleFold2-3B,
+the model is trained for 150k iterations with crop size C = 384 and each crop replicated into Nc = 48 copies
+at different noise levels. We use Np = 64 B200 GPUs and nmsa = 8. We use a learning rate of 0.0004 for
+Muon with a 2.5k linear warmup. The second phase trains the model for 20k iterations with C = 640 and
+Nc = 20 while the third phase continues the training for another 40k iterations with C = 768 and Nc = 16. In
+the third training phase, we apply a cosine LR decay to 1% of the original learning rate peak. We also apply
+EMA=0.999 during training. Our confidence module training is conducted at a separate training phase using
+a frozen (i.e. pretrained) SimpleFold2-3B model on structures from rollouts of 25 steps. During inference,
+unless stated otherwise, we use 200 sampling steps and follow the 5 × 5 protocol where 5 seeds are drawn
+and 5 samples are generated per seed. SimpleFold2 is evaluated at its training MSA depth (nmsa = 8). For
+each metric, we report the ranked performance over 25 samples and the oracle best-of-25 performance.
+Data. We train on a mixture of experimental structures from the PDB (Berman et al., 2000) and distilled
+data used in OpenFold3 (The OpenFold3 Team, 2025), sampled per batch with fixed probabilities. In all
+three training phases, we apply the ratio of 74%/1%/12.5%/12.5% for distilled long-monomers/distilled short-
+monomers/PDB structures/PDB interfaces and apply both spatial and sequential cropping, with crop sizes of
+384, 640 and 768 tokens in the three phases. We follow exactly the same PDB data cutoff as main co-folding
+models like AlphaFold3, OpenFold3, ESMFold2. Namely only PDB structures released before September 30,
+2021 are included in training data, which makes the results comparable to other baseline models.
+Baselines: We benchmark our performance against AlphaFold3 (Abramson et al., 2024) and OpenFold3-
+p2 (The OpenFold3 Team, 2025), an open source AlphaFold reproduction. We also include ESMFold2 (Can-
+dido et al., 2026) in both single sequence and MSA modes. Finally we also compare with a full suite of
+AlphaFold-style models, including Boltz (Wohlwend et al., 2024), Protenix (Team et al., 2025), and Chai
+(Boitreaud et al., 2024). We compare our SimpleFold2 with co-folding baseline models on multiple bench-
+marks. For FoldBench and OpenBind we use the official target sets. For Runs N’ Poses we start from the
+benchmark’s common subset on which AlphaFold3, Protenix, Chai-1 and Boltz-1 all have valid scores, and
+keep the systems of OpenFold3-p2’s main comparison. After removing the pairs that could not be scored for
+every model, we get 1,735 pairs in 1,541 systems, on which all models are compared using the benchmark’s
+official SuCOS-pocket similarity bins. Appendix H lists the source of every baseline number.
+4.2
+Runs N’ Poses
+Runs N’ Poses (RnP)
+(Škrinjar et al., 2025) is a protein-ligand co-folding benchmark in which data is
+stratified by the SuCOS-pocket similarity of the binding site to the training set. This provides a way to
+measure how models generalize to pockets beyond the training data. In RnP, a prediction is successful when
+lDDT-PLI > 0.8 and RMSD < 2 Å. We evaluate on the 1,735 ligand instances across 1,541 systems described
+6
+
+
+[0, 20)
+[20, 30)
+[30, 40)
+[40, 50)
+[50, 60)
+[60, 70)
+[70, 80)
+[80, 100]
+mean
+SuCOS-pocket similarity bin
+0
+20
+40
+60
+80
+100
+success rate (%)
+(a)  Runs N' Poses
+Chai-1
+Boltz-1
+Boltz-1x
+Protenix-v1
+OpenFold3-p2
+ESMFold2-singleseq
+ESMFold2-msa
+AlphaFold3
+SimpleFold2
+oracle (best of 25)
+prot-prot
+prot-pep
+prot-DNA
+prot-RNA
+Ab-Ag
+prot-lig
+0
+20
+40
+60
+80
+100
+success rate (%)
+(b)  FoldBench interfaces
+protein
+DNA
+RNA
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+LDDT
+(c)  FoldBench monomers
+Figure 3 Results of SimpleFold2 compared with co-folding baseline models. (a) Runs N’ Poses success rate (lDDT-PLI
+> 0.8 and RMSD < 2 Å) as a function of SuCOS-pocket similarity to the training set, with the mean pooled over all
+1,735 ligand instances at right. (b) FoldBench interface success rate (DockQ ≥0.23; protein–ligand instead requires
+RMSD < 2 Å and lDDT-PLI > 0.8). (c) FoldBench monomer mean lDDT.
+in Section 4.1, drawing 5 flow-matching samples from 5 seeds per target and selecting based on the model’s
+own confidence score (Figure 3a). In particular, we adapt ligand–protein chain-pair ipTM to rank samples
+from SimpleFold2.
+10
+Figure 4 Structure 8fx3 from
+RnP. Our SimpleFold2 pre-
+diction closely matches the
+ground truth pose.
+On ranked performance across the whole dataset, SimpleFold2 attains a
+68.3% success rate, slightly improving on ESMFold2 by 0.6%.
+Simple-
+Fold2 clearly outperforms most existing co-folding models like OpenFold3-
+p2, Boltz-1x, Chai-1, Boltz-1 and Protenix-v1 by a margin ranging 5.0% to
+9.2%. SimpleFold2 only underperforms AlphaFold3 by short gap of 1.4%.
+On oracle performance over 25 samples (5 samples by 5 seeds) per target,
+SimpleFold2 scores 79.1%, the highest of all models, against 77.7% for Al-
+phaFold3, 77.4% for ESMFold2, 76.2% for OpenFold3-p2 and 67-71% for the
+rest of models. SimpleFold2 thus generates protein-ligand poses of higher
+quality than all other co-folding models. Figure 4 shows a docked sample.
+A natural expectation is that SimpleFold2 would perform poorly on low sim-
+ilarity bins since it does not encode the inductive biases in AlphaFold3-style
+architectures. In Figure 3a we find that for high similarity bins SimpleFold2
+attains the highest success rate of any model in the [80, 100] bin, 90.9%
+against 90.3% for AlphaFold3, and 75.7% in [70, 80]. More surprisingly, we
+also find that on the 372 instances in the four lowest-similarity bins (the
+regime in which pocket novelty is greatest and most models degrade sharply) SimpleFold2 attains 37.6% SR.
+7
+
+
+This result is better than or competitive with every other model: it is on par with AlphaFold3 (37.1%) and
+ESMFold2 (40.6%), and well ahead of OpenFold3-p2, Boltz, Chai-1 and Protenix-v1 by 7.5 to 15.3 points.
+To our knowledge, this is the first empirical result of its kind, demonstrating the generalization capabilities
+of general purpose transformer architectures for co-folding.
+4.3
+FoldBench
+FoldBench (Xu et al., 2025a) evaluates monomer folding and assembly co-folding on a low-homology set
+spanning nine categories: protein, DNA, and RNA monomers (scored by mean lDDT) and protein-protein,
+protein-peptide, protein-DNA, protein-RNA, antibody-antigen, and protein-ligand interfaces, scored by suc-
+cess rate (i.e., DockQ ≥0.23 or RMSD < 2 Å and lDDT-PLI > 0.8 for protein-ligand). Each model ranks its
+own samples with its own confidence outputs. For SimpleFold2, FoldBench interfaces use the ranking score
+0.8 ipTM + 0.2 pTM, protein–ligand uses −ipDE, and monomers use pLDDT. On monomers SimpleFold2 is
+competitive across all three modalities (Fig. 3(c)). On protein monomers, SimpleFold2 attains a 0.84 lDDT,
+comparable to other baseline models. SimpleFold2 is the second best DNA model at a mean lDDT of 0.547,
+ahead of models including AlphaFold3 and OpenFold3-p2. On RNA it obtains an lDDT of 0.543, slightly
+ahead of Chai-1 and ahead of Boltz-1.
+On interfaces, SimpleFold2 shows comparable performance on several co-folding categories including protein-
+ligand, protein-DNA, and protein-peptide (Fig. 3b). In particular, SimpleFold2 achieves 52.2% success rate on
+protein-ligand, ahead of Boltz-1 (50.0%) and Chai-1 (44.9%); on protein-peptide 76.5%, ahead of OpenFold3-
+p2 (73.8%); and on protein–DNA 68.9%, close to ESMFold2-MSA and OpenFold3-p2 (both 73.7%). When
+analyzing oracle performance over the pool of 25 generated structures SimpleFold2 reaches 65.3% on protein-
+ligand; 90.2% on protein-peptide, matching the oracle performance of OpenFold3-p2. Two categories worth
+further analysis are antibody-antigen and protein-RNA, for which SimpleFold2 lags behind existing models.
+Since all models are trained on the same PDB, data scarcity alone does not explain this gap. We hypothesize
+that the structural priors of AlphaFold-style architectures, most notably pair representations updated by
+triangle operations, help most where training examples are few. SimpleFold2 removes most of these priors
+from its generator and has to learn this geometry from data, so it is competitive where data are plentiful,
+as for protein monomers and protein-ligand complexes (see Sect. 4.2), and falls behind where they are
+scarce. We strongly believe that collecting synthetic training sets of antibody-antigen structures, (similar
+to TorchCraft (Team et al., 2026)) will close this gap. We show visualizations of predicted structures and
+complexes in Figures 12 and 13.
+4.4
+OpenBind
+OpenBind (Nelen et al., 2026) scores 802 protein-ligand systems under a criterion stricter than pure geometric
+accuracy. In OpenBind a prediction counts as success-valid only if it places the ligand within 2 Å RMSD
+and attains lDDT-PLI ≥0.8 and clears PoseBusters (Buttenschoen et al., 2024) validity, which takes into
+account both chemical and physical implausibility. Fig. 5(a) shows the performance of SimpleFold2 compared
+to other co-folding models, where solid band reports the success-valid rate, and the shaded band is the
+relaxation to RMSD ≤2 Å and PB-valid. SimpleFold2 obtains 42.1% success-valid rate, ahead of OpenFold3-
+p2 (35.5%) and AlphaFold3 (25.8%), with Boltz-2, Boltz-1 and RoseTTAFold3 an order of magnitude behind.
+SimpleFold2 is only outperformed by Protenix-v1 and a modality specific fine-tuned version of OpenFold3-p2.
+4.5
+Inference Time Scaling
+The throughput of a co-folding model, measured as the number of structures it can generate per unit of time,
+is a very important metric, particularly as these models are embedded in real world pipelines like virtual
+screens over compound libraries. To empirically analyze this we measure inference-time scaling as oracle
+and confidence-ranked success rates against single-card GPU-seconds per target (on an NVIDIA H100 GPU).
+In these experiments SimpleFold2 uses 100 sampling steps instead of the default 200, and we follow the
+common protocol where five samples are generated per seed, i.e., one encoding-trunk pass together with the
+five diffusion/flow-matching samples that share its MSA draw and trunk latent. We follow the configurations
+provided by official ESMFold2 and OpenFold3-p2 repositories which are listed in Appendix F.
+8
+
+
+Boltz-1
+Boltz-2
+RosettaFold 3
+Protenix-v1
+OpenFold3-p2 ft
+OpenFold3-p2
+AlphaFold3
+SimpleFold2
+0
+20
+40
+60
+80
+100
+success rate (%)
+(a)  OpenBind
+RMSD ≤ 2 Å & PB-valid & LDDT-PLI ≥ 0.8
+RMSD ≤ 2 Å & PB-valid
+40
+50
+60
+oracle (%)
+(b)  Runs N' Poses
+101
+102
+103
+104
+wall-clock per target (s)
+30
+35
+40
+ranked (%)
+80
+85
+90
+95
+oracle (%)
+(c)  Protein–DNA
+101
+102
+103
+104
+wall-clock per target (s)
+72.5
+75.0
+77.5
+ranked (%)
+OpenFold3-p2
+ESMFold2
+SimpleFold2
+SimpleFold2 (ESMFold2 ranker)
+oracle (hollow)
+Figure 5 (a) Results of SimpleFold2 on OpenBind (top-25 success; solid: RMSD ≤2 Å, PB-valid and lDDT-PLI ≥0.8;
+hatched: RMSD ≤2 Å and PB-valid; SimpleFold2 is sampled with step scale η = 1.0 on OpenBind and 1.5 elsewhere).
+Inference-time scaling: success rate as a function of runtime on (b) Runs N’ Poses targets with pocket similarity
+below 40 and (c) FoldBench protein–DNA. Each curve shows the success rate as the number of independent seeds is
+increased, plotted against the resulting single-card GPU-seconds per target including ranking (log scale); the top row
+shows the oracle (best sample, hollow markers) and the bottom row the confidence-ranked sample (filled markers),
+using each model’s own ranker and, for SimpleFold2, also the ESMFold2 ranker.
+We benchmark the inference-time scaling on the hardest targets in Runs N’ Poses (those with SuCOS-
+pocket similarity smaller than 40) and on protein-DNA targets in FoldBench (Fig. 5b and c); results on
+FoldBench antibody-antigen and protein-protein targets are in Appendix G (Fig. 15). On Runs N’ Poses,
+running one SimpleFold2 seed takes on average 4.2 GPU-seconds including its confidence module versus
+35.2 for OpenFold3-p2 and 15.0 for ESMFold2 (note that we adapt ESMFold2 with its fused Triton kernel to
+accelerate its inference). On FoldBench protein-protein targets (Fig. 15b) SimpleFold2 takes 4.4 GPU-seconds
+on average versus 43.1 for OpenFold3-p2 and 14.6 for ESMFold2. These times are measured on one H100
+with each model at its default configuration (bf16 with compilation for SimpleFold2, fp32 for OpenFold3-p2,
+and bf16 with fused kernels for ESMFold2); they include the pLMs and exclude MSA search. At matched
+precision, SimpleFold2 is 1.3–1.6× faster per seed than OpenFold3-p2 (both in fp32 without compilation) and
+3–4.5× faster than ESMFold2 (both in bf16, with SimpleFold2’s confidence module included). Appendix I
+breaks the cost down by component.
+With oracle selection, SimpleFold2 outperforms both baselines at every GPU-time budget on Runs N’ Poses
+(Fig. 5b, top). It reaches 50.2% at one GPU-minute per target, against 36.0% for OpenFold3-p2 and 45.6%
+for ESMFold2, and it matches OpenFold3-p2’s best result after 256 seeds (55.8% in 9,005 s) in about 220 s
+and ESMFold2’s best (59.9% in 3,840 s) in about 640 s. The same holds on protein-DNA, where SimpleFold2
+matches OpenFold3-p2’s best (92.6% in 8,889 s) in about 500 s (Fig. 5c, top). On protein-protein its oracle
+curve is comparable with OpenFold3-p2’s and below ESMFold2’s at every budget (Fig. 15b, top).
+We also report confidence-ranked success (Fig. 5b and c, bottom). In this setting, each model ranks its own
+samples with its own confidence outputs. Ranked by its own confidence module, SimpleFold2 outperforms
+OpenFold3-p2 on Runs N’ Poses (33.2% vs. 30.9% at 256 seeds) but is below ESMFold2 performance, and
+it is below both baselines on protein-protein (Fig. 15b, bottom). Because a confidence head only needs final
+coordinates, we also rank the same SimpleFold2 generated structures with the confidence head of ESMFold2:
+we run the ESMFold2 trunk once per target and then score each sample with its confidence head, applying
+ESMFold2’s own selection rule. This raises SimpleFold2’s ranked success at 256 seeds from 33.2% to 36.4%
+on Runs N’ Poses and from 72.3% to 76.0% on protein-DNA. The strong oracle performance of SimpleFold2
+is the true measure of its capability and we believe that the difference in oracle vs ranked performance for
+SimpleFold2 is mostly due to a suboptimal choice of architecture and training pipeline for the confidence
+module. Designing and training strong confidence modules is an important follow up work for SimpleFold-
+9
+
+
+style architectures which is left for future work (Appendix G).
+4.6
+Training on PDB data only
+0–20
+20–30
+30–40
+40–50
+50–60
+60–70
+70–80
+80–100
+mean
+SuCOS-pocket similarity
+0
+50
+100
+success rate (%)
+(a)  Runs N' Poses
+prot-prot
+prot-pep
+prot-DNA
+prot-RNA
+Ab-Ag
+prot-lig
+0
+50
+100
+success rate (%)
+(b)  FoldBench interfaces
+protein
+DNA
+RNA
+0.0
+0.5
+1.0
+LDDT
+(c)  Monomers
+SimpleFold2
+SimpleFold2
+(PDB only)
+average of
+25 samples
+oracle
+(best of 25)
+Figure 6 SimpleFold2 trained on PDB data only compared
+with SimpleFold2.
+Solid bars show the average over 25
+samples; hatched extensions show the best of 25 samples
+(oracle). (a) Runs N’ Poses success rate. (b) FoldBench in-
+terface success rate. (c) FoldBench monomer lDDT. Both
+models use the same sampler and evaluation protocol.
+All modern co-folding models we compare against
+are trained on a mixture of experimental and
+distilled structures, which raises the question of
+whether general purpose architectures such as Sim-
+pleFold2 work mainly because they distill the pre-
+dictions and inductive biases of AlphaFold-style
+models through distilled data.
+To test this, we
+train a SimpleFold2-3B model only on experimen-
+tal PDB structures and compare it with Simple-
+Fold2 under the same evaluation protocol (Fig. 6).
+Trained on PDB data alone, SimpleFold2 still ob-
+tains strong results: averaged over 25 samples, it
+reaches 63.6% success on Runs N’ Poses against
+64.6% for the full model and is similarly close on
+protein–nucleic acid interfaces, so distilled data is
+not essential to its performance.
+Distilled data
+instead helps SimpleFold2 scale, with the largest
+gains on monomers (protein lDDT 0.834 vs. 0.770)
+and on protein–protein and protein–ligand inter-
+faces in FoldBench, where it adds coverage be-
+yond the limited experimental data. These results
+show that the strength of SimpleFold2 comes from
+its general purpose architecture rather than from
+distilling predictions from AlphaFold-style models:
+experimental data alone already yields a strong co-
+folding model, and distilled data is a way to boost
+it further.
+4.7
+Ablations
+We investigated a sequence of design choices for SimpleFold2. We discuss two choices below: the choice of
+sequence encoder and the method of conditioning; the use of distilled data is studied separately in Section 4.6.
+We enumerate findings in Table 2 and present further ablations and detailed results in Appendix B. All
+ablations in Table 2 use 400M models.
+Choice of pLM embedder:
+A standard choice in the text-to-image setting is to combine information from
+multiple pLMs (commonly CLIP (Radford et al., 2021) and a T5 embedder (Guo et al., 2022)) to generate
+a text encoding for an image diffusion model.
+Combining different models can capture complementary
+information, depending on their data and training objective. We consider two models: ESMC (Candido
+et al., 2026), the pLM that forms the base for ESMFold2, and E1 (Jain et al., 2025), a pLM that explicitly
+conditions on homologous sequences using in-context learning.
+Both models are trained similarly using
+self-supervised objectives on large sequence corpuses. Table 2a shows that fusing the models together (via
+in-channel concatenation, followed by a linear projection) outperforms either model individually.
+Conditioning pathway:
+The pair representation in AlphaFold-style architectures is updated using a
+sequence of expensive triangular operations, and it is projected to bias the attention logits in the diffusion
+decoder. We can decouple these operations; we explore conditioning the diffusion model by biasing the at-
+tention logits, but with a pair representation updated by a standard transformer (as opposed to triangular
+multiplication/attention). The details of this architecture are in Appendix B. Table 2b shows that in-channel
+conditioning, in addition to being more memory efficient, generally outperforms pair-biasing without trian-
+gular operations.
+10
+
+
+Encoder
+Monomer
+lDDT
+Prot/prot
+SR (%)
+Ligand
+SR (%)
+E1-600M (MSA)
+0.760
+36.9
+24.0
+ESMC-6B
+0.760
+29.8
+27.0
+Fused
+0.787
+43.9
+29.9
+(a) Sequence encoder
+Conditioning
+Monomer
+lDDT
+Prot/prot
+SR (%)
+Ligand
+SR (%)
+Pair bias
+0.781
+40.2
+25.0
+Concat
+0.787
+43.9
+29.9
+(b) Conditioning
+0.15
+0.4 0.85
+3
+trunk params (B)
+40
+45
+50
+prot–prot SR (%)
+41.4
+42.4
+46.3
+48.5
+0.15
+0.4 0.85
+3
+trunk params (B)
+0.76
+0.78
+0.80
+0.82
+monomer lDDT
+0.771
+0.790
+0.798
+0.812
+0
+2000
+4000
+residues
+1
+10
+100
+peak GPU memory (GB)
+OpenFold3-p2
+ESMFold2
+SimpleFold2
+(c) Model size
+(d) Peak memory
+Table 2 Ablation study, model scaling and peak memory: (a) Sequence encoder: fusing E1 and ESMC improves
+monomer lDDT, protein–protein success and protein–ligand success over either encoder alone. (b) Conditioning: in-
+channel concatenation outperforms pair biasing across metrics. (a) and (b) use best-of-one evaluation on FoldBench
+with 400M models; default configurations are highlighted in gray. (c) Model size: protein–protein success and monomer
+lDDT rise with model size, comparing four sizes (155M to 3.3B parameters) trained with one recipe for 70k steps
+and averaged over 25 samples per target on FoldBench. (d) Peak memory: peak GPU memory of OpenFold3-p2,
+ESMFold2 and SimpleFold2 for one inference on a single H100 GPU against the number of residues; crosses on a
+dotted segment denote OOM and estimated usage. More detailed results in Appendix B; training compute of each
+size in Appendix J.
+Scaling model size. We train four sizes: 155M, 411M, 856M and 3.3B #param, under one recipe and
+compare them at 70k training steps (the 3B model with twice the batch size; Appendix J gives the training
+compute of each size). Accuracy rises monotonically with model size on protein–ligand (Figure 1c), protein–
+protein and monomers (Table 2c). Critically, we can scale up SimpleFold2 without hitting the compute and
+memory limitations of AlphaFold-style architectures while also improving throughput.
+5
+Conclusion
+In this work, we introduced SimpleFold2, a biomolecular co-folding model built using standard transformer
+blocks and single-token representations. SimpleFold2 departs significantly from standard AlphaFold architec-
+tures and provides much more efficient performance. Because of its efficiency in both runtime and memory, it
+provides a compelling approach for high throughput pipelines, folding large complexes, and other critical chal-
+lenges in real world biological discovery. Although SimpleFold2 underperforms the AlphaFold-style models in
+categories where data is particularly sparse like antibody-antigen interactions, where their structural priors
+likely help most, we believe that using synthetic training data will close this gap. Surprisingly, SimpleFold2
+outperforms most AlphaFold-style models on co-folding protein-ligands, and is competitive across monomers.
+We hope our work encourages further research into how the paradigms of simplicity and scalability can be
+best used in frontier bioengineering.
+Acknowledgments
+The authors thank Navdeep Jaitly, Tianrong Chen, Ruixiang Zhang, Dan Busbridge, Achleshwar Luthra,
+Weihao Liu, David Grangier, Ronan Collobert, Angelos Katharopoulos, Huangjie Zheng, and Jiatao Gu for
+helpful discussions.
+References
+Josh Abramson, Jonas Adler, Jack Dunger, Richard Evans, Tim Green, Alexander Pritzel, Olaf Ronneberger, Lindsay
+Willmore, Andrew J Ballard, Joshua Bambrick, et al. Accurate structure prediction of biomolecular interactions
+with alphafold 3. Nature, 630(8016):493–500, 2024.
+Michael S. Albergo, Nicholas M. Boffi, and Eric Vanden-Eijnden. Stochastic interpolants: A unifying framework for
+flows and diffusions. arXiv preprint arXiv:2303.08797, 2023.
+11
+
+
+Anthropic. How Claude is uplifting biomolecular modeling, September 2026. URL https://www.anthropic.com/research/
+claude-uplifts-biomolecular-modeling. Published September 17, 2026.
+Minkyung Baek, Frank DiMaio, Ivan Anishchenko, Justas Dauparas, Sergey Ovchinnikov, Gyu Rie Lee, Jue Wang,
+Qian Cong, Lisa N. Kinch, R. Dustin Schaeffer, et al. Accurate prediction of protein structures and interactions
+using a three-track neural network. Science, 373(6557):871–876, 2021.
+Helen M. Berman, John D. Westbrook, Zukang Feng, Gary L. Gilliland, Talapady N. Bhat, Helge Weissig, Ilya N.
+Shindyalov, and Philip E. Bourne. The protein data bank. Nucleic Acids Research, 28(1):235–242, 2000.
+Jacques Boitreaud, Jack Dent, Matthew McPartlon, Joshua Meier, Vinicius Reis, Alex Rogozhnikov, and Kevin Wu.
+Chai-1: Decoding the molecular interactions of life. BioRxiv, 2024.
+Martin Buttenschoen, Garrett M Morris, and Charlotte M Deane. Posebusters: Ai-based docking methods fail to
+generate physically valid poses or generalise to novel sequences. Chemical science, 15(9):3130–3139, 2024.
+Salvatore Candido, Thomas Hayes, Alexander Derry, Roshan Rao, Zeming Lin, Robert Verkuil, Brian Z. Wu, Jae Shin
+Lee, Elisa S. Bruguera, and Alexander Rives. Language modeling materializes a world model of protein biology.
+bioRxiv, 2026. doi: 10.64898/2026.06.03.729735. ESMC and ESMFold2.
+Ting Chen, Ruixiang Zhang, and Geoffrey Hinton. Analog bits: Generating discrete data using diffusion models with
+self-conditioning. arXiv preprint arXiv:2208.04202, 2022.
+Gabriele Corso, Hannes Stärk, Bowen Jing, Regina Barzilay, and Tommi Jaakkola. Diffdock: Diffusion steps, twists,
+and turns for molecular docking. In International Conference on Learning Representations (ICLR), 2023. URL
+https://openreview.net.
+Tri Dao, Dan Fu, Stefano Ermon, Atri Rudra, and Christopher Ré. Flashattention: Fast and memory-efficient exact
+attention with io-awareness. Advances in Neural Information Processing Systems, 35:16344–16359, 2022.
+Mostafa Dehghani, Josip Djolonga, Basil Mustafa, Piotr Padlewski, Jonathan Heek, Justin Gilmer, Andreas Peter
+Steiner, Mathilde Caron, Robert Geirhos, Ibrahim Alabdulmohsin, et al. Scaling vision transformers to 22 billion
+parameters. In International conference on machine learning, pp. 7480–7512. PMLR, 2023.
+Patrick Esser, Sumith Kulal, Andreas Blattmann, Rahim Entezari, Jonas Müller, Harry Saini, Yam Levi, Dominik
+Lorenz, Axel Sauer, Frederic Boesel, et al. Scaling rectified flow transformers for high-resolution image synthesis.
+arXiv preprint arXiv:2403.03206, 2024.
+Richard Evans, Michael O’neill, Alexander Pritzel, Natasha Antropova, Andrew Senior, Tim Green, Augustin Žídek,
+Russ Bates, Sam Blackwell, Jason Yim, et al. Protein complex prediction with alphafold-multimer. biorxiv, pp.
+2021–10, 2021.
+American Society for Cell Biology. Molecular biology of the cell, volume 13. American Society for Cell Biology, 2002.
+Tomas Geffner, Kieran Didi, Zuobai Zhang, Danny Reidenbach, Zhonglin Cao, Jason Yim, Mario Geiger, Christian
+Dallago, Emine Kucukbenli, Arash Vahdat, et al. Proteina: Scaling flow-based protein structure generative models.
+arXiv preprint arXiv:2503.00710, 2025.
+M. Guo, J. Ainslie, D. Uthus, S. Ontanon, J. Ni, Y. Sung, and Y. Yang. LongT5: Efficient text-to-text transformer
+for long sequences. In NAACL, 2022.
+Sarthak Jain, Joel Beazer, Jeffrey A Ruffolo, Aadyot Bhatnagar, and Ali Madani. E1: Retrieval-augmented protein
+encoder models. bioRxiv, pp. 2025–11, 2025.
+Keller Jordan, Yuchen Jin, Vlado Boza, Jiacheng You, Franz Cesista, Laker Newhouse, and Jeremy Bernstein. Muon:
+An optimizer for hidden layers in neural networks, 2024. URL https://kellerjordan.github.io/posts/muon/.
+John Jumper, Richard Evans, Alexander Pritzel, Tim Green, Michael Figurnov, Olaf Ronneberger, Kathryn Tunya-
+suvunakool, Russ Bates, Augustin Žídek, Anna Potapenko, et al. Highly accurate protein structure prediction with
+alphafold. nature, 596(7873):583–589, 2021.
+Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. In ICLR, 2015.
+Rohith Krishna, Jue Wang, Woody Ahern, Pascal Sturmfels, Preetham Venkatesh, Indrek Kalvet, Gyu Rie Lee, Felix S
+Morey-Burrows, Ivan Anishchenko, Ian R Humphreys, et al. Generalized biomolecular modeling and design with
+rosettafold all-atom. Science, 384(6693):eadl2528, 2024.
+12
+
+
+Dejun Lin, Simon Chu, Vishanth Iyer, Youhan Lee, John St John, Kevin Boyd, Brian Roland, Xiaowei Ren, Guoqing
+Zhou, Zhonglin Cao, et al. Fold-cp: A context parallelism framework for biomolecular modeling. arXiv preprint
+arXiv:2603.14806, 2026.
+Zeming Lin, Halil Akin, Roshan Rao, Brian Hie, Zhongkai Zhu, Wenting Lu, Nikita Smetanin, Robert Verkuil, Ori
+Kabeli, Yaniv Shmueli, et al. Evolutionary-scale prediction of atomic-level protein structure with a language model.
+Science, 379(6637):1123–1130, 2023.
+Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for generative
+modeling. arXiv preprint arXiv:2210.02747, 2022.
+Cheng Lu, Yuhao Zhou, Fan Bao, Jianfei Chen, Chongxuan Li, and Jun Zhu. Dpm-Solver: A Fast ODE Solver for
+Diffusion Probabilistic Model Sampling in Around 10 Steps. In Advances in Neural Information Processing Systems,
+2022.
+Cheng Lu, Yuhao Zhou, Fan Bao, Jianfei Chen, Chongxuan Li, and Jun Zhu. Dpm-solver++: Fast solver for guided
+sampling of diffusion probabilistic models. Machine Intelligence Research, 22(4):730–751, 2025.
+Jiankun Lyu, Sheng Wang, Trent E Balius, Isha Singh, Anat Levit, Yurii S Moroz, Matthew J O’Meara, Tao Che,
+Enkhjargal Algaa, Kateryna Tolmachova, et al. Ultra-large library docking for discovering new chemotypes. Nature,
+566(7743):224–229, 2019.
+Aditi T Merchant, Daniel Guo, Ben Viggiano, Lucas Brennan-Almaraz, Evelyn Hur, Tina Mai, Peter Yin, Samuel H
+King, Euan A Ashley, and Brian L Hie. A high-level programming language for generative biology with proto.
+bioRxiv, pp. 2026–06, 2026.
+Jochem Nelen, Omeir Khan, Etowah Adams, Jasmin C Aschenbrenner, Warren Thompson, Ali Ebrahim, Eda Çapkin,
+Cédric Vallée, OpenBind, Elisabeth J Shotton, et al. The first openbind release: An open experimental structure–
+affinity dataset and benchmark for structure-based ai. bioRxiv, pp. 2026–08, 2026.
+NVIDIA.
+NVIDIA cuEquivariance Documentation, 2025.
+URL https://docs.nvidia.com/cuda/cuequivariance/.
+Accessed:
+2026-09-23.
+Jeffrey Ouyang-Zhang, Pranav Murugan, Daniel Diaz, Gianluca Scarpellini, Richard Bowen, Nate Gruver, Adam
+Klivans, Philipp Krähenbühl, Aleksandra Faust, and Maruan Al-Shedivat. Triangle multiplication is all you need
+for biomolecular structure representations. In International Conference on Learning Representations, volume 2026,
+pp. 113263–113287, 2026.
+William Peebles and Saining Xie. Scalable diffusion models with transformers. In ICCV, 2023.
+Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda
+Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and Ilya Sutskever. Learning transferable visual models
+from natural language supervision. In International Conference on Machine Learning, ICML, 2021.
+R. Rombach, A. Blattmann, D. Lorenz, P. Esser, and B. Ommer. High-resolution image synthesis with latent diffusion
+models. In CVPR, 2022.
+Noam Shazeer. Glu variants improve transformer. arXiv preprint arXiv:2002.05202, 2020.
+Peter Škrinjar, Jérôme Eberhardt, Janani Durairaj, and Torsten Schwede. Have protein-ligand co-folding methods
+moved beyond memorisation? BioRxiv, pp. 2025–02, 2025.
+Yang Song and Stefano Ermon. Generative modeling by estimating gradients of the data distribution. In Proceedings
+of the 33rd Annual Conference on Neural Information Processing Systems, 2019.
+Jianlin Su, Murtadha Ahmed, Yu Lu, Shengfeng Pan, Wen Bo, and Yunfeng Liu. Roformer: Enhanced transformer
+with rotary position embedding. Neurocomputing, 568:127063, 2024.
+Matthew Tancik, Pratul Srinivasan, Ben Mildenhall, Sara Fridovich-Keil, Nithin Raghavan, Utkarsh Singhal, Ravi
+Ramamoorthi, Jonathan Barron, and Ren Ng. Fourier features let networks learn high frequency functions in low
+dimensional domains. Advances in neural information processing systems, 33:7537–7547, 2020.
+ByteDance AML AI4Science Team, Xinshi Chen, Yuxuan Zhang, Chan Lu, Wenzhi Ma, Jiaqi Guan, Chengyue Gong,
+Jincai Yang, Hanyu Zhang, Ke Zhang, et al. Protenix-advancing structure prediction through a comprehensive
+alphafold3 reproduction. BioRxiv, pp. 2025–01, 2025.
+13
+
+
+TorchCraft Team, Yu Liu, Zhouhanyu Shen, Zhengyi Li, Xikun Huang, Jiaqi Liu, Shuxian Gao, Qilin Yu, Xiayan
+Qin, Yucheng Zhang, et al. Torchcraft: Unified binder design by inverting an all-atom structure predictor. arXiv
+preprint arXiv:2609.19770, 2026.
+The OpenFold3 Team. Openfold3-preview, 2025. URL https://github.com/aqlaboratory/openfold-3.
+Kathryn Tunyasuvunakool, Jonas Adler, Zachary Wu, Tim Green, Michal Zielinski, Augustin Žídek, Alex Bridgland,
+Andrew Cowie, Clemens Meyer, Agata Laydon, et al. Highly accurate protein structure prediction for the human
+proteome. Nature, 596(7873):590–596, 2021.
+Yuyang Wang, Ahmed A Elhag, Navdeep Jaitly, Joshua M Susskind, and Miguel Angel Bautista. Swallowing the
+bitter pill: Simplified scalable conformer generation. arXiv preprint arXiv:2311.17932, 2023.
+Yuyang Wang, Jiarui Lu, Navdeep Jaitly, Joshua Susskind, and Miguel Angel Bautista. Simplefold: Folding proteins
+is simpler than you think. In International Conference on Learning Representations, volume 2026, pp. 32027–32054,
+2026.
+Joseph L Watson, David Juergens, Nathaniel R Bennett, Brian L Trippe, Jason Yim, Helen E Eisenach, Woody
+Ahern, Andrew J Borst, Robert J Ragotte, Lukas F Milles, et al. De novo design of protein structure and function
+with rfdiffusion. Nature, 620(7976):1089–1100, 2023.
+Jeremy Wohlwend, Gabriele Corso, Saro Passaro, Mateo Reveiz, Ken Leidal, Wojtek Swiderski, Tally Portnoi, Itamar
+Chinn, Jacob Silterra, Tommi Jaakkola, et al. Boltz-1: Democratizing biomolecular interaction modeling. bioRxiv,
+pp. 2024–11, 2024.
+Ruidong Wu, Fan Ding, Rui Wang, Rui Shen, Xiwen Zhang, Shitong Luo, Chenpeng Su, Zuofan Wu, Qi Xie, Bonnie
+Berger, et al. High-resolution de novo structure prediction from primary sequence. BioRxiv, pp. 2022–07, 2022.
+Sheng Xu, Qiantai Feng, Lifeng Qiao, Hao Wu, Tao Shen, Yu Cheng, Shuangjia Zheng, and Siqi Sun. Benchmarking
+all-atom biomolecular structure prediction with foldbench. Nature Communications, 17(1):442, 2025a.
+Yanbo Xu, Yu Wu, Sungjae Park, Zhizhuo Zhou, and Shubham Tulsiani. Temporal score rescaling for temperature
+sampling in diffusion and flow models. arXiv preprint arXiv:2510.01184, 2025b.
+Yi Zhou, Chan Lu, Yiming Ma, Wei Qu, Fei Ye, Kexin Zhang, Lan Wang, Minrui Gui, and Quanquan Gu. Seedfold:
+Scaling biomolecular structure prediction. arXiv preprint arXiv:2512.24354, 2025.
+14
+
+
+Appendix
+A
+Related work
+Biomolecular cofolding: The seminal work in protein folding was AlphaFold2 (Jumper et al., 2021), which
+achieved unprecedented accuracy in monomer structure prediction by parameterizing atomic structure as a
+set of rigid-body frames (rotations and translations). AlphaFold-Multimer (Evans et al., 2021) expanded
+the AlphaFold2 approach to fold complexes. RoseTTAFold All-Atom (Krishna et al., 2024) used a diffusion
+model to co-fold biomolecular assemblies.
+In 2024, AlphaFold3 stripped away much of the equivariant/invariant machinery in favor of a lightweight
+diffusion model conditioned by a powerful Pairformer.
+This pattern was quickly replicated by a variety
+of works – Boltz, Chai, and Protenix (Wohlwend et al., 2024; Boitreaud et al., 2024; Team et al., 2025).
+ESMFold2 (Candido et al., 2026) initialized a pair representation from a pLM and exclusively used triangular
+multiplication (instead of attention) to update the pair representation.
+In monomer prediction, SimpleFold (Wang et al., 2026) explored conditioning a flow matching decoder on
+a pLM. This showed strong performance on several monomer prediction tasks (including out-of-distribution
+tasks like orphan proteins).
+B
+All ablations
+In addition to the ablations presented in the main text, Figures 9, 8 and 10 show three further ablations, and
+Figure 11 breaks down the conditioning ablation of Table 2b by category.
+Encoder fraction: At fixed parameter count, we vary the share of parameters devoted to the encoder.
+Note that because the decoder is run many times, a larger relative encoder is generally cheaper at inference.
+Figure 9 shows that protein monomer lDDT peaks at an encoder share of about 40%, while protein-ligand
+success is flat between 20% and 50% and drops at larger shares.
+Timestep sampling:
+The distribution used to sample t is important for performance (Esser et al., 2024).
+A complication specific to biomolecular structure prediction is that both the high and low noise regimes are
+important, as the former determines global pose and the latter determines local geometry. Figure 8 shows
+that while there is an optimal range, there is a tradeoff between these decisions: a logit-normal mean of 0.6
+gives the best monomer and nucleic-acid lDDT, while 1.2 gives the best protein-ligand success.
+Integrator: We can choose the integration scheme post hoc. Figure 10 compares a mixed-SDE, a full-
+distribution ODE, a “low-temperature” ODE using an accelerated solver (Lu et al., 2025), and the integrator
+in AlphaFold3. We find that the latter outperforms the plain ODE in every category and gives the best
+protein monomer lDDT and protein-protein success, while the mixed SDE and the low-temperature ODE
+are close to it elsewhere. We describe the integrators we explored below:
+dx = vθ(xt, t) dt
+or
+dx =
+[︃
+vθ(xt, t) + g(t)2
+2
+∇x log pt(xt)
+]︃
+dt + g(t) dWt.
+(B.1)
+for arbitrary g(t).
+Flow ODE: Here, we integrate the standard ODE presented in Equation B.1.
+Mixed SDE:
+We integrate the SDE presented in Equation B.1, but we anneal down γ. This is common in
+generative protein modeling (Geffner et al., 2025), and biases the model towards higher probability generations
+at the cost of no longer sampling the full distribution.
+AlphaFold3: We use the variance exploding SDE where noise levels follow the Karras ladder σi =
+[︁
+σ1/ρ
+max +
+i
+N (σ1/ρ
+min−σ1/ρ
+max)
+]︁ρ with N = 200, σmax = 160, σmin = 4×10−4, ρ = 7 and σN ≡0, all as ratios to σdata = 16 Å.
+Starting from x0 = σ0ϵ, each step centers the current state, inflates the noise level to ˆσi = (1 + γi)σi with
+15
+
+
+Transformer block
+z_ij
+s_i
+a_i, b_j = Linear(s_i)
+z_ij = z_ij + MLP(a_i * b_j)
+attn_scores += Linear(z_ij)
+Low-temperature ODE algorithm
+x = normal(shape)
+for t, t_next in pairwise(times):
+v = v_theta(x, t, c)
+if w > 1 and t >= t_min:
+score = (t * v - x) / (1 - t)
+v += (w - 1) * (1 - t) / t * score
+x += (t_next - t) * v
+return x
+Figure 7 Pair-bias architecture and low-temperature sampling. Left: The pair representation receives low-
+rank updates from sequence transformer blocks and biases attention logits in subsequent blocks. Right: The low-
+temperature ODE sampler recovers the score from the predicted velocity and scales it by w, then uses this to reconstruct
+the velocity.
+γi = γ0 1[σi+1 > γmin/σdata], injects λ
+√︁
+ˆσ2
+i −σ2
+i ϵi to give ˜xi, then takes one Euler step. With ti = 1/(1+ ˆσi)
+the denoiser is D = ti˜xi + (1 −ti) vθ(ti˜xi, ti), and the update collapses to
+xi+1 = ˜xi + η σi+1 −ˆσi
+1 + ˆσi
+[︁˜xi −vθ(ti˜xi, ti)
+]︁
+,
+ti =
+1
+1 + ˆσi
+.
+(B.2)
+We use γ0 = 0.8, γmin = 1 Å, λ = 1.003 and η = 1.5. The indicator switches the injection off once σi+1 falls
+below γmin/σdata, so the tail of every trajectory is deterministic; and the network is never evaluated on the
+variance-exploding state itself but on ti˜xi, which stays of order one even at σ = 160.
+Low-temperature ODE sampler:
+One advantage of ODE samplers compared to SDEs is we can use accelerated
+samplers like (Lu et al., 2022, 2025). These solvers exploit the semilinear structure of an ODE to reduce
+the number of function calls.
+However, a disadvantage is we cannot take advantage of the mixed-SDE
+“low-temperature” sampling used in (Geffner et al., 2025), which anneals the effect of noise and biases the
+model using a score term. This is particularly important because SimpleFold2’s conditioning is much less
+FLOP-heavy than Pairformer models, so the posterior structure has higher variance.
+We instead introduce a low-temperature ODE, shown in red in Figure 10. While this underperforms the
+AlphaFold3 sampler, it recovers essentially all of the mixed-SDE performance, making it an interesting direc-
+tion for situations where number of function calls is an important bottleneck (e.g., metagenomic screening).
+Our approach computes the velocity corresponding to a scaled score, appealing to the same intuition as
+gamma-sharpening used in CFG. Explicitly:
+sθ(x, t) = t vθ(x, t) −x
+1 −t
+,
+˜vθ(x, t) = vθ(x, t) + (w −1)(1 −t)
+t
+sθ(x, t) = w vθ(x, t) −w −1
+t
+x,
+(B.3)
+This is a heuristic, and we rely on empirical performance in our ablation. Figure 7 shows pseudocode for this
+integrator. We note a similar method is developed in (Xu et al., 2025b).
+Details on pair-bias conditioning: We can decouple the pair bias from the triangular updates.
+We
+introduce an architectural primitive shown in Figure 7, where the pair representation is updated by a single
+sequence transformer. We then condition the diffusion decoder just as AlphaFold3 does, by biasing attention
+logits in the diffusion transformer. As shown in Figure 11, while we see some promising performance on
+categories like nucleic acids, on the whole it underperforms on proteins. For this reason, we focus on in-
+channel concatenation, though finding more efficient architectures that encode the pairwise inductive bias is
+an intriguing future direction.
+16
+
+
+0.8
+0.6
+0.4
+0.2
+0.0
+LDDT
+(a)  protein
+0.20
+0.15
+0.10
+0.05
+LDDT
+(b)  DNA
+0.2
+0.1
+0.0
+LDDT
+(c)  RNA
+25
+20
+15
+10
+success rate (%)
+(d)  prot-lig
+0
+0.6
+1.2
+1.8
+2.4
+37.5
+35.0
+32.5
+30.0
+27.5
+success rate (%)
+(e)  prot-prot
+0
+0.6
+1.2
+1.8
+2.4
+65
+60
+55
+50
+success rate (%)
+(f)  prot-pep
+0
+0.6
+1.2
+1.8
+2.4
+65
+60
+55
+success rate (%)
+(g)  prot-DNA
+0
+0.6
+1.2
+1.8
+2.4
+40
+35
+30
+25
+success rate (%)
+(h)  prot-RNA
+logit-normal mean m
+default (m = 1.2)
+Figure 8 Timestep sampling: While logit-normal with logit-mean 0.6 slightly outperformed on monomer perfor-
+mance, it led to a drop in protein-ligand performance. Intuitively, global docking and local geometry are determined
+at different noise scales, so at fixed model capacity there is a tradeoff. The default m = 1.2 is highlighted.
+0.76
+0.74
+0.72
+LDDT
+(a)  protein
+0.36
+0.34
+0.32
+0.30
+0.28
+LDDT
+(b)  DNA
+0.40
+0.35
+0.30
+LDDT
+(c)  RNA
+14
+12
+10
+success rate (%)
+(d)  prot-lig
+20
+40
+60
+80
+32.5
+32.0
+31.5
+31.0
+30.5
+success rate (%)
+(e)  prot-prot
+20
+40
+60
+80
+66
+64
+62
+60
+58
+success rate (%)
+(f)  prot-pep
+20
+40
+60
+80
+62
+61
+60
+59
+58
+success rate (%)
+(g)  prot-DNA
+20
+40
+60
+80
+35.0
+32.5
+30.0
+27.5
+25.0
+success rate (%)
+(h)  prot-RNA
+encoder share of trunk (%)
+default (40 %)
+Figure 9 Encoder–decoder allocation: FoldBench results (best-of-one) as the encoder share of the trunk parameters
+varies at fixed total size. The default share of 40% is highlighted.
+17
+
+
+protein
+DNA
+RNA
+0.0
+0.2
+0.4
+0.6
+0.8
+LDDT
+(a)  FoldBench monomers
+prot-lig
+prot-prot
+prot-pep
+prot-DNA
+prot-RNA
+0
+20
+40
+60
+80
+success rate (%)
+(b)  FoldBench interfaces
+Mixed SDE
+ODE
+Low-temp ODE
+AF3 integrator
+Figure 10 Choice of integrator: On most categories, AlphaFold3’s EDM-style SDE either matches or outperforms
+flow-based methods.
+protein
+DNA
+RNA
+0.0
+0.2
+0.4
+0.6
+0.8
+LDDT
+(a)  FoldBench monomers
+prot-lig
+prot-prot
+prot-pep
+prot-DNA
+prot-RNA
+0
+20
+40
+60
+80
+success rate (%)
+(b)  FoldBench interfaces
+Pair bias
+Concat
+Figure 11 Conditioning method: We explored conditioning the diffusion model using an explicit pair representation
+without pair updates. Surprisingly, we found this helped significantly with monomer nucleic acids, but otherwise
+underperformed on most protein categories. We opted for the in-channel concatenation approach due to its simplicity.
+18
+
+
+C
+Sample visualizations
+Protein
+DNA
+RNA
+Figure 12 Structure overlays between predicted and ground truth across protein, RNA, and DNA monomers.
+19
+
+
+Protein–
+protein
+Protein–
+peptide
+Protein–
+ligand
+Protein–
+DNA
+Protein–
+RNA
+Antibody–
+antigen
+Figure 13 Structure overlays between predicted and ground truth interacting complexes.
+20
+
+
+D
+Super Large Protein Assemblies
+1J5E
+#tokens 4,056
+GPU mem 64.0 GB    wall-clock 30 s
+(single B200 GPU)
+1PMA
+#tokens 6,216
+GPU mem 68.0 GB    wall-clock 75 s
+(single B200 GPU)
+4YBB
+#tokens 10,811
+GPU mem 104.0 GB    wall-clock 110 s
+(single B200 GPU)
+experimental
+SimpleFold2
+Figure 14 Examples of SimpleFold2 predictions on large protein assemblies. They show that SimpleFold2 can run
+inference at these sizes on a single GPU. Each panel shows the best sample by TM-score against the experimental
+structure; sampling settings are given below.
+Figure 14 shows predictions for three large assemblies: the 30S ribosomal subunit 1J5E (4,056 tokens, TM-
+score 0.91), the 20S proteasome 1PMA (6,216 tokens, 28 chains from two distinct sequences, TM-score 0.82)
+and 4YBB (10,811 tokens, TM-score 0.63).
+Sampling. All three predictions use a SimpleFold2 model at the XL scale (Table 3) with the AlphaFold3
+sampler of Appendix B at 600 steps (σmax = 160, σmin = 4 × 10−4, ρ = 7, γ0 = 0.8, γmin = 1 Å, noise scale
+1.003, step scale η = 1.5) and self-conditioning. Inputs are single sequences, with no MSA and no templates.
+Inference runs in bf16 with fused adaLN kernels and torch.compile on one NVIDIA B200 GPU per target.
+Chain-separation guidance (1PMA only). 1PMA has 28 chains but only two distinct sequences, and
+without guidance copies of the same chain tend to be placed on top of each other.
+For this target we
+apply two training-free potentials to the denoiser’s clean estimate before each Euler step; neither uses the
+experimental structure. (i) An inter-chain centroid constraint: whenever the centroids of two chains are closer
+than 0.6 (Rg,i + Rg,j), where the radii of gyration are taken from the current prediction, the two chains are
+translated apart rigidly (20 projection steps of size 0.3, active for t ∈[0, 0.9]). (ii) A Vina-style inter-chain
+steric repulsion with weight 0.1 (20 gradient steps of size 0.1, buffer 0.225, neighbour-list skin 1.0, list rebuilt
+every 10 steps). 1J5E and 4YBB are sampled without guidance.
+E
+Model Configurations
+Table 3 shows architectural settings for our model family. The atom encoder and decoder both use sliding
+window attention (window size 128) due to the large context size. We scale the atom decoder to atom encoder
+ratio as we scale the model, along with all hidden dimensions.
+21
+
+
+S
+M
+L
+XL
+Width
+Token dimension
+768
+1024
+1280
+2048
+Token attention heads
+12
+16
+20
+32
+Atom dimension
+256
+384
+512
+768
+Atom attention heads
+4
+6
+8
+12
+Head dimension
+64
+64
+64
+64
+Token/atom width ratio
+3.0
+2.7
+2.5
+2.7
+Depth and allocation
+Encoding trunk blocks
+8
+12
+16
+20
+Flow trunk blocks
+8
+12
+16
+28
+Total token blocks
+16
+24
+32
+48
+Encoding share
+50%
+50%
+50%
+42%
+Flow/encoding ratio
+1.0
+1.0
+1.0
+1.4
+Atom encoder blocks
+2
+2
+2
+2
+Atom decoder blocks
+2
+3
+4
+6
+Total atom blocks
+4
+5
+6
+8
+Atom dec./enc. ratio
+1.0
+1.5
+2.0
+3.0
+Scale and training
+Parameters
+155M
+411M
+856M
+3.3B
+Parameters vs. S
+1.0×
+2.7×
+5.5×
+21×
+Velocity dimension
+256
+384
+512
+768
+Table 3 SimpleFold2 model-scale ladder. We show relevant architectural differences between all model scales.
+All models are conditioned using the E1-600M (with MSA) and ESMC-6B models. We do not include these in the
+parameter counts.
+F
+Inference Configuration for Test-time Scaling
+For the test-time scaling experiments, we follow the official implementations of OpenFold3-p2 and ESMFold2
+described in their publications. Table 4 collects the settings that affect accuracy or cost. All three models
+follow the AlphaFold3 per-seed protocol where one encoding-trunk pass per seed feeds 5 diffusion samples
+that share that seed’s MSA subsample and trunk latent. The trunk dominates cost for OpenFold3-p2 and
+ESMFold2.
+OpenFold3-p2.
+Run from the stock predict preset at full 32-true precision with 10 recycles, the PAE head
+enabled, and the official MSA depth caps (50,000 UniProt, 10,000 UniRef90, 5,000 MGnify, and the effectively
+unbounded BFD/CFDB/BFD-UniRef limits). Diffusion emits 5 samples per trunk pass, matching the per-
+seed protocol above, and the model runs on its default accelerated attention path (DeepSpeed Evoformer
+attention). We did not use faster triangle kernels such as cuEquivariance (NVIDIA, 2025), or bf16 inference,
+which could speed it up further. Its command-line tool also enables TF32 matrix multiplication, which the
+per-seed costs in Appendix I do not use.
+ESMFold2.
+We use 10 recycling loops and 68 diffusion sampling steps, the paper’s stated default. MSA depth
+is capped at 1,024 and a 10% MSA column mask. Execution uses the fused Triton kernel backend, which
+accelerates the inference efficiency as documented in the official GitHub repository.
+SimpleFold2.
+We follow the sampler as mentioned in Appendix B with (σmax = 160, σmin = 4 × 10−4, ρ = 7,
+σdata = 16, γ0 = 0.8, γmin = 1, noise scale 1.003, step scale 1.5) at 100 sampling steps. Each sampler call
+draws its own MSA subsample, so seeds differ in both the MSA draw and the flow noise. We run SimpleFold2
+with bf16 and torch.compile on the trunks.
+22
+
+
+SimpleFold2
+OpenFold3-p2
+ESMFold2
+Trunk passes (recycles)
+1 (0)
+11 (10)
+11 (10)
+Sampling steps
+100
+200
+68
+Diffusion samples per seed
+5
+5
+5
+MSA depth
+8
+official caps
+1,024
+Precision
+bf16
+fp32
+bf16
+Execution path
+torch.compile
+DeepSpeed attention
+fused Triton
+Table 4 Inference configuration in test-time scaling experiments
+G
+Test-time scaling: antibody–antigen and protein–protein
+40
+60
+80
+oracle (%)
+(a)  Antibody–antigen
+101
+102
+103
+104
+wall-clock per target (s)
+20
+40
+60
+ranked (%)
+65
+70
+75
+80
+85
+oracle (%)
+(b)  Protein–protein
+101
+102
+103
+104
+wall-clock per target (s)
+55
+60
+65
+70
+75
+ranked (%)
+OpenFold3-p2
+ESMFold2
+SimpleFold2
+SimpleFold2 (ESMFold2 ranker)
+oracle (hollow)
+Figure 15 Inference-time scaling on FoldBench (a) antibody–antigen and (b) protein–protein: success rate (DockQ
+≥0.23, with DockQv2 for protein–protein) against single-card GPU-seconds per target including ranking (log scale),
+for k independently drawn seeds of 5 samples each. The top row shows the oracle (best sample, hollow markers) and
+the bottom row the confidence-ranked sample (filled markers), using each model’s own ranker and, for SimpleFold2,
+also the ESMFold2 ranker.
+H
+Baseline sources
+Table 5 lists where every baseline number comes from. Where we hold per-sample results, we compute ranked
+and oracle success ourselves on our target sets, ranking each model’s samples by its own confidence score.
+Where we use published values, they are top-1 predictions under the source’s ranking rule and on its own set
+of targets, so they have no oracle bar and are comparable only with ranked results. The FoldBench values
+for AlphaFold3, Protenix-v1, Chai-1 and Boltz-1 all come from one source, so they share one set of targets.
+All SimpleFold2 results are from our own runs. For interfaces with DNA or RNA we score every model with
+DockQv2. “SimpleFold2 (ESMFold2 ranker)” denotes SimpleFold2’s own samples ranked by the ESMFold2
+confidence head (Section 4.5).
+23
+
+
+Benchmark
+Model
+Source
+Runs N’ Poses
+AlphaFold3, Protenix-v1, Chai-1, Boltz-1, Boltz-1x
+per-sample; released with OpenFold3-p2 (The OpenFold3
+Team, 2025)
+OpenFold3-p2
+per-sample; OpenFold3-p2 release
+ESMFold2 (MSA and single sequence)
+per-sample; our runs
+FoldBench
+AlphaFold3, Protenix-v1, Chai-1, Boltz-1
+published; Candido et al. (2026), Figs. S6–S7
+OpenFold3-p2
+per-sample; OpenFold3-p2 release, our runs for protein-
+ligand and antibody-antigen
+ESMFold2 (MSA and single sequence)
+per-sample; our runs
+OpenBind
+all baselines
+published; OpenBind leaderboard (Nelen et al., 2026)
+Table 5 Source of every baseline number. Per-sample: we hold the individual predictions or their scores. Published:
+an aggregate top-1 value taken from the cited work.
+I
+Inference cost
+Setup. We time one seed per model, i.e. one trunk pass followed by 5 diffusion samples, on one NVIDIA H100
+(80 GB). Each model runs in its default configuration (Appendix F): SimpleFold2 in bf16 with torch.compile
+and 100 sampling steps, OpenFold3-p2 in fp32 with 10 recycles (11 trunk passes) and 200 steps, and ESMFold2
+in bf16 with its fused Triton kernels, 10 loops (11 trunk passes) and 68 effective steps. Each test set of the
+test-time scaling experiments (FoldBench protein-protein, protein-ligand, protein-DNA and antibody-antigen,
+and Runs N’ Poses) contributes 36 targets stratified by size, and we average over the targets per test set.
+Times include the pLMs and exclude MSA search and per-target data preparation. Table 6 gives the cost of
+each component.
+H100-seconds per seed
+pLM
+Trunk
+Diffusion
+Confidence
+Other
+Total
+SimpleFold2 (1 trunk pass)
+0.24
+0.01
+3.06
+0.63
+0.39
+4.34
+OpenFold3-p2 (11 trunk passes, default)
+–
+24.30
+16.76
+0.71
+1.00
+42.77
+OpenFold3-p2 (1 trunk pass)
+–
+2.21
+16.76
+0.71
+1.00
+20.69
+ESMFold2 (11 trunk passes, default)
+0.08
+7.16
+6.64
+0.15
+1.64
+15.67
+ESMFold2 (1 trunk pass)
+0.08
+0.65
+6.64
+0.15
+1.64
+9.16
+Table 6 Per-seed inference cost by component, averaged over the five test sets. Trunk is SimpleFold2’s encoder and
+the baselines’ trunk passes, including their MSA and template modules. Other is input processing and overhead.
+OpenFold3-p2 uses no pLM.
+Fewer trunk passes and no MSA. Table 7 shows how cost and accuracy change when the baselines run
+fewer trunk passes or no MSA. With a single trunk pass, OpenFold3-p2 and ESMFold2 still cost about 5×
+and 2× as much per seed as SimpleFold2, and both lose accuracy: 7.7 points of protein-protein success each,
+and 13.5 and 12.8 points on Runs N’ Poses. With 5 loops, ESMFold2 is close to its default accuracy at 12.4 s
+per seed, about 3× the cost of a SimpleFold2 seed. Without its MSA and templates, OpenFold3-p2 fails
+on every benchmark while saving only 1.6% of its time, and without its MSA ESMFold2 loses 7.9 points of
+protein-protein success and 0.04 monomer lDDT.
+Confidence module. The confidence module scores each sample once, which adds 0.55–0.69 s per seed of
+five samples at benchmark sizes (Table 6). Its four blocks update an L × L × 64 pair representation with
+triangle multiplication. On one H100 it fits complexes of up to about 3.2k tokens as deployed and 4.5k with
+the pLMs moved to the host, and takes 0.9 s per structure at 3k tokens; on a B200 it fits 7–8k tokens and
+takes 1.8 s per structure at 5k tokens.
+24
+
+
+Setting
+Cost per seed
+(H100-s)
+Prot–prot
+SR (%)
+Monomer
+lDDT
+Runs N’ Poses
+SR (%)
+OpenFold3-p2, default
+42.8
+71.2
+0.881
+60.8
+OpenFold3-p2, no recycling
+20.7
+63.5
+0.844
+47.3
+OpenFold3-p2, no MSA or templates
+42.1
+16.2
+0.394
+0.7
+ESMFold2, 0 loops
+9.2
+65.3
+0.854
+52.3
+ESMFold2, 1 loop
+9.8
+71.4
+0.871
+60.3
+ESMFold2, 5 loops
+12.4
+71.8
+0.882
+64.6
+ESMFold2, default (10 loops)
+15.7
+73.0
+0.884
+65.1
+ESMFold2, no MSA
+14.3
+65.1
+0.843
+64.7
+SimpleFold2-3B, default
+4.3
+55.7
+0.834
+64.6
+Table 7 Cost and accuracy of the baselines with fewer trunk passes or without an MSA, and of SimpleFold2 in its
+default configuration. Accuracy is the average over 25 samples per target, for each model on the targets it scored
+(259–279 protein-protein interfaces and 329–331 protein monomers from FoldBench, 1,730–1,735 Runs N’ Poses pairs).
+ESMFold2 with n loops runs n + 1 trunk passes.
+J
+Training compute
+Training the SimpleFold2-3B model evaluated in Section 4 took 4.7 × 1021 matrix-multiplication FLOPs and
+10.2k B200-hours on 64 B200 GPUs: 3.6 × 1021 FLOPs and 7.6k B200-hours for the first phase at crop 384,
+0.4 × 1021 and 1.0k for the second at crop 640, and 0.7 × 1021 and 1.7k for the third at crop 768. We count
+FLOPs per training structure with PyTorch’s FLOP counter at the training geometry of each phase, including
+every replicated noise level, the activation recomputation, the backward pass and the self-conditioning pass,
+and measure B200-hours from the allocated job time. The frozen pLMs run on the fly and account for 3%
+of these FLOPs. Training the confidence module took another 4.3k B200-hours on 64 B200 GPUs for the
+5k steps of the checkpoint we use. For comparison, we estimate 8.0 × 1021 FLOPs for OpenFold3-p2 and
+7.5 × 1021 for ESMFold2 from their reported training configurations, counted the same way. None of these
+numbers includes the pretraining of the pLMs: 2.4 × 1023 FLOPs for ESMC-6B, which ESMFold2 also uses,
+and about 1.4 × 1022 for E1-600M (our estimate from its 4 trillion training tokens).
+Table 8 gives the training compute of the model sizes in Table 2c and Fig. 1c at the 70k steps at which they
+are compared. The 3B model was trained with 64 structures per step against 32 for the smaller sizes, so at
+equal steps it used twice the compute it would have used at their batch size.
+Size
+Trunk parameters
+Structures per step
+Training FLOPs
+at 70k steps
+without the
+pLMs
+S
+155M
+32
+5.3 × 1019
+3.4 × 1019
+M
+411M
+32
+1.0 × 1020
+8.2 × 1019
+L
+856M
+32
+1.9 × 1020
+1.7 × 1020
+XL (3B)
+3.3B
+64
+1.3 × 1021
+1.2 × 1021
+Table 8 Training compute of the model sizes in Table 2c and Fig. 1c at 70k steps, counted as above. The last column
+leaves out the forward passes of the frozen pLMs.
+Apple and the Apple logo are trademarks of Apple Inc., registered in the U.S. and other countries and regions.
+25

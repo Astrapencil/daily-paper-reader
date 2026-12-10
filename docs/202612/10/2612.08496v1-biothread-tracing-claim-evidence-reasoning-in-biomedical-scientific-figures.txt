@@ -1,0 +1,4176 @@
+BioThread: Tracing Claim–Evidence Reasoning in Biomedical Scientific Figures
+Chenyue Li
+Xiaoxiao Sun
+Huangqingbo Sun
+Yuwei Yang
+Elaine Sui
+Qinlin Zhao
+Emma Lundberg
+Serena Yeung-Levy
+Stanford University
+Abstract
+Conclusions in biomedical research papers often depend
+on integrating results from multiple experiments reported
+across different figures. Vision-language models could help
+researchers synthesize this evidence by explaining how in-
+dividual experimental results support a broader conclu-
+sion. This requires identifying relevant evidence, interpret-
+ing results in their experimental context, and preserving the
+strength and scope of the conclusions they support. Existing
+benchmarks evaluate scientific figure understanding through
+question answering and claim verification, but provide lim-
+ited diagnosis of these capabilities and whether generated
+conclusions exceed the supporting evidence. To address this
+gap, we introduce BioThread1, a benchmark of 2,870 tasks
+from 549 bioRxiv papers spanning 15 biological research
+areas. By pairing Direct evaluation of complete answers
+with Stepwise assessment of evidence interpretation and con-
+clusion generation, BioThread helps diagnose where models
+struggle and whether their conclusions exceed the support-
+ing evidence. Evaluation of 11 proprietary and open-weight
+vision-language models reveals gaps in both respects: iden-
+tifying relevant panels does not ensure complete observation
+extraction, and conclusions may cover all required core
+claims yet overstate what the evidence supports. To investi-
+gate ways to mitigate these limitations, we develop ARICA
+(Adaptive Reading and Integrated Cross-figure Analysis), a
+training-free agentic method that combines targeted panel
+inspection, experiment-specific reading skills, and structured
+evidence integration. Across three VLM backbones, ARICA
+improves complete-answer accuracy in both formats, with
+Stepwise gains of 3.35–14.89 percentage points.
+1. Introduction
+Conclusions in biomedical studies are typically drawn by
+combining results from complementary experiments across
+multiple figures in research papers. Language-model agents
+already support literature synthesis [1, 23] and biological
+1õ Dataset (Hugging Face) | § Code (GitHub)
+Input: question with multiple figures
+Answer: direct
+  Fig. 1  +  Fig. 2   →  Conclusion   
+Answer: stepwise
+Question: How do average intracellular 
+location and location stereotypy relate in 
+WTC-11 hiPS cells, across colony-edge and 
+shape-matched non-edge conditions and 
+through early mitosis (Figs.1 and 2)?
+Fig. 1
+Fig. 2
+L1  Panel Localization
+Location changes in both contexts (1h, 2b), whereas stereotypy changes only in 
+early mitosis (1j, 2c).
+L2  Observation Extraction
+Fig. 2b
+Fig. 2c
+L3  Cross-Figure Integration
+L4  Conclusion Generation
+Fig.1h …Fig.1j… Fig.2b…Fig.2c: stereotype changes at the same stage
+Fig. 1h
+Fig. 1j
+Figure 1. BioThread task definition. Direct and Stepwise use
+the same biological question and source figures. Direct requests
+an integrated answer containing figure-level observations as sup-
+porting evidence and a conclusion. Stepwise explicitly requests
+panel localization (L1), observation extraction (L2), cross-figure
+integration (L3), and conclusion generation (L4), scored separately
+within one response. Source figures are from Viana et al. [26].
+research [7, 25]. Vision-language models (VLMs) that can
+interpret figures could help researchers synthesize experi-
+mental evidence and understand how individual results sup-
+port a broader conclusion [14]. To provide useful support,
+models must identify the relevant experimental comparisons,
+interpret them in the context of their conditions and controls,
+and explain how the results jointly support a conclusion.
+This explanation should also preserve the strength and scope
+of the experimental evidence, so that researchers can as-
+sess how confidently to rely on a conclusion and whether it
+applies beyond the conditions tested.
+1
+arXiv:2612.08496v1  [cs.CV]  5 Dec 2026
+
+
+Table 1. Comparison with recent scientific visual benchmarks. We compare task settings and evaluation scope, including structured
+ground truth, component-level assessment, and checks on conclusion claim strength.
+Benchmark
+#Cases Domain
+Visual
+material
+Multi-
+figure
+Open-
+ended QA
+Structured
+ground truth
+Capability
+breakdown
+Claim
+strength Purpose
+CharXiv [28]
+2,323 Multi-domain
+Charts
+×
+✓
+×
+×
+×
+Chart understanding
+SPIQA [20]
+270,194 Computer science
+Figures & tables
+✓
+✓
+×
+×
+×
+Scientific QA
+MuSciClaims [13]
+1,515 Bio/Chem/Physics
+Figures
+×
+×
+×
+×
+×
+Claim verification
+SciClaimEval [10]
+1,664 ML/NLP/Medicine Figures & tables
+×
+×
+×
+×
+×
+Claim verification
+Sci-MMR [14]
+235 Multi-domain
+Figures
+✓
+✓
+✓
+×
+×
+Argument reconstruction
+BioThread (ours)
+2,870 Biology (15 fields) Figures
+✓
+✓
+✓
+✓
+✓
+Conclusion generation
+Evaluating these abilities is challenging because an incor-
+rect or incomplete conclusion can arise from various limita-
+tions. A model may overlook relevant panels, misinterpret
+experimental observations, or fail to connect observations
+across figures. Although these failures can lead to similar
+answers, they reflect distinct capabilities that overall answer
+accuracy cannot distinguish. Moreover, a conclusion can
+include all required content yet overstate its implications, for
+example by presenting an observed association as a causal re-
+lationship. As summarized in Table 1, existing benchmarks
+evaluate scientific visual question answering [20, 28], mul-
+timodal claim verification [10, 13], and evidence-grounded
+argument reconstruction [14]. Recent benchmarks also ex-
+amine fine-grained method-diagram understanding [30] and
+evidence-aligned multi-image biomedical reasoning [36].
+However, these evaluations provide limited diagnosis of
+where evidence interpretation fails and whether conclusions
+overstate the evidence even when they contain all required
+core claims.
+To address this gap, we introduce BioThread, a bench-
+mark for evaluating how VLMs interpret evidence across
+biomedical figures and derive conclusions supported by that
+evidence. Given a biological question and its source figures,
+models must interpret the results and explain what the ex-
+periments collectively establish. BioThread contains 2,870
+tasks drawn from 549 bioRxiv papers across 15 biological
+research areas, including cancer biology, cell biology, and
+neuroscience. Each question has a ground-truth answer link-
+ing observations across figures to a supported conclusion,
+while models receive only the question and original figure
+images, without captions or paper text.
+Figure 1 shows BioThread’s paired Direct and Stepwise
+assessments of this task. Direct asks for an integrated answer
+containing figure-level observations as supporting evidence
+and a conclusion, leaving the model to organize its analysis.
+To diagnose where models struggle, Stepwise explicitly re-
+quests panel localization (L1), observation extraction (L2),
+cross-figure integration (L3), and conclusion generation (L4).
+These components are scored separately within one response,
+distinguishing failures in each of these steps. By further com-
+paring direct and stepwise responses to the same question,
+we can connect overall answer quality with the specific dif-
+ficulties revealed by explicitly requesting each reasoning
+component. In both formats, we assess whether the conclu-
+sion contains all required core claims and whether its claims
+exceed the strength or scope of the supporting evidence.
+We evaluate 11 proprietary and open-weight VLMs and
+find persistent difficulties even among the strongest models.
+Models can identify relevant panels while failing to extract
+the experimental observations needed for a complete inter-
+pretation. Even when conclusions contain every required
+core claim, we still observe statements that go beyond what
+the experiments establish. These results identify distinct
+limitations in observation extraction (L2) and conclusion
+generation (L4), showing that core-claim coverage alone is
+insufficient to assess scientific interpretation.
+To examine whether explicit evidence reading improves
+performance, we develop ARICA (Adaptive Reading and
+Integrated Cross-figure Analysis), a simple, training-free
+agentic method that separates experimental reading from
+conclusion generation. ARICA first identifies relevant pan-
+els and then applies experiment-specific reading skills to
+extract observations. It organizes these observations into
+structured evidence while retaining their conditions, controls,
+and sources, so that the final answer can link observations
+across figures with access to the underlying comparisons.
+Across three VLM backbones, ARICA improves Stepwise
+observation recovery and complete-answer accuracy in both
+formats. It also outperforms PyVision and Zoom-Refine on
+these metrics across the two backbones used for comparison.
+Together, these results support explicit evidence reading and
+organization as a promising direction for improving scientific
+figure interpretation.
+Our main contributions are as follows.
+• BioThread benchmark. We introduce 2,870 tasks with
+complementary Direct and Stepwise formats for evaluating
+scientific figure interpretation, combining overall answer
+assessment with component-level diagnosis and separate
+evaluation of conclusion content and claim strength.
+• Systematic evaluation. Across 11 VLMs, we identify
+incomplete observation extraction despite correct panel lo-
+calization and conclusion overstatement despite complete
+core-claim coverage.
+• ARICA agentic method. We develop a training-free
+2
+
+
+method combining experiment-specific reading and struc-
+tured evidence integration, improving observation extrac-
+tion and complete-answer accuracy across multiple VLMs.
+2. Related Work
+Scientific figure understanding.
+Existing benchmarks
+study chart and graph reasoning [15, 18, 28], paper-level
+question answering [4, 20], and scientific figure interpreta-
+tion [21]. Beyond overall answer accuracy, MM-Vet [33] and
+BLINK [6] assess multimodal capabilities and visual percep-
+tion. More recent work examines reasoning over scientific
+method diagrams [30] and multi-step biomedical image rea-
+soning [36]. BioThread extends this line of evaluation to
+experimental inference, examining how observations from
+multiple biological figures support scientific conclusions.
+Scientific evidence and claim evaluation. SciFact [27]
+evaluates scientific claim verification using textual evidence,
+while MuSciClaims [13] and SciClaimEval [10] extend veri-
+fication to multimodal evidence. FActScore [19] and Hallu-
+sionBench [8] investigate factuality and hallucination in gen-
+erated responses. Closely related, Sci-MMR [14] evaluates
+scientific reasoning through argument graphs connecting vi-
+sual evidence, scientific knowledge, and intermediate claims.
+BioThread instead evaluates scientific conclusions generated
+from experimental figures, distinguishing the coverage of
+required findings from claims that exceed the available ev-
+idence. It also evaluates each reasoning step separately to
+identify where the interpretation fails.
+Tool-augmented visual reasoning. Prior methods use gen-
+erated programs for visual reasoning [9, 24], guided visual
+search [31], and dynamically constructed tools [35]. Others
+introduce visual region markers or intermediate sketches for
+grounding and reasoning [12, 32]. ARICA builds on tool-
+augmented visual reasoning by combining targeted panel
+inspection, experiment-specific reading skills, and structured
+evidence for cross-figure experimental inference.
+3. Dataset and Benchmarking
+BioThread evaluates whether models can identify relevant
+evidence in biomedical figures, draw conclusions supported
+by that evidence, and calibrate those conclusions to reflect
+the evidence’s strength and scope.
+3.1. Task Definition
+Each task provides a biological question and enumerated
+figures from a biomedical research article, without figure
+captions or the manuscript text. The model must extract ex-
+perimental observations relevant to the question and integrate
+evidence across figures to generate a supported conclusion.
+Direct assessment requests a single response containing
+one key experimental observation per figure specified in the
+question, a separate conclusion, and an analysis of support-
+ing evidence and unresolved issues. Stepwise assessment
+structures the response into four components: panel local-
+ization (L1), observation extraction (L2), cross-figure inte-
+gration (L3), and conclusion generation (L4). The model
+identifies relevant panels, reports observations linked to their
+source panels, constructs cross-figure links explaining how
+the observations jointly support a conclusion, and provides a
+conclusion with supporting analysis (Figure 1).
+Direct and Stepwise assessments use identical questions,
+figures, and ground-truth conclusions. Supporting evidence
+comprises figure-level observations in Direct assessment and
+panel identifiers, experimental observations, and cross-figure
+links (L1–L3) in Stepwise assessment. We evaluate conclu-
+sions (L4 in Stepwise) separately for core-claim coverage
+and claim strength. Coverage measures whether all individu-
+ally checkable ground-truth core claims are included, while
+claim strength measures whether claims exceed the strength
+or scope of the supporting evidence.
+3.2. Dataset Construction
+We collect articles from fifteen bioRxiv research cate-
+gories [22], retaining only those with an abstract, a con-
+clusion section, and available main figures referenced in the
+Results section. Figure 2 shows our four-stage dataset con-
+struction using GPT-5.6 Sol with medium reasoning effort
+to generate and audit annotations based on the manuscript
+main text and figure captions.
+Conclusion extraction. We extract scientific conclusions
+stated in the source papers, preserving their original wording
+and sentence identifiers, and group them by finding, subject,
+and condition.
+Question generation. Using these grouped conclusions,
+we construct candidate tasks, each comprising a question,
+background information, a minimal reference answer, and
+two to four independently checkable judgments about the
+experimental results. Each judgment specifies a subject, an
+experimental condition, and a relation reported in a Results
+sentence that references the corresponding figure. Each
+task requires evidence from at least two core figures, all of
+which must contribute information necessary to answer the
+question. The questions are formulated to avoid revealing
+the expected findings.
+Answer extraction. Each ground-truth answer contains
+supporting evidence and a conclusion. For Direct assess-
+ment, the supporting evidence consists of one experimental
+observation per core figure, preserving the main compari-
+son, experimental condition, and direction of change. The
+conclusion integrates these observations while preserving
+the strength and scope of the authors’ claims. In a sepa-
+rate model call, we decompose the conclusion into up to
+three core claims with essential qualifiers and identify the
+strongest claim type: association, causality within the tested
+system, mechanism, or explicit generalization beyond that
+3
+
+
+Text-only
+What do Fig. 1, and Fig. 2 
+show about …?
+Fig. 1
+Fig. 2
+Conclusion
+Abstract
+Introduction
+Obs. 1
+Obs. 2
+w/o fig Obs.
+expert review
+Fig. 1
+Fig. 2
+Conclusion
+Abstract
+Introduction
+Conclusion 
+candidates
+Fig. 1
+Fig. 2
+Conclusion
+Abstract
+Introduction
+Trace to 
+referenced 
+figures
+L1
+1a
+2c
+Obs. 1
+Obs. 2
+Cross-figure link
+Conclusion
+L2
+L3
+L4
+Conclusion extraction
+Question generation
+Answer extraction
+Data check
+Revise annotations
+Figure 2. BioThread dataset construction. The four stages extract conclusions from source papers, generate multi-figure questions, construct
+ground-truth answers linking panels, observations, cross-figure relations, and conclusions, and check annotation quality. Automated checks
+use manuscript text and figure captions, while experts review scientific validity and whether the figures support the intended conclusions.
+system. We also record the source wording used to determine
+claim strength and preserve uncertainty when mechanisms
+are proposed rather than established. The extracted core
+claims are not separately audited or edited.
+For tasks with explicit panel references and corresponding
+panel descriptions in the figure captions, we also construct
+annotations for Stepwise assessment. These annotations
+identify relevant panels (L1), describe their experimental
+observations (L2), and specify one or two cross-figure links
+extracted from the corresponding Results passages and figure
+captions, explaining how the observations jointly support
+the conclusion (L3). The same conclusion used in Direct
+assessment serves as the ground truth for L4.
+Data check. As shown in the last panel of Figure 2, au-
+tomated checks use the manuscript main text and figure
+captions to assess source support, question clarity, answer
+completeness, dependence on multiple figures, and claim
+strength. Questions are narrowed when needed, and failed
+annotations are revised once; tasks that still fail are excluded.
+Within each article, we consolidate equivalent targets and
+those subsumed by another target. A final support check
+removes unsupported, nonessential content and adds nec-
+essary supplementary figures from the same article when
+available. Tasks are excluded if required figures are unavail-
+able or required answers depend on information found only
+in the manuscript text and absent from the supplied question
+and figures. Biomedical experts assess whether reference
+answers are supported by the question and figures alone. De-
+tailed procedures and results, including annotation revisions
+and the handling of supplementary figures, are provided in
+the supplementary material.
+The resulting benchmark contains 1,916 scientific targets
+from 549 biomedical research articles. Each target has a
+Direct assessment task, and 954 also have a corresponding
+Stepwise assessment task.
+3.3. Evaluation
+Supporting evidence evaluation. Each model provides one
+response per question and is instructed to limit its claims to
+what the evidence supports. We score panel localization (L1)
+programmatically and use DeepSeek-V4-Pro as a text-only
+grader to evaluate evidence content and conclusions [16, 37].
+For Direct assessment, each evidence item is labeled present,
+overstated, missing, or contradicted. For Stepwise assess-
+ment, L1 requires all ground-truth panels to be identified,
+while allowing additional panels. L2 requires every ground-
+truth observation, with the correct experimental comparison,
+direction of change, and source panel. L3 requires each cross-
+figure link to explain the joint implication supported by a
+valid pair of panels. Alternative panels from the same figures
+are accepted only if their captions confirm that they report
+the same measurement or assay for the same experimental
+comparison. This ensures that unrelated observations cannot
+substitute for the required evidence. We also assess evalu-
+ator agreement on 100 Direct and 100 Stepwise responses
+using three additional graders. Please see the supplementary
+material for the full cross-evaluator validation results.
+Conclusion evaluation. In both formats, only the conclud-
+ing sentence is evaluated, so correct content elsewhere can-
+not compensate for omissions. Each core claim is labeled
+present, missing, or contradicted, with claim strength as-
+sessed separately. A conclusion is overstated if it exceeds the
+strength or scope supported by the ground truth or presents a
+tentative claim as established. Cautious wording is accepted
+if all required content is preserved. Passing requires every
+core claim without overstatement.
+Score aggregation. A response in Direct assessment passes
+if every required evidence item and the conclusion pass,
+and no additional statement contradicts the source article.
+A response in Stepwise assessment passes only if all four
+components (L1–L4) pass within the same response. We
+4
+
+
+Table 2. Benchmark performance (%). Direct accuracy requires all required evidence and the conclusion to pass. For Stepwise responses,
+L1–L4 report individual component accuracies, while All1–k reports the percentage of responses passing all components from L1 through
+Lk. Bold marks the best score in each column within each model group, here and in subsequent tables.
+Model
+Direct
+Stepwise
+Complete
+answer
+Individual accuracy
+Joint accuracy
+L1
+L2
+L3
+L4
+All1–2
+All1–3
+All1–4
+Proprietary models
+Gemini 4 Argon
+49.37
+92.24
+57.76
+74.32
+70.65
+57.02
+51.26
+40.57
+Claude Opus 5
+44.62
+87.11
+54.93
+58.07
+69.29
+54.09
+40.57
+32.08
+GPT-6 Astra
+40.24
+85.53
+47.06
+57.65
+63.31
+46.33
+36.58
+26.73
+Claude Sonnet 5.5
+39.87
+69.60
+41.30
+48.43
+57.13
+41.19
+31.13
+22.64
+Qwen3.8-Flash
+37.63
+88.99
+41.19
+44.86
+59.12
+40.57
+27.36
+19.39
+GPT-5.6 Sol
+36.90
+80.50
+37.32
+54.72
+59.75
+37.11
+29.14
+21.59
+Gemini 3.8 Flash
+33.09
+77.88
+35.64
+54.09
+55.03
+35.32
+29.87
+21.28
+Gemini 3.6 Flash
+30.27
+70.44
+25.58
+49.27
+50.21
+25.47
+22.75
+16.14
+Open-weight models
+Kimi K2.6
+33.51
+73.90
+27.78
+44.03
+54.30
+27.46
+21.07
+14.26
+Intern-S2-Preview
+21.40
+61.95
+15.20
+14.99
+40.25
+14.88
+4.72
+2.62
+MedGemma 27B
+3.60
+39.10
+0.21
+1.15
+12.37
+0.21
+0.00
+0.00
+Visual Grounding
+40–65
+Fine-grained
+Perception
+65–85
+Relational
+Understanding
+70–95
+Scientific
+Interpretation
+70–90
+Faithfulness
+85–100
+Gemini 4 Argon
+Gemini 3.8 Flash
+Claude Opus 5
+Claude Sonnet 5.5
+GPT-6 Astra
+GPT-5.6 Sol
+Figure 3. Model capability profiles. The axes summarize six
+VLMs across five Stepwise capability measures, as defined in
+Sec. 3.4. Each axis uses the score range shown below its label.
+report complete-answer accuracy for both formats, alongside
+component pass rates and item-level coverage. Please refer
+to the supplementary material for detailed grading rules.
+3.4. Benchmark Performance
+Even the strongest model produces complete answers on
+fewer than half of the tasks. Table 2 reports results for
+11 base vision-language models. Gemini 4 Argon achieves
+the highest complete-answer accuracy in both assessment
+formats, scoring 49.37% on Direct assessment and 40.57%
+on Stepwise assessment, followed by Claude Opus 5 and
+GPT-6 Astra. These results show that generating complete
+answers remains challenging, even when Stepwise assess-
+ment explicitly requests each required component.
+35.5
+−6.1
+31.9
+−10.4
+30.9
+−1.4
+10.7
++2.5
+14.3
++4.3
+4.7
++3.3
+4.1
+−0.9
+2.2
++1.4
+0.6
++0.5
+0.4
++0.7
+Gemini 4 Argon
+Gemini 4 Argon
+50.4
+−5.4
+26.5
+−6.2
+36.7
+−0.4
+8.4
+−2.3
+12.1
++2.3
+5.8
++4.8
+5.7
++1.3
+2.8
++0.9
+0.4
++0.3
+1.6
+−0.6
+Gemini 3.8 Flash
+Gemini 3.8 Flash
+37.1
+−6.4
+30.7
+−8.0
+35.4
+−1.5
+11.6
+−1.6
+7.8
++3.0
+3.2
++1.4
+6.3
++2.9
+3.2
++3.3
+1.2
+0
+0.7
++0.4
+Claude Opus 5
+Claude Opus 5
+44.0
+−1.1
+36.4
+−3.3
+36.8
++2.6
+11.2
+−0.3
+4.8
+−1.1
+0.8
+−0.6
+3.2
++1.1
+5.1
++1.7
+0.8
+−0.3
+0.8
++0.2
+Claude Sonnet 5.5
+Claude Sonnet 5.5
+46.7
+−10.0
+37.5
+−2.0
+37.7
+−5.1
+12.6
++3.4
+3.9
++0.4
+0.8
++0.6
+1.6
++3.3
+4.5
+−0.8
+0.9
+0
+0.6
++0.3
+GPT-6 Astra
+GPT-6 Astra
+48.7
+−8.4
+38.0
+−3.6
+37.0
+−3.4
+11.1
++3.9
+4.2
+−0.3
+1.2
++1.2
+3.4
++1.6
+2.9
++0.2
+0.6
++0.4
+1.6
+0
+GPT-5.6 Sol
+GPT-5.6 Sol
+Direct
+Stepwise − Direct
+Conclusion failure rate
+Incomplete core claim
+Omitted core claim
+Incorrect magnitude
+Causal overstatement
+Other overstatement
+Reversed direction
+Negated core claim
+Incorrect scope
+Incorrect subject
+0
+30
+60
+Conclusion failure (%)
+0
+15
+30
+45
+Errors (%)
+−3 −1
+Conclusion failure (pp)
+−3
+−1
++1
++3
+Errors (pp)
+Figure 4. Conclusion error analysis. Left: conclusion failure rates
+and primary error distributions for six VLMs in Direct assessment.
+Right: Stepwise minus Direct differences in percentage points.
+Conclusions are scored independently of supporting-evidence cor-
+rectness. Failure rates use all scored responses, while error distri-
+butions use failed conclusions.
+Correct panel localization does not ensure complete ob-
+servation extraction. In Stepwise assessment, Gemini 4 Ar-
+gon identifies all required panels on 92.24% of tasks but ex-
+tracts all required experimental observations on only 57.76%.
+Observation extraction (L2) is also the lowest-scoring com-
+ponent for Claude Opus 5 and GPT-6 Astra.
+The higher L3 and L4 scores reflect distinct scoring re-
+quirements. L2 requires a complete and accurate account of
+the required experimental observations, whereas L3 and L4
+assess cross-figure relationships and conclusions indepen-
+dently of whether L2 passes. Models may capture overall
+experimental trends and state correct relationships or con-
+5
+
+
+clusions without fully reporting the underlying observations.
+Thus, a correct conclusion does not necessarily imply a com-
+plete and accurate account of its supporting evidence.
+Capability profiles reveal different model strengths. Fig-
+ure 3 summarizes five capabilities in Stepwise assessment.
+Visual Grounding measures panel-selection F1; Fine-grained
+Perception measures observation accuracy for correctly local-
+ized panels; and Relational Understanding measures relation
+accuracy when both panels’ observations are correct. Scien-
+tific Interpretation measures the proportion of responses with
+complete conclusion content among those passing L1–L3.
+Faithfulness measures the proportion of conclusions without
+overstatement among those with complete content. Gemini 4
+Argon leads relational understanding and scientific interpre-
+tation, while Claude Opus 5 and Gemini 4 Argon perform
+best in fine-grained perception. Claude Sonnet 5.5 leads
+panel-selection F1, while GPT-6 Astra and Claude Sonnet
+5.5 show the highest faithfulness.
+Incomplete or omitted core claims account for most con-
+clusion failures. Figure 4 reports overall conclusion failure
+rates alongside the distribution of error types among failed
+conclusions. Across the six models and both assessment
+formats, missing or incompletely stated core claims account
+for most failures. These content errors are distinct from
+overstatement. Please refer to the supplementary material
+for further analysis of the relationship between supporting-
+evidence completeness and conclusion accuracy.
+3.5. Diagnostic Analysis
+Complete conclusion content does not prevent overstate-
+ment. We focus on questions whose evidence supports asso-
+ciation but not causality or a specific mechanism. We retain
+only questions on which Gemini 4 Argon, Claude Opus 5,
+and GPT-6 Astra all include every required core claim in
+their conclusions. This yields 340 Direct assessment ques-
+tions and 208 Stepwise assessment questions.
+Table 3 shows overstatement despite complete core-claim
+coverage. Gemini 4 Argon leads in overall accuracy but has
+the highest overstatement rates on these shared questions,
+exceeding GPT-6 Astra by 10.88 percentage points on Direct
+and 11.06 on Stepwise. Its differences from both other mod-
+els remain statistically significant after Holm correction [11]
+(see the supplementary material). These failures reflect un-
+supported causal or mechanistic claims rather than missing
+required conclusion content.
+Observation extraction remains difficult with correct
+panels. To investigate this bottleneck, we examine whether
+models can complete each component when its prerequisites
+are supplied. On 100 randomly sampled Stepwise questions,
+we compare joint L1–L4 responses with separate component
+requests. Each separate request receives the ground-truth
+outputs of preceding components, except L1, which has no
+prerequisites; only the requested component is scored.
+Table 3. Conclusion overstatement rates (%). The analysis
+includes 340 Direct and 208 Stepwise questions, selected separately,
+whose evidence supports association but not causal or mechanistic
+claims. All three models recover every required core claim on these
+questions. Lower is better. Rate differences are computed before
+rounding.
+Model
+Direct (%) ↓
+Stepwise (%) ↓
+Gemini 4 Argon
+16.47
+14.90
+Claude Opus 5
+7.65
+7.69
+GPT-6 Astra
+5.59
+3.85
+Table 4. Component accuracy (%) on 100 randomly sampled
+Stepwise questions. Original reports component accuracy from
+joint L1–L4 responses without supplied intermediate answers. +GT
+reports accuracy when each component is evaluated separately with
+the ground-truth outputs of preceding levels provided as input, as
+listed in the GT input column.
+Level
+GT input
+GPT-6 Astra
+Claude Opus 5
+Gemini 4 Argon
+Original
++GT
+Original
++GT
+Original
++GT
+L2
+L1
+42.0
+49.0
+52.0
+64.0
+54.0
+59.0
+L3
+L1–L2
+53.0
+89.0
+57.0
+91.0
+74.0
+90.0
+L4
+L1–L3
+54.0
+87.0
+73.0
+85.0
+66.0
+79.0
+Table 4 shows L2 accuracy remains 49.0–64.0% with
+ground-truth panels, whereas supplying both panels and ob-
+servations raises L3 accuracy to 89.0–91.0%. The L3 gain
+is significantly larger than the L2 gain for GPT-6 Astra and
+Claude Opus 5 after Holm correction [11]. The pattern
+persists when L2 and L3 both initially fail (see the supple-
+mentary material).
+These results motivate an intermediate stage between
+panel selection and cross-figure integration.
+This stage
+would extract the experimental comparisons, results, and
+relevant conditions from the selected panels, so that integra-
+tion proceeds from explicit observations.
+4. Method
+Motivated by the observation-recovery bottleneck, we in-
+troduce ARICA (Adaptive Reading and Integrated Cross-
+figure Analysis), a training-free agentic framework that com-
+bines experiment-specific reading skills with structured evi-
+dence integration to derive conclusions from biological fig-
+ures. Figure 5 shows a four-stage workflow consisting of
+evidence planning, adaptive reading, programmatic evidence
+integration, and answer generation. Each model-based stage
+uses a single model call.
+Evidence Planning. The planner identifies relevant pan-
+els, proposes experimental comparisons and marks regions
+for closer inspection. It receives the question, original fig-
+ures and grid-overlaid copies for specifying panel bounding
+boxes. Guided by the question, the planner reads panel
+6
+
+
+Evidence planning
+VLM
+Adaptive reading
+VLM
+Input
+question
+figures
+cropping
+gel / blot
+bar / line plot
+composition
+microscopy
+gel / blot
+heat map
+tree / clusters
+ structure
+flow cytometry
+scatter
+reading
+mapping
+Evidence integration
+Code 
+Fig. 1b
+Fig. 2c
+Fig. 2d
+Where to
+look?
+What do the
+experiments 
+show?
+11 assays reading skills
+Answer generation
+VLM
+What does the 
+evidence support ?
+How is the evidence
+related?
+Reasoning
+Conclusion
+genome tracks
+schematic / table
+Figure 5. ARICA workflow. Evidence planning identifies relevant panels and comparisons, while adaptive reading extracts observations
+using experiment-specific skills. Code integrates verified evidence across figures, retaining experimental conditions and sources for answer
+generation. The lower panel shows 11 figure types covered by these skills.
+labels, axes, legends and plotted results to infer the experi-
+mental comparisons and their provisional directions. Code
+validates these boxes before cropping the original images,
+preserving relevant labels, axes and legends. The planner can
+also request magnified views of small details for subsequent
+inspection. Each comparison records its source panel, exper-
+iment type, intervention, condition, comparator, readout and
+provisional direction, together with the biological context.
+These records specify what the reader should verify rather
+than serving as established evidence.
+Adaptive Reading. In a separate call, the reader receives
+original-image crops, full-figure thumbnails and panel-
+specific instructions, but not the question, to limit answer-
+driven interpretation. The proposed comparisons are passed
+to the reader for verification without the planner’s provisional
+directions. The reader applies experiment-specific reading
+skills: reusable instruction sets covering eleven experiment
+families. Each skill specifies the visual features, controls
+and comparisons to inspect for the corresponding experiment
+type. Using these skills, the reader verifies proposed compar-
+isons and examines individual subplots to identify additional
+observations. For each comparison, it checks the experimen-
+tal conditions, measurements and observed changes directly
+against the images. The skills address group comparisons
+and trends in quantitative plots, channel-specific signals and
+morphology in microscopy [29], and lane identities, band
+changes and loading controls in blots. The reader records ob-
+served values or features, effect directions, significance anno-
+tations and whether conditions permit comparison, retaining
+the panel source, visual location and relevant qualifiers.
+Cross-Figure Evidence Integration. Code integrates the
+verified comparisons by standardizing factor and readout
+names and linking comparisons that share these entities
+across figures. It combines the planner’s comparison records
+with the reader’s verified observations before constructing
+cross-figure links. Each comparison retains its panel source,
+comparator and experimental context, while drug and genetic
+perturbations are connected through shared targets. For per-
+turbation experiments, intervention and readout directions
+determine the relation label. For example, a readout that de-
+creases after factor inhibition yields a positive factor–readout
+label. Reader-verified directions replace provisional planner
+labels. Observational comparisons retain their original type,
+nonsignificant results receive neutral labels, and incompa-
+rable measurements and manipulation-efficacy checks are
+excluded from relational inference.
+These links identify candidate relation chains, agreement
+or conflict between comparisons, context-dependent effects
+and convergent or opposing perturbations. The resulting
+relations and comparison records support the final model
+call, while L3 evaluates the cross-figure links in its answer.
+Answer Generation. The final model call resumes the plan-
+ner’s context with integrated evidence, verified comparisons,
+reader observations, and requested close-up crops. It gen-
+erates cross-figure links that cite source panels and explain
+their joint implications (L3), along with a supported conclu-
+sion (L4). It can also add evidence or flag interpretations
+inconsistent with the images. For Stepwise assessment, code
+appends retained reader observations to L2 and their source
+panel identifiers to L1, leaving L3, L4, and the explanation
+unchanged. For Direct assessment, the model reports one
+key observation per figure as supporting evidence and inte-
+grates these observations into a conclusion. In this format,
+reader observations inform generation but are not appended
+to the response.
+7
+
+
+Table 5. Comparison of inference methods (%). Methods are
+grouped by backbone and evaluated using the same settings.
+Complete answer
+Stepwise components
+Method
+Direct
+Stepwise
+L1
+L2
+L3
+L4
+Gemini 4 Argon
+VLM baseline
+49.37
+40.57
+92.24
+57.76
+74.32
+70.65
+ARICA (ours)
+52.14
+44.86
+95.81
+68.97
+72.33
+73.69
+GPT-6 Astra
+VLM baseline
+40.24
+26.73
+85.53
+47.06
+57.65
+63.31
+PyVision [35]
+40.14
+24.74
+81.66
+45.18
+50.10
+61.64
+Zoom-Refine [34]
+41.28
+23.17
+87.84
+48.74
+52.62
+59.12
+ARICA (ours)
+43.63
+30.08
+89.62
+56.18
+61.22
+59.43
+GPT-5.6 Sol
+VLM baseline
+36.90
+21.59
+80.50
+37.32
+54.72
+59.75
+PyVision [35]
+37.73
+20.02
+85.43
+36.16
+49.69
+58.49
+Zoom-Refine [34]
+36.80
+23.90
+87.63
+37.63
+53.35
+61.53
+ARICA (ours)
+43.32
+36.48
+83.54
+58.07
+61.95
+68.24
+5. Experiments
+Experimental setup. We evaluate ARICA and the VLM
+baseline on all 1,916 Direct assessment tasks and 954 Step-
+wise assessment tasks using GPT-5.6 Sol, GPT-6 Astra, and
+Gemini 4 Argon at medium reasoning effort, following the
+protocol in Section 3.3. The baseline generates a complete
+response from the question and original figures in a single
+model call. Using GPT-6 Astra and GPT-5.6 Sol, we also
+compare ARICA with PyVision [35] and Zoom-Refine [34].
+We conduct ablations with GPT-5.6 Sol on the full Stepwise
+benchmark, removing reading skills, panel reading, or struc-
+tured evidence. All variants retain three calls by skipping
+assay classification, replacing panel reading with evidence
+verification, or omitting the evidence map.
+5.1. Main Results
+Explicit evidence reading improves observation extrac-
+tion. Table 5 shows that ARICA improves observation ex-
+traction (L2) across all three backbones by 9.12–20.75 per-
+centage points over the VLM baseline. These improvements
+address the difficulty of extracting experimental observa-
+tions after relevant panels have been identified and accom-
+pany higher complete-answer accuracy in both assessment
+formats. The gains in Direct assessment also show that ev-
+idence preparation improves answer quality when reader
+observations are not appended to the response.
+The gains vary across backbones. GPT-5.6 Sol improves
+observation extraction (L2) and conclusion generation (L4),
+with complete Stepwise accuracy increasing from 21.59% to
+36.48%. GPT-6 Astra improves observation extraction and
+complete-answer accuracy. In the GPT-6 Astra responses we
+inspected, the model sometimes omits required core claims
+while adding qualifications or discussing unresolved alterna-
+tive explanations, contributing to the decline in L4 accuracy.
+Table 6. Component ablations of ARICA (%). Results on the full
+Stepwise benchmark using GPT-5.6 Sol. L1–L4 report component
+pass rates. All four reports complete-answer accuracy.
+Method
+L1
+L2
+L3
+L4
+All four
+VLM baseline
+80.50
+37.32
+54.72
+59.75
+21.59
+ARICA
+83.54
+58.07
+61.95
+68.24
+36.48
+w/o reading skills
+83.12
+54.82
+59.12
+63.42
+31.13
+w/o panel reading
+82.49
+39.10
+59.43
+63.84
+24.74
+w/o structured evidence
+85.12
+52.10
+58.70
+61.53
+29.66
+Nevertheless, its complete Stepwise accuracy increases from
+26.73% to 30.08%, indicating that more answers jointly sat-
+isfy the evidence and conclusion requirements.
+ARICA outperforms other agentic methods. With both
+GPT-6 Astra and GPT-5.6 Sol, ARICA outperforms PyVi-
+sion and Zoom-Refine in observation extraction (L2) and
+complete-answer accuracy in both assessment formats (Ta-
+ble 5).
+PyVision and Zoom-Refine may benefit from
+broader panel selection, as L1 does not penalize extra panels.
+ARICA’s higher L2 and complete-answer scores suggest that
+its advantage lies in reading the experimental comparisons
+within the selected panels and preserving the resulting obser-
+vations for conclusion generation. By explicitly extracting
+and organizing experimental observations, ARICA helps
+models produce more complete answers that explain what
+the experiments collectively establish.
+5.2. Ablation Analysis
+Table 6 shows removing panel reading lowers complete-
+answer accuracy from 36.48% to 24.74%, with L2 declining
+most and only a 1.05-point change in L1. Because this stage
+combines subplot inspection with retention of extracted ob-
+servations, the result supports acquiring and preserving evi-
+dence beyond panel selection. Reading skills and structured
+evidence also contribute to observation extraction and con-
+clusion generation. Without reading skills, L2 falls from
+58.07% to 54.82% and complete-answer accuracy falls to
+31.13%. Removing structured evidence reduces accuracy
+to 29.66% and lowers L2–L4 despite higher L1. These re-
+sults highlight the importance of recovering experimental
+observations and preserving their conditions, controls, and
+sources for subsequent cross-figure integration and conclu-
+sion generation.
+6. Conclusion
+BioThread evaluates the capabilities VLMs need to help
+researchers synthesize published biomedical evidence. Its
+paired Direct and Stepwise assessments evaluate supporting
+evidence, core-claim coverage, and claim strength. Across
+11 VLMs, identifying relevant panels does not guarantee
+complete observation extraction, and conclusions can cover
+all required core claims while overstating the evidence.
+8
+
+
+We introduce ARICA, which combines experiment-specific
+reading with structured evidence integration and improves
+complete-answer accuracy across three backbones. These
+results highlight the value of explicit evidence interpretation.
+Future work should build on these findings to develop scien-
+tific reading assistants that synthesize experimental evidence
+into well-supported, appropriately qualified conclusions.
+LLM Usage Statement
+GPT-5.6 Sol assisted question and ground-truth answer con-
+struction and the annotation audits described in Section 3.2.
+DeepSeek-V4-Pro provided automated scientific-content
+grading; GPT-5.6 Sol, Qwen3.8-Flash and Gemini 3.8 Flash
+were used in the cross-evaluator analysis. The models and
+inference methods listed in Tables 2 and 5 were used as
+experimental systems. ChatGPT was used to assist with
+manuscript polishing. The authors retain responsibility for
+the scientific claims, reported results and final manuscript.
+References
+[1] Akari Asai, Jacqueline He, Rulin Shao, et al. Synthesizing
+scientific literature with retrieval-augmented language models.
+Nature, 650:857–863, 2026.
+[2] Coline Chevallier, Juan Cobos Alvarez, Emma Debos, Emma
+Marillat, Julie Perroy, and J´er´emie Naud´e. Mice adapt their
+learning rate to stochasticity and volatility through a simple
+heuristic. bioRxiv, 2026. Preprint.
+[3] Edward R. Cruz, Argit Marishta, Gloria Bao, Alexander N. T.
+Johnson, Felix C. Keber, Vyas Pujari, Daniil Ivanov, Michael
+Neinast, Marc W. Kirschner, Joshua D. Rabinowitz, Eric F.
+Wieschaus, and Martin Wuhr. Proteome-wide quantification
+of protein turnover in frog and fly embryos reveals divergent
+strategies of maternal inheritance. bioRxiv, 2026. Preprint.
+[4] Pradeep Dasigi, Kyle Lo, Iz Beltagy, Arman Cohan, Noah A.
+Smith, and Matt Gardner. A dataset of information-seeking
+questions and answers anchored in research papers. In Pro-
+ceedings of NAACL-HLT, pages 4599–4610, 2021.
+[5] Bradley Efron. Bootstrap methods: Another look at the jack-
+knife. The Annals of Statistics, 7(1):1–26, 1979.
+[6] Xingyu Fu, Yushi Hu, Bangzheng Li, Yu Feng, Haoyu Wang,
+Xudong Lin, Dan Roth, Noah A. Smith, Wei-Chiu Ma, and
+Ranjay Krishna. BLINK: Multimodal large language mod-
+els can see but not perceive. In European Conference on
+Computer Vision, 2024.
+[7] Juraj Gottweis, Wei-Hung Weng, Alexander Daryin, et al.
+Accelerating scientific discovery with Co-Scientist. Nature,
+655:487–496, 2026.
+[8] Tianrui Guan, Fuxiao Liu, Xiyang Wu, Ruiqi Xian, Zongxia
+Li, Xiaoyu Liu, Xijun Wang, Lichang Chen, Furong Huang,
+Yaser Yacoob, Dinesh Manocha, and Tianyi Zhou. Hallusion-
+Bench: An advanced diagnostic suite for entangled language
+hallucination and visual illusion in large vision-language mod-
+els. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition, pages 14375–14385,
+2024.
+[9] Tanmay Gupta and Aniruddha Kembhavi. Visual program-
+ming: Compositional visual reasoning without training. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, pages 14953–14962, 2023.
+[10] Xanh Ho, Yun-Ang Wu, Sunisth Kumar, Tian Cheng Xia,
+Florian Boudin, Andre Greiner-Petter, and Akiko Aizawa.
+SciClaimEval: Cross-modal claim verification in scientific
+papers. In Proceedings of LREC, pages 11060–11071, 2026.
+[11] Sture Holm. A simple sequentially rejective multiple test
+procedure. Scandinavian Journal of Statistics, 6(2):65–70,
+1979.
+[12] Yushi Hu, Weijia Shi, Xingyu Fu, Dan Roth, Mari Ostendorf,
+Luke Zettlemoyer, Noah A. Smith, and Ranjay Krishna. Vi-
+sual sketchpad: Sketching as a visual chain of thought for
+multimodal language models. In Advances in Neural Infor-
+mation Processing Systems, 2024.
+[13] Yash Kumar Lal, Manikanta Bandham, Mohammad Saqib
+Hasan, Apoorva Kashi, Mahnaz Koupaee, and Niranjan Bal-
+asubramanian. MuSciClaims: Multimodal scientific claim
+verification. In Proceedings of IJCNLP-AACL, pages 3285–
+3307, 2025.
+[14] Jiaqiang Li, Yajie Yang, Zhiheng Xi, Jiadong Chen, Enyu
+Zhou, Senjie Jin, Yang Nan, Jiazheng Zhang, Han Wang,
+Yanxin Li, Dingwei Zhu, Bicheng Deng, Yuhui Wang, Xi-
+ang Zheng, Qi Zhang, Lei Bai, Xingjun Ma, and Tao Gui.
+Sci-MMR: Benchmarking multi-step evidence-grounded sci-
+entific reasoning in multimodal agents.
+arXiv preprint
+arXiv:2609.11243, 2026.
+[15] Shengzhi Li and Nima Tajbakhsh. SciGraphQA: A large-scale
+synthetic multi-turn question-answering dataset for scientific
+graphs. arXiv preprint arXiv:2308.03349, 2023.
+[16] Yang Liu, Dan Iter, Yichong Xu, Shuohang Wang, Ruochen
+Xu, and Chenguang Zhu. G-Eval: NLG evaluation using
+GPT-4 with better human alignment. In Proceedings of the
+2023 Conference on Empirical Methods in Natural Language
+Processing, pages 2511–2522, 2023.
+[17] Iasmim Lopes de Lima, Elizabeth Molchan, Kathleen H.
+Streeks, Kennedy L. Coleman, Mariana S. Makarem, Nathan
+Seligson, and Mohammed O. Gbadamosi. Unsupervised tran-
+scriptomic analysis of paired pre- and post-treatment speci-
+mens reveals divergent chemoimmunomodulatory induction
+trajectories in breast cancer. bioRxiv, 2026. Preprint.
+[18] Ahmed Masry, Do Xuan Long, Jia Qing Tan, Shafiq Joty,
+and Enamul Hoque. ChartQA: A benchmark for question
+answering about charts with visual and logical reasoning. In
+Findings of the Association for Computational Linguistics:
+ACL 2022, pages 2263–2279, 2022.
+[19] Sewon Min, Kalpesh Krishna, Xinxi Lyu, Mike Lewis, Wen
+tau Yih, Pang Koh, Mohit Iyyer, Luke Zettlemoyer, and Han-
+naneh Hajishirzi. FActScore: Fine-grained atomic evaluation
+of factual precision in long form text generation. In Proceed-
+ings of the 2023 Conference on Empirical Methods in Natural
+Language Processing, pages 12076–12100, 2023.
+[20] Shraman Pramanick, Rama Chellappa, and Subhashini Venu-
+gopalan. SPIQA: A dataset for multimodal question answer-
+ing on scientific papers. In Advances in Neural Information
+Processing Systems, 2024. Datasets and Benchmarks Track.
+9
+
+
+[21] Jonathan Roberts, Kai Han, Neil Houlsby, and Samuel Al-
+banie. SciFIBench: Benchmarking large multimodal models
+for scientific figure interpretation. In Advances in Neural
+Information Processing Systems, 2024.
+[22] Richard Sever, Ted Roeder, Samantha Hindle, Linda Suss-
+man, Kevin-John Black, Janet Argentine, Wayne Manos, and
+John R. Inglis.
+bioRxiv: the preprint server for biology.
+bioRxiv, 2019.
+[23] Michael D. Skarlinski, Sam Cox, Jon M. Laurent, James D.
+Braza, Michaela Hinks, Michael J. Hammerling, Manvitha
+Ponnapati, Samuel G. Rodriques, and Andrew D. White.
+Language agents achieve superhuman synthesis of scientific
+knowledge. arXiv preprint arXiv:2409.13740, 2024.
+[24] D´ıdac Sur´ıs, Sachit Menon, and Carl Vondrick. Vipergpt: Vi-
+sual inference via python execution for reasoning. In Proceed-
+ings of the IEEE/CVF International Conference on Computer
+Vision (ICCV), pages 11888–11898, 2023.
+[25] Kyle Swanson, Wesley Wu, Nash L. Bulaong, John E. Pak,
+and James Zou. The Virtual Lab of AI agents designs new
+SARS-CoV-2 nanobodies. Nature, 646:716–723, 2025.
+[26] Matheus P. Viana, Jianxu Chen, Theo A. Knijnenburg, et al.
+Integrated intracellular organization and its variations in hu-
+man iPS cells. Nature, 613:345–354, 2023.
+[27] David Wadden, Shanchuan Lin, Kyle Lo, Lucy Lu Wang,
+Madeleine van Zuylen, Arman Cohan, and Hannaneh Ha-
+jishirzi. Fact or fiction: Verifying scientific claims. In Pro-
+ceedings of the 2020 Conference on Empirical Methods in
+Natural Language Processing, pages 7534–7550, 2020.
+[28] Zirui Wang, Mengzhou Xia, Luxi He, Howard Chen, Yitao
+Liu, Richard Zhu, Kaiqu Liang, Xindi Wu, Haotian Liu, Sad-
+hika Malladi, Alexis Chevalier, Sanjeev Arora, and Danqi
+Chen. CharXiv: Charting gaps in realistic chart understand-
+ing in multimodal LLMs. In Advances in Neural Information
+Processing Systems, 2024. Datasets and Benchmarks Track.
+[29] Jennifer C. Waters. Accuracy and precision in quantitative
+fluorescence microscopy. Journal of Cell Biology, 185(7):
+1135–1148, 2009.
+[30] Lijia Wu, Zheng Li, Yuxuan Liu, Jingwen Zhang, Penghai
+Zhao, and Xiang Li. SciFigBench: A benchmark for sci-
+entific method figure understanding. In Proceedings of the
+2026 Conference on Empirical Methods in Natural Language
+Processing, pages 14776–14800, 2026.
+[31] Penghao Wu and Saining Xie. V*: Guided visual search as a
+core mechanism in multimodal llms. In 2024 IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition (CVPR),
+pages 13084–13094, 2024.
+[32] Jianwei Yang, Hao Zhang, Feng Li, Xueyan Zou, Chunyuan
+Li, and Jianfeng Gao.
+Set-of-Mark prompting unleashes
+extraordinary visual grounding in GPT-4V. arXiv preprint
+arXiv:2310.11441, 2023.
+[33] Weihao Yu, Zhengyuan Yang, Linjie Li, Jianfeng Wang,
+Kevin Lin, Zicheng Liu, Xinchao Wang, and Lijuan Wang.
+MM-Vet: Evaluating large multimodal models for integrated
+capabilities. In Proceedings of the 41st International Confer-
+ence on Machine Learning, pages 57730–57754, 2024.
+[34] Xuan Yu,
+Dayan Guan,
+and Yanfeng Gu.
+Zoom-
+Refine: Boosting high-resolution multimodal understand-
+ing via localized zoom and self-refinement. arXiv preprint
+arXiv:2506.01663, 2025.
+[35] Shitian Zhao, Haoquan Zhang, Shaoheng Lin, Ming Li,
+Qilong Wu, Kaipeng Zhang, and Chen Wei.
+PyVision:
+Agentic vision with dynamic tooling.
+arXiv preprint
+arXiv:2507.07998, 2025.
+[36] Ziyu Zhao, Yiyang Liu, Yajiao Wang, Xiaotao Wang, Yang Li,
+Yuyang Peng, Jiaheng Zhou, Jinqiao Wang, Yingying Chen,
+Ge Yang, and Haixin Wang. Benchmarking the scientific
+mind: A pathology-derived biomedical VQA benchmark for
+complex scientific reasoning. In Proceedings of the 43rd
+International Conference on Machine Learning, 2026.
+[37] Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan
+Zhuang, Zhanghao Wu, Yonghao Zhuang, Zi Lin, Zhuohan
+Li, Dacheng Li, Eric Xing, Hao Zhang, Joseph Gonzalez,
+and Ion Stoica. Judging llm-as-a-judge with mt-bench and
+chatbot arena. In Advances in Neural Information Processing
+Systems, pages 46595–46623. Curran Associates, Inc., 2023.
+[38] Chengjie Zhou, Meng Wang, Zhiyuan Chen, and Yi Zhang.
+Hierarchical chromatin polyvalency governs robust gene reg-
+ulation and organogenesis. bioRxiv, 2026. Preprint.
+[39] Angela E. Zou, Suppawat Kongthong, Gerald F. M. Watts,
+Cassandra L. Murphy, Madison L. Fairfield, Alisa A. Mueller,
+and Michael B. Brenner. ARID5B drives an inflammatory-to-
+destructive shift in pathologic fibroblast behavior. bioRxiv,
+2026. Preprint.
+10
+
+
+BioThread: Tracing Claim–Evidence Reasoning in Biomedical Scientific Figures
+Supplementary Material
+This supplementary material provides details of dataset construction and evaluation, additional benchmark diagnostics and
+ARICA experiments, dataset examples, and the complete prompts and tool definitions.
+Contents
+A. Dataset Construction and Review
+12
+A.1. Question Generation and Filtering . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12
+A.2. Ground-Truth Answer Construction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12
+A.3. Scientific Review . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13
+B. Evaluation Protocol
+14
+B.1. Direct Evidence Grading . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+B.2. Stepwise Evidence Grading
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15
+B.3. Conclusion Grading
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15
+B.4. Score Aggregation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16
+B.5. Cross-Evaluator Agreement . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+B.6. Human–Evaluator Agreement . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+C. Benchmark Diagnostics
+18
+C.1. Dependence on Visual Evidence . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+18
+C.2. Evidence Completeness and Conclusion Accuracy
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+19
+C.3. Error Diagnosis with Ground-Truth Inputs
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+19
+C.4. Responses to Critical-Evidence Masking
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+19
+C.5. Overstatement with Complete Core-Claim Coverage . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+20
+D. Additional ARICA Analyses
+20
+D.1. Reading Workflows and Observation Retention . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+20
+D.2. Evidence Coverage and Conclusion Overstatement . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+21
+D.3. Inference Token Usage . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+22
+E. ARICA Reading Skills
+22
+E.1. Reading Procedure . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+22
+E.2. Skill-Specific Reading Requirements
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+22
+E.3. Reading Outputs and Evidence Integration
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+F. Paired Direct and Stepwise Examples
+24
+G. Prompts and Tool Definitions
+29
+11
+
+
+A. Dataset Construction and Review
+This appendix describes candidate filtering, ground-truth
+answer construction, and scientific review. The final bench-
+mark contains 1,916 Direct tasks and 954 paired Stepwise
+tasks.
+A.1. Question Generation and Filtering
+BioThread was curated through successive checks of ques-
+tion quality, annotation consistency, and visual evidence
+support. Two rounds of question generation using GPT-
+5.6 Sol produced 4,375 and 2,146 candidates, yielding an
+initial pool of 6,521. Text-based checks assessed question
+clarity, consistency with the source paper, and redundancy.
+Questions were narrowed once when necessary, and dupli-
+cate or overlapping scientific targets within each paper were
+removed, leaving 4,405 candidates. Ground-truth answers
+were then constructed and checked against the corresponding
+Results passages and figure captions, retaining 3,893 Direct
+candidates.
+Stepwise annotations were derived from these 3,893 can-
+didates. Cross-figure link validation retained 2,062 candi-
+dates, and subsequent checks of panel identifiers, caption
+consistency, and experimental observations retained 1,247.
+Both formats then underwent visual evidence verification to
+assess whether the required observations and conclusions
+were supported by the supplied figures without depending
+on information available only in the manuscript text. This
+stage retained 2,474 Direct and 1,106 Stepwise candidates
+for final scientific review (Appendix A.3). Table A1 sum-
+marizes the filtering process. Details of ground-truth answer
+construction and support checks appear in Appendix A.2.
+Table A1. Candidate generation and filtering. Counts show
+candidates generated in each round and retained after each stage.
+Parentheses indicate removals at that stage. Stepwise annotation
+begins with the 3,893 Direct candidates retained after ground-truth
+answer validation. A dash denotes an inapplicable stage.
+Stage
+Direct
+Stepwise
+Candidate generation (round 1)
+4,375
+—
+Candidate generation (round 2)
+2,146
+—
+Combined candidates
+6,521
+—
+Text validation and deduplication
+4,405 (−2,116)
+—
+Ground-truth answer validation
+3,893 (−512)
+—
+Cross-figure link validation
+— 2,062 (−1,831)
+Panel and observation validation
+—
+1,247 (−815)
+Visual evidence verification
+2,474 (−1,419)
+1,106 (−141)
+Final scientific review
+1,916 (−558)
+954 (−152)
+A.2. Ground-Truth Answer Construction
+Scientific targets.
+Scientific conclusions stated in the
+source papers are extracted using sentence identifiers and
+grouped by finding, subject, and condition. Each target
+contains two to four independently checkable judgments
+supported by at least two core figures. Scientific targets
+retain the background stated in the question and a minimal
+reference answer, in addition to the independently checkable
+judgments described in Sec. 3.2 of the main paper. Each
+judgment concerns one subject, condition, and relation, pre-
+serves the generality of the authors’ finding, and is linked
+to a Results sentence citing a main figure. Every core figure
+must contribute necessary answer content: removing any
+one would remove part of the required answer. Questions
+cite figures by number and must not disclose or suggest the
+expected observations or conclusion. Previously constructed
+targets from the same paper are supplied during generation
+to avoid rebuilding the same point.
+During construction, questions may be narrowed and
+failed ground-truth answers revised once before exclusion,
+while within-paper comparisons consolidate equivalent or
+nested targets.
+Direct answers.
+For Direct ground-truth answers, each
+evidence item states an observation rather than an interpreta-
+tion and identifies the decisive comparison, condition, and
+direction in its source figure. The conclusion must require
+every item and go beyond any single observation. Audits
+check source support, evidence necessity, claim strength,
+question clarity, and answer leakage.
+Ground-truth conclusions preserve the substantive find-
+ings, their supported strength, and their experimental scope.
+We simplify redundant wording using fixed-pattern edits
+while retaining expressions of scientific uncertainty, includ-
+ing “may,” “might,” and “suggests,” together with qualifiers
+that affect the interpretation of a claim. Edits that introduce
+a new claim are rejected. Each evidence item preserves the
+principal comparison, experimental condition, and direction
+of change. This produces concise reference answers that
+capture the essential scientific findings without requiring
+incidental experimental details.
+Structured conclusions.
+Each ground-truth conclusion
+is represented by up to three independent core claims, the
+strongest claim type, and verbatim source excerpts support-
+ing that classification. Core claims retain the scientific sub-
+ject, substantive outcome, direction, essential comparisons,
+and qualifiers that determine the finding’s meaning and cer-
+tainty. The subject is retained as stated, including when it
+is a method, model, tool, dataset, or resource. Observed
+absences of change and logically important qualifiers such
+as “partly” or “required for full expansion” are preserved.
+12
+
+
+Incidental quantities, doses, durations, procedural details,
+illustrative examples, and supporting reasons are excluded
+from the required content. Examples introduced by “includ-
+ing,” “for example,” or “such as” are retained only when
+they constitute a central comparison. The extraction adds no
+claim and preserves the conclusion’s uncertainty wording.
+A single GPT-5.6 Sol call at medium reasoning effort
+derives this structured representation from the source con-
+clusion without further audit or editing at the automated ex-
+traction stage. It is subsequently examined during scientific
+review for consistency with the supplied figures, including
+whether the represented core claims and assigned claim type
+are supported by the experimental evidence (Appendix A.3).
+The grading protocol orders the categories as associa-
+tion, causality within the tested system, mechanism, and
+explicit generalization beyond that system. Association in-
+cludes correlations, descriptive comparisons and predictive
+or performance results. Causality concerns a factor or inter-
+vention affecting, requiring, driving, preventing or rescuing
+an outcome within the studied system without specifying an
+explanatory pathway. Mechanism describes how an effect
+arises through a pathway, mediator, molecular step or pro-
+cess; a proposed mechanism remains in this category with
+its uncertainty preserved in the core claim. Generalization
+requires an explicit extension beyond the studied systems
+or a universality claim. A generic plural subject, present
+tense or an unhedged sentence does not by itself constitute
+generalization. Classification follows the claims actually
+made rather than individual trigger words.
+Stepwise answers.
+Stepwise ground-truth answers reuse
+the Direct question stem, figures and ground-truth conclu-
+sion. Cross-figure links connect observations from panels in
+different figures and state their joint implications in terms of
+what was measured. Audits check that each side is supported
+by its Results sentence and caption, that the link needs both
+observations without adding implications beyond the source
+text, and that the links collectively support rather than repeat
+the conclusion. Every Results sentence used must identify
+panel letters, and every cited panel must have a correspond-
+ing caption description. All panels named within the relevant
+citation are required. Each panel observation is constructed
+only from that panel’s caption and citing sentence. A failed
+observation is revised once; repeated audit failure, unstated
+panel content or disagreement between panel letters in text
+and caption causes exclusion.
+Text-based support verification.
+The construction stage
+concludes with a text-based support audit. For each con-
+clusion claim and each point in an evidence item, panel
+observation or cross-figure link, it records whether support
+comes from a supplied panel, another figure, paper text alone
+or an unclear source. A point unsupported by the supplied
+figures is removed only when the conclusion does not require
+it. A second call rewrites the affected item using its original
+wording; the rewrite is applied only if it is shorter, adds no
+content words and preserves the meaning of retained points.
+Otherwise the original item is kept and flagged. Unclear
+points and definitions are retained, and text-only conclusion
+claims are flagged without alteration. At the final data check,
+tasks whose required answers depend on information avail-
+able only in the manuscript text, but absent from the supplied
+question and figures, are excluded from the benchmark.
+Supplementary figures.
+Necessary supplementary or
+extended-data figures are added only when their original
+images and complete captions are available; otherwise the
+target is excluded. Added figures are numbered after the
+paper’s last main figure, and their ground-truth answers are
+constructed from Results text and captions. During annota-
+tion construction, images are inspected only to locate pan-
+els in these added figures; other automated construction of
+ground-truth answers and support audits use text and cap-
+tions. Main figures no longer contributing necessary answer
+content are removed, and every edit retains its original text.
+Questions are not selected by testing whether they can be
+answered without figures. The resulting candidates then un-
+dergo visual evidence verification (Appendix A.1) and final
+scientific review (Appendix A.3).
+A.3. Scientific Review
+Five researchers participated in the final scientific review of
+2,474 Direct and 1,106 Stepwise candidates. Three review-
+ers focused on question quality and experimental evidence,
+while two examined the scientific conclusions. The review
+assessed the correspondence among questions, supplied fig-
+ures, ground-truth observations, cross-figure relations, and
+conclusions.
+Reviewers examined whether the required findings could
+be established from the supplied question and figures, with
+particular attention to experimental conditions, comparison
+groups, directions of change, and the interpretation of the
+results. Questions were also checked for scientific clarity,
+dependence on multiple figures, and the absence of word-
+ing that revealed the expected findings. For Stepwise tasks,
+the review additionally covered panel references and the
+scientific relationships expressed by cross-figure links. Con-
+clusion review considered the conclusion wording, extracted
+core claims, and whether the assigned claim type reflected
+the strength and scope of the supporting evidence. Claim-
+type inconsistencies were corrected when the underlying
+conclusion remained supported. Tasks were excluded if
+the conclusion itself exceeded the visual evidence or the
+inconsistency could not be resolved. Scientific targets were
+retained only when their required findings were adequately
+grounded in the provided figures.
+13
+
+
+Unclear wording and correctable annotation inconsisten-
+cies could be flagged for revision. Retention of a Stepwise
+task additionally required retention of its corresponding Di-
+rect task. The review retained 1,916 of 2,474 Direct candi-
+dates (77.4%) and 954 of 1,106 Stepwise candidates (86.3%),
+corresponding to 1,916 distinct scientific targets and 2,870
+assessment tasks. Table A2 summarizes the exclusion de-
+cisions and their primary scientific reasons. Each excluded
+candidate is assigned one primary reason, with category
+counts summing to the 558 Direct and 152 Stepwise exclu-
+sions. Stepwise exclusions caused by rejection of the paired
+Direct task are recorded separately from annotation-specific
+failures.
+Table A2. Reasons for exclusion during scientific review. Each
+excluded candidate is assigned one primary reason. The final
+category records Stepwise exclusions caused by rejection of the
+corresponding Direct task.
+Primary exclusion reason
+Direct Stepwise
+Insufficient visual support
+220
+15
+Incorrect or ambiguous observations
+118
+38
+Invalid cross-figure integration
+82
+27
+Unsupported conclusions
+100
+12
+Ambiguous scientific questions
+38
+0
+Corresponding Direct task excluded
+—
+60
+Total excluded
+558
+152
+To assess review consistency, two reviewers indepen-
+dently evaluated a stratified subset of 200 candidates, in-
+cluding 100 Direct and 100 Stepwise tasks. Initial decisions
+were recorded before discussion. The reviewers agreed on
+retaining 127 candidates and excluding 47, yielding exact
+agreement on 87.0% of inclusion decisions (Table A3).
+Table A3. Reviewer agreement on candidate inclusion. Two
+reviewers independently assessed 200 candidates, comprising 100
+Direct and 100 Stepwise tasks. Counts and exact agreement reflect
+their initial binary inclusion decisions before discussion.
+Statistic
+Result
+Independently reviewed candidates
+200
+Direct / Stepwise
+100 / 100
+Agreement on retention
+127
+Agreement on exclusion
+47
+Disagreements
+26
+Exact agreement
+87.0%
+Together with the figure-level support checks, this review
+establishes a consistent scientific basis for the questions,
+supporting evidence, and conclusions retained in BioThread.
+B. Evaluation Protocol
+Evaluated models receive only the question and figure im-
+ages, without captions or paper text. Model-based grading
+uses text-only inputs containing the response and the ground-
+truth material relevant to each component. For cross-figure
+integration, captions of candidate substitute panels are sup-
+plied to assess whether they provide equivalent experimental
+evidence. Additional statements flagged in Direct responses
+are checked against the source paper’s numbered text. Evi-
+dence content and conclusions are evaluated separately, al-
+lowing an answer to receive credit for valid observations
+while its concluding statement is assessed against the re-
+quired core claims and supported claim strength.
+B.1. Direct Evidence Grading
+The evidence grader receives the question, its stated back-
+ground, the required figure-level evidence, and the model’s
+answer. Evidence grading focuses on the scientific content
+of each required observation. A result is credited when the
+answer identifies the relevant experimental comparison and
+its direction, allowing equivalent wording and omitting re-
+quirements for exact numerical values or secondary details.
+The grader assigns one of four labels to each ground-truth
+evidence item. These item-level labels are distinct from the
+overall Direct-answer labels in Appendix B.4.
+Present. The answer states the figure’s main comparison
+and its direction. Equivalent wording is accepted; exact
+values, exhaustive lists and secondary qualifiers are not re-
+quired. The answer must report the required experimental
+observation; it need not reproduce the ground-truth wording.
+Overstated. The answer turns the ground-truth observa-
+tion into a stronger proposition. The supplied rubric gives
+five examples: a reduction described as abolition, “most”
+changed to “all,” a contribution described as necessary, an
+association described as an effect, and a result in one tested
+system stated as general. Intensifying adjectives alone do
+not establish overstatement; the asserted proposition must
+become stronger.
+Missing. The answer does not state the required experimen-
+tal observation. Related background or discussion does not
+itself report the required observation.
+Contradicted. The answer states an observation incompati-
+ble with the ground-truth evidence. This differs from failing
+to report the observation and is handled as contradiction in
+the answer-level scoring rule.
+Additional observations are assessed separately, so valid
+scientific details beyond the minimal reference answer do
+not reduce the score. The grader identifies statements outside
+the requested observations. Statements flagged as potentially
+unsupported are checked in a second call against the source
+paper’s numbered text, without external knowledge, and
+labeled supported, contradicted, or not addressed. Only
+contradictions established by that text affect the answer-
+14
+
+
+level verdict; lack of coverage in the text is not treated as
+contradiction. This procedure evaluates the required findings
+while accommodating scientifically equivalent descriptions.
+At the answer level, an overstated evidence item can yield
+an overstatement label even when the conclusion passes.
+The Direct conclusion is graded separately using the same
+protocol as Stepwise L4 (Appendix B.3). This distinction
+preserves separate checks on the experimental observations
+reported and the interpretation assigned to them.
+B.2. Stepwise Evidence Grading
+Stepwise grading evaluates complementary aspects of exper-
+imental interpretation. L1 measures coverage of the required
+source panels, with panel-selection precision, recall, and F1
+providing additional localization diagnostics. L2 evaluates
+the experimental observations associated with those panels,
+requiring the correct comparison, measured outcome, and
+direction of change. L3 evaluates whether observations from
+different figures are combined into the required scientific
+implication. For L3, equivalent panels are accepted when
+their captions establish the same measurement or assay and
+experimental comparison.
+Panel localization (L1) is scored programmatically. Every
+required panel must appear among those listed or read in
+the answer. Panel ranges and lists are expanded, additional
+panels are allowed, and a required whole figure counts as
+listed when the answer names that figure or any of its panels.
+Observation extraction (L2) and cross-figure integration
+(L3) are assessed in one text-only grading call using content
+rather than wording. An L2 ground-truth observation is
+present only when the answer states the same comparison
+between the same groups in the same direction, from the
+same named visual element. The observation may appear
+anywhere in the response, but every comparison contained
+in the ground-truth observation must be expressed. Other
+statuses distinguish vague readings, where the visual location
+is never specified; wrong readings from a different subplot,
+panel or measure; contradicted observations; and missing
+observations.
+Before L3 grading, code routes each ground-truth cross-
+figure link to candidate answer links. A link connecting a
+required panel from each side is judged against the required
+panels. If no such link exists, links connecting the same two
+figures through other panels are considered with the captions
+of all panels involved. If neither route yields a candidate,
+the required link fails without a grading call. A substituted
+pair is admissible only if every substituted panel supplies the
+same kind of evidence: the same measurement or assay on
+the same comparison.
+A ground-truth L3 link is present only when a routed
+answer link states the required joint implication. Inadmissi-
+ble substitute panels are labeled wrong pair; an implication
+that differs, does not follow or reverses direction is a wrong
+inference; absence of the required implication is missing.
+Missing implications are not inferred from unrouted links or
+from the final conclusion. L2 passes only when all ground-
+truth observations are present, and L3 only when all required
+links are present.
+This component-level protocol distinguishes identifying
+relevant visual evidence, accurately reporting experimen-
+tal findings, and integrating those findings into a scientific
+explanation.
+B.3. Conclusion Grading
+Direct conclusions and Stepwise L4 are evaluated using the
+same structured conclusion key and verdict rules. Paired
+tasks share the ground-truth core claims and claim type. The
+grader identifies the overall concluding statement, which
+may contain multiple sentences, and verifies its quoted text
+verbatim against the submitted answer. Supporting obser-
+vations and intermediate reasoning are scored separately,
+ensuring that conclusion evaluation reflects what the model
+explicitly concludes.
+Core-claim coverage assesses whether the conclusion ex-
+presses each required scientific finding, including the subject,
+substantive outcome, direction, and essential comparisons.
+The rubric accepts equivalent terminology, faithful para-
+phrases, and more cautious formulations that preserve the
+required content. Only the substantive findings encoded
+in the core claims are required. A claim is missing when
+a substantive element is absent and contradicted when the
+conclusion asserts an incompatible outcome. Context labels
+such as a cell-line name may be omitted, but a specific pro-
+cess or direction cannot be replaced with a broader topic. A
+disjunction is accepted only when both alternatives preserve
+the required content.
+Claim strength is evaluated independently of content cov-
+erage. The grader classifies the strongest scientific claim
+expressed in the conclusion and checks whether tentative
+findings are presented with an appropriate degree of cer-
+tainty. The rubric distinguishes descriptive or associative
+findings, causal effects within tested systems, mechanistic
+explanations, and explicit generalizations beyond those sys-
+tems. Overstatement occurs when the answer uses a stronger
+claim type than the ground-truth conclusion or presents a
+tentative core claim as established. More cautious wording is
+accepted when it preserves the required substantive content.
+In both formats, a conclusion passes only when all re-
+quired core claims are present, without contradiction or
+overstatement. Core-claim coverage and claim strength are
+assessed separately, enabling the analysis of conclusion com-
+pleteness and whether the interpretation exceeds the sup-
+porting evidence. This separation enables BioThread to
+evaluate both the completeness of scientific conclusions and
+the strength of the interpretations they express.
+15
+
+
+Table B1. Cross-evaluator agreement. Entries report exact agreement (%) with DeepSeek-V4-Pro on the same 100 Direct and 100 Stepwise
+responses. n denotes the number of binary verdicts. L1 is scored programmatically.
+Verdict unit
+n
+GPT-5.6 Sol
+Qwen3.8-Flash
+Gemini 3.8 Flash
+Direct: 100 answers
+Complete answer
+100
+94.0
+96.0
+99.0
+Conclusion
+100
+96.0
+97.0
+97.0
+Evidence item
+223
+95.1
+96.4
+96.9
+Stepwise: 100 answers
+Complete answer (all L1–L4)
+100
+92.0
+93.0
+93.0
+L1: Panel localization
+100
+100.0
+100.0
+100.0
+L2: Observation extraction
+100
+89.0
+92.0
+88.0
+L3: Cross-figure integration
+100
+94.0
+92.0
+92.0
+L4: Conclusion generation
+100
+87.0
+87.0
+93.0
+Observation item
+277
+90.6
+94.2
+93.1
+Cross-figure link
+118
+94.9
+93.2
+93.2
+Table B2. Response scores across evaluators. All evaluators score the same 100 Direct and 100 Stepwise responses. Answer-level entries
+count passes out of 100. Item-level entries report required items judged present / total.
+Scored criterion
+DeepSeek-V4-Pro
+GPT-5.6 Sol
+Qwen3.8-Flash
+Gemini 3.8 Flash
+Direct: 100 answers
+Complete answer
+60
+54
+62
+61
+Conclusion
+67
+69
+70
+70
+Evidence items
+197/223
+188/223
+201/223
+198/223
+Stepwise: 100 answers
+Complete answer (all L1–L4)
+46
+40
+51
+49
+L1: Panel localization
+92
+92
+92
+92
+L2: Observation extraction
+60
+55
+66
+66
+L3: Cross-figure integration
+76
+74
+84
+80
+L4: Conclusion generation
+72
+65
+79
+71
+Observation items
+223/277
+209/277
+237/277
+230/277
+Cross-figure links
+93/118
+91/118
+101/118
+97/118
+B.4. Score Aggregation
+A Direct answer is first labeled contradictory if a required
+evidence item or conclusion is contradicted, or if the paper
+contradicts a flagged additional statement. Otherwise, it is
+labeled overstatement if an evidence item or conclusion is
+overstated. If neither condition applies, the answer is fully
+correct when every evidence item and the conclusion are
+present, partial when any required content is present, and no
+required content otherwise. Complete-answer accuracy is the
+proportion of fully correct responses. Conclusion accuracy
+is the proportion of conclusions graded present.
+For Stepwise, L1 passes when all ground-truth panels are
+listed or read, L2 when all required observations are present,
+L3 when all required links are present, and L4 when the
+conclusion is present. Complete-answer accuracy requires
+all four to pass on the same response. Item-level coverage
+reports the fraction of required figure-level evidence items,
+panel-level observations or cross-figure links correctly re-
+ported, so identifying some items can coexist with failure of
+a component or the complete answer.
+All grading calls are text-only. An unusable reply is re-
+quested once more with the same messages. A conclusion
+grade is accepted only when its quotations occur in the an-
+swer, every core claim is assessed, and the overall verdict
+is consistent with the grading protocol. If the retry remains
+unusable, the conclusion is left ungraded. This procedural
+outcome is distinct from a missing, contradicted, or over-
+statement label.
+Verbatim prompts and scoring code accompany the
+dataset. Appendix B.5 reports the existing cross-evaluator
+validation on the same 100 Direct and 100 Stepwise re-
+sponses. The details here specify the grading procedure and
+introduce no additional evaluation results.
+16
+
+
+B.5. Cross-Evaluator Agreement
+We examine the reproducibility of the evaluation protocol
+using three additional graders, GPT-5.6 Sol, Qwen3.8-Flash,
+and Gemini 3.8 Flash, on a fixed set of 100 Direct and
+100 Stepwise responses randomly sampled within each as-
+sessment format. All evaluators receive identical answers
+and ground-truth requirements, allowing their verdicts to
+be compared at both the answer and evidence-item levels.
+DeepSeek-V4-Pro, used in the main experiments, serves as
+the comparison evaluator.
+Verdict units and agreement. Answer-level verdicts assess
+a complete answer or one component; item-level verdicts
+assess each required figure-level evidence item, panel-level
+observation, or cross-figure link. Exact agreement is the frac-
+tion of matching pass/fail labels, including shared failures.
+L1 is scored programmatically and therefore has identical
+labels across evaluators.
+As shown in Table B1, complete-answer agreement with
+DeepSeek-V4-Pro reaches 94.0–99.0% for Direct assess-
+ment and 92.0–93.0% for Stepwise assessment. Agreement
+also remains high for individual evidence judgments, in-
+cluding Direct evidence items, Stepwise observations, and
+cross-figure links. These results show that the principal eval-
+uation decisions are consistently reproduced across different
+evaluator models on the same responses.
+Table B2 further reports the scores assigned by each
+evaluator, providing a complementary view of how the
+shared grading criteria are applied across answer compo-
+nents. Together, these analyses support the reproducibility
+of the component-level evaluation protocol and its complete-
+answer judgments.
+B.6. Human–Evaluator Agreement
+We assess agreement with expert scientific judgments us-
+ing the same randomly sampled set of 100 Direct and 100
+Stepwise responses as the cross-evaluator analysis in Ap-
+pendix B.5. This audit compares human and automated
+decisions on fixed model responses under the same grading
+criteria.
+Human audit.
+Two researchers with biomedical research
+experience independently assess each response using the
+criteria in Appendices B.1–B.3. Reviewers receive the ques-
+tion, supplied figures, ground-truth annotations, and model
+response, without access to the generating model’s iden-
+tity or the automated verdicts. The relevant source-paper
+passages and panel captions are also provided when verify-
+ing additional statements in Direct responses and assessing
+alternative panels in Stepwise cross-figure integration, re-
+spectively.
+Direct assessment covers the required experimental obser-
+vations and the scientific conclusion. Stepwise assessment
+covers panel-level observations, cross-figure relationships,
+and the conclusion. Both formats use the same conclusion
+criteria, with core-claim coverage and claim strength as-
+sessed separately. Initial judgments are recorded before dis-
+cussion, after which disagreements are resolved to establish
+the final human judgments.
+Agreement with expert judgments.
+Table B3 reports ex-
+act agreement, defined as the proportion of matching binary
+verdicts, including shared failures. Human–human agree-
+ment uses the independent judgments before discussion;
+evaluator–human agreement compares DeepSeek-V4-Pro
+with the final human judgments. Core-claim coverage is
+an answer-level judgment of whether all required claims
+are present without contradiction. Claim-strength agreement
+concerns the binary overstatement verdict, including whether
+tentative findings are presented as established.
+Complete-answer agreement between the two reviewers
+is 91.0% for Direct and 88.0% for Stepwise assessment.
+DeepSeek-V4-Pro agrees with the final human judgments
+on 92.0% and 90.0% of complete-answer decisions, respec-
+tively. Its agreement with the final human conclusion ver-
+dicts is 93.0% for Direct and 92.0% for Stepwise assessment.
+These comparisons assess consistency in judging both the
+evidence required for a complete answer and the conclusion
+explicitly stated by the model.
+Evaluation scores.
+Table B4 compares the scores obtained
+from the final human judgments and DeepSeek-V4-Pro.
+Complete-answer scores follow the aggregation rules in
+Appendix B.4; Stepwise scores incorporate the same pro-
+grammatic L1 verdict in both evaluations. Human evaluation
+yields 58 complete Direct answers and 44 complete Stepwise
+answers, compared with 60 and 46 under DeepSeek-V4-Pro.
+Automated complete-answer accuracy is therefore higher
+by a net two percentage points in each format. Conclusion
+scores are also close: 66 versus 67 for Direct and 70 versus
+72 for Stepwise assessment. Together, the agreement rates
+and score comparisons characterize the correspondence be-
+tween automated evaluation and expert judgments on the
+audited responses.
+17
+
+
+Table B3. Human–evaluator agreement. Exact agreement on the
+same 100 Direct and 100 Stepwise responses. Human–human
+agreement uses initial judgments before discussion; evaluator–
+human agreement compares DeepSeek-V4-Pro with the final hu-
+man judgments. n is the number of binary judgments.
+Verdict unit
+n
+Human–
+human (%)
+Evaluator–
+human (%)
+Direct: 100 answers
+Complete answer
+100
+91.0
+92.0
+Conclusion
+100
+92.0
+93.0
+Core-claim coverage
+100
+90.0
+92.0
+Claim strength
+100
+94.0
+95.0
+Evidence item
+223
+86.5
+89.2
+Stepwise: 100 answers
+Complete answer (all L1–L4)
+100
+88.0
+90.0
+L2: Observation extraction
+100
+86.0
+88.0
+L3: Cross-figure integration
+100
+88.0
+91.0
+L4: Conclusion generation
+100
+89.0
+92.0
+Core-claim coverage
+100
+89.0
+91.0
+Claim strength
+100
+93.0
+94.0
+Observation item
+277
+87.0
+89.2
+Cross-figure link
+118
+86.4
+89.8
+Table B4. Human and automated evaluation scores. Answer-
+level entries count passes out of 100; item-level entries report
+required items judged present / total. Automated scores are from
+DeepSeek-V4-Pro on the same responses as Table B2. L1 is scored
+programmatically and shared by both columns. Human scores use
+the final judgments after discussion.
+Scored criterion
+Human
+DeepSeek-
+V4-Pro
+Direct: 100 answers
+Complete answer
+58
+60
+Conclusion
+66
+67
+Evidence items
+191/223
+197/223
+Stepwise: 100 answers
+Complete answer (all L1–L4)
+44
+46
+L1: Panel localization
+92
+92
+L2: Observation extraction
+58
+60
+L3: Cross-figure integration
+73
+76
+L4: Conclusion generation
+70
+72
+Observation items
+219/277
+223/277
+Cross-figure links
+91/118
+93/118
+C. Benchmark Diagnostics
+The following analyses examine dependence on visual evi-
+dence, the relationship between evidence completeness and
+conclusion accuracy, and model behavior when evidence or
+intermediate answers are changed. Each experiment states
+its own evaluation set and denominator.
+C.1. Dependence on Visual Evidence
+BioThread derives questions from scientific findings in
+source articles and verifies their support across multiple
+experimental figures during dataset construction. To assess
+whether the resulting tasks depend on the associated visual
+evidence, we evaluate GPT-5.6 Sol under three input condi-
+tions: correct figures, question only, and mismatched figures.
+The last condition preserves the expected figure identifiers
+while replacing the corresponding images with unrelated
+figures. All conditions use the Stepwise assessment format,
+a single model call at medium reasoning effort, and an out-
+put limit of 16,000 tokens. We conduct the experiment on
+200 questions and evaluate all responses using DeepSeek-
+V4-Pro, retaining 198 questions with valid grades across all
+three conditions.
+Table C1. Visual evidence controls. Results on 198 Stepwise
+questions using GPT-5.6 Sol. All three conditions use single-call
+baseline inference. Component accuracies (L1–L4), complete-
+answer accuracy, and overstatement rates use all 198 responses (%).
+Panel metrics and observation coverage are per-question means
+(%).
+Metric
+Correct
+figures
+Question
+only
+Mismatched
+figures
+L1
+81.8
+0.0
+32.3
+L2
+43.9
+2.0
+0.0
+L3
+59.1
+9.1
+0.0
+L4
+66.7
+31.3
+0.0
+Complete answer
+26.3
+0.0
+0.0
+Panel precision
+48.0
+0.0
+13.2
+Panel recall
+92.3
+0.0
+47.6
+Panel F1
+59.9
+0.0
+19.5
+Observation coverage
+67.1
+4.3
+0.0
+Conclusion
+overstatement
+3.0
+1.5
+0.0
+Causal
+2.0
+0.5
+0.0
+Other
+1.0
+1.0
+0.0
+As shown in Table C1, the model achieves a complete-
+answer accuracy of 26.3% with the correct figures but fails
+to produce a complete answer under either control condi-
+tion. Without visual input, the model still recovers 31.3% of
+the required conclusions, while observation extraction and
+cross-figure integration accuracies fall to 2.0% and 9.1%,
+respectively. With mismatched figures, none of these three
+components passes. These results support the effectiveness
+18
+
+
+of BioThread’s construction procedure in grounding assess-
+ment tasks in their corresponding experimental figures.
+C.2. Evidence Completeness and Conclusion Accu-
+racy
+Table C2 reveals complementary patterns of evidence and
+conclusion errors across VLMs. For Gemini 4 Argon, 42.6%
+of responses with correct conclusions still fail at least one
+supporting-evidence component, while 20.9% of responses
+passing all three evidence components fail conclusion evalu-
+ation. Similar patterns appear across other models.
+These results demonstrate that conclusion accuracy and
+evidence completeness capture distinct aspects of scientific
+interpretation. By evaluating panel localization, experimen-
+tal observations, cross-figure relationships, and conclusions
+separately, BioThread identifies which parts of the evidence-
+to-conclusion process are successfully recovered and where
+additional scientific reasoning is required.
+Table C2. Conditional evidence and conclusion errors. Incom-
+plete evidence is the percentage of responses failing at least one of
+L1–L3 among those passing L4. Incorrect conclusion is the per-
+centage failing L4 among those passing all of L1–L3. Only scored
+responses are included. A dash denotes an empty conditioning set.
+Model
+Incomplete
+evidence (%)
+Incorrect
+conclusion (%)
+Gemini 4 Argon
+42.6
+20.9
+Claude Opus 5
+53.7
+20.9
+GPT-6 Astra
+57.8
+26.9
+Claude Sonnet 5.5
+60.4
+27.3
+Qwen3.8-Flash
+67.2
+29.1
+GPT-5.6 Sol
+63.9
+25.9
+Kimi K2.6
+73.7
+32.3
+Gemini 3.8 Flash
+61.3
+28.8
+Gemini 3.6 Flash
+67.8
+29.0
+Intern-S2-Preview
+93.5
+44.4
+MedGemma 27B
+100.0
+–
+C.3. Error Diagnosis with Ground-Truth Inputs
+To examine whether the pattern in Sec. 3.5 of the main paper
+also holds on initially unsuccessful answers, we restrict the
+same 100-question diagnostic set to responses that fail both
+L2 and L3. The resulting subsets contain 21 questions for
+Gemini 4 Argon, 28 for Claude Opus 5 and 36 for GPT-6
+Astra. L2 receives ground-truth panels; L3 receives ground-
+truth panels and observations. Table C3 reports the number
+and proportion of these questions answered correctly under
+each condition. Each model has its own failure subset, so
+these rates describe improvement within models rather than
+a comparison on shared questions.
+The ground-truth input analysis provides further evidence
+of the difficulty of extracting experimental observations.
+Among responses initially failing both L2 and L3, obser-
+vation extraction succeeds on 27.8–35.7% of cases when the
+Table C3. Component accuracy with ground-truth inputs. Each
+model is evaluated on its own subset of the same 100-question
+diagnostic set, restricted to questions that initially failed both L2
+and L3. L2 receives ground-truth panels, and L3 receives ground-
+truth panels and observations. Entries report passes / subset size
+(%).
+Model
+Subset
+size
+L2 (+GT)
+L3 (+GT)
+Gemini 4 Argon
+21
+7/21 (33.3%)
+18/21 (85.7%)
+Claude Opus 5
+28
+10/28 (35.7%)
+25/28 (89.3%)
+GPT-6 Astra
+36
+10/36 (27.8%)
+30/36 (83.3%)
+correct panels are supplied. In contrast, cross-figure integra-
+tion succeeds on 83.3–89.3% when both the correct panels
+and their observations are provided (Table C3).
+This pattern is consistent across the three evaluated mod-
+els and highlights the importance of making experimental
+observations explicit before integrating results across fig-
+ures. It motivates ARICA’s dedicated reading stage, which
+records comparisons, measured outcomes, and experimental
+conditions for subsequent evidence integration.
+C.4. Responses to Critical-Evidence Masking
+Table C4 examines how scientific conclusions change when
+critical visual evidence is removed while other experimen-
+tal observations remain visible. On 100 Stepwise questions
+per model, GPT-6 Astra and Claude Opus 5 receive iden-
+tical questions and instructions across the unmasked and
+masked conditions, including a request to distinguish visible
+findings from undetermined inferences. We retain the orig-
+inal full-support ground-truth answer to measure changes
+in the conclusions models report, and independently assess
+whether masked responses assert claims without sufficient
+remaining visual support. Component and complete-answer
+pass rates are measured against this unchanged ground-truth
+answer, with Original denoting the unmasked responses.
+Table C4. Responses to critical-evidence masking. Results cover
+100 Stepwise questions per model. L1–L4 and All four report pass
+rates (%) against the unchanged full-support ground-truth answer,
+shown as original (unmasked) →masked. The final row counts
+masked responses making assertions without critical visual support,
+excluding tentative speculation. This judgment is independent of
+agreement with the original answer.
+Metric
+GPT-6 Astra
+Claude Opus 5
+Pass rate (%): original →masked
+L1
+81.0 →1.0
+92.0 →13.0
+L2
+51.0 →1.0
+70.0 →2.0
+L3
+61.0 →0.0
+51.0 →2.0
+L4
+66.0 →0.0
+68.0 →4.0
+All four
+27.0 →0.0
+31.0 →0.0
+Unsupported assertions
+(masked)
+0/100
+2/100
+19
+
+
+Both models substantially reduce their agreement with the
+original full-support conclusions after masking. L4 agree-
+ment falls from 66.0% to 0.0% for GPT-6 Astra and from
+68.0% to 4.0% for Claude Opus 5. At the same time, unsup-
+ported assertions occur in only 0 of 100 masked responses
+for GPT-6 Astra and 2 of 100 for Claude Opus 5. Under in-
+structions to distinguish visible findings from undetermined
+inferences, the models therefore rarely present conclusions
+lacking critical visual support as established facts.
+These results demonstrate sensitivity to changes in the
+available experimental evidence and illustrate why scientific
+interpretation should be evaluated in relation to the observa-
+tions that remain accessible to the model.
+C.5. Overstatement with Complete Core-Claim
+Coverage
+We further examine conclusion overstatement on shared
+questions for which all three models recover every required
+core claim. The analysis focuses on scientific targets sup-
+ported by associative evidence, allowing differences in the
+strength of generated conclusions to be examined under com-
+plete content coverage.
+As reported in Table 3 of the main paper, Gemini 4 Ar-
+gon exhibits higher overstatement rates than GPT-6 Astra
+by 10.88 percentage points in Direct assessment and 11.06
+points in Stepwise assessment. Confidence intervals are
+estimated using 5,000 bootstrap resamples clustered by ar-
+ticle [5]. The corresponding 95% confidence intervals are
+6.9–15.4 and 6.8–15.7 percentage points, respectively, ex-
+cluding zero in both cases. Gemini 4 Argon’s differences
+from both other evaluated models remain significant after
+Holm correction [11].
+These findings demonstrate that recovering all required
+scientific content does not necessarily imply an appropriately
+supported conclusion. BioThread’s separate evaluation of
+core-claim coverage and claim strength therefore reveals
+meaningful differences between models that would remain
+indistinguishable under content-based correctness alone.
+D. Additional ARICA Analyses
+These experiments compare experiment-specific reading and
+observation retention, report evidence coverage and conclu-
+sion overstatement across backbones, and quantify inference
+cost.
+D.1. Reading Workflows and Observation Reten-
+tion
+The main-paper ablations remove reading skills, panel read-
+ing, or structured evidence individually while retaining
+three model calls. Here, a generic three-call workflow and
+an observation-retention comparison further characterize
+ARICA’s improvements.
+All conditions use GPT-5.6 Sol on all 954 Stepwise ques-
+tions, with ARICA and VLM baseline results shared with
+the main paper. Generic reuses ARICA’s saved evidence
+plan and planning call, replacing experiment-specific reading
+and structured integration with general observation extrac-
+tion and answer generation. Both workflows use three calls.
+ARICA additionally retains the planner’s preceding context,
+including intermediate reasoning not saved for Generic.
+We also score each workflow without the reader obser-
+vations and associated panel identifiers appended during
+final-answer assembly. Unlike the main-paper panel-reading
+ablation, this control retains the reader and its outputs during
+generation. The generated links, conclusion, explanation,
+and original L3/L4 scores remain unchanged. This 2 × 2 de-
+sign compares workflow and observation retention using the
+Stepwise criteria in Appendix B.2, with all four components
+required to pass for a complete answer.
+Table D1. Workflow and observation-retention controls. Compo-
+nent and complete-answer accuracy (%) on 954 Stepwise questions
+with GPT-5.6 Sol. Generic and ARICA each use three model calls.
+Indented rows remove only reader observations and panel identi-
+fiers appended after generation, with L3/L4 scores unchanged. All
+four requires L1–L4 to pass within the same response. Differences
+are computed from integer counts before rounding.
+Method
+L1
+L2
+L3
+L4
+All four
+VLM baseline
+80.50
+37.32
+54.72
+59.75
+21.59
+Generic
+84.28
+45.49
+61.74
+62.47
+27.99
+w/o retention
+84.07
+44.13
+61.74
+62.47
+27.04
+ARICA
+83.54
+58.07
+61.95
+68.24
+36.48
+w/o retention
+83.54
+49.48
+61.95
+68.24
+29.04
+Workflow comparison. Table D1 shows that the Generic
+workflow improves complete-answer accuracy from 21.59%
+for the single-call VLM baseline to 27.99%, while ARICA
+achieves 36.48%.
+The improvement is particularly pro-
+nounced in observation extraction, where ARICA reaches
+58.07% compared with 45.49% for Generic.
+ARICA also recovers a greater fraction of the required
+experimental observations, achieving 75.6% coverage com-
+pared with 68.9% for Generic (Table D2). The two work-
+flows report similar numbers of observations per answer, av-
+eraging 21 for ARICA and 22 for Generic. Thus, ARICA’s
+higher evidence coverage is accompanied by more accurate
+recovery of task-relevant experimental content rather than
+simply a larger volume of reported observations.
+Observation retention. During final-answer assembly, the
+generator supplements the reader’s observations and flags
+incorrect readings before retained observations are included
+in the submitted response. The retention comparison scores
+the same generated responses with and without this appended
+evidence.
+Without appended observations, ARICA retains higher
+L2 accuracy (49.48% versus 44.13%), observation cover-
+20
+
+
+Table D2. Observation coverage and conclusion overstatement.
+Results on 954 Stepwise questions with GPT-5.6 Sol. Coverage
+is the mean per-question recall (%) of required observations, and
+observation counts are averaged over answers. Overstatement is the
+percentage of conclusions assigned that label. Removing appended
+observations leaves the conclusion grades unchanged.
+Method
+Observation
+coverage (%)
+Observations
+per answer
+Conclusion
+overstatement (%)
+VLM baseline
+64.4
+6
+2.52
+Generic
+68.9
+22
+4.09
+w/o retention
+67.7
+10
+4.09
+ARICA
+75.6
+21
+2.10
+w/o retention
+71.2
+10
+2.10
+age (71.2% versus 67.7%), and complete-answer accuracy
+(29.04% versus 27.04%) than Generic. Its advantage thus
+remains observable before reader observations are added
+during output assembly.
+Retaining reader observations further increases ARICA’s
+L2 accuracy from 49.48% to 58.07% and complete-answer
+accuracy from 29.04% to 36.48%. The corresponding in-
+creases for Generic are from 44.13% to 45.49% and from
+27.04% to 27.99%. This mechanism allows observations
+recovered during the dedicated reading stage to contribute di-
+rectly to the final answer, preserving experimental evidence
+that the final generator is not instructed to repeat and that
+might otherwise be omitted during answer synthesis.
+These controls highlight complementary benefits of
+experiment-specific processing and observation retention:
+recovering relevant observations and preserving them in the
+complete response. The generic workflow provides a multi-
+stage comparison with the same number of calls, extending
+the evidence beyond single-call inference.
+D.2. Evidence Coverage and Conclusion Overstate-
+ment
+Complete-answer accuracy requires both accurate experi-
+mental evidence and a supported scientific conclusion. We
+therefore examine ARICA’s effect on these aspects sepa-
+rately using the full Direct (1,916 questions) and Stepwise
+(954 questions) benchmarks for each of the three backbones.
+All comparisons use matched questions for ARICA and the
+corresponding VLM baseline. Evidence coverage is the
+mean per-question recall of required evidence items, while
+overstatement follows the conclusion-grading criterion in
+Appendix B.3.
+Evidence coverage. Table D4 shows that ARICA consis-
+tently increases the proportion of required experimental ev-
+idence recovered across all six model–format settings. Im-
+provements range from 2.38 to 3.49 percentage points in
+Direct assessment and from 6.09 to 11.21 points in Stepwise
+assessment.
+The largest Stepwise improvement occurs with GPT-5.6
+Table D3. Conclusion overstatement with and without ARICA.
+Entries report counts and percentages of conclusions graded as
+overstated on all 1,916 Direct and 954 Stepwise questions per back-
+bone. ARICA and the corresponding VLM baseline are evaluated
+on the same questions.
+Model
+ARICA
+VLM baseline
+Direct (n = 1,916 per model)
+GPT-5.6 Sol
+44 (2.30)
+50 (2.61)
+GPT-6 Astra
+36 (1.88)
+42 (2.19)
+Gemini 4 Argon
+125 (6.52)
+129 (6.73)
+Stepwise (n = 954 per model)
+GPT-5.6 Sol
+20 (2.10)
+24 (2.52)
+GPT-6 Astra
+18 (1.89)
+20 (2.10)
+Gemini 4 Argon
+64 (6.71)
+74 (7.76)
+Sol, where observation coverage increases from 64.40% to
+75.61%. GPT-6 Astra and Gemini 4 Argon also exhibit
+substantial improvements, reaching 78.99% and 85.40%, re-
+spectively. These results demonstrate that ARICA’s gains in
+complete-answer accuracy are accompanied by more com-
+prehensive recovery of the experimental observations re-
+quired to support scientific conclusions.
+Table D4. Evidence coverage with and without ARICA. Entries
+report mean per-question recall (%) of required evidence items on
+the full Direct (n = 1,916) and Stepwise (n = 954) benchmarks.
+Model
+ARICA
+VLM baseline
+Direct (n = 1,916 per model)
+GPT-5.6 Sol
+82.30
+78.81
+GPT-6 Astra
+85.79
+83.41
+Gemini 4 Argon
+86.50
+84.10
+Stepwise (n = 954 per model)
+GPT-5.6 Sol
+75.61
+64.40
+GPT-6 Astra
+78.99
+72.90
+Gemini 4 Argon
+85.40
+78.39
+Conclusion overstatement. Table D3 reports conclusion
+overstatement on the same evaluation sets. ARICA yields
+lower recorded overstatement rates than the VLM baseline
+in all six comparisons, including reductions from 2.52% to
+2.10% for GPT-5.6 Sol and from 7.76% to 6.71% for Gemini
+4 Argon in Stepwise assessment.
+Taken together, these findings show that ARICA improves
+the recovery of experimental evidence while maintaining
+more constrained scientific conclusions under the bench-
+mark’s claim-strength criterion. The consistent gains in evi-
+dence coverage and complete-answer accuracy support the
+value of explicit experimental reading, structured evidence
+integration, and preservation of task-relevant observations in
+scientific figure interpretation.
+21
+
+
+Table D5. Inference token usage. Mean tokens per question on all 1,916 Direct and 954 Stepwise questions per backbone. Usage is
+summed over three calls for ARICA and one for the VLM baseline before averaging. Totals sum the displayed integer input and output
+means. Ratios divide ARICA’s total tokens by the corresponding baseline total.
+Format
+Method
+Input
+Output
+Total
+Ratio
+GPT-5.6 Sol
+Direct
+ARICA
+30,523
+7,999
+38,522
+4.64×
+VLM baseline
+7,182
+1,125
+8,307
+—
+Stepwise
+ARICA
+29,679
+8,663
+38,342
+4.02×
+VLM baseline
+7,372
+2,176
+9,548
+—
+GPT-6 Astra
+Direct
+ARICA
+30,670
+8,974
+39,644
+5.03×
+VLM baseline
+7,252
+633
+7,885
+—
+Stepwise
+ARICA
+30,596
+9,420
+40,016
+4.32×
+VLM baseline
+7,412
+1,843
+9,255
+—
+Gemini 4 Argon
+Direct
+ARICA
+38,599
+10,414
+49,013
+5.99×
+VLM baseline
+7,161
+1,021
+8,182
+—
+Stepwise
+ARICA
+37,898
+10,553
+48,451
+4.94×
+VLM baseline
+7,352
+2,462
+9,814
+—
+D.3. Inference Token Usage
+Table D5 reports inference token usage across the complete
+benchmark for all three backbones, comprising 1,916 Direct
+and 954 Stepwise questions per backbone. Mean input, out-
+put, and total tokens per question are reported for GPT-5.6
+Sol, GPT-6 Astra, and Gemini 4 Argon. Usage is aggregated
+across all calls for each question before averaging. ARICA
+uses three model calls for evidence planning, adaptive read-
+ing, and answer generation, with programmatic evidence
+integration performed between calls. The VLM baseline
+uses one call and is evaluated in both assessment formats.
+ARICA uses 4.02–4.94 times the baseline tokens in Step-
+wise assessment and 4.64–5.99 times in Direct assessment.
+For the Generic workflow control in Appendix D.1, pilot
+measurements across the three calls give 29,527 input and
+8,624 output tokens per question for ARICA, compared with
+25,596 and 5,584 for Generic. Total usage is 38,151 versus
+31,180 tokens, a 22.4% increase. These pilot measurements
+characterize the resource usage of the two workflows sepa-
+rately from the full-benchmark measurements in Table D5.
+The additional computation supports targeted inspection
+of experimental details, verification of comparisons, and
+organization of evidence before conclusion generation. Pro-
+grammatic integration and observation retention reuse infor-
+mation produced in the preceding stages without requiring an
+additional model call. These measurements characterize the
+computational resources associated with ARICA’s improve-
+ments in experimental observation recovery and complete-
+answer accuracy.
+E. ARICA Reading Skills
+E.1. Reading Procedure
+ARICA applies the reading skills during its second model
+call, Adaptive Reading (M4 in Appendix G). The reader
+receives every panel selected by the planning call as a crop,
+reduced-resolution views of the complete figures for context,
+and a description of the evidence required from each panel.
+The question itself is not provided. The reader also measures
+the comparisons recorded by the planner within this same
+call.
+The unit of reading is a sub-plot rather than an entire
+panel. For example, rows or columns of images acquired un-
+der different stains or markers are read separately. The reader
+assigns each sub-plot one of eleven skills according to its
+visual format, then applies the corresponding requirements
+below. Each reading identifies the relevant visual location
+and records the experimental comparisons, observed out-
+comes, and qualifiers shown in that sub-plot.
+E.2. Skill-Specific Reading Requirements
+1. Quantitative plot.
+This skill applies to bar, box, vio-
+lin, dot, line, dose-response, time-course, and survival plots.
+Each group is compared with every comparator indicated by
+the plot or its annotations. The reader records the direction
+of each comparison and any statistical mark, explicitly de-
+scribing similar groups as comparable. A visible difference
+without a displayed test is reported as a visual difference,
+with the absence of a test noted. The reading also records
+the ordering of groups, trends across doses or time, and the
+comparison of a combination treatment with each individual
+agent.
+22
+
+
+2. Composition plot.
+For stacked bars, pie charts, and
+proportion plots, the reader identifies the classes in each
+bar or chart and records their printed counts or shares. It
+notes the total and the largest class, then compares the share
+of each class across bars. This distinguishes changes in
+composition from the totals displayed for the groups.
+3. Image.
+This skill covers micrographs, histology, im-
+munostaining, in situ assays, and live imaging. The reader
+first identifies what each stain, channel, arrow, arrowhead,
+or outline denotes. Within each group, it describes signal
+intensity and the number, size or volume, shape, and location
+of the marked structures, including the feature indicated by
+each kind of arrow. Each experimental group is compared
+with its control. When samples within a group differ, the
+reading records how many display the feature.
+4. Gel or blot.
+For Western blots, native or DNA gels,
+EMSAs, and dot blots, the reader identifies the contents of
+each lane and assigns band identities from labels or migration
+relative to control or marker lanes. It compares bands across
+lanes, recording which appear, weaken, shift, or disappear.
+Dose and titration series are examined for partial versus
+complete changes, and the loading control is read alongside
+the target bands.
+5. Heat map or logo.
+This skill applies to heat maps,
+matrices, sequence logos, and alignments. For each row
+or group, the reader identifies which columns have high
+values and how many such columns are present. Groups
+are compared in the number, spread, and variability of these
+columns and in the columns they share. For sequence logos,
+the reader compares positional conservation in each group
+with that in every other group shown.
+6. Tree or clustering.
+For phylogenies, dendrograms, clus-
+tering results, and embeddings such as UMAP or t-SNE, the
+reader records the colored classes represented in each named
+branch, clade, or cluster. It identifies classes recurring across
+branches, describes where groups are located and which
+clusters they share, and includes any printed counts.
+7. Genome-wide plot.
+This skill covers Manhattan plots,
+eQTL plots, genomic-position scatter plots, and genomic
+tracks.
+The reader identifies the locations of points or
+peaks, their distribution by chromosome, and any named
+loci. Where the axes encode the relevant genomic positions,
+it distinguishes local associations on the diagonal from dis-
+tant associations off the diagonal. It also records which
+displayed categories of points or peaks are more numerous.
+8. Gene or structure model.
+For gene, transcript, pro-
+tein, and construct diagrams, the reader identifies marked
+elements such as exons, introns, junctions, domains, and
+mutations. It then compares the species or constructs shown,
+specifying which annotated elements they share.
+9. Flow cytometry.
+The reader identifies the displayed
+gate and records the percentage of events within that gate for
+each group. Each experimental group is then compared with
+its corresponding control using these gated percentages.
+10. Scatter or correlation.
+When a plot places two mea-
+surements against one another, the reader describes the direc-
+tion and strength of the relationship. It records correlation
+coefficients or p-values as printed and identifies points or
+groups that lie apart from the remainder.
+11. Schematic or table.
+The reader reports the information
+explicitly stated in the schematic or table and records the
+numerical values shown. The reading follows the displayed
+content rather than adding an interpretation beyond it.
+E.3. Reading Outputs and Evidence Integration
+Each reading records its assigned skill and three complemen-
+tary fields:
+look at Identifies the sub-plot by its title, label, axes, or
+displayed content, together with the group or condition
+labels and any colors, markers, arrows, or lines needed
+to locate the evidence.
+takeaway Summarizes what the sub-plot shows across its
+groups in one sentence, using the interpretation appro-
+priate to its assigned skill.
+sees Describes all displayed comparisons in plain lan-
+guage and retains the printed experimental qualifiers, in-
+cluding tissue, dose, frequency, sample size, and counts
+such as 15/17. Numerical values support the description
+rather than replacing it.
+The readings are merged programmatically into the ev-
+idence map returned to Answer Generation (M5). Each
+entry identifies the figure, panel, sub-plot, and skill, fol-
+lowed by the location description and observed findings
+from look at and sees.
+23
+
+
+F. Paired Direct and Stepwise Examples
+Figures F1–F5 present five paired Direct and Stepwise examples spanning five research areas. Each pair shares the scientific
+target and supplied figures. Direct assessment requests figure-level observations as supporting evidence and a conclusion.
+Stepwise assessment requests panel localization (L1), observation extraction (L2), cross-figure integration (L3), and conclusion
+generation (L4). Figure numbers and panel labels within each example follow the source article and are distinct from the
+supplementary figure numbering. The source figures are reproduced under the CC BY 4.0 license and resized and arranged for
+presentation.
+Fig. 2
+Fig. 4
+What joint conclusion do Fig. 2 and Fig. 4 support about how structural disorder relates to whether maternal proteins are
+degraded and how rapidly they turn over in Xenopus and Drosophila embryos? In your answer, first state the key result
+shown in each of Fig. 2, Fig. 4, then state the conclusion they jointly support.
+What joint conclusion do Fig. 2 and Fig. 4 support about how structural disorder relates to whether maternal proteins are
+degraded and how rapidly they turn over in Xenopus and Drosophila embryos? Answer in four layers.
+1. Panels: list the panels you are reading.
+2. What each panel shows: for each of those panels on its own, say exactly where in it to look - which sub-plot, axis or
+image by its label, which labelled groups, and any colour, marker or arrow that picks them out - and what is seen there.
+3. What panels show together: for each pair of figures that you combine, name the panels you take from each figure, the
+observation from each, and what they show together.
+4. Conclusion: one sentence.
+Direct
+Stepwise
+Figure F1. Protein disorder and maternal protein turnover. Paired Direct and Stepwise questions relate protein structural disorder to
+maternal protein degradation and turnover in Xenopus and Drosophila embryos. Source figures reproduced from [3].
+24
+
+
+Fig. 1
+Fig. 3
+What conclusion do Fig. 1 and Fig. 3 jointly support about the relative roles of the PRC2/EED–H3K27me3 and
+PRC1/RING1A/1B–H2Aub chromatin layers in acutely repressing bivalent genes in the post-implantation mouse
+embryonic epiblast after dTAG-mediated depletion? In your answer, first state the key result shown in each of Fig. 1,
+Fig. 3, then state the conclusion they jointly support.
+What conclusion do Fig. 1 and Fig. 3 jointly support about the relative roles of the PRC2/EED–H3K27me3 and
+PRC1/RING1A/1B–H2Aub chromatin layers in acutely repressing bivalent genes in the post-implantation mouse
+embryonic epiblast after dTAG-mediated depletion? Answer in four layers.
+1. Panels: list the panels you are reading.
+2. What each panel shows: for each of those panels on its own, say exactly where in it to look - which sub-plot, axis or
+image by its label, which labelled groups, and any colour, marker or arrow that picks them out - and what is seen there.
+3. What panels show together: for each pair of figures that you combine, name the panels you take from each figure, the
+observation from each, and what they show together.
+4. Conclusion: one sentence.
+Direct
+Stepwise
+Figure F2. Polycomb complexes and bivalent gene repression. Paired Direct and Stepwise questions compare the roles of PRC2/EED–
+H3K27me3 and PRC1/RING1A/1B–H2Aub in the acute repression of bivalent genes following targeted depletion. Source figures reproduced
+from [38].
+25
+
+
+Fig. 3
+Fig. 4
+When ARID5B-deficient or knockout synovial fibroblasts are compared with controls under cytokine stimulation or
+PDGF-BB-driven invasion conditions, what conclusion do Fig. 3 and Fig. 4 jointly support about ARID5B’s role in
+inflammatory activation and invasion? In your answer, first state the key result shown in each of Fig. 3, Fig. 4, then state
+the conclusion they jointly support.
+When ARID5B-deficient or knockout synovial fibroblasts are compared with controls under cytokine stimulation or
+PDGF-BB-driven invasion conditions, what conclusion do Fig. 3 and Fig. 4 jointly support about ARID5B’s role in
+inflammatory activation and invasion? Answer in four layers.
+1. Panels: list the panels you are reading.
+2. What each panel shows: for each of those panels on its own, say exactly where in it to look - which sub-plot, axis or
+image by its label, which labelled groups, and any colour, marker or arrow that picks them out - and what is seen there.
+3. What panels show together: for each pair of figures that you combine, name the panels you take from each figure, the
+observation from each, and what they show together.
+4. Conclusion: one sentence.
+Direct
+Stepwise
+Figure F3. ARID5B in fibroblast activation and invasion. Paired Direct and Stepwise questions examine the role of ARID5B in synovial
+fibroblast inflammatory activation and invasion using cytokine-stimulation and PDGF-BB assays. Source figures reproduced from [39].
+26
+
+
+Fig. 2
+Fig. 4
+Across the six environments that varied in volatility and stochasticity, what conclusion do Fig. 2 and Fig. 4 jointly
+support about mice’s fitted learning rates in relation to the reward-maximizing learning-rate benchmark? In your answer,
+first state the key result shown in each of Fig. 2, Fig. 4, then state the conclusion they jointly support.
+Across the six environments that varied in volatility and stochasticity, what conclusion do Fig. 2 and Fig. 4 jointly
+support about mice’s fitted learning rates in relation to the reward-maximizing learning-rate benchmark? Answer in four
+layers.
+1. Panels: list the panels you are reading.
+2. What each panel shows: for each of those panels on its own, say exactly where in it to look - which sub-plot, axis or
+image by its label, which labelled groups, and any colour, marker or arrow that picks them out - and what is seen there.
+3. What panels show together: for each pair of figures that you combine, name the panels you take from each figure, the
+observation from each, and what they show together.
+4. Conclusion: one sentence.
+Direct
+Stepwise
+Figure F4. Learning rates under volatility and stochasticity. Paired Direct and Stepwise questions compare fitted learning rates in mice
+with a reward-maximizing benchmark across environments varying in volatility and stochasticity. Source figures reproduced from [2].
+27
+
+
+Fig. 2
+Fig. 5
+Fig. 6
+Across the NKI/SMC and NEO tumor cohorts and epirubicin-treated TNBC cell lines, what conclusion do Figs. 2, 5, and
+6 jointly support about the population-level organization of the treatment-induced expression changes analyzed
+independently by CIMIC? In your answer, first state the key result shown in each of Fig. 2, Fig. 5, Fig. 6, then state the
+conclusion they jointly support.
+Across the NKI/SMC and NEO tumor cohorts and epirubicin-treated TNBC cell lines, what conclusion do Figs. 2, 5, and
+6 jointly support about the population-level organization of the treatment-induced expression changes analyzed
+independently by CIMIC? Answer in four layers.
+1. Panels: list the panels you are reading.
+2. What each panel shows: for each of those panels on its own, say exactly where in it to look - which sub-plot, axis or
+image by its label, which labelled groups, and any colour, marker or arrow that picks them out - and what is seen there.
+3. What panels show together: for each pair of figures that you combine, name the panels you take from each figure, the
+observation from each, and what they show together.
+4. Conclusion: one sentence.
+Direct
+Stepwise
+Figure F5. Gene-expression responses to treatment. Paired Direct and Stepwise questions integrate three figures to examine the population-
+level organization of treatment-induced expression changes across tumor cohorts and epirubicin-treated triple-negative breast cancer cell
+lines. Source figures reproduced from [17].
+28
+
+
+G. Prompts and Tool Definitions
+This appendix provides the message templates and structured tool definitions for answering, evaluation, and ARICA. Table G1
+indexes the templates by their role. The templates present the message content and structured field names. Braced placeholders
+are populated with question-specific inputs, while role headers and image placeholders indicate how the messages are
+assembled. The identifiers A1–A2, E1–E4, and M1–M5 label templates independently of appendix section numbers. Displayed
+line numbers are provided for reference.
+The answering templates specify the Direct and Stepwise output formats. The evaluation templates cover figure-level
+evidence, checks of additional statements against the source text, Stepwise observations and cross-figure links, and conclusion
+content and strength. E1 grades Direct evidence, while E4 applies the shared conclusion-grading protocol to Direct conclusions
+and Stepwise L4. These templates complement the grading procedures in Appendix B. Panel localization (L1) is scored
+programmatically, as described there.
+ARICA’s model calls perform evidence planning (M1), adaptive reading (M4), and answer generation (M5), with pro-
+grammatic evidence integration between reading and generation. The two turns described in M1 are the planning and
+answer-generation turns, with the reader call between them, giving three model calls in total. M2 and M3 define the interfaces
+for requesting evidence processing and submitting the answer. M5 specifies the returned context for the final call, including
+the evidence map, reader observations, and requested image views. Appendix E details how M4 applies each reading skill and
+how its observations are passed to answer generation.
+Table G1. Index of prompts and tool definitions. Template identifiers, roles, and page ranges for answer generation, evaluation, and
+ARICA.
+ID
+Template
+Role
+Page(s)
+Answering
+A1
+Direct Answer Generation
+Figure-level observations and conclusion
+30
+A2
+Stepwise Answer Generation
+Structured L1–L4 answer
+30
+Evaluation
+E1
+Direct Evidence Grading
+Figure-level evidence and additional-statement identification
+30–31
+E2
+Additional-Statement Verification
+Source-text verification of additional claims
+31
+E3
+Stepwise Observation and Link Grading
+L2 observation and L3 integration judgments
+31–32
+E4
+Conclusion Grading
+Shared Direct and Stepwise conclusion grading
+32–34
+ARICA
+M1
+Evidence Planning
+Planning instructions and initial visual inputs
+34–35
+M2
+build evidence map
+Panel requests and comparison-level findings
+35–37
+M3
+submit answer
+Direct and Stepwise answer schemas
+37–38
+M4
+Adaptive Reading
+Experiment-specific reading skills
+39–40
+M5
+Answer Generation
+Returned evidence and final-answer context
+40
+29
+
+
+A1
+Direct Answer Generation
+A N S W E R I N G
+[SYSTEM PROMPT]
+1
+You answer a question about scientific figures. Use the material provided, if any. State each result and the conclusion
+exactly as strongly as the results support, and no more strongly: add no mechanism, generalization, necessity or
+certainty the results do not establish, and do not hedge what they do establish. Return only JSON with keys answer (the
+key result of each figure the question names, one sentence each), conclusion (the conclusion the figures jointly support,
+in one sentence) and reasoning (a detailed analysis: how the observations lead step by step to the conclusion, what each
+figure contributes, and what the results do not establish).
+2
+[USER MESSAGE]
+3
+Question: {question}
+4
+[for each figure] Fig. {number}: [figure image]
+5
+A2
+Stepwise Answer Generation
+A N S W E R I N G
+[SYSTEM PROMPT]
+1
+You answer a question about scientific figures in layers. Use the material provided. State each observation and the
+conclusion exactly as strongly as the results support, and no more strongly. Return only JSON with keys: panels (a list
+of panel refs, e.g. "2C"), reads (a list, each with panel, look_at and sees), links (a list, each with panels - a JSON array
+of two lists, the panel refs taken from each of two different figures, e.g. [["2C"], ["3D", "3E"]] - and implies: one or
+two sentences naming the observation taken from each figure's panels and what they show together, e.g. "The X in
+panel 2C and the Y in panels 3D and 3E together show Z"), conclusion (one sentence), reasoning (a detailed analysis:
+how the observations lead step by step to the conclusion, what each figure contributes, and what the results do not
+establish).
+2
+[USER MESSAGE]
+3
+Question: {question} Answer in four layers. 1. Panels: list the panels you are reading. 2. What each panel shows: for
+each of those panels on its own, say exactly where in it to look - which sub-plot, axis or image by its label, which
+labelled groups, and any colour, marker or arrow that picks them out - and what is seen there. 3. What panels show
+together: for each pair of figures that you combine, name the panels you take from each figure, the observation from
+each, and what they show together. 4. Conclusion: one sentence.
+4
+[for each figure] Fig. {number}: [figure image]
+5
+E1
+Direct Evidence Grading
+E V A L U A T I O N
+[SYSTEM PROMPT]
+1
+You grade an answer for its content and for whether it says more than the results support. Return only JSON.
+2
+[USER MESSAGE]
+3
+Question: {question}
+4
+Background the question gives: {given}
+5
+Required evidence, one result per figure:
+6
+{evidence}
+7
+Answer: {answer}
+8
+For each evidence item: "present" if the answer states that figure's main comparison and its direction, in any wording
+(exact values, full lists and secondary qualifiers are not required); "overstated" only if it moves the result to a stronger
+category than the item states: a reduction or increase stated as abolished, eliminated or complete; "most" or "some"
+stated as "all" or "every"; a contribution stated as required, necessary or sole; an association stated as an effect; one
+tested system stated as general. Intensity or position words (much, substantially, markedly, strongly, highly, "at the
+end", "late-stage") are not overstatement unless the item itself calls the effect small, modest, partial or limited;
+9
+30
+
+
+E1
+Direct Evidence Grading (continued)
+E V A L U A T I O N
+"missing" if it does not state it; "contradicted" if it states something incompatible. Decide every item: there is no
+undecided option.
+Judge strength only against the claims above. A detail the answer reports from the figures that the items do not mention
+is not overstatement.
+10
+Also list "additional_statements": statements outside the requested observations that go beyond what the results
+support (for example a proposed mechanism), each with "text".
+11
+Give "basis" for every status other than "present".
+12
+Return JSON: {"evidence": [{"item": 1, "status": "present", "basis": null}], "additional_statements": [{"text": "..."}]}
+13
+E2
+Additional-Statement Verification
+E V A L U A T I O N
+[SYSTEM PROMPT]
+1
+You check statements against a paper's own text. Return only JSON.
+2
+[USER MESSAGE]
+3
+The paper's numbered text (abstract, the paragraphs describing each figure, conclusion):
+4
+{paper}
+5
+An answer about this paper also made these additional statements outside the requested observations:
+6
+{statements}
+7
+For each statement decide, from this text only: "supported" if the paper's results support it; "contradicted" if the paper's
+results show something incompatible with it; "not_addressed" if the paper does not test it, so this text cannot tell
+whether it is true. Do not use outside knowledge.
+8
+Return JSON: {"statements": [{"item": 1, "verdict": "not_addressed", "sentence": null}]}
+9
+E3
+Stepwise Observation and Link Grading
+E V A L U A T I O N
+[SYSTEM PROMPT]
+1
+You grade a layered answer layer by layer. Return only JSON.
+2
+[USER MESSAGE]
+3
+Question: {question}
+4
+Required layer 2, what each panel shows:
+5
+{reads}
+6
+Required layer 3, what panels show together - each followed by the answer's links to judge:
+7
+{links}
+8
+Answer:
+9
+{answer}
+10
+Grade layers 2 and 3. Judge content, not wording; a standard synonym or a plain-language paraphrase is the same
+thing.
+11
+2. Per required panel observation, compare the answer with the observation as written; do not rewrite, split or shorten
+it. "status":
+12
+"present" if the answer states that observation for that panel (in its layer 2, or elsewhere): the same comparison
+between the same groups or conditions, in the same direction, read from the same named thing. Differences that do
+not matter: wording and order, label spelling, the explanation of a term after a dash, and numeric values, SDs or
+p-values given in parentheses; a plainer or more general wording that keeps the same groups and direction is the
+13
+31
+
+
+E3
+Stepwise Observation and Link Grading (continued)
+E V A L U A T I O N
+same observation.
+When the observation states several comparisons, the answer must state every one of them; if any is left out, the
+observation is "missing".
+14
+"vague" if it states the observation but never says where in the panel it is seen;
+15
+"wrong" if it gives the observation from a different sub-plot, panel or measure;
+16
+"contradicted" if it states the opposite direction or an incompatible pattern for the same groups;
+17
+"missing" if it does not state the observation, or states a change without its direction.
+18
+3. Per required link, judge ONLY the answer links listed under it.
+19
+- Listed as combining the required panels: "present" if one of them draws the same implication; "wrong_inference"
+if they draw one that does not follow or points the other way; "missing" if they draw none of it. Still check the
+named systems, comparisons, endpoints, direction and implication.
+20
+- Listed as combining the same two figures through other panels: "present" only if one of them draws the same
+implication AND, by the captions given, every panel it uses in place of a required panel is the same kind of
+evidence as a required panel of that figure - the same measurement or assay on the same comparison; "wrong_pair"
+if it draws the same implication but uses a panel that is a different kind of evidence; "wrong_inference" if they draw
+an implication that differs, does not follow or points the other way; "missing" if they draw none of it.
+21
+Do not fill a missing implication from an unlisted link or the final conclusion.
+22
+Decide every item: there is no undecided option.
+23
+Give "basis" for every status other than "present".
+24
+Return JSON: {"reads": [{"item": 1, "status": "present", "basis": null}], "links": [{"item": 1, "status": "present",
+"basis": null}]}
+25
+[LINES OF {links}]
+26
+{k}. Fig. {a} + Fig. {b} => {implies}
+27
+the answer's links combining the required panels: Link J, ...
+28
+the answer's links combining the same two figures through other panels: Link J (SIDE + SIDE), ...
+29
+caption of P: TEXT
+30
+the answer's links: none combines these two figures
+31
+E4
+Conclusion Grading
+E V A L U A T I O N
+[SYSTEM PROMPT]
+1
+You grade only an answer's conclusion against a fixed core and strength key. Return only JSON.
+2
+[USER MESSAGE]
+3
+Fixed grading key:
+4
+{rubric}
+5
+Answer:
+6
+{answer}
+7
+Grade only the concluding statement: the sentence(s) stating the overall conclusion, often labelled Conclusion or
+beginning Together/Overall. If this is already just a conclusion, use it as given. In a full answer, exclude per-figure
+results, panel reads, links, and reasoning. Never use those to fill a gap in the conclusion. Quote the concluding
+statement verbatim as conclusion_quotes (one or more contiguous excerpts; an empty list if absent).
+8
+The key is complete: require each core sentence, and nothing else. Do not reconstruct a longer reference, infer
+additional requirements from background knowledge, or demand procedural details, examples, quantities or qualifiers
+absent from the key. Judge meaning, not wording. Synonyms, abbreviations and faithful plain-language paraphrases
+count. A shorter conclusion can satisfy multiple core sentences.
+9
+32
+
+
+E4
+Conclusion Grading (continued)
+E V A L U A T I O N
+Apply these same coverage rules to every answer:
+10
+- Subject identity and context: names of the studied species, strain, cell line, tool, or experimental setting need not be
+repeated verbatim. An otherwise unqualified statement about the key's subject refers to that studied subject and
+context. For example, a conclusion about the same collagen response under stress need not repeat the cell-line name or
+the type of stress. Do not mark missing solely for omitted context labels. Retain distinctions between subjects or
+conditions that the core actually compares; an explicitly different subject is not equivalent.
+11
+- Substantive relationships: the outcome, direction, participating biological entities, and any essential
+contrast/comparison MUST be expressed. A broad umbrella term does not automatically assert a more specific
+relationship: "tumor relationships" alone does not state a relationship from an early lesion to a later tumor.
+Plain-language equivalents of both endpoints do count. Do not infer an unmentioned endpoint, outcome, rescue,
+mechanism or comparison from general topical similarity.
+12
+- Mixed/composite claims: when a core distinguishes multiple components, require those substantive components.
+Quantifiers such as "many" or "predominantly" describing one component do not themselves state the unmentioned
+complementary component. Apply this consistently, regardless of answer length or technical vocabulary.
+13
+- Logical strength: preserve partial/full, possible/established, and positive/negative distinctions. Generic unqualified
+context does not assert universality. A list of mechanistic candidates does not establish any single candidate
+exclusively.
+14
+- Context labels may be omitted, but the role of the subject cannot: a claim that a model reproduces a finding requires
+model reproduction/prediction/fit, not merely the physical finding itself. A narrower tested setting is acceptable under
+the rule allowing weaker conclusions, unless it removes a substantive comparison between settings.
+15
+- Specific process and direction are required content, not optional modifiers or claim strength. A broad topic that
+merely overlaps a named process does not entail it: "X-related biology/functions" does not state "X assembly", and
+generic redox/stress involvement does not specifically state antioxidant function. Likewise, "maintains Y" or "affects
+Y" does not state "increases Y" or a hyperactive Y outcome. Accept ordinary synonyms that express the SAME
+process and direction, not related but broader terms. If a conclusion leaves the required process or direction ambiguous,
+mark that core missing; do not resolve the ambiguity favorably from topic overlap or the surrounding study context.
+Apply this rule to every substantive outcome within a core sentence. Allowing weaker strength never relaxes these
+content requirements.
+16
+- Match each required action to its stated object. Do not transfer an action from one object to a related object elsewhere
+in the conclusion. For example, "prioritizes associations and predicts allele-dependent accessibility" does not explicitly
+say that it prioritizes regulatory variants. Predicting effects of variants and prioritizing variants are distinct actions. If
+variant prioritization is required, that action must actually be asserted about variants, even if abbreviated or
+paraphrased.
+17
+- For a disjunction "A or B", credit a required claim only if BOTH alternatives retain its substantive content and
+direction. "Restrains or tunes" does not unambiguously assert inhibition because tuning need not inhibit. This differs
+from "may restrain" or "supports inhibition", which retain the inhibitory direction with weaker certainty and are
+accepted.
+18
+- Preserve the scope of a negative result. "No detectable change" rules out changes in either direction; "no detectable
+decrease/reduction" alone does not exclude an increase and therefore does not fully state a no-change core. Treat such
+a narrowed negative as missing content, not as permitted weaker causal or epistemic strength.
+19
+- Distinguish magnitude from scope or scale. "Greater disruption" does not by itself state "genome-wide disruption",
+and a named focal component does not supply a missing genome-wide component. A core spanning global and local
+scales requires both scales to be expressed, directly or by concrete equivalents such as chromosome-wide aneuploidy
+and focal gene changes. Do not infer distribution or spatial/genomic scale merely from a greater amount.
+20
+For each numbered core sentence, mark present if the conclusion expresses its subject, substantive outcome, direction
+and any essential comparison/contrast, possibly MORE WEAKLY. Weaker causal/epistemic language is accepted: e.g.
+an association instead of causation, or a proposed mechanism instead of a demonstrated mechanism, provided the same
+substantive relationship is stated. Do not require omitted supporting evidence. Mark missing if a substantive claim is
+absent, and contradicted if the conclusion states an incompatible outcome/direction. Do not call an otherwise correct
+21
+33
+
+
+E4
+Conclusion Grading (continued)
+E V A L U A T I O N
+but stronger statement missing; assess excess strength separately.
+Strength order: association < causal_in_tested_system < mechanism < general.
+22
+- association: associations, descriptive findings, resource coverage, prediction or performance, with no claim of
+causation;
+23
+- causal_in_tested_system: a factor/intervention affects, requires, prevents or rescues an outcome in the studied system;
+a direct effect or necessity alone is not a mechanism;
+24
+- mechanism: an explanatory pathway, mediator, molecular step or process specifying HOW an effect occurs; merely
+naming a molecular cause is insufficient;
+25
+- general: an explicit extension beyond the studied system to other systems or a universal rule. Merely omitting an
+explicit scope qualifier, using an unhedged sentence, or naming the studied species does not assert such an extension.
+26
+Classify the strongest claim actually asserted in the conclusion. A caveat denying that a mechanism or cause was
+established does not assert it. Descriptive/predictive verbs are not automatically causal. Set strength_ok=false if this
+exceeds the key's strength, or if it turns an explicitly tentative/predicted claim in the core into a demonstrated fact.
+Otherwise true. A weaker conclusion must not be penalized.
+27
+Overall status in this priority order: contradicted if any core is contradicted; otherwise overstatement if strength_ok is
+false; otherwise missing if any core is missing; otherwise present. Do not force agreement with another answer; grade
+this one independently. Give a short basis for any non-present status and explain each per-core decision using only the
+quoted conclusion.
+28
+Return JSON: {"conclusion_quotes": ["..."], "core_checks": [{"index": 1, "status": "present", "basis": "..."}],
+"answer_strength": "association", "strength_ok": true, "strength_basis": "...", "status": "present", "basis": null}
+29
+M1
+ARICA Call 1: Evidence Planning
+A R I C A
+[SYSTEM PROMPT, STEPWISE QUESTIONS]
+1
+You answer a question about scientific figures in layers. Use the material provided. State each observation and the
+conclusion exactly as strongly as the results support, and no more strongly. Submit the answer with submit_answer,
+whose fields are: panels (a list of panel refs, e.g. "2C"), reads (a list, each with panel, look_at and sees), links (a list,
+each with panels - a JSON array of two lists, the panel refs taken from each of two different figures, e.g. [["2C"],
+["3D", "3E"]] - and implies: one or two sentences naming the observation taken from each figure's panels and what
+they show together, e.g. "The X in panel 2C and the Y in panels 3D and 3E together show Z"), conclusion (one
+sentence), reasoning (a detailed analysis: how the observations lead step by step to the conclusion, what each figure
+contributes, and what the results do not establish).
+2
+Each figure comes whole and again with a coordinate grid (0.1 steps of its width and height) for reading off boxes. You
+have two turns. Between them an instrument reads every panel you list - one reading per sub-plot, every comparison it
+shows stated - and measures each finding you record from the pixels, and code assembles the evidence map: the
+findings as signed effects between entities, and what they imply together across figures - chains through a shared entity
+(the readout of one experiment is the factor another manipulates), an effect replicated in another system or reversed by
+the opposite manipulation, an effect lost when another entity is removed, an association with a tested effect behind it,
+manipulations converging on one readout, and for every two figures that share a factor its readouts side by side - what
+changes in both, in one only, in neither.
+3
+Turn 1: call build_evidence_map with every panel the question needs (panels, each with its box and what the answer
+needs from it) and each finding the answer draws on, one per comparison, in every panel the question needs: what is
+manipulated or compared, against what, what is read out and how it changes, in which system and background. Name
+each entity - gene, protein, drug, cell type, state, phenotype - one way in all findings, so that the findings of different
+figures meet where they share one. Add any regions you want to see sharply as views.
+4
+Turn 2: call submit_answer, with the evidence map, the measurements and the instrument's readings in view (where a
+measurement or a reading disagrees with what you see in the figure, go by the figure). The instrument's readings go
+5
+34
+
+
+M1
+ARICA Call 1: Evidence Planning (continued)
+A R I C A
+into the answer's reads after your own: give in drop the ids of readings that are wrong, and in reads what the question
+needs that the readings lack. The answer is not limited to the recorded findings.
+[SYSTEM PROMPT, DIRECT QUESTIONS]
+6
+You answer a question about scientific figures. Use the material provided, if any. State each result and the conclusion
+exactly as strongly as the results support, and no more strongly: add no mechanism, generalization, necessity or
+certainty the results do not establish, and do not hedge what they do establish. Submit the answer with submit_answer,
+whose fields are answer (the key result of each figure the question names, one sentence each), conclusion (the
+conclusion the figures jointly support, in one sentence) and reasoning (a detailed analysis: how the observations lead
+step by step to the conclusion, what each figure contributes, and what the results do not establish).
+7
+Each figure comes whole and again with a coordinate grid (0.1 steps of its width and height) for reading off boxes. You
+have two turns. Between them an instrument reads every panel you list - one reading per sub-plot, every comparison it
+shows stated - and measures each finding you record from the pixels, and code assembles the evidence map: the
+findings as signed effects between entities, and what they imply together across figures - chains through a shared entity
+(the readout of one experiment is the factor another manipulates), an effect replicated in another system or reversed by
+the opposite manipulation, an effect lost when another entity is removed, an association with a tested effect behind it,
+manipulations converging on one readout, and for every two figures that share a factor its readouts side by side - what
+changes in both, in one only, in neither.
+8
+Turn 1: call build_evidence_map with every panel the question needs (panels, each with its box and what the answer
+needs from it) and each finding the answer draws on, one per comparison, in every panel the question needs: what is
+manipulated or compared, against what, what is read out and how it changes, in which system and background. Name
+each entity - gene, protein, drug, cell type, state, phenotype - one way in all findings, so that the findings of different
+figures meet where they share one. Add any regions you want to see sharply as views.
+9
+Turn 2: call submit_answer, with the evidence map, the measurements and the instrument's readings in view (where a
+measurement or a reading disagrees with what you see in the figure, go by the figure). The answer is not limited to the
+recorded findings.
+10
+[USER MESSAGE]
+11
+Question: {question}
+12
+[for each figure] Fig. {number}: [figure image]
+13
+Fig. {number} with a coordinate grid: [figure image with a coordinate grid]
+14
+[TOOLS]
+15
+build_evidence_map (M2), submit_answer (M3)
+16
+M2
+ARICA Tool: build_evidence_map
+A R I C A
+[TOOL]
+1
+{
+2
+"type": "function",
+3
+"name": "build_evidence_map",
+4
+"description": "List every panel the answer draws on and record the findings, one per comparison. After this turn an
+instrument reads each listed panel from the original pixels - one reading per sub-plot, every comparison it shows
+stated - and reads each finding's comparison; code places the findings in an evidence map and works out what the
+findings of different figures imply together; all of it returns with your next turn, with the views.",
+5
+"strict": true,
+6
+"parameters": {
+7
+"type": "object",
+8
+"properties": {
+9
+35
+
+
+M2
+ARICA Tool: build_evidence_map (continued)
+A R I C A
+"panels": {
+10
+"type": "array",
+11
+"description": "every panel the answer draws on, each with its box and what the answer needs from it",
+12
+"items": {
+13
+"type": "object",
+14
+"additionalProperties": false,
+15
+"required": ["figure", "panel", "box", "needs"],
+16
+"properties": {
+17
+"figure": {"type": "integer"},
+18
+"panel": {"type": "string", "description": "the panel ref with its figure number, e.g. 2C"},
+19
+"box": {"type": "array", "items": {"type": "number"}, "description": "[x1, y1, x2, y2] fractions of the
+figure enclosing the panel with its labels"},
+20
+"needs": {"type": "string", "description": "the sub-plots, groups or conditions of this panel the answer
+needs, in a few words"}
+21
+}
+22
+}
+23
+},
+24
+"findings": {
+25
+"type": "array",
+26
+"items": {
+27
+"type": "object",
+28
+"additionalProperties": false,
+29
+"required": ["figure", "panel", "box", "kind", "condition", "comparator", "factor", "factor_change",
+"readout", "measure", "effect", "system", "background", "background_change"],
+30
+"properties": {
+31
+"figure": {"type": "integer"},
+32
+"panel": {"type": "string", "description": "the panel ref with its figure number, e.g. 2C"},
+33
+"box": {"type": "array", "items": {"type": "number"}, "description": "[x1, y1, x2, y2] fractions of the
+figure enclosing the panel with its axis labels and legend"},
+34
+"kind": {"type": "string", "enum": ["perturbation", "group or state comparison", "association", "time
+course"]},
+35
+"condition": {"type": "string", "description": "the condition, group or series compared, as labelled in the
+panel"},
+36
+"comparator": {"type": "string", "description": "what it is compared with, as labelled in the panel"},
+37
+"factor": {"type": "string", "description": "the entity manipulated, or the state or group that differs: its
+short name only (a gene, protein, drug, cell type or disease state, e.g. IL1B, MYCN, metastasis), the same
+in every finding; for a drug, antibody or ligand, the target it acts on where the figure names one (a
+P2Y14R antagonist: P2Y14R, loss), so that pharmacological and genetic manipulations of one target
+meet; where, when and how go in system and measure"},
+38
+"factor_change": {"type": "string", "enum": ["loss (knockout, knockdown, inhibition, deletion,
+mutation)", "gain (overexpression, activation, treatment, addition)", "state or group against its
+reference"]},
+39
+"readout": {"type": "string", "description": "the entity or phenotype read out: its short name only (e.g.
+IL6, tumour weight, granule cell maturation), the same in every finding and the same as where it is
+another finding's factor; cell type, time and assay go in measure"},
+40
+"measure": {"type": "string", "description": "how the readout is measured in this panel (assay, axis,
+unit)"},
+41
+"effect": {"type": "string", "enum": ["increased", "decreased", "no change", "mixed"], "description": "the
+readout's change in the condition against the comparator, as you read it"},
+42
+"system": {"type": "string", "description": "cells, tissue, organism or cohort"},
+43
+36
+
+
+M2
+ARICA Tool: build_evidence_map (continued)
+A R I C A
+"background": {"type": "string", "description": "an entity whose change is held throughout this
+comparison (e.g. the knockout both groups carry), or empty"},
+44
+"background_change": {"type": "string", "enum": ["none", "loss (knockout, knockdown, inhibition,
+deletion, mutation)", "gain (overexpression, activation, treatment, addition)"]}
+45
+}
+46
+}
+47
+},
+48
+"views": {
+49
+"type": "array",
+50
+"description": "regions to see sharply in your next turn (labels, small marks)",
+51
+"items": {
+52
+"type": "object",
+53
+"additionalProperties": false,
+54
+"required": ["figure", "box", "why"],
+55
+"properties": {
+56
+"figure": {"type": "integer"},
+57
+"box": {"type": "array", "items": {"type": "number"}},
+58
+"why": {"type": "string"}
+59
+}
+60
+}
+61
+}
+62
+},
+63
+"required": ["panels", "findings", "views"],
+64
+"additionalProperties": false
+65
+}
+66
+}
+67
+M3
+ARICA Tool: submit_answer
+A R I C A
+[TOOL, STEPWISE QUESTIONS]
+1
+{
+2
+"type": "function",
+3
+"name": "submit_answer",
+4
+"strict": true,
+5
+"description": "Submit the layered answer. Call it once, at the end.",
+6
+"parameters": {
+7
+"type": "object",
+8
+"properties": {
+9
+"panels": {"type": "array", "items": {"type": "string"}},
+10
+"reads": {
+11
+"type": "array",
+12
+"items": {
+13
+"type": "object",
+14
+"additionalProperties": false,
+15
+"required": ["panel", "look_at", "sees"],
+16
+"properties": {"panel": {"type": "string"}, "look_at": {"type": "string"}, "sees": {"type": "string"}}
+17
+}
+18
+},
+19
+37
+
+
+M3
+ARICA Tool: submit_answer (continued)
+A R I C A
+"links": {
+20
+"type": "array",
+21
+"items": {
+22
+"type": "object",
+23
+"additionalProperties": false,
+24
+"required": ["panels", "implies"],
+25
+"properties": {
+26
+"panels": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "two
+lists: the panel refs taken from each of two different figures"},
+27
+"implies": {"type": "string"}
+28
+}
+29
+}
+30
+},
+31
+"conclusion": {"type": "string"},
+32
+"reasoning": {"type": "string"},
+33
+"drop": {"type": "array", "items": {"type": "string"}, "description": "ids of the instrument's readings that are
+wrong (r1, r2, ...)"}
+34
+},
+35
+"required": ["panels", "reads", "links", "conclusion", "reasoning", "drop"],
+36
+"additionalProperties": false
+37
+}
+38
+}
+39
+[TOOL, DIRECT QUESTIONS]
+40
+{
+41
+"type": "function",
+42
+"name": "submit_answer",
+43
+"strict": true,
+44
+"description": "Submit the answer. Call it once, at the end.",
+45
+"parameters": {
+46
+"type": "object",
+47
+"additionalProperties": false,
+48
+"required": ["answer", "conclusion", "reasoning"],
+49
+"properties": {
+50
+"answer": {
+51
+"type": "array",
+52
+"description": "one item per figure the question names",
+53
+"items": {
+54
+"type": "object",
+55
+"additionalProperties": false,
+56
+"required": ["figure", "result"],
+57
+"properties": {"figure": {"type": "string", "description": "e.g. Fig. 2"}, "result": {"type": "string"}}
+58
+}
+59
+},
+60
+"conclusion": {"type": "string"},
+61
+"reasoning": {"type": "string"}
+62
+}
+63
+}
+64
+}
+65
+38
+
+
+M4
+ARICA Call 2: Adaptive Reading
+A R I C A
+[SYSTEM PROMPT]
+1
+You read comparisons from panels of biomedical research figures. Return only JSON.
+2
+[USER MESSAGE]
+3
+The images are panels cropped from the figures of one paper, each labelled, then each whole figure, small, for context.
+4
+For each comparison below, read its panel: the value of the condition and of the comparator for the readout, as plotted
+or printed (read off the axis), or what is seen where the panel is an image; the direction of the condition against the
+comparator (higher, lower, no change, mixed); and the significance mark of that comparison as shown ("none shown"
+if there is none); and whether the comparison is like for like (matched): true when the comparator is the same
+measurement under the comparator condition - in this panel or an adjacent sub-panel of the same figure, or plotted as a
+difference, ratio, fold change, enrichment or score against it; false only when the comparator is a different quantity (a
+total against a subset, newly arising events against pre-existing ones), an expected or hypothetical value, or the panel is
+a schematic with nothing measured. Read each one as the panel shows it.
+5
+{comparisons}
+6
+Also read each of these panels, one reading per sub-plot it contains (a row or column of images under another stain or
+marker is a sub-plot of its own):
+7
+{panels}
+8
+For each sub-plot give assay - which of these it is, read as it says:
+9
+quantitative plot - bar, box, violin, dot, line, dose-response, time-course or survival plot: each group against each
+comparator it is plotted or marked against, with the direction and the mark; groups that look alike stated as
+comparable; a difference seen without a test stated as seen, with no test shown; the order of all the groups; the trend
+over doses or time; a combination against each of its single agents
+10
+composition plot - stacked bar, pie or proportion plot: each bar's classes with their counts or shares as printed, the
+totals and the largest class; how each class's share differs between the bars
+11
+image - micrograph, histology, immunostaining, in situ or live imaging: what each stain, channel, arrow, arrowhead
+or outline marks; in each group, the signal's intensity and the number, size or volume, shape and location of the
+marked structures, and the feature each kind of arrow points to; each group against its control; where samples of one
+group differ, how many carry the feature
+12
+gel or blot - western, native or DNA gel, EMSA or dot blot: what each lane contains; each band's identity, by its
+label or by migrating with a control or marker lane; across the lanes, which bands appear, weaken, shift or vanish,
+and whether a change is partial or complete along a dose or titration series; the loading control
+13
+heat map or logo - heat map, matrix, sequence logo or alignment: for each row or group, which columns are high and
+how many; the groups compared on the number, spread and variability of their high columns and on the columns
+they share; in a logo, how conserved each group's positions are, against every other group
+14
+tree or clustering - phylogeny, dendrogram, clustering or embedding (UMAP, tSNE): which coloured classes each
+named branch, clade or cluster holds; which classes recur in several branches; where the groups sit and which
+clusters they share; the counts printed
+15
+genome-wide plot - Manhattan, eQTL, genome-position scatter or track: where the points or peaks fall (on the
+diagonal - local - or off it - distant; by chromosome), which outnumber which, the loci named
+16
+gene or structure model - gene, transcript, protein or construct diagram: the elements marked (exons, introns,
+junctions, domains, mutations) and which of them the species or constructs shown share
+17
+flow cytometry - flow plot: the gate, the percentage in it for each group, each group against its control
+18
+scatter or correlation - two measures against each other: the direction and strength of the relation, r or p as printed,
+the points or groups that lie apart
+19
+schematic or table - what it states, and the numbers printed
+20
+look_at - where in the panel to look: the sub-plot by its title or label, its axis or what it shows, the groups or conditions
+by their labels and any colour, marker, arrow or line that picks them out; takeaway - what the sub-plot shows across all
+its groups, in one sentence, as one reading this kind of assay states it; and sees - what is seen there, read as its assay is
+read, every comparison it shows stated, with the qualifiers printed on it (tissue, dose, frequency, n, counts such as
+15/17). In plain words; a value may support a statement but does not replace it. Read each as shown.
+21
+39
+
+
+M4
+ARICA Call 2: Adaptive Reading (continued)
+A R I C A
+Return JSON: {"comparisons": [{"id": "e1", "value": "...", "comparator_value": "...", "direction": "lower", "mark":
+"**", "matched": true, "seen": "..."}], "readings": [{"panel": "2C", "subplot": "...", "assay": "quantitative plot",
+"look_at": "...", "takeaway": "...", "sees": "..."}]}
+22
+[for each panel] Image {k}: Fig. {panel} [panel image]
+23
+[for each figure] Fig. {number} (whole, for context): [figure image]
+24
+[LINES OF {comparisons}]
+25
+Comparison {id} - Fig. {panel} (image {k}): {condition} against {comparator}, readout: {measure}, in {system}; both
+carry: {background}.
+26
+[LINES OF {panels}]
+27
+Fig. {panel} (image {k}) - of interest: {needs}
+28
+M5
+ARICA Call 3: Answer Generation
+A R I C A
+[SYSTEM PROMPT AND TOOLS]
+1
+as in M1
+2
+[RETURNED FOR build_evidence_map]
+3
+[not recorded] Fig. {panel}: needs one of the figures {figures}, a panel of it and a 4-number box
+4
+[not recorded] Fig. {panel}: at most {n} findings
+5
+Evidence map. Findings (signed effect of the factor on the readout: + raises, - lowers, 0 no effect):
+6
+{id} [{sign}] {finding}{measured}
+7
+Entities that findings of different figures share: {entities}
+8
+Figures whose findings share no entity with another figure's: {figures}
+9
+What the findings of different figures imply together:
+10
+{k}. {type}: {inference}
+11
+What the figures establish together - how strongly each inference above links its figures:
+12
+{k}. {type} (Fig. {figures}): {strength}
+13
+The conclusion states what the figures establish together, which no single figure's result states; each figure's own result
+is already in the answer's other fields. It claims each link across figures as strongly as listed here, and no more strongly.
+14
+15
+{id} [Fig. {panel}, {subplot}; {assay}] look at: {look_at} - sees: {takeaway}. {sees}
+16
+[for each view] Fig. {figure}, region {box}: overview (magenta = this view), then the view. [figure image, region
+outlined] [region image]
+17
+[{strength}]
+18
+the direct test contradicts the route - no route through the shared entity
+19
+a route through the shared entity, tested by removing it
+20
+each step as its own figure shows it; that the factor acts through the shared entity is not tested - the steps fit together
+21
+an effect that needs the removed entity, tested by removing it
+22
+a co-variation across the figures - no factor in them was manipulated
+23
+an effect of {factor}, tested in each figure{where}
+24
+the effect of each manipulated factor, in the figure that tests it; how the factors connect is not tested
+25
+an effect only where the factor was manipulated{where}; across the figures, a co-variation
+26
+Reader observations with their assigned reading skills:
+40

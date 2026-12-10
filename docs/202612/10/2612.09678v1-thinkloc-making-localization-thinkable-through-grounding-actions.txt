@@ -1,0 +1,2870 @@
+ThinkLoc: Making Localization Thinkable through Grounding Actions
+Xiangxuan Ren1 Pin Tang1 Guoqing Wang1 Liping Hou2 Haifeng Tu3 Guodongfang Zhao2 Chao Ma1*
+1MoE Key Lab of Artificial Intelligence, AI Institute, Shanghai Jiao Tong University
+2Huawei Technologies Ltd.
+3Harbin Institute of Technology
+{bunny renxiangxuan, pin.tang, guoqing.wang, chaoma}@sjtu.edu.cn
+{houliping1, zhaoguodongfang}@huawei.com
+haifengtu@stu.hit.edu.cn
+Project page: https://thinkloc.github.io
+Reasoning Improves Image Understanding
+Reasoning Improves Precise Localization
+<delete>
+<end>
+<mv2>
+<add>
+Reasoning-to-Coordinate Collapse
+Semantic
+Space
+Semantic
+Space
+Localization
+Space
+white car
+already matches
+red car
+right 
+<move>
+understand
+the scene
+reason about
+relations
+identify
+the target
+Oh, I see a bus 
+right 
+driving scene 
+traffic lane
+white car
+red car
+<mv-3>
+move b1’s left edge 
+0%
+20%
+40%
+60%
+80%
+100%
+ReasonSeg-val
+50%
+35%
+15%
+0%
+20%
+40%
+60%
+80%
+100%
+RefCOCO-val*
+57%
+27%
+16%
+Qwen2.5
+-VL-7B
+InternVL3
+-8B
+Qwen2.5
+-VL-72B
+Reasoning Error
+Localization Error
+Others (e.g., format errors, output failure)
+Qwen2.5
+-VL-7B
+InternVL3
+-8B
+Qwen2.5
+-VL-72B
+48%
+13%
+39%
+45%
+20%
+35%
+53%
+17%
+52%
+15%
+33%
+30%
+Q: Find the white bus to the right of the red car. 
+(ii) Correct Reasoning, Incorrect Region
+(i) Incorrect Image Understanding
+Reasoning Shapes Coordinates 
+(x₁, y₁, x₂, y₂)
+IoU=0.4
+IoU=0.9
+“...The target is the white car
+in the left lane....”
+“...a white bus appears
+ at the far right of the image...”
+(iii) Correct Reasoning, Incorrect Boundary
+“...I see a white bus
+to the right of the red car...”
+ 
+1: Correct Semantic Reasoning
+2: Incorrect Coordinate Prediction
+ 
+ 
+1: Correct Semantic Reasoning
+2: Correct Coordinate Prediction
+Figure 1. Top: Grounding error analysis reveals Reasoning-to-Coordinate Collapse: even with correct semantic reasoning, models often
+localize the incorrect region or produce inaccurate boundaries. Bottom: ThinkLoc brings localization into the reasoning process, enabling
+semantic understanding and coordinate formation to evolve together and allowing reasoning to shape precise localization.
+Abstract
+Reasoning has become fundamental to modern Vision-
+Language Models (VLMs), extending visual understanding
+beyond direct prediction. In visual grounding, however, rea-
+soning remains largely semantic, leaving precise localization
+outside the reasoning process. We term this gap Reasoning-
+to-Coordinate Collapse: VLMs can identify the correct tar-
+get yet still predict inaccurate coordinates because localiza-
+tion is not explicitly modeled during reasoning. We present
+ThinkLoc, a paradigm that makes localization itself an ex-
+plicit part of reasoning. ThinkLoc represents localization
+updates as executable grounding primitives and carries the
+evolving localization throughout the reasoning trajectory,
+enabling VLMs to reason over and act on coordinates along-
+side semantic interpretation. To optimize this reasoning
+process, we examine the visual evidence that guides localiza-
+tion. We find that the emphasis shifts from object interiors
+during initial localization to boundary evidence during sub-
+sequent coordinate updates. This observation motivates
+E²RPO, which combines geometric progress with counter-
+factual evidence attribution to assign credit to grounding
+actions. Extensive experiments across visual grounding tasks
+show the effectiveness of ThinkLoc, with particularly notable
+improvements in precise localization under strict localization
+criteria. These results highlight the potential of localization-
+space reasoning for broader systems where precise spatial
+grounding is critical.
+1. Introduction
+Reasoning has become a defining capability of modern large
+models, enabling them to solve complex problems through
+iterative inference [12, 45, 52, 61, 67]. In vision-language
+models (VLMs), such reasoning extends visual understand-
+arXiv:2612.09678v1  [cs.CV]  6 Dec 2026
+
+
+ing beyond direct prediction by progressively gathering and
+integrating visual evidence [4, 10, 15, 27, 38, 42, 55, 63].
+Visual grounding provides a natural setting for studying this
+capability, as it requires models to identify a referred target
+and precisely localize it in an image [8, 17, 23, 30, 57, 68].
+Existing reasoning-based grounding methods primarily fo-
+cus on understanding the target through scene context, object
+attributes, and spatial relations [3, 5, 24, 34, 36, 50]. How-
+ever, identifying the correct target does not necessarily yield
+accurate coordinates. While semantic understanding ben-
+efits from explicit reasoning, precise localization remains
+largely an implicit prediction. How can reasoning directly
+contribute to coordinate formation?
+To investigate this question, we examine how reasoning
+relates to localization accuracy. Our error analysis in Fig. 1
+reveals a recurring failure mode: models correctly identify
+the referred target and reason about its visual properties,
+yet still produce inaccurate coordinates. We term this mis-
+match Reasoning-to-Coordinate Collapse, where successful
+semantic reasoning fails to translate into precise localiza-
+tion. Recent methods attempt to address localization errors
+through iterative visual interaction, gathering additional ob-
+servations to refine predictions [6, 31, 51, 74]. However, as
+illustrated in Fig. 2, these methods largely rely on renewed
+visual interpretation, with coordinates predicted at the end
+of each reasoning round. Consequently, reasoning remains
+focused on interpreting refreshed visual observations, while
+coordinate formation remains largely implicit: VLMs are ef-
+fectively thinking in semantics while still guessing in pixels.
+In this work, we rethink chain-of-thought reasoning for
+visual grounding by making localization itself an explicit part
+of the reasoning trace. Our key insight is that VLMs should
+leverage their reasoning capabilities not only to identify
+the target, but also to reason about how its coordinates
+are formed, rather than treating them as mere numerical
+outputs of semantic understanding. We introduce ThinkLoc,
+a paradigm in which semantic reasoning and coordinate
+formation evolve jointly within a unified reasoning trajectory.
+This perspective raises three key challenges:
+First, how can coordinate formation be explicitly repre-
+sented in reasoning? Our analysis shows that relative updates
+provide a more effective formulation by explicitly specify-
+ing the direction and magnitude of each correction. This
+motivates us to formulate localization updates as thought
+primitives, instantiated through executable grounding ac-
+tions, including <move>, <add>, and <delete>. These
+primitives allow the model to reason about and directly mod-
+ify its coordinates, turning localization refinement into an
+explicit part of reasoning.
+Second, how can coordinate formation evolve alongside
+semantic reasoning? One possible approach is to alternate
+between semantic reasoning and coordinate updates through
+multi-turn visual interaction. However, repeatedly revis-
+iting the image incurs substantial computational overhead.
+More importantly, our analysis reveals that longer interaction
+chains can compound localization errors across rounds. Thin-
+kLoc instead integrates semantic reasoning and grounding
+actions into a single autoregressive trajectory under a shared
+visual context. This allows each coordinate update to build
+on the preceding localization state without repeated visual
+encoding, enabling more efficient and accurate refinement.
+Third, how can the model learn to make effective coor-
+dinate corrections? Making localization updates explicit
+does not guarantee improved localization accuracy. Beyond
+geometric progress, our analysis reveals a shift in sensitiv-
+ity to visual evidence, from object interiors when propos-
+ing a box to object boundaries when adjusting its coordi-
+nates. This motivates E2RPO, which extends GRPO [45] by
+combining route-level geometric utility with counterfactual
+edge-evidence attribution. These signals encourage accurate
+coordinate refinement grounded in relevant visual evidence.
+Extensive experiments across diverse visual grounding
+benchmarks demonstrate the effectiveness of ThinkLoc, with
+particularly pronounced gains under strict localization crite-
+ria. We further show that the benefits of localization-aware
+reasoning extend to multi-turn visual understanding and
+localization-sensitive tasks in robotics and autonomous driv-
+ing, where precise grounding is critical for reliable interac-
+tion and control.
+Our contributions are summarized as follows:
+• We identify Reasoning-to-Coordinate Collapse, revealing
+a persistent gap between semantic reasoning and precise
+coordinate prediction, and motivating localization as an
+explicit part of reasoning.
+• We introduce ThinkLoc, a paradigm that formulates
+grounding actions as thought primitives, enabling seman-
+tic and coordinate reasoning within a single autoregressive
+trajectory without repeated visual interaction.
+• We reveal a shift in visual evidence from object interiors to-
+ward boundaries during localization reasoning and develop
+E2RPO to optimize geometric progress and action-relevant
+visual evidence through counterfactual verification.
+2. Related Work
+Reasoning-enhanced visual grounding. Inspired by Chain-
+of-Thought reasoning [61], recent methods incorporate rea-
+soning to improve visual grounding [5, 7, 38, 40, 66, 72, 75].
+R1-style approaches further enhance grounding through ver-
+ifiable rewards [3, 19, 22, 34–36, 46, 56]. Grounded CoT
+methods interleave reasoning with visual evidence or co-
+ordinates [63, 71, 73], while VGent [24] separates seman-
+tic reasoning from box selection. Other studies investigate
+grounding through visual attention [23, 64] or expose lim-
+itations in fine-grained localization [17, 30]. Despite these
+advances, coordinates are typically treated as direct predic-
+tions or grounding evidence, rather than explicit changes to
+
+
+I, q
+<think>
+(x1 , y1 , x2 , y2 )
+B
+(a)  Single-Turn Reasoning
+I, q
+<think>
+<think>
+(x1 , y1 , x2 , y2 )
+B0
+(x1 , y1 , x2 , y2 )
+Bt+1
+I0
+It+1
+(b)  Multi-Turn Interaction
+I, q
+ThinkLoc
+Semantic Axis
+(<think>)
+Localization Axis
+(<move>...<delete>)
+Joint
+Evolution
+(x1 , y1 , x2 , y2 )
+Bt+1
+B0
+<think>
+<move>
+<think>
+<end>
+(c)  Ours 
+Verifiable Localization Reasoning
+Plug-and-play Correction
+Single Visual Encoding
+Figure 2. (a) Single-turn methods predict coordinates after semantic reasoning. (b) Multi-turn methods refine localization via visual feedback
+but keep coordinates implicit. (c) ThinkLoc models coordinate changes as explicit reasoning primitives within a unified trajectory.
+the current localization. ThinkLoc instead formulates coor-
+dinate corrections as executable thought primitives, allowing
+semantic reasoning and localization to evolve jointly.
+Iterative localization.
+Prior work improves ground-
+ing through successive localization updates [32, 49].
+GETok [43] refines grid-based proposals with relative off-
+sets. Ground-R1 [6] and IVT [54] obtain new visual observa-
+tions through cropping and rendering, respectively. Related
+iterative strategies appear in reasoning segmentation and
+part-level grounding [11, 14, 40, 51, 78] and in visual rea-
+soning [20, 31, 37, 74]. CoEvolve [48] refines coordinate
+fields with a separate bidirectional editor. ThinkLoc instead
+integrates successive coordinate corrections with semantic
+reasoning within a single autoregressive trajectory, avoiding
+repeated visual encoding (Fig. 2).
+Policy optimization for grounded reasoning. Recent meth-
+ods improve credit assignment beyond response-level re-
+wards through process supervision and token-level opti-
+mization [9, 13, 41, 65, 70]. For multimodal reasoning,
+PAPO [60] encourages visual dependence, while SRPO [21]
+introduces structured credit assignment. Ground-R1 [6],
+ViGoRL [44], and VisionCoach [28] further incorporate vi-
+sual grounding into reinforcement learning. However, these
+approaches do not explicitly optimize the boundary evidence
+required for precise coordinate corrections. E2RPO instead
+combines route-level geometric credit with counterfactual
+attribution to target-boundary evidence.
+3. Methods
+3.1. Preliminary Analysis
+In this work, we seek to understand how reasoning can im-
+prove localization toward precise coordinates. Human lo-
+calization provides a useful intuition: precise boundaries
+are often established through successive corrections to a cur-
+rent spatial hypothesis. We therefore first train a multi-turn
+grounding framework that realizes this progressive localiza-
+tion process, revealing two key observations:
+First, effective coordinate corrections depend on both direc-
+tion and magnitude. At step t, a correction can be represented
+either by regenerating the next box Bt+1 or by predicting a
+relative update δt = Bt+1 −Bt. To analyze the geometry of
+these corrections, let et = B∗−Bt denote the residual to
+the ground-truth box B∗. After normalizing both vectors by
+the current box dimensions, we characterize each correction
+by its directional alignment cos θt =
+⟨et,δt⟩
+∥et∥2∥δt∥2 and relative
+magnitude αt = ∥δt∥2
+∥et∥2 . The normalized reduction in squared
+coordinate error is
+Gt = ∥et∥2
+2 −∥et −δt∥2
+2
+∥et∥2
+2
+= cos2 θt −(αt −cos θt)2.
+(1)
+Thus, a positive geometric gain requires both a correct direc-
+tion (cos θt > 0) and an appropriate magnitude (0 < αt <
+2 cos θt). Fig. 3 (left) visualizes predicted corrections in this
+direction-magnitude space, where each blue point represents
+one coordinate update. Compared with absolute regenera-
+tion, relative prediction concentrates more corrections in the
+effective region, indicating that explicitly modeling coordi-
+nate changes leads to more reliable spatial updates.
+Second, localization can improve without repeatedly refresh-
+ing visual observations. Multi-turn grounding typically cou-
+ples two processes: updating the visual observation and
+correcting the current localization,
+It+1 = R(It, Bt),
+Bt+1 = U(It+1, q, Bt),
+(2)
+where R refreshes the visual observation and U updates the
+localization. To isolate their effects, we compare multi-turn
+interaction with successive corrections under a fixed visual
+context. As shown in Fig. 3 (right), substantial localization
+gains are retained without observation refresh, whereas ad-
+ditional interaction rounds yield diminishing gains and can
+introduce erroneous corrections. These findings suggest that
+localization can evolve over shared visual evidence with-
+out repeatedly encoding the image. Together, they motivate
+ThinkLoc to compose explicit relative localization updates
+within a single autoregressive reasoning trajectory.
+
+
+∆ IoU
+step 2 
+step 4 
+∆ IoU
+Single-turn
+Multi-turn
+α = 2 cos θ
+α = cos θ
+Effective 
+correction
+Wrong direction
+(cos θ < 0)
+cos θ  (direction alignment)
+Overshoot
+(α > 2 cos θ)
+α  (relative update magnitude)
+cos θ  (direction alignment)
+α = 2 cos θ
+α = cos θ
+Wrong direction
+(cos θ < 0)
+Overshoot
+(α > 2 cos θ)
+Effective 
+correction
+Absolute Regeneration
+Relative Changes
+turn 2 
+turn 4
+Figure 3. Geometric analysis of progressive localization. Left: Each blue point represents a predicted coordinate correction, characterized
+by directional alignment (cos θ) and relative magnitude (α). Shaded regions distinguish wrong-direction, overshooting, and effective
+corrections. Relative updates yield more corrections in the effective region than absolute regeneration. Right: Distributions of localization
+improvement (∆IoU) under single-turn reasoning and multi-turn visual interaction. Violin width indicates sample density.
+3.2. Problem Formulation
+ThinkLoc augments semantic reasoning with an explicit lo-
+calization axis, along which the current localization evolves
+throughout the reasoning trajectory. At step t, the preceding
+reasoning τ<t and current localization Bt jointly determine
+a localization action
+at ∼πθ(· | I, q, Bt, τ<t),
+Bt+1 = E(Bt, at),
+at ∈Aloc,
+(3)
+where at explicitly describes how the localization should
+evolve and E executes this transition in coordinate space. In
+this way, semantic interpretation and coordinate formation
+evolve within the same reasoning process as shown in Fig. 4.
+Localization reasoning primitives. We instantiate the lo-
+calization axis with four types of grounding actions: Aloc =
+Amove ∪Aadd ∪Adelete ∪Aend. Specifically, <move>
+adjusts box boundaries, <add> creates a new localization
+using the backbone’s native box representation, <delete>
+removes an existing localization, and <end> terminates the
+current route. For <move>, we define a discrete movement
+vocabulary Vmv = {<mv-K>, . . . , <mv0>, . . . , <mvK>},
+with geometrically spaced displacement levels Ψ
+=
+{0, ±ϵ, ±2ϵ, . . . , ±2K−1ϵ}, where ϵ
+=
+0.003.
+Each
+<move> selects a displacement for each box boundary,
+scaled by the corresponding box width or height. This ge-
+ometric spacing preserves fine-grained precision for small
+corrections while covering large displacements with a com-
+pact vocabulary, enabling efficient localization updates.
+Data curation. Existing grounding CoT data provide little
+guidance on how an imperfect localization should evolve.
+To bridge this gap, we develop an automated pipeline that
+converts standard grounding annotations into localization-
+space reasoning trajectories. For each sample, we first obtain
+initial localizations from a frozen grounding model, provid-
+ing realistic starting points that reflect inference-time errors.
+Each prediction is matched to the ground-truth instance with
+the highest IoU. Predictions with very low overlap are re-
+Q：The bus that is almost out of view.
+00 Initial proposal
+01 Delete
+02 Add
+03 Move
+The visible bus is now tightly covered. No further edits.
+Proposal
+Final
+ ⋯ The smaller red bus further down the 
+street appears partially out of view.  ⋯
+<box>345,136,458,260</box>
+⋯ The target is the large bus in the left 
+foreground. Add a coarse box around this 
+vehicle. ⋯
+<add><box>0,79,187,270</box></add>
+⋯ The top edge cuts into the bus. Move 
+it upward to cover the full height of the 
+vehicle. ⋯
+<mv0><mv-6><mv-5><mv0>
+GT
+Step
+IoU
+0
+0.0
+1 
+del.
+2
+0.82
+4
+0.99
+ ⋯ The query refers to the far-left bus. The 
+current box targets the wrong bus and must 
+be deleted. ⋯
+<delete>
+<end>
+...
+...
+Figure 4. Example of ThinkLoc reasoning. When the initial
+prediction targets the wrong bus, semantic reasoning identifies
+the correct target, guiding <delete> and <add> to recover its
+location and <move> to achieve precise boundary alignment. Thin-
+kLoc enables target reassessment and precise coordinate correction
+within a unified reasoning trajectory.
+placed through a <delete>-<add> route. For others, each
+box boundary is moved toward its target boundary using the
+largest available displacement <mv∗>. Finally, a multimodal
+teacher annotates concise <think> spans conditioned on
+the current localization and the prescribed next action.
+3.3. Policy Optimization: E2RPO
+Supervised fine-tuning teaches the model to imitate pre-
+defined correction trajectories, but does not explicitly ac-
+count for the geometric outcomes of its generated ac-
+tions. We therefore introduce E2RPO, extending GRPO [45]
+with route-level geometric credit and counterfactual edge-
+evidence attribution to optimize localization reasoning.
+
+
+Image
+Query
+Policy
+model
+π
+o1
+o2
+oG
+r1
+r2
+rG
+A1
+A2
+AG
+Geometric
+verifier
+Group norm.
+Response credit
+Action credit
+Policy
+update
+Interior mask
+<add>
+Boundary mask
+<move>
+πold
+Replay
+Masked
+Original
+Evidence Dependence E
+Positive
+routes only
+Evidence gate
+<think>
+<delete>
+<add>
+<move>
+<end>
+<mv3>
+<mv4>
+<mv-3>
+<mv2>
+<move> <mv3>
+<add>
+<end>
+<think>
+<think>
+Figure 5. ThinkLoc optimization with E2RPO. Two-level credit assignment guides the optimization: response-level credit evaluates the
+overall trajectory, while action-level credit couples geometric progress with evidence-aware signals via counterfactual attribution.
+3.3.1. Reward Design
+Localization reward. We evaluate both the initial and final
+localization to encourage accurate predictions throughout
+the reasoning trajectory. For each input xi = (Ii, qi) with
+ground-truth boxes B∗
+i , the policy samples K reasoning
+trajectories, indexed by j. Executing their grounding actions
+yields initial and final predictions bB0
+i,j and bBT
+i,j. We measure
+localization quality across multiple IoU thresholds:
+Q(B, B∗) =
+1
+|H|
+X
+η∈H
+Nη(B, B∗)
+max(|B|, |B∗|),
+Nη(B, B∗) =
+X
+(m,n)∈M
+I
+
+IoU(Bm, B∗
+n) ≥η
+
+.
+(4)
+Here, H = {0.5, 0.75, 0.9} and M denotes maximum-IoU
+matching between predictions and ground truth. The initial
+and final localization rewards are R0
+i,j = Q( bB0
+i,j, B∗
+i ) and
+RT
+i,j = Q( bBT
+i,j, B∗
+i ), respectively.
+Process reward.
+Final localization quality alone does
+not distinguish effective corrections from unnecessary or
+erroneous updates. We therefore evaluate the geometric
+utility Ui,j,r of each localization route r.
+For <add>
+and <delete>, utility measures whether the action cor-
+rectly adds or removes a target. For <move>, it combines
+boundary-wise directional correctness with realized localiza-
+tion progress:
+U move
+i,j,r = λdirDi,j,r + λprogΦi,j,r,
+Φi,j,r ∈{0, 0.25, 0.5, 1}.
+(5)
+Here, Di,j,r evaluates whether the predicted boundary move-
+ments follow the correct directions, while Φi,j,r quantizes
+their achieved geometric progress. The process reward Rproc
+i,j
+averages route utilities, assigning zero to unresolved routes.
+Overall reward. We combine initial localization quality, ge-
+ometric progress, and final accuracy to evaluate the complete
+trajectory:
+Ri,j = Fi,j
+ 1 + λ0R0
+i,j + λfinalRT
+i,j + λprocRproc
+i,j
+
+, (6)
+where Fi,j ∈{0, 1} indicates format validity.
+3.3.2. Route-Level Credit Assignment
+While the overall reward captures localization quality and
+geometric progress, standard GRPO assigns the same group-
+relative advantage to all tokens in a response, overlooking
+differences among localization routes. To provide more pre-
+cise credit assignment, we compute route-level advantages
+from their geometric utilities. For each prompt i, we pool
+the utilities of all active routes across K rollouts:
+Aroute
+i,j,r = Ui,j,r −µ(Pi)
+σ(Pi) + ϵ
+.
+(7)
+We assign Aroute
+i,j,r only to the corresponding localization-
+action tokens, while semantic reasoning tokens retain the
+response-level GRPO advantage. This distinguishes the con-
+tributions of individual spatial decisions while preserving
+supervision for the overall reasoning trajectory.
+3.3.3. Counterfactual Edge-Evidence Attribution
+Route-level advantage evaluates the geometric utility of lo-
+calization actions but does not account for their support-
+ing visual evidence. While existing perception-aware op-
+timization methods encourage general visual dependence,
+our analysis reveals a grounding-specific characteristic: ac-
+curate coordinate corrections exhibit stronger dependence
+on object-boundary evidence, whereas initial localization
+relies more on object-interior cues. This motivates us to ex-
+plicitly incorporate boundary-relevant evidence into policy
+optimization through counterfactual attribution.
+To measure this dependence, we compare the likelihood
+of generated actions under the original image Ii and a coun-
+terfactual image eIi,j, while keeping the reasoning trajectory
+
+
+Table 1. Referring expression comprehension at standard and stricter IoU thresholds. (a) Acc@0.5 (%) on standard splits, with Avg.
+over eight splits. (b) Split-averaged accuracy at stricter IoU thresholds. † indicates results reproduced under the same evaluation protocol.
+We score the boxes returned by the generated trajectory, using the state after the last valid action if decoding is truncated.
+Method (Acc@0.5)
+RefCOCO
+RefCOCO+
+RefCOCOg
+Avg.
+Val
+TestA
+TestB
+Val
+TestA
+TestB
+Val
+Test
+Grounding DINO-L [33]
+90.6
+93.2
+88.2
+82.8
+89.0
+75.9
+86.1
+87.0
+86.6
+Ground-R1 [6]
+92.9
+93.9
+88.0
+86.5
+90.8
+78.8
+90.1
+90.2
+88.9
+GETok-R1 [43]
+90.9
+93.6
+–
+87.1
+90.8
+–
+89.9
+89.2
+–
+DiG-8B [53]
+90.0
+91.9
+86.4
+84.2
+87.7
+77.6
+87.7
+88.0
+86.7
+VisionReasoner† [35]
+89.1
+91.0
+87.0
+85.0
+87.6
+78.8
+87.6
+88.5
+86.8
+Qwen2.5-VL-7B [2]
+90.0
+92.5
+85.4
+84.2
+89.1
+76.9
+87.2
+87.2
+86.6
+ThinkLoc-7B
+92.4
+94.5
+87.8
+88.0
+92.3
+81.6
+88.9
+88.2
+89.2
+Qwen3-VL-8B [1]
+92.0
+93.6
+87.9
+86.6
+91.2
+80.7
+88.8
+88.8
+88.7
+ThinkLoc-8B
+94.8
+95.1
+90.6
+89.5
+92.4
+83.6
+90.0
+90.3
+90.8
+Split-Avg. Acc@IoU
+@0.5
+@0.7
+@0.9
+@0.5
+@0.7
+@0.9
+@0.5
+@0.7
+@0.9
+Qwen2.5-VL-7B [2]
+89.3
+80.0
+53.5
+83.4
+73.7
+49.6
+87.2
+76.2
+52.0
+ThinkLoc-7B
+91.6
+82.8
+60.1
+87.3
+77.1
+56.4
+88.6
+80.8
+58.2
+∆(vs. Qwen2.5-VL-7B)
++2.3
++2.8
++6.6
++3.9
++3.4
++6.8
++1.4
++4.6
++6.2
+fixed. Specifically, we mask target interiors for credited
+<add> actions and narrow target-boundary bands for other
+eligible corrections, reflecting their distinct evidence require-
+ments. For efficiency, the selected regions within each roll-
+out are merged into a single counterfactual image. Let Ti,j,r
+denote the action-token positions of route r. We measure its
+evidence dependence by the change in action log-likelihood:
+Ei,j,r =
+1
+|Ti,j,r|
+X
+t∈Ti,j,r
+h
+log πold(yt | Ii, qi, y<t)
+−log πold(yt | eIi,j, qi, y<t)
+i
+.
+(8)
+A larger Ei,j,r indicates stronger dependence on the selected
+visual evidence, as removing it causes a greater reduction in
+action likelihood.
+However, evidence dependence alone does not guarantee
+an effective localization update. We therefore assign addi-
+tional credit only to routes with positive geometric utility
+and relative advantage:
+AE2
+i,j,r =
+
+Aroute
+i,j,r
+
++ 1[Ui,j,r > 0] (g(Ei,j,r) −1) ,
+(9)
+where g(E) ≥1 is a bounded nondecreasing function. The
+resulting evidence bonus is applied only to the corresponding
+localization-action tokens.
+4. Experiments
+4.1. Experimental Setup
+Benchmark settings. We evaluate ThinkLoc from three
+perspectives.
+(i) Precise localization assesses whether
+localization-space reasoning improves coordinate formation
+through referring expression comprehension (REC) and re-
+ferring expression segmentation (RES). (ii) Reasoning en-
+hancement integrates ThinkLoc into DeepEyes [76] to in-
+vestigate whether localization reasoning can further improve
+Table 2. Segmentation results. We report gIoU (%) on ReasonSeg
+and cIoU (%) on the RefCOCO-family splits. † indicates results
+reproduced under the same evaluation protocol as ThinkLoc.
+Method
+ReasonSeg
+RefC
+RefC+
+RefCg
+Val.
+Test
+TestA
+TestA
+Test
+Seg-R1 [69]
+58.6
+56.7
+78.7
+70.9
+71.4
+SAM-R1 [18]
+64.0
+60.2
+79.2
+74.7
+73.1
+VisionReasoner† [35]
+66.3
+63.6
+79.3
+72.2
+72.2
+ThinkLoc
+65.8
+64.6
+80.3
+77.2
+74.6
+Table 3. Performance on RealVLG. RealVLG targets robotic
+manipulation requiring precise localization.
+Method
+Seen
+Similar
+Novel
+gIoU
+cIoU
+gIoU
+cIoU
+gIoU
+cIoU
+Qwen2.5-VL-7B [2]
+56.8
+58.3
+57.3
+57.9
+55.6
+56.8
+RealVLG-R1 [29]
+88.0
+88.5
+83.4
+84.2
+84.6
+85.4
+RealVLG-R1 (GSPO) [29]
+89.0
+89.6
+86.4
+86.9
+88.5
+88.9
+ThinkLoc
+89.3
+89.6
+88.0
+88.5
+85.1
+85.8
+visual reasoning beyond grounding itself. (iii) Real-world
+spatial understanding evaluates ThinkLoc on RealVLG [29]
+and autonomous-driving scenarios, where precise spatial
+grounding is essential for perception and decision-making.
+Training details. ThinkLoc is built upon Qwen2.5-VL-
+7B [2] and Qwen3-VL-8B [1] and trained on NVIDIA A800
+80GB GPUs. Training consists of two stages. For SFT, rea-
+soning trajectories are automatically constructed from box
+annotations through our data pipeline. The tokenizer vocab-
+ulary is extended with localization-action tokens, with token
+embeddings and the LM head kept trainable. LoRA [16] is
+applied with r = 64 and α = 128. During reinforcement
+learning, E2RPO is implemented using verl [47], using a
+batch size of 16 and 8 rollouts per prompt. We use a learning
+
+
+Table 4. ThinkLoc for tool-augmented visual reasoning. ThinkLoc can be integrated into tool-interleaved visual reasoning through either
+task-specific training or lightweight tool-based correction. † marks our reproduction of DeepEyes using its official evaluation settings.
+Method
+V ∗Bench
+HR-Bench 4K
+HR-Bench 8K
+Attr.
+Spatial
+Overall
+FSP
+FCP
+Overall
+FSP
+FCP
+Overall
+DeepEyes† [76]
+91.3
+85.5
+89.0
+90.8
+56.0
+73.4
+85.3
+54.3
+69.8
+(a) + ThinkLoc (Training)
+91.3
+88.2
+90.1
+90.5
+56.8
+73.6
+86.5
+57.5
+72.0
+(b) + ThinkLoc (Corrector)
+92.2
+88.2
+90.6
+91.3
+56.8
+74.1
+85.8
+56.3
+71.0
+Table 5. Real-world driving case study. We evaluate ThinkLoc in challenging real-world traffic scenes, where visual targets are often small,
+distant, and densely distributed.
+Method
+IoU@0.25
+IoU@0.50
+IoU@0.75
+mIoU
+Count
+P
+R
+F1
+P
+R
+F1
+P
+R
+F1
+Qwen3-VL-8B
+66.97
+45.45
+54.15
+57.51
+39.03
+46.50
+33.23
+22.55
+26.87
+37.36
+33.73
+w. GRPO
+76.05
+79.48
+77.73
+72.25
+75.51
+73.84
+57.69
+60.29
+58.96
+57.44
+37.83
+ThinkLoc
+87.43
+72.35
+79.18
+84.28
+69.74
+76.32
+71.10
+58.84
+64.39
+61.78
+46.02
+rate of 10−6, weight decay of 0.01, and KL coefficient of
+0.01. The edge-evidence coefficient is linearly warmed up
+during the first 100 steps. We score the boxes returned by
+the generated trajectory, using the state after the last valid
+action if decoding is truncated.
+4.2. Main Results
+Precise grounding and segmentation transfer. As shown
+in Tab. 1, ThinkLoc consistently improves REC performance,
+with average gains of +2.6 and +2.1 points over Qwen2.5-
+VL-7B and Qwen3-VL-8B, respectively, at Acc@0.5. At the
+stricter IoU threshold of 0.9, ThinkLoc-7B gains +6.5 points
+over Qwen2.5-VL-7B, averaged across the three dataset-
+level split means. These results suggest that explicit lo-
+calization reasoning improves boundary accuracy beyond
+correctly identifying the referred target. Moreover, as shown
+in Tab. 2, using ThinkLoc-predicted boxes as prompts for
+SAM [26] yields competitive segmentation results without
+segmentation-specific training, indicating that improved co-
+ordinate accuracy can also benefit dense segmentation.
+Enhancing tool-augmented visual reasoning. Beyond im-
+proving grounding itself, we investigate whether explicit
+localization reasoning can enhance broader visual reasoning.
+As shown in Tab. 4, we integrate ThinkLoc into DeepEyes in
+two settings. In the setting (a), ThinkLoc is first trained with
+a dedicated localization reasoning stage before the DeepEyes
+pipeline, enabling localization reasoning to be incorporated
+into visual reasoning. This integration improves HR-Bench
+8K [59] by +2.2. Moreover, when applied as a plug-and-play
+corrector to a frozen DeepEyes model (b), ThinkLoc further
+improves V ∗Bench [62] by +1.6, demonstrating its potential
+as a generalizable localization component for existing visual
+reasoning agents without additional retraining.
+Generalization to real-world manipulation grounding.
+Precise localization is critical for robotic manipulation,
+where grounding errors can affect downstream object interac-
+tions. We evaluate ThinkLoc on RealVLG [29], a real-world
+grounding benchmark covering diverse scenarios. Using
+less than one-third of the original training data, ThinkLoc
+outperforms RealVLG-R1 (GRPO) across all splits, with the
+largest gains of +4.6 gIoU and +4.3 cIoU on Similar. These
+results demonstrate the effectiveness of ThinkLoc for precise
+grounding in challenging real-world settings.
+Real-world driving case study. We deploy ThinkLoc in a
+challenging autonomous-driving annotation setting, focus-
+ing on traffic-sign grounding where targets are small, distant,
+and densely distributed, making precise localization difficult.
+Evaluated on a real-world annotation set with 2,805 images
+and 11,131 annotated objects, ThinkLoc outperforms the
+GRPO baseline following the VisionReasoner [35] training
+recipe, achieving gains of up to +5.43 F1 and +4.34 mIoU.
+These results demonstrate the potential of localization evolu-
+tion for generating high-quality annotations by enabling box
+correction and redundant prediction removal.
+4.3. Ablation Studies and Analysis
+Representing localization primitives. Fig. 3 shows that
+relative updates reduce coordinate error more often than
+absolute-coordinate regeneration. On the 2,573-sample Re-
+fCOCOg val subset [35], raw pixel offsets raise Acc@0.9
+from 52.7% to 54.4% and reduce average correction steps
+from 4.2 to 3.4 (Tab. 7). Geometrically spaced move to-
+kens cover large displacements with a compact vocabulary
+and retain fine steps near zero, further raising Acc@0.9 to
+56.3% and reducing the average to 2.2 steps. With a factor
+of two between adjacent levels, the planner’s largest non-
+overshooting move removes over half of a boundary residual
+within the representable range (Supplementary Sec. 7.4).
+Single-trajectory vs. multi-turn localization. Fig. 3 shows
+that multi-turn interaction improves localization in early
+rounds, with diminishing gains and occasional degradation
+
+
+Fine-grained adjustment
+Spatial adjustment
+Proposal replacement
+Qwen3-VL-32B
+RefCOCO
+0
+1
+Step
+IoU
+0
+0.916
+1
+0.994
+0
+1
+2
+Step
+IoU
+0
+0.865
+1
+0.981
+2
+0.990
+0
+1 delete
+2
+3
+4
+Step
+IoU
+0
+0.000
+1 
+del.
+2
+0.781
+3
+0.952
+4
+0.987
+0
+1
+2
+Step
+IoU
+0
+0.822
+1
+0.860
+2
+0.900
+0
+1
+Step
+IoU
+0
+0.812
+1
+0.982
+0
+1 delete
+2
+3
+Step
+IoU
+0
+0.000
+1 
+del.
+2
+0.870
+3
+0.959
+RealVLG
+ThinkLoc
+Prediction
+GT
+Trajectory
+Final
+GT
+Missed
+Missed
+Missed
+Figure 6. Qualitative results. ThinkLoc corrects both imprecise boundaries and incorrect target selections (left), while reducing missed
+targets and improving box alignment in driving scenes (right).
+Table 6. Evidence masking ablation. Results on the fixed Ref-
+COCOg validation subset.
+Evidence strategy
+Acc@0.5 ↑
+Acc@0.9 ↑
+Route-level RL (no evidence credit)
+85.9
+55.3
+Random masking
+85.8
+55.7
+Interior masking
+86.2
+55.7
+Boundary-focused masking
+86.4
+56.3
+Table 7. Localization action representation. Results on the same
+2,573-sample RefCOCOg validation subset.
+Representation
+Avg. steps ↓
+Acc@0.9 ↑
+Absolute coordinates
+4.2
+52.7
+Raw pixel offsets
+3.4
+54.4
+Geometric move tokens
+2.2
+56.3
+in later rounds. ThinkLoc performs successive coordinate
+updates within a single autoregressive trajectory using a
+shared visual context. On RefCOCOg, ThinkLoc improves
+Acc@0.9 by 3.1 percentage points and reduces inference
+latency by 46% relative to the multi-turn baseline. Supple-
+mentary Sec. 7.6 describes the latency measurement setup.
+Boundary evidence for precise localization. Under the
+same SFT initialization and RL training budget, boundary-
+focused masking achieves 56.3% Acc@0.9, compared with
+55.3% for route-level RL without evidence credit and 55.7%
+for either random or interior masking (Tab. 6). The gain over
+both masking controls suggests that the placement of the
+mask matters when assigning evidence credit to coordinate
+corrections. Supplementary Sec. 7.8 analyzes how masking
+affects action likelihoods.
+Optimization dynamics. Fig. 7 compares the training dy-
+namics of GRPO, route-level optimization, and E2RPO un-
+der Acc@0.9. While all three exhibit similar early trends,
+E2RPO achieves higher accuracy in later training. Route-
+level optimization alone offers less consistent gains over
+GRPO, highlighting the benefit of edge-evidence attribution.
+0
+50
+100
+150
+200
+250
+300
+0.25
+0.35
+0.45
+0.55
+0.65
+0.75
+Steps
+Acc@0.9
+GRPO
+E²RPO w/o edge
+E²RPO
+Figure 7.
+Optimization dynamics for precise localization.
+E2RPO achieves higher late-stage accuracy, demonstrating the
+benefit of edge-evidence attribution.
+These results suggest that boundary-aware optimization im-
+proves precise localization beyond geometric credit alone.
+Qualitative results. Fig. 6 illustrates how semantic reason-
+ing and coordinate corrections jointly evolve in ThinkLoc.
+When the target is correctly identified, localization actions
+adjust the initial prediction for precise boundary alignment.
+When the initial prediction targets the wrong object, seman-
+tic reasoning identifies the error and guides the model to
+discard the incorrect localization and establish a new one.
+Driving examples demonstrate these capabilities in challeng-
+ing scenes, where one-shot predictions often miss targets
+or produce inaccurate boundaries. By reasoning over and
+correcting intermediate localization hypotheses, ThinkLoc
+recovers missed targets and improves boundary precision.
+5. Conclusion
+This work revisits visual grounding from the perspective of
+reasoning, showing that precise localization requires more
+than semantic understanding alone. By introducing Thin-
+kLoc, we demonstrate that localization can be progressively
+formed, corrected, and optimized within a reasoning trajec-
+tory through explicit spatial actions. The consistent improve-
+ments across grounding, visual reasoning, and real-world
+scenarios suggest that integrating task-critical variables into
+the reasoning process is a promising direction for building
+more capable multimodal systems.
+
+
+References
+[1] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui
+Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao,
+Chunjiang Ge, et al.
+Qwen3-vl technical report.
+arXiv
+preprint arXiv:2511.21631, 2025. 6
+[2] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun
+Tang, et al. Qwen2.5-vl technical report. arXiv preprint
+arXiv:2502.13923, 2025. 6
+[3] Sule Bai, Mingxing Li, Yong Liu, Jing Tang, Haoji Zhang,
+Lei Sun, Xiangxiang Chu, and Yansong Tang. Univg-r1: Rea-
+soning guided universal visual grounding with reinforcement
+learning. arXiv preprint arXiv:2505.14231, 2025. 2
+[4] Mahtab Bigverdi, Zelun Luo, Cheng-Yu Hsieh, Ethan Shen,
+Dongping Chen, Linda G. Shapiro, and Ranjay Krishna. Per-
+ception Tokens Enhance Visual Reasoning in Multimodal
+Language Models. In Proceedings of the IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 3836–3845, 2025. 2
+[5] Zhixi Cai, Fucai Ke, Simindokht Jahangard, Maria Garcia
+de la Banda, Reza Haffari, Peter J. Stuckey, and Hamid
+Rezatofighi. NAVER: A Neuro-Symbolic Compositional Au-
+tomaton for Visual Grounding with Explicit Logic Reasoning.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision (ICCV), pages 24078–24089, 2025. 2
+[6] Meng Cao, Haoze Zhao, Can Zhang, Xiaojun Chang, Ian
+Reid, and Xiaodan Liang. Ground-r1: Incentivizing grounded
+visual reasoning via reinforcement learning. arXiv preprint
+arXiv:2505.20272, 2025. 2, 3, 6
+[7] Juntao Chen, Wen Shen, Zhihua Wei, Lijun Sun, and
+Hongyun Zhang. Leveraging Debiased Cross-modal Atten-
+tion Maps and Code-based Reasoning for Zero-shot Referring
+Expression Comprehension. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+20413–20424, 2025. 2
+[8] Keqin Chen, Zhao Zhang, Weili Zeng, Richong Zhang, Feng
+Zhu, and Rui Zhao. Shikra: Unleashing multimodal llm’s
+referential dialogue magic. arXiv preprint arXiv:2306.15195,
+2023. 2
+[9] Ganqu Cui, Lifan Yuan, Zefan Wang, Hanbin Wang, Yuchen
+Zhang, Jiacheng Chen, Wendi Li, Bingxiang He, Yuchen Fan,
+Tianyu Yu, et al. Process reinforcement through implicit
+rewards. arXiv preprint arXiv:2502.01456, 2025. 3
+[10] Yuhao Dong, Zuyan Liu, Hai-Long Sun, Jingkang Yang, Win-
+ston Hu, Yongming Rao, and Ziwei Liu. Insight-V: Exploring
+Long-Chain Visual Reasoning with Multimodal Large Lan-
+guage Models. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+9062–9072, 2025. 2
+[11] Tianyuan Du, Haopeng Li, Zhen Fan, Jiarui Zhang, Panwang
+Pan, and Yang Zhang. Sam-veteran: An mllm-based human-
+like sam agent for reasoning segmentation. In The Fourteenth
+International Conference on Learning Representations, 2026.
+3
+[12] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song,
+Ruoyu Zhang, Runxin Xu, Qihao Zhu, Shirong Ma, Peiyi
+Wang, Xiao Bi, et al. Deepseek-r1: Incentivizing reasoning ca-
+pability in llms via reinforcement learning. arXiv:2501.12948,
+2025. 1
+[13] Yiran Guo, Lijie Xu, Jie Liu, Dan Ye, and Shuang Qiu. Seg-
+ment policy optimization: Effective segment-level credit as-
+signment in rl for large language models. Advances in Neural
+Information Processing Systems, 38:114399–114431, 2025. 3
+[14] Xingqi He, Yujie Zhang, Shuyong Gao, Wenjie Li, Lingyi
+Hong, Mingxi Chen, Kaixun Jiang, Jiyuan Fu, and Wenqiang
+Zhang. Rsagent: Learning to reason and act for text-guided
+segmentation via multi-turn tool invocations. arXiv preprint
+arXiv:2512.24023, 2025. 3
+[15] Jack Hong, Chenxiao Zhao, ChengLin Zhu, Weiheng Lu,
+Guohai Xu, and Xing Yu. DeepEyesV2: Toward agentic
+multimodal model. arXiv preprint arXiv:2511.05271, 2025.
+2
+[16] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-
+Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu
+Chen. Lora: Low-rank adaptation of large language mod-
+els. arXiv:2106.09685, 2021. 6
+[17] Rui Hu, Lianghui Zhu, Yuxuan Zhang, Tianheng Cheng, Lei
+Liu, Heng Liu, Longjin Ran, Xiaoxin Chen, Wenyu Liu, and
+Xinggang Wang. GroundingSuite: Measuring Complex Multi-
+Granular Pixel Grounding. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+23105–23114, 2025. 2
+[18] Jiaqi Huang, Zunnan Xu, Jun Zhou, Ting Liu, Yicheng Xiao,
+Mingwen Ou, Bowen Ji, Xiu Li, and Kehong Yuan. Sam-
+r1: Leveraging sam for reward feedback in multimodal seg-
+mentation via reinforcement learning. Advances in Neural
+Information Processing Systems, 38:138362–138383, 2025. 6
+[19] Shiqi Huang, Shuting He, and Bihan Wen. RSGround-R1: Re-
+thinking Remote Sensing Visual Grounding through Spatial
+Reasoning. arXiv preprint arXiv:2601.21634, 2026. 2
+[20] Sungheon Jeong, Ryozo Masukawa, Jihong Park, Sanggeon
+Yun, Wenjun Huang, Hanning Chen, Mahdi Imani, and
+Mohsen Imani. Draft and Refine with Visual Experts. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 18816–18826,
+2026. 3
+[21] Bingqing Jiang and Difan Zou. Structured role-aware pol-
+icy optimization for multimodal reasoning. arXiv preprint
+arXiv:2605.07274, 2026. 3, 7
+[22] Qing Jiang, Xingyu Chen, Zhaoyang Zeng, Junzhi Yu, and
+Lei Zhang. Rex-thinker: Grounded object referring via chain-
+of-thought reasoning. arXiv preprint arXiv:2506.04034, 2025.
+2
+[23] Seil Kang, Jinyeong Kim, Junhyeok Kim, and Seong Jae
+Hwang. Your Large Vision-Language Model Only Needs A
+Few Attention Heads For Visual Grounding. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 9339–9350, 2025. 2
+[24] Weitai Kang, Jason Kuen, Mengwei Ren, Zijun Wei, Yan Yan,
+and Kangning Liu. VGent: Visual Grounding via Modular
+Design for Disentangling Reasoning and Prediction. In Pro-
+ceedings of the IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 41160–41170, 2026.
+2
+
+
+[25] Sahar Kazemzadeh, Vicente Ordonez, Mark Matten, and
+Tamara Berg.
+Referitgame: Referring to objects in pho-
+tographs of natural scenes. In EMNLP, pages 787–798, 2014.
+1
+[26] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C Berg, Wan-Yen Lo, et al. Segment any-
+thing. In ICCV, pages 4015–4026, 2023. 7
+[27] Xin Lai, Junyi Li, Wei Li, Tao Liu, Tianjian Li, and Heng-
+shuang Zhao. Mini-o3: Scaling up reasoning patterns and
+interaction turns for visual search. In International Confer-
+ence on Learning Representations, pages 76722–76746, 2026.
+2
+[28] Daeun Lee, Shoubin Yu, Yue Zhang, and Mohit Bansal.
+VisionCoach:
+Reinforcing
+Grounded
+Video
+Reason-
+ing via Visual-Perception Prompting.
+arXiv preprint
+arXiv:2603.14659, 2026. 3
+[29] Linfei Li, Lin Zhang, and Ying Shen. Realvlg-r1: A large-
+scale real-world visual-language grounding benchmark for
+robotic perception and manipulation.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2026. 6, 7, 1
+[30] Rang Li, Lei Li, Shuhuai Ren, Hao Tian, Shuhao Gu,
+Shicheng Li, Zihao Yue, Yudong Wang, Wenhan Ma, Zhe
+Yang, Jingyuan Ma, Zhifang Sui, and Fuli Luo. Ground-
+ingME: Exposing the Visual Grounding Gap in MLLMs
+through Multi-Dimensional Evaluation. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 2412–2422, 2026. 2
+[31] Yangfu Li, Hongjian Zhan, Jiawei Chen, Yuning Gong, Qi
+Liu, and Yue Lu. DeepScan: A Training-Free Framework
+for Visually Grounded Reasoning in Large Vision-Language
+Models. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), pages
+19155–19164, 2026. 2, 3
+[32] Yuan-Hong Liao, Rafid Mahmood, Sanja Fidler, and David
+Acuna. Can large vision-language models correct seman-
+tic grounding errors by themselves?
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 14667–14678, 2025. 3
+[33] Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao
+Zhang, Jie Yang, Qing Jiang, Chunyuan Li, Jianwei Yang,
+Hang Su, et al. Grounding dino: Marrying dino with grounded
+pre-training for open-set object detection. In ECCV, pages
+38–55, 2024. 6
+[34] Yuqi Liu, Bohao Peng, Zhisheng Zhong, Zihao Yue, Fanbin
+Lu, Bei Yu, and Jiaya Jia. Seg-zero: Reasoning-chain guided
+segmentation via cognitive reinforcement. arXiv preprint
+arXiv:2503.06520, 2025. 2
+[35] Yuqi Liu, Tianyuan Qu, Zhisheng Zhong, Bohao Peng, Shu
+Liu, Bei Yu, and Jiaya Jia. Visionreasoner: Unified reasoning-
+integrated visual perception via reinforcement learning. In
+International Conference on Learning Representations, pages
+94069–94086, 2026. 6, 7, 1
+[36] Ziyu Liu, Zeyi Sun, Yuhang Zang, Xiaoyi Dong, Yuhang
+Cao, Haodong Duan, Dahua Lin, and Jiaqi Wang. Visual-
+rft: Visual reinforcement fine-tuning. In 2025 IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+2034–2044. IEEE, 2025. 2
+[37] Mingjie Ma, Yichao Ma, Zhong Yang, and Guohui Li. Seeing
+What Matters: A Training-Free Self-Guided Framework for
+Multimodal Detail Perception and Reasoning. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 8727–8736, 2026. 3
+[38] Yunze Man, De-An Huang, Guilin Liu, Shiwei Sheng, Shi-
+long Liu, Liang-Yan Gui, Jan Kautz, Yu-Xiong Wang, and
+Zhiding Yu. Argus: Vision-Centric Reasoning with Grounded
+Chain-of-Thought. In Proceedings of the IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 14268–14280, 2025. 2
+[39] Junhua Mao, Jonathan Huang, Alexander Toshev, Oana Cam-
+buru, Alan L Yuille, and Kevin Murphy. Generation and com-
+prehension of unambiguous object descriptions. In CVPR,
+pages 11–20, 2016. 1
+[40] Kazi Sajeed Mehrab, Hani Alomari, Najibul Haque Sarker,
+Chia-Wei Tang, Zaber Ibn Abdul Hakim, Anuj Karpatne,
+and Chris Thomas.
+Reasoning-Guided Part-Level Visual
+Grounding via Reinforcement Learning.
+arXiv preprint
+arXiv:2607.15374, 2026. 2, 3
+[41] Yingqian Min, Kun Zhou, Yifan Li, Yuhuan Wu, Han Peng,
+Yifan Du, Wayne Xin Zhao, Min Yang, and Ji-Rong Wen. Im-
+proving Vision-language Models with Perception-centric Pro-
+cess Reward Models. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition (CVPR),
+pages 33099–33109, 2026. 3
+[42] Ji Qi, Ming Ding, Weihan Wang, Yushi Bai, Qingsong Lv,
+Wenyi Hong, Xu Bin, Lei Hou, Juanzi Li, Yuxiao Dong,
+et al.
+Cogcom: A visual language model with chain-of-
+manipulations reasoning. In International Conference on
+Learning Representations, pages 11090–11110, 2025. 2
+[43] Xiangxuan Ren, Zhongdao Wang, Liping Hou, Pin Tang,
+Guoqing Wang, and Chao Ma. Grounding everything in
+tokens for multimodal large language models. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 41171–41181, 2026. 3, 6, 7
+[44] Gabriel Sarch, Snigdha Saha, Naitik Khandelwal, Ayush
+Jain, Michael Tarr, Aviral Kumar, and Katerina Fragkiadaki.
+Grounded reinforcement learning for visual reasoning. Ad-
+vances in Neural Information Processing Systems, 38:150977–
+151013, 2025. 3
+[45] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao
+Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li,
+Yang Wu, et al. Deepseekmath: Pushing the limits of mathe-
+matical reasoning in open language models. arXiv preprint
+arXiv:2402.03300, 2024. 1, 2, 4
+[46] Haozhan Shen, Peng Liu, Jingcheng Li, Chunxin Fang, Yibo
+Ma, Jiajia Liao, Qiaoli Shen, Zilun Zhang, Kangjia Zhao,
+Qianqian Zhang, et al. VLM-R1: A Stable and Generaliz-
+able R1-style Large Vision-Language Model. arXiv preprint
+arXiv:2504.07615, 2025. 2
+[47] Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu,
+Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and
+Chuan Wu. Hybridflow: A flexible and efficient rlhf frame-
+work. arXiv preprint arXiv: 2409.19256, 2024. 6
+
+
+[48] Dongwei Sun, Yujie Zhang, Bowen Yao, Pei Liu, Jing Yao,
+and Xiangyong Cao.
+Coevolve: Construct-to-edit visual
+grounding with bidirectional state refinement. arXiv preprint
+arXiv:2610.01710, 2026. 3, 6
+[49] Mingjie Sun, Jimin Xiao, and Eng Gee Lim. Iterative shrink-
+ing for referring expression grounding using deep reinforce-
+ment learning. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+14060–14069, 2021. 3, 6
+[50] Pengzhan Sun, Junbin Xiao, Tze Ho Elden Tse, Yicong Li,
+Arjun Akula, and Angela Yao. Visual Intention Grounding
+for Egocentric Assistants. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+2512–2522, 2025. 2
+[51] Wenfang Sun, Hao Chen, Yingjun Du, Yefeng Zheng, and
+Cees G Snoek. Regionreasoner: Region-grounded multi-
+round visual reasoning. In International Conference on Learn-
+ing Representations, pages 80583–80603, 2026. 2, 3
+[52] Pin Tang, Guoqing Wang, Xiangxuan Ren, Zhongdao Wang,
+Guodongfang Zhao, Bailan Feng, and Chao Ma. Pixelpilot:
+Scalable vision-language-action models for end-to-end au-
+tonomous driving. In European Conference on Computer
+Vision, pages 465–484. Springer, 2026. 1
+[53] Zhou Tao, Shida Wang, Yongxiang Hua, Haoyu Cao, and
+Linli Xu. Dig: differential grounding for enhancing fine-
+grained perception in multimodal large language models. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, pages 1695–1705, 2026. 6
+[54] Animesh Tripathy and Aswanth Krishnan.
+Iterative vi-
+sual thinking:
+Teaching vision-language models spatial
+self-correction through visual feedback.
+arXiv preprint
+arXiv:2606.13156, 2026. 3, 6
+[55] Guoqing Wang, Pin Tang, Xiangxuan Ren, and Chao Ma.
+Learning agent-centric vision-language-action world models
+for autonomous driving. arXiv preprint arXiv:2611.22880,
+2026. 2
+[56] Haozhe Wang, Alex Su, Weiming Ren, Fangzhen Lin, and
+Wenhu Chen. Pixel reasoner: Incentivizing pixel-space rea-
+soning with curiosity-driven reinforcement learning. arXiv
+preprint arXiv:2505.15966, 2025. 2
+[57] Jiacong Wang, Zijian Kang, Haochen Wang, Haiyong Jiang,
+Jiawen Li, Bohong Wu, Ya Wang, Jiao Ran, Xiao Liang, Chao
+Feng, et al. Vgr: Visual grounded reasoning. arXiv preprint
+arXiv:2506.11991, 2025. 2
+[58] Peng Wang, Shuai Bai, Sinan Tan, Shijie Wang, Zhihao Fan,
+Jinze Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, et al. Qwen2-vl: Enhancing vision-language model’s
+perception of the world at any resolution. arXiv preprint
+arXiv:2409.12191, 2024. 3
+[59] Wenbin Wang, Liang Ding, Minyan Zeng, Xiabin Zhou, Li
+Shen, Yong Luo, Wei Yu, and Dacheng Tao. Divide, conquer
+and combine: A training-free framework for high-resolution
+image perception in multimodal large language models. In
+Proceedings of the AAAI Conference on Artificial Intelligence,
+pages 7907–7915, 2025. 7
+[60] Zhenhailong Wang, Xuehang Guo, Sofia Stoica, Haiyang Xu,
+Hongru Wang, Hyeonjeong Ha, Xiusi Chen, Yangyi Chen,
+Ming Yan, Fei Huang, et al. Perception-aware policy optimiza-
+tion for multimodal reasoning. In International Conference
+on Learning Representations, pages 80502–80530, 2026. 3, 7
+[61] Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma,
+Fei Xia, Ed Chi, Quoc V Le, Denny Zhou, et al. Chain-of-
+thought prompting elicits reasoning in large language models.
+Advances in neural information processing systems, 35:24824–
+24837, 2022. 1, 2
+[62] Penghao Wu and Saining Xie. V*: Guided visual search as a
+core mechanism in multimodal llms. In 2024 IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition (CVPR),
+pages 13084–13094. IEEE, 2024. 7
+[63] Qiong Wu, Xiangcong Yang, Yiyi Zhou, Chenxin Fang,
+Baiyang Song, Xiaoshuai Sun, and Rongrong Ji. Grounded
+Chain-of-Thought for Multimodal Large Language Models.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 33577–33587,
+2026. 2
+[64] Size Wu, Sheng Jin, Wenwei Zhang, Lumin Xu, Wentao Liu,
+Wei Li, and Chen Change Loy. F-LMM: Grounding Frozen
+Large Multimodal Models. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 24710–24721, 2025. 2
+[65] Sitong Wu, Haoru Tan, Bin Xia, Xichen Zhang, Jingyao Li,
+Shaofeng Zhang, Xiaojuan Qi, Bei Yu, and Jiaya Jia. Un-
+locking Token Rewards via Training-Free Reward Attribution.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 5082–5091,
+2026. 3
+[66] Guowei Xu, Peng Jin, Ziang Wu, Hao Li, Yibing Song, Lichao
+Sun, and Li Yuan. Llava-cot: Let vision language models
+reason step-by-step. In ICCV, pages 2087–2098, 2025. 2
+[67] Shunyu Yao, Dian Yu, Jeffrey Zhao, Izhak Shafran, Thomas L.
+Griffiths, Yuan Cao, and Karthik Narasimhan.
+Tree of
+thoughts: Deliberate problem solving with large language
+models. In Advances in Neural Information Processing Sys-
+tems, pages 11809–11822, 2023. 1
+[68] Haoxuan You, Haotian Zhang, Zhe Gan, Xianzhi Du, Bowen
+Zhang, Zirui Wang, Liangliang Cao, Shih-Fu Chang, and
+Yinfei Yang. Ferret: Refer and ground anything anywhere at
+any granularity. arXiv preprint arXiv:2310.07704, 2023. 2
+[69] Zuyao You and Zuxuan Wu. Seg-r1: Segmentation can be sur-
+prisingly simple with reinforcement learning. arXiv preprint
+arXiv:2506.22624, 2025. 6
+[70] Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xi-
+aochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu,
+Lingjun Liu, et al. Dapo: An open-source llm reinforcement
+learning system at scale. Advances in Neural Information
+Processing Systems, 38:113222–113244, 2025. 3
+[71] Chang-Bin Zhang, Yujie Zhong, Qiang Zhang, and Kai
+Han.
+iVGR: Internalizing Visually Grounded Reasoning
+for MLLMs with Reinforcement Learning. arXiv preprint
+arXiv:2605.31096, 2026. 2
+[72] Hao Zhang, Hongyang Li, Feng Li, Tianhe Ren, Xueyan
+Zou, Shilong Liu, Shijia Huang, Jianfeng Gao, Leizhang,
+Chunyuan Li, et al. Llava-grounding: Grounded visual chat
+with large multimodal models. In ECCV, pages 19–35, 2024.
+2
+
+
+[73] Junkai Zhang, Yihe Deng, Kai-Wei Chang, and Wei
+Wang. Thinking with Visual Grounding. arXiv preprint
+arXiv:2606.16122, 2026. 2
+[74] Yongchang Zhang, Oliver Ma, Tianyi Liu, Guangquan Zhou,
+and Yang Chen. See It, Say It, Sorted: An Iterative Training-
+Free Framework for Visually-Grounded Multimodal Reason-
+ing in LVLMs. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+11933–11942, 2026. 2, 3
+[75] Zhuosheng Zhang, Aston Zhang, Mu Li, Hai Zhao, George
+Karypis, and Alex Smola. Multimodal chain-of-thought rea-
+soning in language models. arXiv: 2302.00923, 2023. 2
+[76] Ziwei Zheng, Michael Yang, Jack Hong, Chenxiao Zhao,
+Guohai Xu, Le Yang, Chao Shen, and Xing Yu. Deepeyes:
+Incentivizing ”thinking with images” via reinforcement learn-
+ing. arXiv preprint arXiv:2505.14362, 2025. 6, 7
+[77] Jinguo Zhu, Weiyun Wang, Zhe Chen, Zhaoyang Liu, Shen-
+glong Ye, Lixin Gu, Yuchen Duan, Hao Tian, Weijie Su,
+Jie Shao, et al. Internvl3: Exploring advanced training and
+test-time recipes for open-source multimodal models. arXiv
+preprint arXiv:2504.10479, 2025. 3
+[78] Muzhi Zhu, Yuzhuo Tian, Hao Chen, Chunluan Zhou, Qing-
+pei Guo, Yang Liu, Ming Yang, and Chunhua Shen. Segagent:
+Exploring pixel understanding capabilities in mllms by imitat-
+ing human annotator trajectories. In CVPR, pages 3686–3696,
+2025. 3
+
+
+ThinkLoc: Making Localization Thinkable through Grounding Actions
+Supplementary Material
+6. Implementation Details
+6.1. Training and Optimization.
+For SFT, we fine-tune Qwen2.5-VL-7B and Qwen3-VL-8B
+for one epoch, using learning rates of 5 × 10−5 and 10−4,
+respectively, with an effective batch size of 128. For E2RPO,
+we set (λ0, λfinal, λproc) = (1, 4, 4) and (λdir, λprog) =
+(0.6, 0.4). The grounding RL stage runs for one epoch. Re-
+sponse advantages are normalized across rollouts for each
+prompt, while route advantages are normalized across all
+active routes pooled from those rollouts, excluding padded
+entries. We use ϵ = 10−6 for normalization and ϵc = 0.2
+for both clipped policy objectives. For evidence attribu-
+tion, we use the sample union setting and a bounded
+gate g(E), taking values 1.0, 1.1, and 1.25 for E < 0.30,
+0.30 ≤E < 0.75, and E ≥0.75, respectively.
+The
+evidence-bonus weight increases linearly to 0.1 over the
+first 100 training steps, following λs = 0.1 min(s/100, 1).
+6.2. Datasets and Evaluation
+Referring Expression Grounding. We construct 135K SFT
+trajectories from RefCOCO/+/g [25, 39]. A frozen Qwen2.5-
+VL-7B generates initial localizations, executable actions are
+derived from box annotations, and Qwen3-VL-Plus provides
+action-aligned reasoning. For RL, we use the 7K grounding
+samples adopted by VisionReasoner [35], covering single-
+target and multi-instance grounding.
+RealVLG. We use less than one-third of the official Re-
+alVLG training split [29] across both SFT and RL. We con-
+struct cold-start trajectories from this subset and sample 9K
+examples for subsequent policy optimization. Both stages
+follow the same localization-action formulation and opti-
+mization procedure as the referring expression experiments.
+Evaluation uses the official splits and metrics.
+Autonomous Driving. We evaluate ThinkLoc on challeng-
+ing driving scenes containing small, distant, and densely
+distributed objects, including traffic signs, accident vehicles,
+and road obstacles. We train ThinkLoc on Qwen3-VL-8B
+using 67,222 images from 1,646 scenes with approximately
+287.6K annotated boxes. A separate validation split is used
+for model selection. The held-out test set contains 70 scenes,
+2,805 images, and 11,131 annotated objects, with no scene
+overlap across training, validation, and testing. We train
+a GRPO baseline using the same data and backbone for
+controlled comparison.
+Evaluation Protocol. The main results in Tab. 1 are eval-
+uated on the full referring-expression splits, with Tab. 1(b)
+reporting split-averaged accuracy at different IoU thresholds.
+Table 8. Ablation of reward components in E2RPO. Results are
+reported on RefCOCOg.
+Reward Components
+RefCOCOg
+R0
+RT
+Rproc
+Acc@0.5 ↑
+Acc@0.9 ↑
+✔
+✔
+85.9
+55.2
+✔
+✔
+83.2
+56.4
+✔
+✔
+✔
+86.4
+56.3
+For component ablations, we instead use a fixed instance-
+level subset of RefCOCOg val to reduce evaluation costs.
+The original validation split contains 1,300 images, 2,573
+unique referents, and 4,896 referring expressions. We re-
+tain one expression per referent, yielding 2,573 evaluation
+samples. All ablation variants are evaluated on this identical
+subset, ensuring consistent comparisons.
+6.3. Error Analysis Protocol
+Figure 1 reports the distribution of failed predictions on
+ReasonSeg-val and RefCOCO-val∗, with one expression per
+image in the latter. Percentages are computed over failed
+predictions for each model. A Qwen3-VL-based multimodal
+evaluator examines the image, referring expression, and gen-
+erated reasoning to assess whether the described object at-
+tributes and spatial relations are visually supported. We sup-
+plement these judgments with manual spot-checks. Failures
+with factually consistent reasoning but incorrect localization
+are classified as localization errors, while incorrect visual
+descriptions are classified as reasoning errors. Malformed
+outputs and generation failures form the remaining category.
+This descriptive analysis highlights a gap between factual
+consistency in verbalized descriptions and localization accu-
+racy, motivating explicit localization reasoning.
+7. More Results and Discussion
+7.1. Reward Design of E2RPO
+A localization trajectory can achieve substantial geometric
+progress because it starts from a poor prediction. Rewarding
+progress alone may favor large corrections without ensuring
+reliable localization. Tab. 8 reflects this trade-off: removing
+the initial reward R0 slightly increases Acc@0.9 from 56.3
+to 56.4, but reduces Acc@0.5 from 86.4 to 83.2. Conversely,
+removing the process reward Rproc lowers Acc@0.9 to 55.2.
+The initial reward encourages accurate starting localizations,
+while the process reward promotes effective coordinate up-
+dates. Together with the terminal reward, they balance local-
+ization quality and progress throughout the trajectory.
+
+
+- B1 ([29,189,49,237]): Covers a red traffic light on 
+the left. The box is slightly too narrow on the left and 
+top. Adjusting  to better encloses the light.
+- B2 ([290,201,308,236]): Matches a red traffic light 
+in the middle distance. The box is too high
+- B3 ([351,196,368,235]): Corresponds to a red light in 
+the right cluster. The box is slightly too high and wide.
+- B5 ([462,179,482,233]): Matches the rightmost traffic 
+light. The box is too high; adjusting to better encloses 
+the visible light.
+Additional traffic lights are visible and relevant to 
+directing vehicles but missing in the initial candidates:
+- A small red light on the far left (e.g., near the 
+building) at [27,241,35,259].
+- A distant  traffic light at [201,239,211,257].
+- A middle-distance left-side traffic light at 
+[160,244,169,258].
+- A secondary right-cluster light at [386,202,401,245].
+- A small right-side light at [374,251,381,263].
+<add> 
+- B4 ([392,195,425,236]): Spans multiple lights (a 
+vertical pair) and is imprecise. Since it cannot be 
+adjusted to cover a single relevant traffic light 
+without ambiguity, it must be deleted.
+<delete>
+<move> 
+B2
+B3
+B4
+New#2
+Question： How are the vehicles in this scene being directed to stop or proceed? Your previous predict bbox is [{"id": "B1","bbox":[29,189,49,237]}, 
+{"id":"B2","bbox":[290,201,308,236]}, {"id":"B3","bbox":[351,196,368,235]}, {"id":"B4","bbox":[392,195,425,236]}, {"id":"B5","bbox":[462,179,482,233]}]
+Think：The question asks how vehicles are directed to stop or proceed, which is determined by traffic lights. The initial candidate boxes (B1–B5) are all traffic light 
+candidates. I analyze each against the image:
+Proposed bbox
+Corrected 
+bbox 
+B1
+Figure 8. Example of a localization correction sample constructed by our data pipeline. Each sample explicitly reasons about localization
+errors and the required corrections, paired with executable actions and the final precise localization result.
+Table 9. Trajectory supervision and policy optimization. The
+direct-coordinate baseline uses matched training budgets.
+Training Stage
+RefCOCOg
+Acc@0.5 ↑
+Acc@0.9 ↑
+Base
+84.1
+52.0
++ Trajectory SFT
+85.3
+53.6
++ Route-level RL (w/o Edge)
+85.9
+55.3
++ E2RPO
+86.4
+56.3
+Direct-coordinate SFT + GRPO
+85.4
+52.8
+7.2. Trajectory Supervision vs. Policy Optimization
+Learning to generate localization trajectories and learning to
+make effective corrections serve different purposes. Trajec-
+tory SFT teaches the model to interleave linguistic reasoning
+with executable actions, improving Acc@0.5 from 84.1 to
+85.3 and Acc@0.9 from 52.0 to 53.6 (Tab. 9). However,
+imitation alone does not directly account for the geomet-
+ric outcomes of individual corrections. Route-level RL ad-
+dresses this by assigning credit to localization decisions,
+raising Acc@0.9 to 55.3. Incorporating boundary-evidence
+attribution further improves it to 56.3. These results show
+how trajectory supervision establishes the reasoning process,
+while geometric and evidence-aware optimization improve
+the quality of its coordinate decisions.
+7.3. Reasoning through Language and Actions
+In ThinkLoc, grounding actions serve as reasoning primi-
+tives that progressively revise a localization hypothesis. Each
+action updates the current localization hypothesis, allowing
+subsequent spatial decisions to build on earlier ones without
+verbalizing every step. Linguistic reasoning complements
+these updates by connecting target semantics and visual evi-
+dence to specific actions. For example, imprecise boundaries
+call for adjusting the current box, whereas an incorrect target
+hypothesis calls for replacing it.
+Table 10. Textual guidance for action reasoning. All variants
+perform action reasoning, with no text, generic text, or localization-
+aligned text. Average correction steps are reported on RefCOCOg.
+Reasoning Form
+RefCOCOg
+ReasonSeg
+Acc@0.5 ↑Acc@0.9 ↑Avg. steps ↓
+gIoU ↑
+Action reasoning only
+85.2
+55.8
+2.8
+62.3
++ Generic text
+85.4
+55.4
+2.3
+62.5
++ Localization-aligned text
+86.4
+56.3
+2.2
+64.6
+Table 11. Correction dynamics. Directional accuracy, relative
+magnitude, and positive geometric gain across stages.
+Current IoU
+Dir. Acc.
+∥δ∥rel (%)
+P(G > 0) (%)
+[0.3, 0.5)
+85.0
+11.44
+86.7
+[0.5, 0.7)
+86.9
+9.18
+96.6
+[0.7, 0.9)
+86.9
+5.13
+97.5
+[0.9, 0.95)
+85.4
+1.54
+100.0
+We investigate both forms of reasoning by varying lin-
+guistic guidance while retaining the same executable ac-
+tion reasoning across variants (Tab. 10). ThinkLoc with
+actions alone achieves 55.8% Acc@0.9 on RefCOCOg, sup-
+porting the role of grounding actions in coordinate reason-
+ing.
+Adding generic CoT shortens trajectories but low-
+ers Acc@0.9 to 55.4%. In ThinkLoc, localization-aligned
+thoughts connect visual discrepancies to actions, improving
+Acc@0.5 by 1.2 points and ReasonSeg gIoU by 2.3 points,
+while raising Acc@0.9 to 56.3% and reducing average cor-
+rection steps from 2.8 to 2.2. These results suggest that
+linguistic reasoning is most useful when it informs the exe-
+cutable spatial decisions through which localization evolves.
+7.4. Why Geometrically Spaced Move Tokens?
+Correcting a coarse localization and aligning a nearly ac-
+curate boundary require movements at different scales. As
+shown in Tab. 11, directional accuracy remains around 85-
+
+
+Table 12. Cross-backbone generalization. Acc@0.5 (%) after re-
+fining predictions with ThinkLoc. Proposal models remain frozen.
+Backbones
+RefCOCO
+RefCOCO+
+RefCOCOg
+Avg.
+Test-A
+Test-A
+Test
+Qwen2-VL-7B [58]
+92.4
+90.2
+88.0
+90.2
++ ThinkLoc
+94.3
+92.1
+90.2
+92.2
+InternVL3-8B [77]
+93.1
+91.1
+89.4
+91.2
++ ThinkLoc
+94.5
+92.4
+90.8
+92.6
+87% across IoU ranges, while relative movement magnitude
+decreases from 11.44% to 1.54%. The proportion of up-
+dates with positive geometric gain also increases. These
+observations suggest that precise localization increasingly
+depends on choosing appropriate correction magnitudes as
+the remaining error shrinks.
+Geometrically spaced move tokens accommodate these
+different scales with a compact vocabulary. Let qk = ϵβk−1,
+k = 1, . . . , K, denote the positive displacement levels. We
+use ϵ = 0.003, β = 2, and K = 9, yielding 2K + 1 = 19
+signed and zero-displacement tokens with a maximum nor-
+malized displacement of qK = 0.768. The maximum dis-
+placement grows exponentially with K, while the minimum
+resolution remains ϵ. This spacing also bounds the resid-
+ual error of a non-overshooting update. For a normalized
+boundary residual ϵ ≤|rt| ≤qK, selecting the largest
+same-direction displacement dt that does not overshoot gives
+dt ≤|rt| < βdt. Measured using the same normalization
+scale, the remaining error satisfies
+|r+
+t | = |rt| −dt <
+
+1 −1
+β
+
+|rt|.
+(10)
+With β = 2, such an update removes more than half of
+the remaining boundary error. This bound describes the
+available action scales, not a guarantee on the learned policy.
+The empirical results in Tab. 7 of the main paper support
+this design: geometric move tokens achieve higher Acc@0.9
+with fewer correction steps than raw offsets and absolute-
+coordinate regeneration. Together, these findings explain
+how a compact action vocabulary can accommodate both
+large coordinate changes and precise boundary adjustments.
+7.5. Plug-and-Play Improvement across VLMs
+Explicit localization hypotheses provide a shared interface
+for reusing ThinkLoc across VLMs. Given an image, a
+query, and predictions from an off-the-shelf model, Thin-
+kLoc reasons over the proposed spatial hypotheses and re-
+vises them through grounding actions. These actions support
+both boundary refinement and target reassessment, allow-
+ing localization reasoning to continue beyond the initial
+prediction. The proposal model remains unchanged, while
+ThinkLoc serves as an external localization reasoner.
+We evaluate this capability using predictions from Qwen2-
+VL-7B [58] and InternVL3-8B [77]. As shown in Tab. 12,
+Table 13. Inference efficiency. ThinkLoc performs localization
+reasoning with a single visual encoding.
+Method
+Avg. Visual Encodings ↓
+Latency (s) ↓
+Qwen2.5-VL-7B
+1.0
+1.90
+Qwen3-VL-8B
+1.0
+2.47
+Multi-turn
+2.4
+6.07
+ThinkLoc-7B (Ours)
+1.0
+3.28
+ThinkLoc-8B (Ours)
+1.0
+3.92
+Table 14. Adaptive localization behavior. Stopping decisions vary
+with initial localization quality.
+Initial IoU
+Direct Stop (%) ↑
+Avg. Steps ↓
+< 0.5
+12.0
+3.64
+[0.5, 0.95)
+48.0
+2.20
+≥0.95
+94.1
+1.06
+Overall
+52.2
+2.20
+ThinkLoc improves their average accuracy from 90.2 to 92.2
+and from 91.2 to 92.6, respectively. The gains across both
+backbones support the transferability of localization correc-
+tion through this shared spatial interface. By separating
+proposal generation from subsequent localization reasoning,
+ThinkLoc enables existing VLMs to benefit from a dedicated
+correction policy without retraining the proposal model.
+7.6. Inference Latency Measurement.
+We measure inference latency on RefCOCOg using NVIDIA
+A800 80GB GPUs and Hugging Face Transformers (BF16,
+FlashAttention-2), with a per-GPU batch size of 4 and a
+maximum generation length of 1,024 tokens. Tab. 13 re-
+ports latency and the average number of visual encodings
+for the backbone models, multi-turn baseline, and ThinkLoc.
+Compared with multi-turn localization, ThinkLoc improves
+Acc@0.9 by 3.1 points while reducing latency by 46.0%
+(Tab. 17). The analysis of action likelihoods under visual
+masking is presented in Sec. 7.8.
+7.7. Adaptive Stopping.
+ThinkLoc treats stopping as a localization decision, gener-
+ating <end> when further corrections are deemed unnec-
+essary. As shown in Tab. 14, 94.1% of predictions with an
+initial IoU ≥0.95 terminate directly, while less accurate
+predictions receive more correction steps on average. This
+behavior adapts the refinement effort to localization quality.
+In Fig. 13, a prediction already satisfying Acc@0.5 is further
+refined from 0.646 to 0.992 IoU, illustrating the value of con-
+tinued refinement beyond conventional Acc@0.5 evaluation.
+7.8. Evidence Dependence by Stage
+Establishing a target hypothesis and correcting its bound-
+aries involve different visual decisions. We study their evi-
+dence dependence using a trajectory-SFT checkpoint before
+
+
+Multi-Type Error Correction
+Multi-Type Error Correction
+Multi-Instance & Multi-Granularity Referring
+Multi-instance
+Part-level
+Subtle-target
+No Action Needed
+Minor Adjustments
+Complete Refinement Spectrum
+Hard Case
+Diverse Localization Functions
+Self-propose
+Corrector
+Quality Verification
+Semantic Error
+Instance Error
+Boundary Error
+Geometric Knowledge Seeding
+Figure 9. Richer supervision mined from grounding data. Starting from standard target-box annotations, trajectory construction extracts
+substantially richer process supervision for localization reasoning.
+Table 15. Evidence dependence across localization stages. Initial
+proposals and subsequent movements are evaluated on 299 paired
+targets using area-matched masks. Scores are mean action-token
+log-likelihood drops (nats/token).
+Action
+Eint
+Ebd
+∆E
+Initial proposal
+0.2024
+0.0617
+−0.1407
+<move>
+0.2297
+0.4574
++0.2277
+E2RPO optimization. For 299 paired targets, we evaluate
+initial proposal generation and subsequent <move> actions
+under area-matched interior and boundary masking, keeping
+the preceding history fixed. Evidence dependence is mea-
+sured by the mean action-token log-likelihood drop, with
+∆E = Ebd −Eint indicating relative boundary sensitivity.
+Tab. 15 shows a shift from interior-sensitive initial proposals
+(∆E = −0.1407) to boundary-sensitive <move> actions
+(∆E = +0.2277), a paired increase of 0.3684 nats/token.
+This contrast suggests that identifying a target and refining
+its boundaries draw on different visual evidence, motivat-
+ing boundary-focused evidence credit for spatial corrections
+in E2RPO. Table 6 of the main paper further supports the
+optimization benefit of this design.
+8. Data Curation Details
+8.1. Densifying Grounding Supervision
+Conventional grounding data provide sparse supervision:
+each sample specifies the target location but leaves the pro-
+cess of reaching and correcting it unobserved. Our construc-
+tion unfolds a single annotation into intermediate localization
+hypotheses, executable actions, and action-aligned reasoning.
+This turns final-only supervision into trajectory-level super-
+vision over localization errors and the decisions needed to
+correct them, increasing the information density of existing
+data without additional manual annotation.
+As shown in Fig. 9, model-generated starting predictions
+further expose diverse localization failures beyond simple
+boundary errors. Executable trajectories convert these natu-
+rally occurring failures into learnable correction and recovery
+behaviors, covering the localization process from hypothesis
+formation and revision to determining when the prediction
+is sufficiently accurate.
+8.2. Automated Trajectory Construction
+We convert grounding annotations into executable trajecto-
+ries with action-aligned reasoning in four steps.
+Step 1: Model-induced initialization. A frozen grounding
+model provides predictions that capture realistic inference
+errors. For multi-instance expressions, we align predictions
+and targets through maximum-IoU one-to-one matching.
+Matched predictions are retained or refined; unmatched pre-
+dictions are deleted, and missing targets are added.
+Step 2: Geometry-driven action planning. We plan the
+action sequence before generating textual reasoning. Pre-
+dictions with IoU ≥0.95 terminate with <end>, while
+those in [0.5, 0.95) are refined with <move>.
+Predic-
+tions in [0.3, 0.5) remain for refinement only if a vi-
+sual check confirms the correct target.
+Those below
+0.3 or unsuitable for refinement are replaced through
+<delete>→<add>→<move>. For each boundary, the
+planner selects the largest movement toward the target that
+does not overshoot; residuals below three pixels map to
+<mv0>. Actions are executed sequentially, updating the
+box before planning the next move.
+Refinement stops
+when IoU reaches 0.95, no effective movement remains,
+or four <move> actions have been applied. Each <add>
+initializes a coarse box with IoU sampled from [0.30, 0.50),
+[0.50, 0.70), or [0.70, 0.85) with probabilities 0.15, 0.50,
+and 0.35, followed by the same refinement procedure.
+Step 3: Action-conditioned reasoning annotation. Given
+the image, expression, current box, and planned action, a
+
+
+Prediction
+Ground truth
+(a) Rainy night
+1
+2
+1
+2
+(b) Adjacent small signs
+1
+2
+1
+2
+(c) Cluttered intersection
+1
+2
+1
+2
+(d) Distant nighttime signs
+1
+2
+1
+2
+Qwen3-VL
+ThinkLoc
+Figure 10. Localization in challenging autonomous-driving scenes. Compared with Qwen3-VL, ThinkLoc recovers missed signs and
+improves boundary alignment across rainy nights, adjacent small targets, cluttered intersections, and distant nighttime objects. Paired
+enlargements use identical crop regions and magnification.
+multimodal teacher writes a concise <think> span de-
+scribing visual evidence. The geometric trajectory remains
+fixed. Reasoning text must exclude ground-truth coordinates,
+IoU values, pixel offsets, movement-token values, and other
+supervision-only information. Fig. 16 provides the prompt.
+Step 4: Replay verification and balancing. We replay tra-
+jectories with the ThinkLoc executor and reject malformed
+or truncated sequences, invalid actions, unresolved ambigui-
+ties, low-quality rationales, and supervision leakage. Both
+step-level and trajectory-level quality scores must be at
+least 4/5. To reduce the dominance of accurate predictions
+and <end>-only trajectories, we balance the cold-start data
+across difficulty levels and action types: 10% severe errors
+with initial IoU below 0.5; 30%, 20%, and 10% corrections
+in [0.5, 0.75), [0.75, 0.9), and [0.9, 0.95), respectively; 15%
+terminal or near-terminal cases; and 15% multi-instance or
+<add>/<delete> trajectories.
+9. E2RPO Algorithm
+Algorithm 1 details E2RPO, which assigns geometric credit
+to localization actions and incorporates counterfactual evi-
+dence into policy optimization.
+Route Execution and Utility. Executing actions from the
+initial proposal reconstructs Bt in Eq. (3) of the main pa-
+per. Each <move> scales displacements by current box
+dimensions and clips coordinates to valid bounds. Decoding
+reuses the visual context without reinserting updated coor-
+dinates. Instance identifiers track routes with fixed ground-
+truth associations, ending with <end> or <delete>. For
+<move>, directional utility D is the fraction of boundaries
+moved closer to ground truth, counting unchanged bound-
+aries only if already aligned. Given initial and final IoUs
+q0 and qT , Tab. 16 specifies progress score Φ from qT , gain
+∆= qT −q0, and recovery γ = ∆/ max(1−q0, 10−4). Un-
+der the evaluation matching criterion (IoU ≥0.5), <add>
+and <delete> receive utility 1 for correctly localizing
+Table 16. Movement progress thresholds. We assign the highest
+score whose requirements are satisfied. Either of the first two rows
+yields Φ = 1. If no row applies, Φ = 0.
+Score Φ
+Minimum required value
+Final IoU qT
+Gain ∆
+Recovery γ
+1.00
+0.95
+0.005
+—
+0.90
+0.010
+0.10
+0.50
+0.50
+0.005
+0.05
+0.25
+0.50
+0.002
+0.02
+an unmatched ground-truth instance and removing an un-
+matched prediction, respectively, and 0 otherwise. All route
+utilities lie in [0, 1] before advantage normalization.
+Credit Assignment. Response advantages are normalized
+across rollouts for each prompt, while route advantages are
+normalized across all active routes from those rollouts. Jbase
+uses route advantages on credited action tokens and response
+advantages elsewhere, averaging over valid response tokens.
+Jedge applies the evidence bonus to eligible actions, aver-
+aging over tokens within each route, routes within each re-
+sponse, and responses with active routes. Zero-bonus routes
+remain in the normalization. Both objectives use the original
+images, with advantages and evidence scores detached.
+Counterfactual Evidence. Masks are defined on the merged
+visual-token grid using patch-center locations.
+We se-
+lect a one-cell-wide inner boundary band for matched tar-
+gets, or the target interior for routes containing a credited
+<add>. Under sample union, masks from active routes
+are merged into one counterfactual input per response. Se-
+lected patchified pixel inputs are replaced with the image-
+wise mean patch vector before visual encoding, preserving to-
+ken positions and textual inputs. The behavior policy scores
+the unchanged response under the masked input without
+gradients or resampling. Evidence scores therefore reflect
+sensitivity to the combined visual perturbation.
+
+
+Intermediate
+Final
+Initial proposal
+IoU 0.000
+<think>
+The red double-decker bus is 
+positioned further down the street 
+on the right side, appearing 
+smaller and partially cut off by the 
+frame edge compared to the larger 
+vehicle on the left.
+Action
+<box>(345,136),(458,260)</box>
+Action 1 on B₀
+No box
+<think>
+The expression refers to the red 
+double-decker bus on the far left 
+which is partially cut off by the 
+image edge. The current box 
+incorrectly targets the second bus 
+located further down the road in 
+the center-right background. This 
+box must be deleted because it 
+points to the wrong object entirely.
+Action
+<delete>
+Action 2 on B₁
+IoU 0.824
+<think>
+The referred target is the large 
+red bus occupying the left 
+foreground. A new coarse box 
+should be added here to capture 
+this specific vehicle, as the 
+previous attempt failed to locate it.
+Action
+<add><box><|box_start|>(0,79),
+(187,270)<|box_end|></box></add>
+<end> The final box now tightly covers the entire visible portion of the red bus on the left, matching the description 'almost out of view' since the front is blurred and the rear is cut off. No 
+further edits are required.
+Q: The bus that is almost out of view.
+Ground truth
+<think>
+The current box loosely covers the 
+left-side bus but its top boundary 
+is too low, cutting into the upper 
+part of the vehicle's body. Moving 
+the top edge upward will better 
+align the box with the full height of 
+the bus.
+Action
+<move><mv0><mv-6>
+<mv-5><mv0></move>
+Action 3 on B₂
+IoU 0.943
+Initial state B₀
+After action 1 · B₁
+After action 2 · B₂
+After action 3 · B₃
+Action 4 on B₃
+<think>
+The box still contains the correct 
+bus but remains slightly misaligned 
+at the top and right edges. Further 
+small adjustments are needed to 
+tighten the fit around the vehicle's 
+contours without including 
+excessive background.
+Action
+<move><mv0><mv-4>
+<mv-4><mv0></move>
+After action 4 · B₄
+IoU 0.986
+Figure 11. Target reassessment and progressive boundary refinement. ThinkLoc replaces an incorrect target hypothesis and refines the
+recovered localization through two successive updates. Each displayed state follows execution of the action directly above it.
+10. Additional Qualitative Results
+Qualitative Results in Autonomous Driving. Fig. 10 com-
+pares ThinkLoc with Qwen3-VL on traffic-sign localization
+in challenging driving scenes. ThinkLoc recovers small and
+distant signs missed by Qwen3-VL, including those in rainy
+and nighttime conditions. The enlarged views also show
+tighter boundaries around adjacent signs. These examples
+illustrate the benefit of localization evolution in complex
+driving scenarios, where a single prediction may struggle to
+capture all relevant objects and their precise spatial extent.
+Illustration of Grounding Actions. For clarity and brevity,
+Fig. 4 of the main paper illustrates the workflow through a
+schematic sequence of box predictions and grounding ac-
+tions. Fig. 11 shows the actual model output for the same
+image and query, including the complete action sequence and
+intermediate localizations. The action sequence adapts to
+the prediction, allocating refinement effort where correction
+is needed. When the initial localization is sufficiently accu-
+rate, ThinkLoc emits <end> directly, avoiding unnecessary
+computation and potential overcorrection (Tab. 14).
+Challenging Cases. ThinkLoc addresses both relational
+ambiguity and incomplete spatial coverage. In Fig. 12, the
+initial prediction selects the gesturing woman rather than
+the observer specified by the query. Through <delete>
+and <add>, ThinkLoc redirects localization to the woman
+in blue, ultimately reaching 0.987 IoU. In Fig. 13, the initial
+box identifies the skier but omits part of his carried equip-
+ment. Two <move> actions expand its coverage, raising IoU
+from 0.646 to 0.992. Together, these examples show how
+grounding actions support target reassessment and boundary
+refinement within a reasoning trajectory.
+Failure Cases. ThinkLoc can overcorrect accurate predic-
+tions or retain incomplete target coverage. In Fig. 14, a
+<move> improves localization from 0.818 to 0.974 IoU,
+but another update reduces it to 0.918, highlighting the im-
+portance of timely <end> decisions. In Fig. 15, ThinkLoc
+identifies the correct person but confines its corrections to the
+upper body, ending at 0.488 IoU. These cases illustrate re-
+maining challenges in deciding when to stop and recognizing
+the full spatial extent of a target.
+11. Comparison with Related Methods
+ThinkLoc reasons through executable grounding actions,
+jointly revising target interpretation and spatial hypotheses
+within a single autoregressive trajectory.
+Localization Representation. Iterative Shrinking [49] pro-
+gressively contracts an image region, while GETok [43]
+refines fixed-grid anchors using local offsets with predefined
+step sizes tied to image dimensions. ThinkLoc instead op-
+erates directly on the current localization hypothesis: its
+<move> tokens encode geometrically spaced displacements
+scaled by the current box dimensions, supporting coarse cor-
+rections and fine boundary alignment without requiring grid-
+based initialization. Beyond boundary updates, <delete>
+and <add> enable target reassessment, while <end> ter-
+minates refinement. These primitives allow reasoning to
+guide both target selection and boundary refinement. Under
+GETok’s reported Acc@0.8 protocol, ThinkLoc improves
+average accuracy from 76.1 to 77.3 across six splits (Tab. 18).
+Refinement Structure. Ground-R1 [6] introduces cropped
+visual evidence, while IVT [54] feeds rendered box predic-
+tions back into the model. CoEvolve [48] constructs a region
+trajectory, then edits its coordinates with a separately trained
+
+
+Intermediate
+Final
+Initial proposal
+IoU 0.039
+<think>
+The woman standing in the doorway wearing 
+a red long-sleeved shirt is reaching out with 
+her arm extended, facing towards the seated 
+person.
+Action
+<box>(273,145),(480,376)</box>
+Action 1 on B₀
+No box
+<think>
+The expression refers to the woman standing 
+on the right side of the room wearing a blue 
+shirt. The current box incorrectly highlights 
+the blonde woman in the red sweater who is 
+gesturing with her arm. This box must be 
+deleted because it targets the wrong subject.
+Action
+<delete>
+Action 2 on B₁
+IoU 0.912
+<think>
+A new coarse box should be added around 
+the woman in the blue shirt standing near the 
+doorway. She is clearly visible on the right 
+side of the image distinct from the other 
+figures, making this an easy addition step.  
+Action
+<add><box><|box_start|>(469,189),(590,376)
+<|box_end|></box></add>
+<end> The final box now tightly encloses the woman in the blue shirt, capturing her full upper body without cutting off any parts or including excessive background. No further edits are needed 
+as the boundaries are precise.
+Q: A woman watching another woman wii.
+Ground truth
+<think>
+The current box loosely covers the woman in 
+the blue shirt but needs adjustment. It 
+appears slightly too low and wide; moving the 
+top edge up and widening the width will 
+better align the boundaries with her head and 
+shoulders.  
+Action
+<move><mv-4><mv-5><mv4><mv0></move>
+Action 3 on B₂
+IoU 0.987
+Initial state B₀
+After action 1 · B₁
+After action 2 · B₂
+After action 3 · B₃
+Figure 12. Localization guided by semantic reassessment. Semantic reasoning replaces an incorrect target hypothesis, after which
+localization actions recover precise boundaries. Each displayed localization follows execution of the action directly above it.
+Table 17. Comparison with iterative localization. Accuracy
+on the fixed RefCOCOg validation subset under matched training
+settings, with average inference latency per sample.
+Method
+Acc@0.5 ↑
+Acc@0.9 ↑
+Latency (s) ↓
+IVT-style
+84.9
+52.1
+8.90
+Multi-turn
+85.2
+53.2
+6.07
+ThinkLoc (Ours)
+86.4
+56.3
+3.28
+bidirectional refiner while keeping the reasoning text fixed.
+ThinkLoc instead uses executable grounding actions as rea-
+soning steps that update the localization hypothesis. Each
+action remains in the autoregressive history, informing sub-
+sequent semantic judgments and localization decisions. The
+current box is reconstructed from the initial proposal and
+action history, while all steps reuse a single image encod-
+ing. The same action interface accepts proposals from other
+VLMs (Fig. 2). Since IVT was originally studied in a small-
+scale training setting, we adapt its visual-feedback strategy to
+ThinkLoc’s training setup for a controlled comparison. Thin-
+kLoc improves Acc@0.9 by 4.2 points with 63.1% lower
+latency over this baseline, and by 3.1 points with 46.0%
+lower latency over our multi-turn baseline (Tab. 17).
+Evidence-Aware Optimization. PAPO [60] introduces a KL
+objective to encourage visual dependence, while SRPO [21]
+reweights sequence-level advantages according to percep-
+tion and reasoning roles. E2RPO derives localization-action
+advantages from geometric route utilities, retaining response-
+level credit for reasoning tokens. A bounded evidence bonus
+then reinforces routes with positive utility and positive rel-
+ative advantage, based on action-likelihood changes under
+visual masking. Interior and boundary masks reflect the dis-
+tinct evidence sensitivities of initial proposals and boundary-
+refinement actions (Tab. 15). This connects evidence credit
+Table 18. Comparison at Acc@0.8 under GETok’s reported
+evaluation protocol. VisionReasoner and GETok-R1 results are
+taken from GETok [43].
+RefCOCO
+RefCOCO+
+RefCOCOg
+Avg.
+Method
+Val
+TestA
+Val
+TestA
+Val
+Test
+↑
+VisionReasoner
+74.2
+78.4
+68.9
+75.3
+72.1
+73.2
+73.7
+GETok-R1
+75.6
+80.1
+71.6
+78.2
+74.8
+76.1
+76.1
+ThinkLoc (Ours)
+76.8
+80.9
+74.3
+80.4
+74.9
+76.5
+77.3
+to verifiable localization outcomes. Boundary-focused credit
+further improves Acc@0.9 over random and area-matched in-
+terior masking (Tab. 6), supporting the value of localization-
+specific evidence for learning coordinate corrections.
+12. Limitations and Future Work
+Evidence Attribution. In multi-target scenes, spatially re-
+lated instances may provide overlapping evidence for local-
+ization. Our shared-mask design does not distinguish the
+contributions of individual regions to each correction. An
+open direction is to selectively evaluate route-specific pertur-
+bations when this distinction matters, while retaining shared
+evaluations for efficiency.
+Small-Object Localization.
+ThinkLoc targets general-
+purpose grounding, where repeated invocation makes a sin-
+gle autoregressive trajectory with shared image encoding an
+efficient design choice. For very small objects, however, the
+initial visual representation may lack the detail needed for
+precise boundary correction. Coordinate refinement alone
+cannot recover visual details lost during image encoding.
+Selective cropping or higher-resolution observations could
+complement our grounding actions in these cases, motivating
+adaptive visual inspection while retaining single-encoding
+inference for routine queries.
+
+
+Intermediate
+Final
+Initial proposal
+IoU 0.646
+<think>
+Add a box for the man in the red shirt on the left, 
+who is facing away with skis over his shoulder.
+Action
+<box>(0,233),(333,733)</box>
+Action 1 on B₀
+IoU 0.927
+<think>
+Adjust the top edge to include the blue headband 
+and the bottom edge to cover the arm holding the 
+rope.
+Action
+<move><mv0><mv6><mv6><mv7></move>
+Action 2 on B₁
+IoU 0.992
+<think>
+Extend the right boundary further to fully enclose 
+the orange jacket hanging from the skier's back.  
+Action
+<move><mv0><mv4><mv4><mv6></move>
+<end> Stop editing because the box now fully contains the man in the red shirt and his gear without cutting off any parts.
+Q: A man in a red shirt.
+Ground truth
+Initial state B₀
+After action 1 · B₁
+After action 2 · B₂
+Figure 13. Precise localization after semantic resolution. Once the target is correctly identified, successive localization actions correct its
+spatial extent, increasing IoU from 0.646 to 0.992. Each displayed localization follows execution of the action directly above it.
+Intermediate
+Final
+Initial proposal
+IoU 0.818
+<think>
+Add a box for the large red and yellow bus visible 
+in the background with the Gay time' advertisement 
+on its side.
+Action
+<box>(0,0),(533,333)</box>
+Action 1 on B₀
+IoU 0.974
+<think>
+Adjust the top edge down to exclude the sky and 
+trees above, while extending the right edge to 
+include the full length of the bus.
+Action
+<move><mv0><mv6><mv5><mv5></move>
+Action 2 on B₁
+IoU 0.918
+<think>
+Extend the bottom edge downward to fully capture 
+the lower bumper and street outside.
+Action
+<move><mv0><mv5><mv3><mv4></move>
+<end> Stop editing because the box now fully encloses the red and yellow bus with the ad, excluding surrounding pedestrians and vehicles.
+Q: A red and yellow bus with an ad on the side.
+Ground truth
+Initial state B₀
+After action 1 · B₁
+After action 2 · B₂
+Figure 14. Overcorrection after an accurate localization. An unnecessary second update reduces IoU from 0.974 to 0.918, illustrating the
+importance of timely termination. Each displayed state follows execution of the action directly above it.
+Intermediate
+Final
+Initial proposal
+IoU 0.458
+<think>
+Add a box for the man sitting at the table wearing 
+a grey shirt with his arms crossed.
+Action
+<box>(311,450),(467,676)</box>
+Action 1 on B₀
+IoU 0.528
+<think>
+Refine the box boundaries to exclude the woman 
+standing behind him while keeping his torso inside.
+Action
+<move><mv6><mv6><mv-6><mv-5></move>
+Action 2 on B₁
+IoU 0.488
+<think>
+Adjust the top edge down to remove the head of 
+the woman in red above him.  
+Action
+<move><mv5><mv4><mv-5><mv-4></move>
+<end> Stop editing as the box now fully contains the man in the grey shirt without including others.
+Q: A man with a grey shirt.
+Ground truth
+Initial state B₀
+After action 1 · B₁
+After action 2 · B₂
+Figure 15. Correct target identification with incomplete coverage. Successive contractions retain the target’s upper body but fail to
+recover its full annotated extent, despite a confident stop decision. Each displayed state follows execution of the action directly above it.
+
+
+[Task and input]
+You are writing supervision text for a visual-action grounding model. Your job is not to describe the JSON fields. Your job is to write the short visual thought that should appear
+immediately before each action during training.
+The image has colored proposal boxes labeled P1, P2, ... . The query can refer to zero, one, or multiple objects. In one API response, write both:
+1. proposal_thinks: the visual search thought for each initial proposal label.
+2. steps: final training thoughts and quality scores for each planned edit action.
+If there are no initial proposal boxes, proposal_thinks must be an empty list. This is not an error. Judge the trajectory by whether the add/move/end steps locate the referred target(s)
+using visible evidence.
+[Important rules]
+- Do not include supervision-only information in the reasoning text, such as ground-truth coordinates, IoU values, quality scores, or movement-token values.
+- The proposal think must sound like the model is searching the image from the query, not commenting on any rectangle.
+- In proposal think text, do not mention the colored rectangle itself. Avoid words like bounding box, proposal, highlighted, candidate, label, or annotation. The word "box" is allowed
+only when it means a real physical object in the image, such as a donut box, bento box, or cardboard box.
+- In proposal think text, do not write "captures", "contains", or "highlights" if the subject is an artificial rectangle/proposal.
+- Write proposal_thinks as if no colored rectangles exist; focus only on visual evidence and target identity.
+- The planned_actions list is only a skeleton: action type, box id, rough location, and edge movement.
+- steps[].description is the final text that will be placed inside <think> before the action token.
+- Write each steps[].description from scratch using the image, query, action type, rough_area_hint, and edge_shift_hint.
+- Do not use bare action labels without a specific visual explanation.
+- Do not talk like a reviewer. The description should sound like the model's own localization thought.
+- For delete, explain why the current target hypothesis is visually inconsistent with the query.
+- For add, explain which missing referred instance should be added, using visual cues from the query.
+- For move, explain what boundary or object-part mismatch is being corrected.
+- For <end>, explain why this box/set should stop changing.
+- In multi-target cases, descriptions must distinguish instances when possible, e.g. left/right, color, pose, count, or relation.
+- Keep descriptions concise but specific, usually 12-28 words.
+- Avoid generic descriptions such as "create a coarse box for a missing referred instance", "refine toward the matched referred instance", "converged", or "does not match any referred
+target".
+- If the input planned step has a generic placeholder, you must replace it with a specific visual reason. Copying a generic placeholder should be treated as low quality.
+[Proposal-think style examples]
+- BAD: "The box captures the lower banana."
+- GOOD: "I look for the lower banana, separated from the upper banana by its lower position and curved yellow body."
+- BAD: "The highlighted region is a person in the background."
+- GOOD: "I check the background person, but the query asks for the woman on the right in the red shirt."
+- BAD: "P1 is already correct."
+- GOOD: "The pink frosted donut in front is identifiable by its white sprinkles and its position nearest the viewer."
+[Step-description style examples]
+- BAD move: "Move P1: refine the box toward the matched referred instance."
+- GOOD move: "Shift the left edge inward to remove the neighboring donut while keeping the full pink frosting visible."
+- GOOD move: "Raise the top boundary toward the giraffe's ears and neck, while trimming extra sky from the right side."
+- BAD end: "Stop editing P1: converged."
+- GOOD end: "Stop editing P1 because it now covers the middle elephant without including the calf or the larger adult beside it."
+- GOOD end: "The left giraffe is separated from the nearby giraffe and its full neck and legs remain inside."
+- BAD delete: "Delete P2: it does not match any referred target instance."
+- GOOD delete: "Delete P2 because it points to background foliage, while the query asks for the bush on the far right."
+- GOOD delete: "This hypothesis follows the rider, but the referred woman is seated behind him with red hair."
+- BAD add: "Add N1: create a coarse box for a missing referred instance."
+- GOOD add: "Look near the far-left edge for the barely visible man in a dark sleeve, since no initial target covers him."
+- GOOD add: "Add the rightmost duck standing apart from the other birds, using its orange bill and position near the waterline."
+- GOOD move: "Pull the bottom edge down to include the chef's blue apron while keeping the stove controls outside the target."
+- GOOD end: "The pink slice is now isolated from the whole pizza and the white sign beside it, so no more edits are needed."
+[Output]
+Return strict JSON:
+{
+  "proposal_thinks": [
+    {"box_id": "P1", "think": "visual search thought for this initial proposal"}
+  ],
+  "trajectory_quality_score": 0-5,
+  "trajectory_quality_reason": "short reason",
+  "steps": [
+    {"step": 0, "description": "...", "quality_score": 0-5, "quality_reason": "..."}
+  ]
+}
+[Completeness and self-check]
+You must return exactly one proposal_think for each proposal box id and exactly one step annotation for each planned step id. When proposal_boxes is empty, return
+"proposal_thinks": [] and still score the trajectory normally. For each step item, output only step, description, quality_score, and quality_reason. Do not add fields beyond the specified 
+output schema or copy supervision-only information into the reasoning text. Do not wrap the JSON in markdown code fences. Before finalizing, silently check every steps[].description:
+1. It must mention concrete visual evidence from the image/query.
+2. It must not be a generic placeholder.
+3. It must be usable inside <think> without editing.
+[Planned trajectory]
+{PLANNED_TRAJECTORY_JSON}
+Figure 16. Prompt template for data trajectory synthesis. The template guides the teacher model to generate diagnostic rationales coupled
+with executable updates for spatial alignment.
+
+
+Algorithm 1: E2RPO: Edge-Evidence Relative Policy Optimization
+Input: Dataset D = {(I, q, Y ⋆)}; policy πθ; frozen reference πref; batch size B; group size N; clipping parameter ϵc; normalization constant
+ϵ > 0; KL coefficient β; evidence-weight schedule λs; bounded gate g.
+Output: Optimized policy πθ.
+Define Norm(v; V) = v−mean(V)
+std(V)+ϵ
+for each training iteration s do
+Freeze θold ←θ; sample {(Ii, qi, Y ⋆
+i )}B
+i=1 ∼D
+for i = 1, . . . , B do
+// 1. Sample trajectories and evaluate utilities
+for j = 1, . . . , N do
+Sample yi,j ∼πθold(· | Ii, qi), execute its actions, and compute response reward Ri,j
+Match hypotheses to Y ⋆
+i to obtain active routes Ri,j, utilities Ui,j,r, and disjoint credited token sets Ti,j,r
+Cache ℓorig
+i,j,t ←log πθold(yi,j,t | Ii, qi, yi,j,<t) for all valid response tokens
+// 2. Normalize and assign credit
+Vresp
+i
+←[Ri,j]N
+j=1; Vroute
+i
+←[Ui,j,r]j=1,...,N; r∈Ri,j
+for j = 1, . . . , N do
+Aresp
+i,j
+←Norm(Ri,j; Vresp
+i
+)
+Aroute
+i,j,r ←Norm(Ui,j,r; Vroute
+i
+), e
+Ai,j,r ←0 for all r ∈Ri,j
+Initialize Abase
+i,j,t ←Aresp
+i,j
+for all valid tokens; replace with Aroute
+i,j,r wherever t ∈Ti,j,r
+// 3. Compute evidence bonuses with a shared counterfactual
+Rvalid
+i,j
+←{r ∈Ri,j : r has a valid matched GT box, |Ti,j,r| > 0}
+For each valid route, select patches Mi,j,r from its matched GT box: interior if the route contains a credited <add>, boundary band
+otherwise
+Mi,j ←S
+r∈Rvalid
+i,j
+Mi,j,r
+if Mi,j̸ = ∅then
+eIi,j ←MeanFill(Ii, Mi,j)
+Score the unchanged sequence without gradients: ℓmask
+i,j,t ←log πθold(yi,j,t | eIi,j, qi, yi,j,<t)
+foreach r ∈Rvalid
+i,j
+do
+Ei,j,r ←
+1
+|Ti,j,r|
+X
+t∈Ti,j,r
+(ℓorig
+i,j,t −ℓmask
+i,j,t )
+e
+Ai,j,r ←[Aroute
+i,j,r ]+1[Ui,j,r > 0] [g(Ei,j,r) −1]+
+// 4. Optimize on original inputs
+Detach all advantages and evidence scores
+Compute separately clipped objectives Jbase using Abase
+i,j,t and Jedge using e
+Ai,j,r on Ti,j,r, both with clipping parameter ϵc
+Update θ to maximize Jbase + λsJedge −βLKL

@@ -1,0 +1,2604 @@
+GUIDEDOCK: GEOMETRY-GUIDED DIFFUSION FOR
+RIGID PROTEIN-PROTEIN DOCKING
+Patrick Soga, Zhenyu Lei, Yinhan He,
+Camille L. Bilodeau, Jundong Li
+University of Virginia
+{zqe3cg, vjd5zr, nee7ne, cur5wz, jl6qk}@virginia.edu
+ABSTRACT
+Modeling 3D protein-protein interactions is central to structural biology and the
+design of drugs and therapeutics. Recent deep learning methods for rigid binder
+pose prediction can be more efficient than classical docking software and expensive
+co-folding models. However, these methods typically operate directly in SE(3)
+pose space with limited explicit priors over interface geometry. As a result, they
+must jointly learn which binder-receptor regions are compatible and which rigid
+transformations realize that compatibility, often leading to unreliable sampling and
+suboptimal accuracy. In this work, we introduce GUIDEDOCK, a framework that
+guides diffusion-based pose generation with distance maps recovered by latent
+flow matching. GUIDEDOCK treats recovered distance maps as soft geometric
+constraints that steer the diffusion process toward physically plausible rigid poses.
+Across DIPS-Het and Docking Benchmark 5.5, GUIDEDOCK outperforms compet-
+ing deep learning-based rigid docking baselines, improving mean DockQ by 30%
+and reducing mean complex RMSD by 15% on average across the two datasets,
+relative to the current best MSA-free neural rigid-docking baselines while running
+up to 300 times faster than AlphaFold-Multimer.
+1
+INTRODUCTION
+Proteins are fundamental to all life, facilitating nearly all biological processes. In particular, in-
+teractions between proteins play a crucial role in applications such as immune recognition & re-
+sponse (Jardetzky, 1997) and enzyme regulation (Frieden, 1971). In these interactions, a binding
+partner engages a receptor at specific 3D interfaces to trigger a response. Predicting how a binder
+docks with a target receptor is therefore highly important for designing new proteins and therapeutics.
+Template- and score-based docking models (Schneidman-Duhovny et al., 2005a; Yan et al., 2017a;
+Schindler et al., 2017) can achieve high accuracy for protein-protein docking. More recently, deep
+learning methods in the AlphaFold and Boltz families (Evans et al., 2021; Passaro et al., 2025;
+Wohlwend et al., 2024) have become a competitive research direction by training neural networks on
+large structural datasets derived from the Protein Data Bank (PDB) (Wen et al., 2019; Berman et al.,
+2000). These co-folding models predict binder-receptor complex coordinates from scratch and can
+be highly accurate, but they solve a broad complex-prediction problem with substantial inference
+cost. They also depend on features obtained by mining terabyte-scale protein databases for multiple
+sequence alignments (MSAs) (Needleman & Wunsch, 1970; Feng & Doolittle, 1987), which adds
+overhead when evaluating large libraries of candidate pairs.
+This work targets the complementary rigid docking regime, where candidate binder and receptor con-
+formations are provided and the task is to infer their relative pose. This regime is well-established in
+the protein-docking community, serving as a foundational stage for high-throughput virtual sampling,
+ranking, and refinement (Janin, 2010; Vakser, 2014) where running a co-folding model for every pair
+can be computationally prohibitive. We do not aim to replace co-folding models in unconstrained
+complex prediction; instead, we focus on MSA-free rigid pose inference, where throughput and
+sample efficiency are central requirements. Several MSA-free deep learning approaches (Ganea
+et al., 2022; Ketata et al., 2023; Yu et al., 2024; Wu et al., 2024) have been proposed for this regime.
+However, they largely operate in raw six-dimensional pose space, with three rotational degrees of
+freedom for R (pitch, yaw, and roll) and three translational degrees of freedom for t (x, y, and z). The
+1
+arXiv:2612.08281v1  [cs.LG]  4 Dec 2026
+
+
+model must therefore jointly learn which binder and receptor regions are geometrically compatible
+and which (R, t) realizes that compatibility, which is difficult to solve directly, revealing a need for
+more explicit geometric priors to guide pose estimation.
+In this work, we move beyond direct pose-space modeling by using inter-residue geometry to guide
+pose estimation. Rather than predicting (R, t) directly, we first learn a generative prior over pairwise
+distance maps between the binder and receptor. Distance maps capture continuous interface geometry
+while remaining invariant to global rotations and translations, providing a mid-level representation
+that is richer than discrete contact patterns and more structured than full coordinates. By generating
+plausible distance maps, we constrain the set of viable poses to refine pose optimization. We
+instantiate this idea in GUIDEDOCK, a novel framework that pairs a latent flow matching model over
+distance maps with a rigid pose diffusion model. The latent flow matching module learns to predict
+distances between binder and receptor residues, yielding soft constraints on the pose space that in
+turn steer the pose diffusion model towards more physically plausible poses, enhancing docking
+performance. In summary, our key contributions are the following:
+• We introduce GUIDEDOCK, a geometry-guided diffusion framework that uses predicted
+distance maps as soft constraints for rigid pose generation.
+• We show that GUIDEDOCK improves the accuracy-throughput tradeoff over MSA-free rigid
+docking baselines on DIPS-Het and Docking Benchmark 5.5 by maintaining second-level
+latency and improving mean DockQ by 30% and reducing mean complex RMSD by 15% on
+average across the two datasets, relative to the best reported MSA-free neural rigid-docking
+baseline for each metric and dataset.
+2
+PRELIMINARIES AND RELATED WORK
+Notation.
+All proteins are composed of chains of amino acids known as residues. For binder and
+receptor proteins B = (Bi)M
+i=1 and R = (Ri)N
+i=1, we represent the 3D Cartesian coordinates of each
+residue by their α-carbons, denoted by XB ∈RM×3 and XR ∈RN×3. The α-carbons naturally
+define the overall structure of a protein, sufficient to identify sheets, helices, and other structural
+features (Webber et al., 2001). This notation naturally extends to include side-chain atoms and other
+backbone heavy atoms if desired. For a given complex, we define the inter-residue distance matrix
+between B and R as D ∈RM×N
++
+, where Dij = ∥XBi −XRj∥2 is the Euclidean distance between
+residues Bi and Rj. For convenience, we may use bi and ri in place of XBi and XRi, respectively.
+Problem Definition.
+Our task is rigid protein-protein docking: given fixed binder and receptor
+conformations, we seek the binder placement that recovers the native complex. This formulation
+isolates the pose-inference component of docking by considering rigid-body rotations and translations.
+Concretely, given a binder with coordinates ˜
+XB, we seek the rotation R ∈SO(3), the 3D rotation
+group, and translation t ∈R3 such that the transformed binder coordinates R ˜
+XB + t are correctly
+positioned relative to the receptor. We represent each candidate docking solution, or pose, as a pair
+(R, t) ∈SE(3), the group of all 3D rigid-body transformations.
+Related Work.
+Existing protein-protein docking models can be broadly categorized into clas-
+sical score-based software and deep learning methods.
+Score-based methods such as Patch-
+Dock (Schneidman-Duhovny et al., 2005b) and HDock (Yan et al., 2017b) search over protein
+templates and candidate poses, ranking them with empirical score functions (Moal et al., 2013).
+These searches can be computationally expensive, motivating more efficient approaches. Co-folding
+models such as AlphaFold-Multimer (Evans et al., 2021) predict complete complex coordinates
+from sequence-derived features and are most appropriate when accuracy is prioritized over through-
+put. However, they solve a different and more expensive problem than rigid pose inference: they
+reconstruct the full complex rather than estimating the relative pose of available binding partners,
+and they rely on MSA features (Johansson- ˚Akhe & Wallner, 2022) that require substantial compute
+and storage. Rigid docking methods instead target the setting in which structures are assumed to
+not change upon docking, forming the basis of high-throughput sampling and refinement (Vakser,
+2014). Regression-based models such as EquiDock (Ganea et al., 2022) and ElilDock (Yu et al.,
+2024) directly predict binder poses, whereas DiffDock-PP (Ketata et al., 2023), EBMDock (Wu et al.,
+2024), and DockGPT (McPartlon & Xu, 2023) use generative models to sample possible poses.
+2
+
+
+3
+BACKGROUND
+Rigid Docking as Pose Inference.
+We formalize the task of rigid docking as finding the highest
+probability rotation R∗and translation t∗given a protein complex C. Methods such as EquiDock
+and ElliDock solve this problem by training an SE(3)-equivariant regression model on ground-
+truth (R, t) poses, matching keypoints and interfaces to predict the correct rotation and translation.
+However, regression-based methods fail to capture the full landscape of potential poses. To remedy
+this, DiffDock-PP and EBMDock take a generative modeling approach, learning instead to sample
+high-probability (R, t) pairs. In this work, we focus on the diffusion approach to modeling poses. In
+the diffusion setting, the binder protein is randomly translated and rotated about the receptor, and
+a neural network is trained to predict the added noise. Formally, the forward diffusion process is
+described by the following stochastic differential equation (SDE) (Song et al., 2021):
+dxt = f(xt, t) dt + g(t) dw
+(1)
+where f is a drift term, g is a scalar diffusion coefficient, and wt is standard Brownian motion.
+The forward process gradually corrupts samples from the data distribution, defining a family of
+distributions pt(xt) over time that the reverse-time process aims to invert. Training a diffusion model
+then amounts to learning the reverse-time SDE
+dx = [f(xt, t) −g(t)∇xt log pt(xt)]dt + g(t)d ¯w
+(2)
+by fitting a neural network sθ(xt, t) to the score function ∇xtp(xt) (Song & Ermon, 2019; Song
+et al., 2021; Hyv¨arinen, 2005), where d ¯w is a standard Wiener process in reverse time. Sampling
+is performed by initializing a random (RT , tT ) and then numerically integrating the reverse-time
+diffusion process. More details on diffusion models and how they are defined for rigid-body motions
+are in Section B and appendix C.
+Generative models capture the multi-modal nature of docking better than regression-based methods,
+but they also introduce a selection problem. Rather than producing a single estimate of (R∗, t∗),
+one must (1) draw plausible samples from p(R, t | C) and (2) identify the best pose among them.
+Because these models are stochastic and only weakly constrained by geometry, they require several
+samples before producing an adequate pose.
+Distance Maps for Rigid Docking.
+GUIDEDOCK seeks to attain the best of both worlds between
+generative models and geometric constraints. That is, rather than operating directly over rigid-body
+transformations with minimal structural constraints, we guide pose generation with pairwise distance
+maps that encode interface geometry. These maps act as a geometric prior by favoring diffusion
+trajectories whose transformations are consistent with plausible binder-receptor distances. This
+reduces the portion of pose space explored by the stochastic sampler and improves both sample
+efficiency and per-sample reliability.
+In an ideal setting, an accurate distance map completely determines the binder’s position relative
+to the receptor up to a rigid-body transformation (Vassura et al., 2008; Pietal et al., 2015). This
+motivates a natural but brittle baseline: decode a pose directly from a predicted distance map.
+This is straightforwardly achieved using multidimensional scaling (MDS) algorithms (Mead, 1992;
+Torgerson, 1952). However, direct recovery is brittle because small errors in the predicted distance
+map can lead to large errors in the recovered pose, and there is no guarantee that a neural network’s
+predicted distance map ˆD will be a valid Euclidean distance matrix. See Appendix A for an
+explanation of how distance maps can be used to recover poses and an example of how invalid
+distance maps can lead to poor pose recovery.
+4
+METHOD
+These shortcomings motivate the use of inter-partner distance maps in GUIDEDOCK as soft guidance
+rather than brittle hard constraints, as in the MDS case. The goal is to bias sampling toward plausible
+regions of SE(3) while retaining the flexibility of diffusion-based pose generation. Concretely,
+GUIDEDOCK decomposes rigid docking into two coupled generative processes: (1) a latent flow
+matching prior over binder-receptor distance maps and (2) a diffusion model over pose space whose
+score field is guided by the predicted distance maps through a differentiable potential. This guidance
+biases sampling toward poses whose induced inter-residue distances agree with the generated interface
+geometry, without requiring hard constraint satisfaction.
+3
+
+
+Stage 1: Distance Map Generation
+(𝑿𝑅, 𝑭𝑅)
+VAE 
+Encoder
+Latents 𝒛𝒊
+(𝑿𝐵, 𝑭𝐵)
+Training
+𝒩(𝟎, 𝑰)
+Sampled ො𝒛𝑖
+VAE 
+Decoder
+Predicted 
+Distance Map ෡𝑫
+Sampling
+Conditioning 𝑯𝑩, 𝑯𝑹
+Latent Flow 
+Matching
+Energy Function 
+𝑈𝑹, 𝒕; ෡𝑫
+Stage 2: Geometry-Guided Pose Diffusion
+× 𝑇 Reverse 
+Diffusion Steps
+Final 𝑹𝑇, 𝒕𝑇
+Classifier-Free 
+Guidance
+Initial 𝑹0, 𝒕0
+Sample poses
+𝑹𝑡, 𝒕𝑡
+0
+𝑹𝑡, 𝒕𝑡
+1
+𝑹𝑡, 𝒕𝑡
+𝑃
+Weight exp Δ𝑈 from
+☺
+
+Feynman-Kac Steering at Step 𝑡
+Keep Low-Energy 
+Candidates
+…
+Update 
+with ∇𝑈
+Score poses
+𝑹𝑡−1, 𝒕𝑡−1 → (𝑹𝑡, 𝒕𝑡) 
+Figure 1: Pipeline for GUIDEDOCK. Binder and receptor structures are input into a latent flow
+matching model that generates a distance map D describing the geometry of the binding interface.
+This distance map is then used to guide a diffusion model over pose space via a differentiable potential
+U(R, t; D) that encourages sampling of poses whose induced distance maps D(R, t) agree with D.
+4.1
+GUIDING DIFFUSION WITH DISTANCE MAPS
+Given a distance map D and a sampled rigid-body pose (R, t), we define a potential energy function
+U(R, t; D) that measures how well (R, t) aligns binder and receptor residues bi and rj to match D.
+For simplicity, let T = (R, t), and let D(T ) ∈RM×N with entries Dij(T ) = ∥Rbi + t −rj∥be
+the distance map induced by T . Our potential is defined as
+U(T ; D) = 1
+2
+M
+X
+i=1
+N
+X
+j=1
+(Dij(T ) −Dij)2 .
+(3)
+From a probabilistic perspective, this potential defines a Boltzmann likelihood over distance maps:
+p(D | T ) ∝exp (−U(T ; D)) .
+(4)
+Under this model, distance maps consistent with T are high probability, while inconsistent distance
+maps have low probability. We now combine this likelihood with the pose prior pθ(T | C) from our
+pose diffusion model where C stands for protein complex information (e.g., sequence and internal
+structural information). Following Bayes’ rule, this leads to the posterior distribution over poses:
+p(T | C, D) ∝pθ(T | C) p(D | T )
+(5)
+∝pθ(T | C) exp(−U(T ; D)),
+(6)
+which up-weights poses whose induced distance maps agree with D. Directly sampling from this
+tilted distribution is intractable, so we approximate it with Feynman-Kac (FK) steering (Singhal et al.,
+2025). FK steering is a sequential Monte Carlo (SMC) procedure that samples multiple candidate
+poses, called particles, and resamples them according to a potential function. Specifically, we tilt
+each transition kernel of the reverse diffusion process pθ (Tt | Tt+1, C) to bias the trajectory toward
+low-energy poses. For every particle p ∈{1, . . . , P}, we define an unnormalized tilted transition
+density
+pθ
+
+T (p)
+t
+| T (p)
+t+1, C
+
+G(p)
+t
+(7)
+where G(p)
+t
+is a time-dependent weight based on the induced decrease in energy from T (p)
+t+1 to T (p)
+t
+defined by
+G(p)
+t
+= exp
+
+U
+
+T (p)
+t+1; D
+
+−U
+
+T (p)
+t
+; D
+
+.
+(8)
+4
+
+
+We then resample P particle indices with replacement from a multinomial distribution according to
+their normalized energy weights w(p)
+t
+= Softmax({G(p)
+t }P
+p=1) via
+ a(1)
+t , . . . , a(P )
+t
+
+∼Multinomial
+
+P; w(1)
+t , . . . , w(P )
+t
+
+,
+(9)
+and set T (p)
+t
+to T (a(p)
+t
+)
+t
+for each p. At the end of the reverse process when t = 0, we finally pick the
+lowest-energy T (p)
+0
+.
+In practice, following Wohlwend et al. (2024), we add gradient-based guidance (Bansal et al., 2024)
+to bias trajectories toward low-energy poses. After resampling, we rotate and translate the denoised
+pose T (p)
+t
+for each particle using gradients of U. See Section 4.2 for the manifold-aware update rule.
+To account for this guided perturbation, we adjust the importance weights for the next resampling
+step with the update
+H(p)
+t
+=
+pθ
+
+T (p)
+t
+| T (p)
+t+1, C
+
+pθ
+
+T (p)
+t
+−α∇(R(p)
+t
+,t(p)
+t
+) U(T (p)
+t
+) | T (p)
+t+1, C
+G(p)
+t ,
+(10)
+where α is a scalar step size, and resample with this weight instead of only G(p)
+t
+in Equation (7).
+This steers the reverse diffusion process toward low-energy poses while approximately preserving
+sampling from the tilted posterior.
+4.2
+FROM DISTANCE GRADIENTS TO RIGID-BODY UPDATES
+Performing the rigid-body update requires computing translational and rotational gradients of the
+distance potential U. While automatic differentiation can be applied directly to a parameterization of
+R, rotations lie on the nonlinear manifold SO(3), so na¨ıve Euclidean gradient updates may fail to
+preserve orthogonality and can exhibit parameterization-dependent numerical behavior (Geist et al.,
+2024). To address this, we aggregate residue-level forces induced by U and convert them into a global
+rigid-body update in the Lie algebra of SO(3), following Jin et al. (2023). This yields rotational
+updates that remain on the rotation manifold and improve numerical stability in our experiments.
+Specifically, let xi = Rbi + t be the transformed binder coordinate under (R, t). We can express
+the gradient contribution of binder residue bi and receptor residue rj as
+gij =
+
+∥xi −rj∥−ˆDij
+ xi −rj
+∥xi −rj∥.
+(11)
+Now let gi = 1/N PN
+j=1 gij be the average gradient acting on binder residue i from all residues
+in the receptor. To convert this to a rigid-body update, we first interpret each fi = −gi as a force
+acting on the corresponding binder residue as a rigid object. Our goal then is to compute the angular
+velocity (rotational gradient) of the entire binder. Let µ be the center of mass of the binder residues,
+and define the centered coordinates as ρi = xi −µ. Then, the net force and torque exerted by our
+guidance gradient are
+F =
+X
+i
+fi;
+τ =
+X
+i
+ρi × fi
+(12)
+where × denotes the vector cross product. To account how the binder residues are distributed about
+the center of mass, we may then define the inertia tensor
+I =
+X
+i
+ ∥ρi∥2I3 −ρiρ⊤
+i
+
+.
+(13)
+Following Euler’s rotation equation (Truesdell, 1977), the angular acceleration dω
+dt can then be found
+using
+dω
+dt = (I + αI3)−1τ
+(14)
+where α < 0.001 is a small stabilizing constant. We then take an Euler step to estimate the angular
+velocity (rotational gradient) as
+∇R U(R, t; D) = (I + αI3)−1τ∆t ≈ω∆t
+(15)
+5
+
+
+for a small step size ∆t, assuming the initial angular velocity ω0 is 0 (Jin et al., 2023; Huang et al.,
+2024). On the other hand, we may straightforwardly derive the translational gradient as simply the
+average force applied to each of the binder’s residues:
+∇t U(R, t; D) = 1
+M
+M
+X
+i=1
+fi.
+(16)
+These equations make computing the guidance gradient both more stable and principled, avoiding
+any particular rotation parameterization. Using Equations (15) and (16), we steer the pose diffusion
+model’s reverse trajectory after resampling and updating the importance weight Equation (10).
+Because predicted interchain distances are coupled by protein geometry, we use MDS to reconstruct
+them jointly with the supplied intrachain distances. Let ˜DMDS
+ij
+denote the reconstructed distance
+between binder residue i and receptor residue j (Mead, 1992); see Appendix A for MDS details. We
+use the reconstruction to reweight the contribution of each residue pair to the rigid-body update:
+uij = 1 −ˆD−1
+ij
+ ˆDij −˜DMDS
+ij
+ .
+(17)
+This weight as a geometric heuristic incorporating information from the full distance map into the
+balance of forces and torques guiding the pose.
+4.3
+ARCHITECTURE
+We now provide an overview of the GUIDEDOCK architecture. Binder and receptor features are
+passed to a latent flow matching model (Rombach et al., 2022; Dao et al., 2023) that predicts a
+distance map D used for steering through the equations in Sections 4.1 and 4.2. Candidate poses are
+generated by a pose diffusion model trained with a denoising score matching objective. We opt for a
+generative prior over D to enable sampling multiple distance maps.
+Input Representation.
+In all components of GUIDEDOCK, we initialize residue features with
+1280-dimensional embeddings from E1-600M (Jain et al., 2025) before projecting them to the model
+dimension d. We use E1 rather than models such as ESM-2 (Lin et al., 2022) because E1 uses
+retrieved homologous sequences during pre-training, which strengthens evolutionary signals relevant
+to distance prediction. This provides some benefits of MSAs without their inference-time cost. See
+Appendix H.2 for studies comparing E1-600M with ESM-2-650M.
+Pose Diffusion Model.
+The backbone pose diffusion model contains geometry-aware multi-head
+cross-attention layers followed by successive custom FrameFlow layers (Yim et al., 2023a; 2024)
+from FlashIPA (Liu et al., 2025), chosen for their SE(3)-equivariance and speed compared to tensor
+product-based networks (Thomas et al., 2018). Let FB ∈RM×d and FR ∈RN×d be the initial binder
+and receptor sequence embeddings. We first use a cross-attention mechanism to mix their features
+using their inter-residue distances in a learnable attention bias mechanism. See Appendix F.3 for
+details. The resulting embeddings F ′
+B and F ′
+R are then concatenated along the sequence dimension
+to form the complex residue embeddings FC ∈R(M+N)×d, which are then processed with
+HC = GeomLayer (F ′
+C, XC, Pt) + F ′
+C
+(18)
+where Pt stands for the noise embedding of time step t, and GeomLayer stands for FrameFlow-style
+geometric layers detailed in Appendix F.1. HC is then fed to a shallow transformer (Vaswani et al.,
+2017) and then passed through separate gated residual MLP heads to predict the translational and
+rotational scores. Additional architectural and training details are provided in Appendix F.3.
+Distance Map VAE.
+The distance map generative model relies on a variational autoencoder
+(VAE) (Kingma & Welling, 2014) to decode denoised embeddings into distance maps. Similar
+to the pose diffusion model, the VAE encoder consists of FrameFlow-style layers followed by a
+transformer with intra-chain distance embeddings as attention biases. Let FC ∈R(M+N)×d denote
+the concatenated binder and receptor features. The encoder outputs embeddings
+Zenc
+C
+= Transformer(GeomLayer(FC)).
+(19)
+Then, the mean and variance of the Gaussian distribution over the residue latents are computed with
+µC, log σC = Linear(LayerNorm(Zenc
+C ))
+(20)
+6
+
+
+from which we sample latent tokens ZC = µC + σC ⊙ϵ where ϵ ∼N(0, I). During decoding, each
+latent token is processed by a stack of transformer layers in the model dimension d. Pairwise distances
+are then predicted using a two-layer MLP from the up-projected latent embeddings. The VAE is
+trained with MSE loss on ground-truth distance with an added cross-entropy loss for predicting amino
+acid sequence identities to preserve chemical information. See Appendix F.4 for details.
+Distance Map Latent Flow Matching Model.
+For the latent flow matching model, sampled latents
+Z are projected up to the model dimension d with a linear layer and passed to a transformer using
+intra-chain distances as attention biases, similar to the VAE, resulting in embeddings Z′
+C. Treating
+Z′
+C as a “clean” sample Z1, we sample a random “noisy” latent Z0 ∼N(0, I) and a time step
+t ∼U(0, 1) and then construct an interpolated latent via
+Zt = tZ0 + (1 −t)Z1.
+(21)
+During training, we predict the final clean latent with a DiT-based (Peebles & Xie, 2022) denoiser
+network gϕ via ˆ
+Z1 = Linear(gϕ(Zt, t, FC)) and draw samples by integrating the corresponding
+vector field ut(Zt | ˆZ1). We opt for a flow matching model because it offers better sampling
+efficiency than DDPM and score-matching alternatives (Song & Ermon, 2019; Ho et al., 2020). To
+recover distance maps, we use classifier-free guidance (Ho & Salimans, 2021) to condition the flow
+matching model with the single-chain protein features from the VAE encoder trunk. See Appendix F.5
+for additional details.
+5
+EXPERIMENTS
+Datasets.
+We evaluate GUIDEDOCK on two datasets: the Database of Interacting Protein Structures
+(DIPS) (Townshend et al., 2019) and Docking Benchmark 5.5 (DB5.5) (Vreven et al., 2015). DIPS
+is a large dataset of protein complexes sourced from the PDB, whereas DB5.5 is an expert-curated
+benchmark with known high-difficulty examples. We use the DIPS-Het (Wang et al., 2023) subset
+of DIPS to evaluate heterogeneous, non-homomeric complexes, including antibody-antigen and
+enzyme-inhibitor interactions. The original dataset description lists 9,093 training, 1,146 validation,
+and 1,153 test examples. The recovered evaluation archive contains 206 usable chain-pair examples
+from 90 PDB structures. The corresponding current selection was formed by matching the PDB
+identifiers listed by EBMDock to the DIPS-Het test list, yielding 216 chain-pair examples before
+filtering for usable inputs, yielding the 206 recovered chain-pair identifiers in Appendix K. For DB5.5,
+we use the 25-example test split from Ganea et al. (2022).
+Training and Inference Details.
+All components of GUIDEDOCK are trained and validated
+exclusively on the DIPS-Het training and validation sets, respectively, to prevent leakage. We
+validate the backbone pose diffusion model on a fixed set of 30 randomly selected proteins from the
+DIPS-Het validation set and use the highest-DockQ checkpoint in our experiments. The VAE and
+latent flow matching models are trained separately and validated on the same data, using distance map
+MSE as the monitoring metric. During inference, we use 50 denoising steps for the pose diffusion
+model and 100 steps for the latent flow matching model, sampling one distance map per complex and
+using 4 particles for FK steering. See Appendix H for performance when averaging multiple distance
+maps. All training was performed on a single 80GB NVIDIA A100 GPU. For a fair comparison with
+the inference-time study from Wu et al. (2024), we report mean inference time using an RTX 3090
+GPU and 12 CPU cores from an AMD EPYC CPU on a SLURM cluster.
+Metrics.
+We evaluate docking poses using the complex and interface root-mean-square deviation
+(RMSD), which are continuous coordinate-based metrics measuring faithfulness to the native com-
+plex/interface. We also report DockQ (Basu & Wallner, 2016), which is an overall quality metric
+for evaluating poses based on both RMSD and recovered contacts. See Appendix E for details. We
+report the mean, median, and standard deviation of each metric.
+Baselines.
+We group baselines by evaluation regime.
+PatchDock (Schneidman-Duhovny
+et al., 2005b) and HDock (Yan et al., 2017b) are classical score-based references, AlphaFold-
+Multimer (Evans et al., 2021), Boltz-1x (Wohlwend et al., 2024), and Chai-1 (Chai Discovery,
+2024) are included as high-cost co-folding references, and EquiDock (Ganea et al., 2022), DiffDock-
+PP (Ketata et al., 2023), ElliDock (Yu et al., 2024), and EBMDock (Wu et al., 2024) are the primary
+7
+
+
+Table 1: Rigid docking results on DIPS-Het. Arrows indicate whether higher/lower is better.
+Complex RMSD ↓
+Interface RMSD ↓
+DockQ ↑
+Time (s) ↓
+Category
+Method
+Mean
+Median
+Std
+Mean
+Median
+Std
+Mean
+Median
+Std
+Mean
+Score-based
+PatchDock
+19.34
+17.95
+10.30
+17.16
+16.17
+10.35
+0.04
+0.02
+0.20
+2232
+HDock
+2.04
+0.23
+5.98
+2.67
+0.25
+8.51
+0.88
+0.98
+0.28
+782
+Co-folding
+AlphaFold-Multimer
+6.45
+4.66
+8.17
+6.14
+2.12
+8.43
+0.48
+0.52
+0.31
+1940
+Boltz-1x
+9.62
+4.96
+10.26
+6.47
+2.63
+8.01
+0.35
+0.33
+0.22
+120.5
+Chai-1
+7.79
+3.96
+8.51
+5.64
+1.77
+7.45
+0.38
+0.39
+0.22
+168.6
+MSA-free rigid
+EQUIDOCK
+11.73
+10.94
+7.19
+11.43
+10.82
+6.60
+0.12
+0.05
+0.18
+3.9
+DIFFDOCK-PP (5)
+12.09
+11.87
+9.88
+13.79
+12.50
+11.72
+0.24
+0.04
+0.35
+30.9
+ELLIDOCK
+13.64
+13.33
+7.03
+15.50
+13.80
+7.05
+0.06
+0.03
+0.08
+1.9
+EBMDOCK (5)
+9.09
+7.95
+6.83
+8.98
+6.93
+6.20
+0.22
+0.12
+0.22
+8.3
+GUIDEDOCK (1)
+8.17
+5.94
+7.29
+8.95
+6.68
+7.71
+0.27
+0.16
+0.28
+7.5
+Table 2: Rigid docking results on DB5.5.
+Complex RMSD ↓
+Interface RMSD ↓
+DockQ ↑
+Time (s) ↓
+Category
+Method
+Mean Median
+Std
+Mean Median
+Std
+Mean Median
+Std
+Mean
+Score-based
+PatchDock
+16.46
+16.52
+7.56
+15.60
+15.29
+6.03
+0.05
+0.02
+0.01
+951
+HDock
+5.55
+0.42
+9.42
+5.19
+0.31
+8.99
+0.72
+0.97
+0.42
+703
+Co-folding
+AlphaFold-Multimer
+7.65
+4.86
+8.03
+6.41
+1.69
+7.66
+0.48
+0.55
+0.10
+2540
+Boltz-1x
+6.23
+2.77
+5.56
+4.50
+1.10
+5.52
+0.38
+0.52
+0.25
+128.9
+Chai-1
+6.01
+2.88
+6.66
+4.48
+1.14
+6.19
+0.39
+0.49
+0.25
+203.4
+MSA-free rigid
+EQUIDOCK
+14.73
+14.14
+5.31
+13.23
+11.97
+4.93
+0.04
+0.04
+0.03
+3.8
+DIFFDOCK-PP (5)
+15.42
+14.11
+8.16
+16.88
+15.06
+11.40
+0.04
+0.03
+0.03
+37.3
+ELLIDOCK
+14.41
+13.00
+6.78
+12.48
+11.13
+4.97
+0.06
+0.04
+0.06
+1.5
+EBMDOCK (5)
+14.77
+15.31
+5.11
+14.27
+12.93
+5.94
+0.06
+0.03
+0.06
+7.8
+GUIDEDOCK (1)
+11.46
+11.52
+4.98
+11.40
+10.74
+5.15
+0.09
+0.05
+0.10
+7.4
+MSA-free rigid docking comparisons. This grouping reflects that co-folding models reconstruct
+complexes from sequence-derived features rather than solving the same fixed-conformation pose-
+inference problem. Whenever possible, we use the performance of each method as reported in its
+original paper or in papers where the method was benchmarked by other authors. We note that
+AlphaFold-Multimer was trained on proteins submitted to the PDB up to September 30, 2021 (Jumper
+et al., 2021), so its performance may be optimistic given that DIPS and DB5.5 contain proteins
+released prior to this date, resulting in potential leakage. Parentheses (·) in tables indicate the number
+of samples drawn, from which a single pose is chosen according to each method’s selection strategy.
+For EBMDock, this refers to the lowest-energy pose; for DiffDock-PP, this refers to the pose with
+the highest score from the authors’ pre-trained confidence model. For GuideDock, we use 1 final
+candidate pose reached via 4 FK particles.
+5.1
+DIPS-HET AND DB5.5 RESULTS
+Following Wu et al. (2024), we report GUIDEDOCK results on DIPS-Het and DB5.5. Results are
+shown in Table 1 and Table 2. Our primary comparison class is MSA-free rigid docking models that
+infer poses under low per-complex inference costs. Within this class, GUIDEDOCK improves mean
+DockQ by 30% and reduces mean CRMSD by 15% on average across the two datasets, relative to the
+best reported baseline. It achieves nearly twice the mean DockQ of DiffDock-PP on DB5.5.
+We include co-folding models as high-cost references rather than direct competitors, since they
+solve the broader full-complex prediction problem using large-scale training (e.g. over 270 000
+examples for Boltz-1x (Wohlwend et al., 2024) vs 9093 for GUIDEDOCK) and MSA-derived features.
+GUIDEDOCK targets the complementary high-throughput setting where candidate structures are
+already available and fast MSA-free pose inference is required.
+DB5.5 remains a particularly difficult for MSA-free deep docking methods, with low absolute
+DockQ across the class. Nevertheless, GUIDEDOCK consistently improves CRMSD and IRMSD,
+showing that geometry guidance moves predictions closer to the native pose even when high-DockQ
+complexes remain challenging. This pattern is further shown in Figure 3a, where GUIDEDOCK
+has noticeably lower RMSD variability than DiffDock-PP, EquiDock, ElliDock, and EBMDock on
+DB5.5. Qualitative examples are provided in Appendix J.
+8
+
+
+100
+101
+102
+103
+Distance Map Log-MSE
+0
+10
+20
+30
+CRMSD
+ρ = 0.87
+100
+101
+102
+103
+Distance Map Log-MSE
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+DockQ
+ρ = -0.91
+Figure 2: Metrics versus the predicted distance map’s log-MSE.
+0
+20
+40
+60
+IRMSD
+16.88 12.48 13.23 14.27 11.40
+0
+10
+20
+30
+40
+CRMSD
+15.42 14.41
+14.73 14.77 11.46
+DiffDock-PP
+ElliDock
+EquiDock
+EBMDock
+GuideDock (ours)
+(a) CRMSD and IRMSD on DB5.5. Means of the
+RMSD distributions are shown concurrently.
+T ≤ 10
+T ≤ 25
+T ≤ 50
+T ≤ 100
+Number of Denoising Steps
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+Pass Fraction
+GuideDock (ours)
+EBMDock
+DiffDock-PP
+CRMSD ≤ 8 Å
+CRMSD ≤ 4 Å
+CRMSD ≤ 2 Å
+(b) Fraction of samples satisfying CRMSD thresholds
+over denoising step cutoffs T on DIPS-Het.
+Figure 3: (a) CRMSD and IRMSD distributions on DB5.5, with means marked. (b) Fraction of
+DIPS-Het samples meeting the indicated CRMSD thresholds at each denoising-step cutoff.
+Runtime clarifies our specific high-throughput regime further. GUIDEDOCK runs 259x faster on
+DIPS-Het and 343x faster on DB5.5, and up to 20x faster than Boltz-1x and Chai-1, and over
+100x faster than HDock. While regression-based methods such as EquiDock and ElliDock remain
+expectedly faster, GUIDEDOCK outperforms them across all metrics while maintaining the same
+order of magnitude of speed. We include an efficiency study using GUIDEDOCKas a screening step
+before HDOCK in Appendix I. GUIDEDOCK also improves time-to-performance among generative
+rigid docking methods by requiring only one final candidate pose instead of 5 or more to obtain
+superior results. Compared with EBMDock, it also requires fewer denoising steps (50 versus 100)
+and does not compute gradients of a neural potential during sampling. As shown in Figure 3b,
+GUIDEDOCK reaches higher pass rates across CRMSD thresholds and denoising-step cutoffs than
+the other generative models. These results indicate that distance-map guidance helps the backbone
+diffusion model search a smaller and more accurate region of pose space.
+5.2
+SENSITIVITY TO DISTANCE MAP ACCURACY
+In this section, we analyze how the performance of GUIDEDOCK depends on the accuracy of predicted
+distance maps. Effective geometric guidance should perform best when the predicted distance map
+is accurate. To test this, we compute correlations between distance map log-MSE and CRMSD,
+IRMSD, and DockQ on the DIPS-Het test set. Figure 2 shows a strong relationship between each
+docking metric and distance map log-MSE, measured by Spearman’s ρ. As MSE decreases, each
+metric improves substantially, indicating that the predicted distance maps provide useful steering
+information for pose generation. See Appendix H for additional sensitivity analyses on the number
+of sampled distance maps and the number of particles for FK steering. See also Appendix G.1 for
+ablations on the effectiveness of the generative guidance mechanism.
+6
+CONCLUSION
+In this work, we introduced GUIDEDOCK, a geometry-guided diffusion model for MSA-free rigid
+protein-protein pose inference. By using predicted distance maps as soft constraints, GUIDEDOCK
+improves RMSD and DockQ metrics over MSA-free deep learning baselines while requiring sub-
+stantially less computation than classical docking software and large co-folding models. Within the
+MSA-free rigid-docking regime, GUIDEDOCK exhibits new state-of-the-art performance, paving the
+way for more effective high-throughput tools for engineering protein-protein interactions. Future work
+9
+
+
+includes extending this approach to flexible docking, exploring biomolecular interactions beyond
+proteins, and integrating evolutionary information beyond residue distances without explicit MSAs.
+AI USE STATEMENT
+LLMs (GPT-5.5 Pro) were used to review and refine the phrasing and presentation of this manuscript.
+LLM-based coding agents (GPT-5.5) were also used to audit and implement basic features of the
+method and all figure generation code, all of which was verified for correctness by the primary author.
+All other components of the research process, e.g. ideation, formulation, arguments, and experimental
+setups are human-made. We take responsibility for the final content of this work, including all text
+and artifacts produced with the aid of generative AI.
+REPRODUCIBILITY STATEMENT
+See Appendix F for full details regarding the model implementation including the Flash Attention-
+based IPA modules used, training algorithms, and hyperparameters. Regarding data, we derive our
+preprocessing and splitting pipelines from EBMDock (Wu et al., 2024), whose code can be found at
+https://github.com/wuhuaijin/EBMDock.
+REFERENCES
+Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E. Hinton. Layer normalization, 2016.
+Arpit Bansal, Hong-Min Chu, Avi Schwarzschild, Roni Sengupta, Micah Goldblum, Jonas Geiping,
+and Tom Goldstein. Universal guidance for diffusion models. In International Conference on
+Learning Representations, 2024.
+Sankar Basu and Bj¨orn Wallner. DockQ: A quality measure for protein-protein docking models.
+PLoS One, 11(8):e0161879, August 2016.
+H M Berman, J Westbrook, Z Feng, G Gilliland, T N Bhat, H Weissig, I N Shindyalov, and P E
+Bourne. The protein data bank. Nucleic Acids Research, 28(1):235–242, January 2000.
+Valentin De Bortoli, Emile Mathieu, Michael John Hutchinson, James Thornton, Yee Whye Teh, and
+Arnaud Doucet. Riemannian score-based generative modelling. In Alice H. Oh, Alekh Agarwal,
+Danielle Belgrave, and Kyunghyun Cho (eds.), Advances in Neural Information Processing Systems,
+2022.
+Samuel R Bowman, Luke Vilnis, Oriol Vinyals, Andrew M Dai, Rafal Jozefowicz, and Samy Bengio.
+Generating sentences from a continuous space. In 20th SIGNLL Conference on Computational
+Natural Language Learning, CoNLL 2016, pp. 10–21. Association for Computational Linguistics
+(ACL), 2016.
+Chai Discovery. Chai-1: Decoding the molecular interactions of life. bioRxiv, 2024. doi: 10.1101/
+2024.10.10.615955.
+Gabriele Corso, Hannes St¨ark, Bowen Jing, Regina Barzilay, and Tommi Jaakkola. Diffdock:
+Diffusion steps, twists, and turns for molecular docking. In International Conference on Learning
+Representations, 2023.
+Quan Dao, Hao Phung, Binh Nguyen, and Anh Tran. Flow matching in latent space. arXiv preprint
+arXiv:2307.08698, 2023.
+Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra, and Christopher R´e. FlashAttention: Fast and
+memory-efficient exact attention with IO-awareness. In Advances in Neural Information Processing
+Systems, 2022.
+Richard Evans, Michael O’Neill, Alexander Pritzel, Natasha Antropova, Andrew Senior, Tim Green,
+Augustin ˇZ´ıdek, Russ Bates, Sam Blackwell, Jason Yim, Olaf Ronneberger, Sebastian Bodenstein,
+Michal Zielinski, Alex Bridgland, Anna Potapenko, Andrew Cowie, Kathryn Tunyasuvunakool,
+Rishub Jain, Ellen Clancy, Pushmeet Kohli, John Jumper, and Demis Hassabis. Protein complex
+prediction with AlphaFold-Multimer. October 2021.
+10
+
+
+Da-Fei Feng and Russell F Doolittle. Progressive sequence alignment as a prerequisitetto correct
+phylogenetic trees. J. Mol. Evol., 25(4):351–360, August 1987.
+C Frieden. Protein-protein interaction and enzymatic activity. Annu. Rev. Biochem., 40(1):653–696,
+1971.
+Octavian-Eugen Ganea, Xinyuan Huang, Charlotte Bunne, Yatao Bian, Regina Barzilay, Tommi S.
+Jaakkola, and Andreas Krause. Independent SE(3)-equivariant models for end-to-end rigid protein
+docking. In International Conference on Learning Representations, 2022.
+Andreas Ren´e Geist, Jonas Frey, Mikel Zhobro, Anna Levina, and Georg Martius. Learning with 3D
+rotations, a hitchhiker’s guide to SO(3). In Proceedings of the 41st International Conference on
+Machine Learning, volume 235 of Proceedings of Machine Learning Research, pp. 15331–15350.
+PMLR, 21–27 Jul 2024.
+Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Delving deep into rectifiers: Surpass-
+ing human-level performance on imagenet classification. In IEEE International Conference on
+Computer Vision, pp. 1026–1034, 2015.
+Jonathan Ho and Tim Salimans. Classifier-free diffusion guidance. In NeurIPS 2021 Workshop on
+Deep Generative Models and Downstream Applications, 2021.
+Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising diffusion probabilistic models. In H. Larochelle,
+M. Ranzato, R. Hadsell, M.F. Balcan, and H. Lin (eds.), Advances in Neural Information Processing
+Systems, volume 33, pp. 6840–6851. Curran Associates, Inc., 2020.
+Yufei Huang, Odin Zhang, Lirong Wu, Cheng Tan, Haitao Lin, Zhangyang Gao, Siyuan Li, and
+Stan Z. Li. Re-dock: Towards flexible and realistic molecular docking with diffusion bridge. In
+International Conference on Machine Learning, 2024.
+Aapo Hyv¨arinen. Estimation of non-normalized statistical models by score matching. Journal of
+Machine Learning Research, 6(24):695–709, 2005.
+Sarthak Jain, Joel Beazer, Jeffrey A. Ruffolo, Aadyot Bhatnagar, and Ali Madani. E1: Retrieval-
+augmented protein encoder models. bioRxiv, 2025.
+Jo¨el Janin. Protein–protein docking tested in blind predictions: the capri experiment. Mol. BioSyst.,
+6:2351–2362, 2010. doi: 10.1039/C005060C.
+Jo¨el Janin, Kim Henrick, John Moult, Lynn Ten Eyck, Michael J E Sternberg, Sandor Vajda, Ilya
+Vakser, Shoshana J Wodak, and Critical Assessment of PRedicted Interactions. CAPRI: A critical
+assessment of PRedicted interactions. Proteins, 52(1):2–9, July 2003.
+T Jardetzky. Not just another fab: the crystal structure of a TcR-MHC-peptide complex. Structure, 5
+(2):159–163, February 1997.
+Wengong Jin, Siranush Sarkizova, Xun Chen, Nir Hacohen, and Caroline Uhler. Unsupervised
+protein-ligand binding energy prediction via neural euler’s rotation equation. In Thirty-seventh
+Conference on Neural Information Processing Systems, 2023.
+Isak Johansson- ˚Akhe and Bj¨orn Wallner.
+Improving peptide-protein docking with AlphaFold-
+Multimer using forced sampling. Front. Bioinform., 2(959160):959160, September 2022.
+John Jumper, Richard Evans, Alexander Pritzel, Tim Green, Michael Figurnov, Olaf Ronneberger,
+Kathryn Tunyasuvunakool, Russ Bates, Augustin ˇZ´ıdek, Anna Potapenko, Alex Bridgland,
+Clemens Meyer, Simon A A Kohl, Andrew J Ballard, Andrew Cowie, Bernardino Romera-Paredes,
+Stanislav Nikolov, Rishub Jain, Jonas Adler, Trevor Back, Stig Petersen, David Reiman, Ellen
+Clancy, Michal Zielinski, Martin Steinegger, Michalina Pacholska, Tamas Berghammer, Sebastian
+Bodenstein, David Silver, Oriol Vinyals, Andrew W Senior, Koray Kavukcuoglu, Pushmeet Kohli,
+and Demis Hassabis. Highly accurate protein structure prediction with AlphaFold. Nature, 596
+(7873):583–589, 2021.
+W. Kabsch. A solution for the best rotation to relate two sets of vectors. Acta Crystallographica
+Section A, 32(5):922–923, 1976. doi: https://doi.org/10.1107/S0567739476001873.
+11
+
+
+Mohamed Amine Ketata, Cedrik Laue, Ruslan Mammadov, Hannes Stark, Menghua Wu, Gabriele
+Corso, C´eline Marquet, Regina Barzilay, and Tommi S. Jaakkola. Diffdock-PP: Rigid protein-
+protein docking with diffusion models. In ICLR 2023 - Machine Learning for Drug Discovery
+workshop, 2023.
+Diederik P. Kingma and Jimmy Ba. Adam: A method for stochastic optimization. In Yoshua Bengio
+and Yann LeCun (eds.), ICLR, 2015.
+Diederik P. Kingma and Max Welling. Auto-encoding variational bayes. In Yoshua Bengio and Yann
+LeCun (eds.), International Conference on Learning Representations, 2014.
+Peter E Kloeden and Eckhard Platen. Numerical solution of stochastic differential equations. Stochas-
+tic Modelling and Applied Probability. Springer, Berlin, Germany, December 2010.
+Adam Leach, Sebastian M Schmon, Matteo T. Degiacomi, and Chris G. Willcocks. Denoising
+diffusion probabilistic models on SO(3) for rotational alignment. In ICLR 2022 Workshop on
+Geometrical and Topological Representation Learning, 2022.
+Marc F Lensink, Ra´ul M´endez, and Shoshana J Wodak. Docking and scoring protein complexes:
+CAPRI 3rd edition. Proteins, 69(4):704–718, December 2007.
+Zeming Lin, Halil Akin, Roshan Rao, Brian Hie, Zhongkai Zhu, Wenting Lu, Nikita Smetanin, Allan
+dos Santos Costa, Maryam Fazel-Zarandi, Tom Sercu, Sal Candido, et al. Language models of
+protein sequences at the scale of evolution enable accurate structure prediction. bioRxiv, 2022.
+Zeming Lin, Halil Akin, Roshan Rao, Brian Hie, Zhongkai Zhu, Wenting Lu, Nikita Smetanin,
+Robert Verkuil, Ori Kabeli, Yaniv Shmueli, Allan dos Santos Costa, Maryam Fazel-Zarandi, Tom
+Sercu, Salvatore Candido, and Alexander Rives. Evolutionary-scale prediction of atomic-level
+protein structure with a language model. Science, 379(6637):1123–1130, 2023. doi: 10.1126/
+science.ade2574.
+Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow
+matching for generative modeling. In International Conference on Learning Representations,
+2023.
+Andrew Liu, Axel Elaldi, Nicholas T Franklin, Nathan Russell, Gurinder S. Atwal, Yih-En Andrew
+Ban, and Olivia Viessmann. Flash invariant point attention. In Advances in Neural Information
+Processing Systems, 2025.
+Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In International Confer-
+ence on Learning Representations, 2019.
+Matthew McPartlon and Jinbo Xu. Deep learning for flexible and site-specific protein docking and
+design. bioRxiv, 2023.
+A Mead. Review of the development of multidimensional scaling methods. Statistician, 41(1):27,
+1992.
+Iain H Moal, Mieczyslaw Torchala, Paul A Bates, and Juan Fern´andez-Recio. The scoring of poses
+in protein-protein docking: current capabilities and future directions. BMC Bioinformatics, 14(1):
+286, October 2013.
+S B Needleman and C D Wunsch. A general method applicable to the search for similarities in the
+amino acid sequence of two proteins. J. Mol. Biol., 48(3):443–453, March 1970.
+Dmitry I Nikolayev and Tatjana I Savyolov. Normal distribution on the rotation group so(3). Texture
+Stress Microstruct., 29(3-4):201–233, January 1997.
+Saro Passaro, Gabriele Corso, Jeremy Wohlwend, Mateo Reveiz, Stephan Thaler, Vignesh Ram
+Somnath, Noah Getz, Tally Portnoi, Julien Roy, Hannes Stark, David Kwabi-Addo, Dominique
+Beaini, Tommi Jaakkola, and Regina Barzilay. Boltz-2: Towards accurate and efficient binding
+affinity prediction. bioRxiv, 2025.
+12
+
+
+William Peebles and Saining Xie. Scalable diffusion models with transformers. arXiv preprint
+arXiv:2212.09748, 2022.
+Michal J Pietal, Janusz M Bujnicki, and Lukasz P Kozlowski. GDFuzz3D: a method for protein
+3D structure reconstruction from contact maps, based on a non-euclidean distance function.
+Bioinformatics, 31(21):3499–3505, November 2015.
+Prajit Ramachandran, Barret Zoph, and Quoc V. Le. Searching for activation functions, 2017.
+Robin Rombach, Andreas Blattmann, Dominik Lorenz, Patrick Esser, and Bj¨orn Ommer. High-
+resolution image synthesis with latent diffusion models. In Proceedings of the IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition, pp. 10684–10695, 2022.
+Christina E M Schindler, Isaure Chauvot de Beauchˆene, Sjoerd J de Vries, and Martin Zacharias.
+Protein-protein and peptide-protein docking and refinement using ATTRACT in CAPRI. Proteins,
+85(3):391–398, March 2017.
+Dina Schneidman-Duhovny, Yuval Inbar, Ruth Nussinov, and Haim J Wolfson. PatchDock and
+SymmDock: servers for rigid and symmetric docking. Nucleic Acids Research, 33(Web Server
+issue):W363–7, July 2005a.
+Dina Schneidman-Duhovny, Yuval Inbar, Ruth Nussinov, and Haim J Wolfson. PatchDock and
+SymmDock: servers for rigid and symmetric docking. Nucleic Acids Research, 33(Web Server
+issue):W363–7, July 2005b.
+Yunsheng Shi, Zhengjie Huang, Shikun Feng, Hui Zhong, Wenjing Wang, and Yu Sun. Masked
+label prediction: Unified message passing model for semi-supervised classification. In Zhi-Hua
+Zhou (ed.), Proceedings of the Thirtieth International Joint Conference on Artificial Intelligence,
+IJCAI-21, pp. 1548–1554. International Joint Conferences on Artificial Intelligence Organization,
+8 2021. Main Track.
+Raghav Singhal, Zachary Horvitz, Ryan Teehan, Mengye Ren, Zhou Yu, Kathleen McKeown, and
+Rajesh Ranganath. A general framework for inference-time scaling and steering of diffusion
+models. In International Conference on Machine Learning, 2025.
+Yang Song and Stefano Ermon. Generative modeling by estimating gradients of the data distribution.
+Curran Associates Inc., Red Hook, NY, USA, 2019.
+Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Abhishek Kumar, Stefano Ermon, and Ben
+Poole. Score-based generative modeling through stochastic differential equations. In International
+Conference on Learning Representations, 2021.
+Nathaniel Thomas, Tess Smidt, Steven Kearnes, Lusann Yang, Li Li, Kai Kohlhoff, and Patrick Riley.
+Tensor field networks: Rotation- and translation-equivariant neural networks for 3d point clouds,
+2018.
+Warren S Torgerson. Multidimensional scaling: I. theory and method. Psychometrika, 17(4):401–419,
+December 1952.
+Raphael Townshend, Rishi Bedi, Patricia Suriana, and Ron Dror. End-to-end learning on 3d protein
+structure for interface prediction. In H. Wallach, H. Larochelle, A. Beygelzimer, F. d'Alch´e-Buc,
+E. Fox, and R. Garnett (eds.), Advances in Neural Information Processing Systems, volume 32.
+Curran Associates, Inc., 2019.
+C. Truesdell. A First Course in Rational Continuum Mechanics. Vol. 1: General Concepts, volume 71
+of Pure and Applied Mathematics. Academic Press, New York, first edition, 1977.
+Ilya A Vakser. Protein-protein docking: from interaction to interactome. Biophys. J., 107(8):
+1785–1793, October 2014.
+Marco Vassura, Luciano Margara, Pietro Di Lena, Filippo Medri, Piero Fariselli, and Rita Casadio.
+Reconstruction of 3d structures from protein contact maps. IEEE/ACM Trans. Comput. Biol.
+Bioinformatics, 5(3):357–367, July 2008.
+13
+
+
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez,
+Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. In Advances in Neural Information
+Processing Systems, pp. 6000–6010, Red Hook, NY, USA, 2017. Curran Associates Inc.
+Pascal Vincent. A connection between score matching and denoising autoencoders. Neural Computa-
+tion, 23(7):1661–1674, 2011.
+Thom Vreven, Iain H Moal, Anna Vangone, Brian G Pierce, Panagiotis L Kastritis, Mieczyslaw
+Torchala, Raphael Chaleil, Brian Jim´enez-Garc´ıa, Paul A Bates, Juan Fernandez-Recio, Alexandre
+M J J Bonvin, and Zhiping Weng. Updates to the integrated protein-protein interaction benchmarks:
+Docking benchmark version 5 and affinity benchmark version 2. Journal of Molecular Biology,
+427(19):3031–3041, September 2015.
+Yiqun Wang, Yuning Shen, Shi Chen, Lihao Wang, Fei YE, and Hao Zhou. Learning harmonic
+molecular representations on riemannian manifold. In International Conference on Learning
+Representations, 2023.
+C L Webber, Jr, A Giuliani, J P Zbilut, and A Colosimo. Elucidating protein secondary structures
+using alpha-carbon recurrence quantifications. Proteins, 44(3):292–303, August 2001.
+Zeyu Wen, Jiahua He, Huanyu Tao, and Sheng-You Huang. PepBDB: a comprehensive structural
+database of biological peptide-protein interactions. Bioinformatics, 35(1):175–177, January 2019.
+Jeremy Wohlwend, Gabriele Corso, Saro Passaro, Noah Getz, Mateo Reveiz, Ken Leidal, Wojtek
+Swiderski, Liam Atkinson, Tally Portnoi, Itamar Chinn, Jacob Silterra, Tommi Jaakkola, and
+Regina Barzilay. Boltz-1: Democratizing biomolecular interaction modeling. bioRxiv, 2024.
+Huaijin Wu, Wei Liu, Yatao Bian, Jiaxiang Wu, Nianzu Yang, and Junchi Yan. EBMDock: Neural
+probabilistic protein-protein docking via a differentiable energy model. In International Conference
+on Learning Representations, 2024.
+Yumeng Yan, Di Zhang, Pei Zhou, Botong Li, and Sheng-You Huang. HDOCK: a web server for
+protein–protein and protein–DNA/RNA docking based on a hybrid strategy. Nucleic Acids Reseach,
+45(W1):W365–W373, July 2017a.
+Yumeng Yan, Di Zhang, Pei Zhou, Botong Li, and Sheng-You Huang. HDOCK: a web server for
+protein–protein and protein–DNA/RNA docking based on a hybrid strategy. Nucleic Acids Reseach,
+45(W1):W365–W373, July 2017b.
+Jason Yim, Andrew Campbell, Andrew YK Foong, Michael Gastegger, Jos´e Jim´enez-Luna, Sarah
+Lewis, Victor Garcia Satorras, Bastiaan S Veeling, Regina Barzilay, Tommi Jaakkola, et al. Fast
+protein backbone generation with se (3) flow matching. arXiv preprint arXiv:2310.05297, 2023a.
+Jason Yim, Brian L. Trippe, Valentin De Bortoli, Emile Mathieu, Arnaud Doucet, Regina Barzilay,
+and Tommi Jaakkola. Se(3) diffusion model with application to protein backbone generation. In
+International Conference on Machine Learning. JMLR.org, 2023b.
+Jason Yim, Andrew Campbell, Emile Mathieu, Andrew Y. K. Foong, Michael Gastegger, Jose
+Jimenez-Luna, Sarah Lewis, Victor Garcia Satorras, Bastiaan S. Veeling, Frank Noe, Regina
+Barzilay, and Tommi Jaakkola. Improved motif-scaffolding with SE(3) flow matching. Transactions
+on Machine Learning Research, 2024.
+Ziyang Yu, Wenbing Huang, and Yang Liu. Rigid protein-protein docking via equivariant elliptic-
+paraboloid interface prediction. In International Conference on Learning Representations, 2024.
+Biao Zhang and Rico Sennrich. Root Mean Square Layer Normalization. In Advances in Neural
+Information Processing Systems 32, Vancouver, Canada, 2019.
+14
+
+
+A
+MULTIDIMENSIONAL SCALING
+Figure 4: Example of collapse of MDS when ˆ
+D is ill-conditioned. Magenta and yellow structures
+are ground-truth. Small perturbations in distances can result in incorrect internal geometries (green)
+and structures nearly collapsing into a plane (orange).
+Finding the coordinates that satisfy a distance map is known as the multidimensional scaling (MDS)
+problem (Mead, 1992; Torgerson, 1952).
+The first step in classical MDS is to double-center the squared Euclidean distances D2 ∈Rn×n:
+B = −1
+2JD2J;
+J = I −1
+n11⊤.
+(22)
+B can then be rewritten as the gram matrix B = X⊤X where X contains the original 3D coordinates
+of the complex up to a rigid transformation. X is then recovered by
+X = V:3Λ
+1
+2
+:3
+(23)
+where V:3 contains the top-3 eigenvectors of B sorted by its top-3 eigenvalues Λ:3. Finally, the
+Kabsch algorithm (Kabsch, 1976) can be used to recover the (R, t) needed to align a non-docked
+structure to X, recovering the native complex. However, in the rigid docking case, while the intra-
+binder and intra-receptor residue distances are known, the binder-receptor distances are not, and
+directly using a neural network’s predicted distances ˆD can only approximate a true Euclidean
+embedding, introducing small drifts that may lead to unusable structures. See Appendix A for an
+example. Thus, it is usually infeasible to directly use ˆD in an MDS pipeline for rigid docking.
+B
+DENOISING SCORE MATCHING MODELS
+Denoising score matching models (DSMs) (Vincent, 2011; Song & Ermon, 2019; Song et al., 2021)
+are diffusion-based generative models that are trained to predict the gradient of the log-density of the
+data, known as the score function, at progressing noise levels. In the DSM framework, clean samples
+x0 ∼pdata are corrupted through a forward process described by the stochastic differential equation
+(SDE)
+dxt = f(xt, t) dt + g(t) dw
+(24)
+where f is a drift term, g is a scalar diffusion coefficient, and wt is standard Brownian motion. Let
+pt denote the marginal density of xt at time t. In DSMs, a time-conditioned neural network sθ(xt, t)
+is trained to approximate the score function ∇xt log pt(xt) by minimizing the loss
+LDSM = Ex0Ext|x0
+h
+||sθ(xt, t) −∇xt log pt(xt | x0)||2i
+(25)
+15
+
+
+where t ∼Uniform(0, 1). Samples are then drawn by solving the reverse SDE
+dx = [f(xt, t) −g(t)sθ(xt, t)]dt + g(t)d ¯w
+(26)
+where d ¯w is a standard Wiener process in reverse time. In practice, these models are trained by
+discretizing time from 0 to 1 into T steps and using closed-form perturbation kernels to approximate
+the forward process. For example, the forward process may be defined by xt = x0 + σtϵ where σt is
+the noise level at time t, and ϵ ∼N(0, I). This permits a closed form for the score function,
+∇xt log pt(xt | x0) = −1
+σ2
+t
+(xt −x0),
+(27)
+which we train sθ to predict. Sampling is then approximated numerically by starting from a random
+xT ∼N(0, σ2
+T I) and iteratively taking Euler-Maruyama steps from t = T to 0 via the update rule
+xt−1 = xt + g(t)2sθ(xt, t)∆t + g(t)
+√
+∆t ϵ
+(28)
+where ∆t is a fixed step size (Kloeden & Platen, 2010). We use this type of model as the backbone
+pose generator for GUIDEDOCK.
+C
+DIFFUSION OVER TRANSLATIONS AND ROTATIONS
+Formally, a diffusion process over translations can be defined by
+tt = t0 + σtϵ, ϵ ∼N(0, I)
+(29)
+for steps 1 ≤t ≤T where t0 ∈R3 is the center of mass of the clean binder protein, and σt is the
+variance of the noise added at step t.
+While defining a diffusion process over translations t is straightforward with a Gaussian prior in R3,
+sampling rotations R ∈SO(3) requires additional care (Bortoli et al., 2022). In Euclidean diffusion,
+noise is sampled from a standard Gaussian with variance σ2
+t ; for rotations, noise is sampled from
+IGSO(3) (Nikolayev & Savyolov, 1997; Leach et al., 2022), whose density is defined by
+p(ω, σt) = 1 −cos ω
+π
+fσt(ω)
+(30)
+where
+fσt(ω) =
+∞
+X
+l=0
+(2l + 1) exp
+ −l(l + 1)σ2
+t /2
+ sin((l + 1/2)ω)
+sin(ω/2)
+(31)
+for ω ∈[0, π). By sampling a unit axis-angle rotation vector ˆω and a random angle ω, the score
+function we train a neural network to learn is now
+∇log pt(Rt | R) =
+ d
+dω log f(ω)
+
+ˆω
+(32)
+where Rt = (ω ˆω) R (Yim et al., 2023b; Corso et al., 2023; Ketata et al., 2023). In practice, follow-
+ing Ketata et al. (2023) and Leach et al. (2022), we compute a truncated expansion of Equation (31)
+and then use inverse CDF sampling to sample a random rotation angle ω. The axis-angle vector ˆω is
+computed by ˆω =
+x
+||x|| where x ∼N(0, I).
+D
+DRAWBACKS OF DIRECT POSE DIFFUSION
+To support the discussion in Section 3, we train a pose diffusion model on the same objective as
+DiffDock-PP on the DIPS-Het dataset (Wang et al., 2023) and take increasing numbers of samples
+k from 1 to 30. We then report the fraction of best-of-k complexes determined by lowest complex
+RMSD (CRMSD) that satisfy various RMSD thresholds following previous work (Ketata et al., 2023;
+Lensink et al., 2007) on 30 random samples from the DIPS-Het test set. See Appendix E for details
+on these metrics. In Figure 5, the fraction of complexes with interface RMSD (IRMSD) < 4 ˚A reaches
+50% only after 10 samples even with perfect selection. The authors of DiffDock-PP report similar
+behavior in their work, requiring up to 10 samples before the fraction of oracle-chosen poses with
+CRMSD < 4 ˚A approaches 50% (Ketata et al., 2023). This suggests that unguided pose diffusion has
+low sample reliability. Without strong geometric priors, these models need to explore a large and
+weakly constrained space of potential rigid transforms before arriving at a reasonable pose.
+16
+
+
+0
+5
+10
+15
+20
+25
+30
+Number of Generated Samples (k)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Oracle Success Fraction
+C-RMSD < 5.0
+I-RMSD < 4.0
+L-RMSD < 5.0
+Figure 5: Best-of-k fraction of samples from a guidance-free diffusion model that satisfy quality
+thresholds with 95% confidence intervals.
+E
+DOCKING EVALUATION METRICS
+In this work, we follow the Critical Assessment of Prediction of Interactions (CAPRI) (Janin et al.,
+2003) and evaluate generated complexes using complex RMSD (C-RMSD), interface RMSD (I-
+RMSD), and DockQ. Let X ∈R(M+N)×3 be the set of ground-truth complex coordinates, and let
+ˆ
+X ∈R(M+N)×3 be the set of predicted complex coordinates aligned with X using the Kabsch
+algorithm. Then, the C-RMSD is defined as
+C-RMSD(X, ˆ
+X) =
+r
+1
+M + N |X −ˆ
+X|2
+F ,
+(33)
+where | · |F denotes the Frobenius norm. A lower C-RMSD indicates a higher-quality pose. The
+I-RMSD is defined similarly, except the coordinates considered are restricted to residues that are in
+contact at the interface of the complex. Here, contact is defined as being within 8 ˚A.
+DockQ is a joint metric combining I-RMSD as well as ligand RMSD (L-RMSD) and Fnat. L-RMSD
+is an RMSD metric based on the coordinates of the binder rather than the complex or the interface,
+and Fnat is the recall score of the recovered contacts in ˆ
+X. Formally, the DockQ score of a predicted
+complex ˆ
+X is defined as
+DockQ(X, ˆ
+X) = 1
+3
+
+
+Fnat +
+1
+1 +
+
+I-RMSD(X, ˆ
+X)
+1.5
+2 +
+1
+1 +
+
+L-RMSD(X, ˆ
+X)
+8.5
+2
+
+
+.
+(34)
+DockQ scores are smooth and range from 0 to 1, with a higher score indicating a more accurate pose.
+F
+MODEL DETAILS
+F.1
+GeomLayer DETAILS
+The GeomLayer layers are based on layers from FrameFlow (Yim et al., 2023a; 2024) with minor
+modifications. They consist of layers of invariant point attention (IPA) (Jumper et al., 2021) from the
+official FlashIPA (Liu et al., 2025) repository interwoven with edge updates. We make the following
+modifications to the FrameFlow layers:
+• We refrain from using explicit pair embeddings for efficiency and instead compute them
+as outer products of the 1D sequence and frame features.
+This amounts to setting
+mode="flash 1d bias" in FlashIPA.
+17
+
+
+• We replace all layer normalization (Ba et al., 2016) with RMSNorm (Zhang & Sennrich,
+2019).
+Node and Edge Updates. Formally, let Hℓ∈R(M+N)×d be the residue embedding matrix at layer
+ℓ, and let T denote the frames of those residues. A full GeomLayer is defined by a sequence of node
+and edge updates. We compute node updates via the following equations.
+Hipa = RMSNorm(FlashIPA(Hℓ, Zℓ, T ) + Hℓ)
+(35)
+Hskip = Linear(H0)
+(36)
+Hin = Hipa || Hskip
+(37)
+Htrans = Transformer(Hin)
+(38)
+Hout = Linear(Htrans) + Hℓ
+(39)
+Hℓ+1 = MLP(Hout)
+(40)
+Edge updates Zℓare then computed via the following equations.
+Hdown = Linear(Hℓ+1)
+(41)
+Zij
+in = Hi
+down || Hj
+down || Zij
+ℓ
+(42)
+Zℓ+1 = RMSNorm(MLP(Zin))
+(43)
+Here, Zij
+ℓis a virtual pairwise edge feature formed as the rank-r outer product
+Zij
+ℓ=
+r
+X
+k=1
+Z1,i,k
+ℓ
+⊙Z2,j,k
+ℓ
+.
+(44)
+FlashIPA consumes the factorized representations Z1
+ℓand Z2
+ℓdirectly without materializing a full
+pair embedding matrix.
+Pairwise Features. In mode="flash 1d bias", the factor streams are computed by the FlashIPA
+edge embedder as functions of (1) node embeddings, (2) absolute sequence position, and (3) local
+geometric neighborhoods. First, we compute node-conditioned factors by a linear projection and
+reshape into two streams:
+pi = Linear(hi
+ℓ) ∈R2×r×d.
+(45)
+Next, we compute an absolute position embedding ei (sinusoidal index embedding) and project it
+into two factor streams:
+ei = Linear(IndexEmbed(i)) ∈R2×r×d.
+(46)
+We then incorporate local geometry using k-nearest-neighbor distograms. Specifically, for each
+residue i we compute KNN indices and binned distances
+(di, ni) = DistogramKNN(tℓ, i; k),
+(47)
+embed the neighbor indices, concatenate with the binned distances, and linearly project to two factor
+streams:
+gi = Linear
+
+[di, IndexEmbed(ni)]
+
+∈R2×r×d.
+(48)
+Finally, we concatenate these per-residue features and pass them through a shared MLP with RM-
+SNorm to obtain the two edge factor streams:
+h
+z1,i
+ℓ, z2,i
+ℓ
+i
+= RMSNorm
+
+MLPedge
+ [pi, ei, gi]
+
+,
+(49)
+where z1,i
+ℓ, z2,i
+ℓ
+∈Rr×d. In GUIDEDOCK, we use r = 2. More details on how these embeddings are
+used for a virtual pair embedding are below in Appendix F.2.
+18
+
+
+Algorithm 1 FlashIPA with factorized pair representations
+Given input sequence s ∈RL×din, factorized pair representation zij = z1 ⊺
+i z2
+j (where z1, z2 ∈
+RL×r×dz and z ∈RL×dz), frames Ti = (Ri, ti) , ∀i, j ∈{1, ..., L}
+1: qh
+i ,⃗qhp
+i , kh
+i ,⃗khp
+i , vh
+i ,⃗vhp
+i
+←Linear (si)
+2: bh1
+i
+←Linear
+ z1
+i
+
+3: bh2
+i
+←Linear
+ z2
+i
+
+4: ˆqh
+i ←concat
+ 
+qh
+i ,
+n
+Ti ◦⃗qhp
+i
+oNQuery
+p=1 ,
+Ti ◦⃗qhp
+i
+
+2
+2
+NQuery
+p=1
+, 1NQuery, bh1
+i
+!
+5: ˆkh
+i ←concat
+ 
+wL
+√c kh
+i ,
+n
+γhwLwCTi ◦⃗khp
+i
+oNQuery
+p=1 , −γhwLwC
+2
+1NQuery,
+
+−γhwLwC
+2
+Ti ◦⃗khp
+i
+
+2
+2
+NQuery
+p=1
+, bh2
+i
+!
+6: ˆvh
+i ←concat
+
+vh
+i ,
+n
+Ti ◦⃗vhp
+i
+oNValues
+p=1
+, z2
+i
+
+7: ˆoh
+i ←FlashAttention( ˆQh, ˆ
+Kh, ˆV h)i
+8: oh
+i ,⃗ohp
+i , ˜oh
+i ←split(ˆoh
+i )
+9: ˜oh
+i ←z1 ⊺
+i
+˜oh
+i
+10: ˜si ←Linear
+
+concath,p
+
+˜oh
+i , oh
+i ,⃗ohp
+i ,
+⃗ohp
+i
+
+2
+
+11: Return ˜s
+F.2
+FLASHIPA
+IPA generates residue embeddings from coordinate frames Ti and sequence features si. For each
+attention head h, the algorithm combines scalar queries, keys, and values (qh
+i , kh
+i , vh
+i ) with Euclidean
+query, key, and value vectors (⃗qhp
+i ,⃗khp
+i ,⃗vhp
+i ), where p denotes a point index. FlashIPA accelerates IPA
+by computing attention weights block-wise with an online algorithm similar to Flash Attention (Dao
+et al., 2022). Its key modification is a low-rank factorization of pair features that enables compatibility
+with Flash Attention primitives. We show the full algorithm from Liu et al. (2025) in Appendix 1,
+which we adopt without modification.
+In all components of GUIDEDOCK, we use the hyperparameters detailed in Table 3b.
+F.3
+POSE DIFFUSION MODEL
+Cross Attention Mechanism. Given initial binder and receptor embeddings FB ∈RM×d and
+FR ∈RN×d, we first compute the receptor-informed binder features as
+FB = Softmax
+(FRWK)(FBWQ)⊤
+√
+d
++ ϕ
+
+FRWV
+(50)
+and similarly for the binder-informed receptor embeddings FR.
+Here, W{Q,K,V } are query,
+key, and value projections, and ϕ ∈RM×N is a learnable attention bias matrix where ϕij =
+Linear(GELU(eij)), and eij ∈Rb is a vector of radial basis expansions of the inter-residue distance
+dij:
+[eij]k = exp
+ −γ∥dij −µk∥2
+,
+k ∈{1, · · · , b}.
+(51)
+This enables geometry-aware cross-chain feature interactions.
+Noise Conditioning. To inject timestep information into our score network, we compute noise
+embeddings Pt ∈R(M+N)×d using a 2-layer MLP on the same sinusoidal embeddings as Vaswani
+et al. (2017) broadcasted over the complex’s sequence dimension. We condition each GeomLayer by
+inserting Pt into the node update in Equations (39) and (40):
+hout
+= AddGate(Linear(htrans) + hℓ, Pt)
+(39∗)
+hℓ+1 = AddGate(MLP(hout), Pt)
+(40∗)
+19
+
+
+Here, AddGate(X, Y ) is defined by the following additive residual gate from Shi et al. (2021):
+AddGate(X, Y ) = X ⊙G + Y ⊙(1 −G),
+(52)
+G = σ
+ Linear
+ [X, Y , X −Y ]
+
+.
+(53)
+Score Heads. To compute the rotational and translational scores, we first post-process the residue
+embeddings using
+H′
+C = Transformer(LayerNorm(HC + FC)).
+(54)
+Then, we conduct mean pooling along the sequence dimension to acquire binder and receptor
+embeddings via
+H′′
+B = 1
+M
+M
+X
+i=1
+H′
+B;
+H′′
+R = 1
+N
+N
+X
+i=1
+H′
+R
+(55)
+where H′
+B, H′
+R are the binder and residue subsets of H′
+C. For score computation, we then obtain
+a complex embedding with H′′
+C = MLP(H′′
+B || H′′
+R) ∈Rd and compute vectors in R3 via noise-
+conditioned vector heads,
+ftr = VectorHeadtr(H′′
+C, Pt) ;
+frot = VectorHeadrot(H′′
+C, Pt) ,
+(56)
+where each VectorHead is a separate gated residual MLP with a Swish activation (Ramachandran
+et al., 2017). We decompose each vector into a direction and magnitude by normalizing,
+ˆftr =
+ftr
+∥ftr∥;
+ˆfrot =
+frot
+∥frot∥,
+(57)
+and pass the magnitudes to noise-conditioned scalar heads to obtain scale factors,
+str = ScalarHeadtr(∥ftr∥, Pt) ;
+srot = ScalarHeadrot(∥frot∥, Pt) ,
+(58)
+where each ScalarHead is a separate bias-free version of each VectorHead. Finally, the predicted
+translational and rotational scores are given by
+ˆstr = str
+σtr
+ˆftr;
+ˆsrot = srot S(σrot) ˆfrot,
+(59)
+where σtr and σrot denote the translational and rotational noise scales, respectively, and S(·) denotes
+the root-mean-square norm of IGSO(3) at the corresponding noise level, which accounts for the
+geometry of the rotation manifold, following Corso et al. (2023); Ketata et al. (2023).
+Training. As discussed in Section 4.3, we train our pose diffusion model on a denoising score
+matching loss. For N binders and T sampled timesteps from U(0, 1), we minimize the translational
+score matching loss Ltr and rotational score matching loss Lrot defined by:
+Ltr = 1
+N
+1
+T
+N
+X
+i=1
+T
+X
+t=1
+ˆstr −∇x(t)
+i
+log pt
+
+x(t)
+i
+| x(0)
+i
+
+2
+,
+(60)
+Lrot = 1
+N
+1
+T
+N
+X
+i=1
+T
+X
+t=1
+ˆsrot −∇R(t)
+i
+log pt
+
+R(t)
+i
+| R(0)
+i
+
+2
+.
+(61)
+We witnessed severe instability with just the sum of these losses. To counteract this, we make the
+following modifications:
+• We multiply Ltr with λt = (1 −e−t)/e−t/2, which is a time-weighted decay to enhance
+stability near low noise levels (Yim et al., 2023b).
+• We add a backbone coordinate MSE loss Lbb only for time steps t < 0.2 to enforce stable
+predictions. Following Yim et al. (2023a), this loss is defined as
+Lbb = 1
+N
+N
+X
+i=1
+(Xi −ˆ
+Xi)2,
+(62)
+where ˆ
+Xi is predicted by a linear head using the binder features H′
+B from Equation (54).
+• Instead of forming each batch from N different complexes, we form each batch from T
+different timesteps sampled from U(0, 1) for one complex at a time.
+Finally, the final loss function for the pose diffusion model is
+Lpose = Ltr + Lrot + λbbLbb
+(63)
+where λbb = 0.2 is a balancing hyperparameter. Table 3a details the other relevant training hyperpa-
+rameters as well as the gradient step sizes from Equation (10) αtr and αrot.
+20
+
+
+Table 3: Pose Diffusion Model Hyperparameters.
+(a) Core hyperparameters.
+Hyperparameter
+Value
+Gradient clip norm
+1
+Hidden dimension
+160
+Initialization
+Kaiming uniform (He et al., 2015)
+Optimizer
+Adam (Kingma & Ba, 2015)
+Weight decay
+1 × 10−5
+Learning rate
+5 × 10−5
+Adam β1, β2
+0.9, 0.999
+Batch size
+8
+Number of GeomLayer layers
+9
+Translational noise scale σtr
+20
+Rotational noise scale σrot
+1.5
+Translational step size αtr
+2.0
+Rotational step size αrot
+5.0
+(b) Invariant Point Attention (IPA).
+Hyperparameter
+Value
+Attention heads
+8
+Query points
+8
+Point values
+12
+Distogram bins
+22
+Nearest neighbors
+20
+F.4
+DISTANCE VAE
+Architecture. In the distance VAE, we reuse the same GeomLayer architecture for encoding
+geometric features of each binder and receptor chain independently. To prevent the leakage of any
+ground-truth interface information and distances, we randomly rotate and translate the binder with
+variance σrot and σtr before passing them into any frame-aware layers.
+Distance Prediction. We encountered instabilities and poor performance when predicting raw
+ground-truth inter-chain residue distances. To remedy this, we whiten the target distances according
+to the DIPS-Het training set’s mean and standard deviation via (dij −µd)/σd. We then predict this
+normalized target during training and denormalize the output of our neural network during distance
+prediction. Let Hi and Hj denote the final decoder embeddings for residues i and j. Pairwise
+distances are predicted with a two-layer MLP:
+ˆDij = MLP(Hi || Hj || wij(Hi ⊗Hj)),
+(64)
+where || denotes concatenation, ⊗is the outer product, and wij = Linear(Zi ⊗Zj) is a residual
+weight from latent embeddings.
+Training Details. We train our VAE with the core distance prediction MSE loss LMSE:
+LMSE =
+1
+M × N
+X
+i∈B,j∈R
+(Dij −ˆDij)2.
+(65)
+To encourage the preservation of chemical information of each residue, we add a cross-entropy loss
+Lid for predicting amino acid residue identities defined by
+Lid =
+1
+M + N
+X
+i∈C
+CE(ai, ˆai);
+ˆai = Linear(Hi)
+(66)
+where ai stands for the amino acid identity of residue i in the complex. Finally, we add a per-channel
+KL divergence penalty LKL following Rombach et al. (2022):
+LKL =
+1
+M + N
+X
+i∈C
+DKL(N(Zi; µZi, σZi) || N(0, 1)d).
+(67)
+The final combined loss for the VAE is then
+Lvae = LMSE + λidLid + λKLLKL
+(68)
+where λid = 0.005, and λKL = 0.001. To improve performance, we chose to only introduce the KL
+loss with a sigmoid schedule (Bowman et al., 2016) starting at 8000 steps. See Table 4a for other
+hyperparameter settings.
+21
+
+
+Table 4: VAE and Flow Matching Model Hyperparameters.
+(a) VAE.
+Hyperparameter
+Value
+Gradient clip norm
+1
+Hidden dimension
+96
+Initialization
+Uniform
+Optimizer
+AdamW (Loshchilov & Hutter, 2019)
+Weight decay
+1 × 10−2
+Learning rate
+1 × 10−4
+Adam β1, β2
+0.9, 0.999
+Batch size
+8
+Number of GeomLayer layers
+5
+Number of transformer blocks
+8
+Number of transformer attention heads
+8
+Latent dimension
+8
+(b) Latent Flow Matching.
+Hyperparameter
+Value
+Gradient clip norm
+10
+Hidden dimension
+128
+Initialization
+Uniform
+Optimizer
+AdamW (Loshchilov & Hutter, 2019)
+Weight decay
+1 × 10−2
+Learning rate
+1 × 10−4
+Adam β1, β2
+0.9, 0.999
+Batch size
+8
+Number of DiT blocks
+7
+Number of DiT attention heads
+16
+Number of transformer blocks
+5
+Number of transformer attention heads
+8
+Conditioning dropout p∅
+0.2
+Guidance scale γ
+10
+F.5
+DISTANCE MAP LATENT FLOW MATCHING MODEL
+Architecture. Unlike the VAE and pose diffusion model, we do not use IPA-based layers in the
+latent flow matching model since it works exclusively in latent space. The DiT architecture is largely
+unmodified, introducing the noise embedding via AdaLNZero layers and adding protein sequence
+information through residual connections in each DiT block.
+Training Details. We train our latent flow matching model with the standard flow matching loss (Lip-
+man et al., 2023)
+Lfm =
+1
+(1 −t)2
+1
+M + N
+X
+r∈C
+∥z(r)
+1
+−ˆz(r)
+1 ∥2,
+(69)
+where z(r)
+1
+∈Rd denotes the latent vector of residue r. During training, with probability p∅, we
+replace the protein conditioning features with a learnable null context embedding c∅to balance
+unconditional and conditional generation. During sampling, the strength of the conditioning is
+controlled by a guidance scale hyperparameter γ via
+ˆ
+Z1 = (1 −γ) ˆ
+Zuncond + γ ˆ
+Zcond
+(70)
+where ˆ
+Zuncond = gϕ(Zt, t, c∅) and ˆ
+Zcond = gϕ(Zt, t, FC). Our flow matching model achieves the
+best performance with strong guidance hyperparameters p∅= 0.2 and guidance scale γ = 10. See
+Table 4b for other hyperparameter settings.
+G
+ABLATION STUDIES
+G.1
+DISTANCE POTENTIAL GUIDANCE ABLATION
+In this section, we study the effect of distance potential guidance in GUIDEDOCK. Across datasets,
+we compare performance with guidance, without guidance using only the backbone pose diffusion
+model, and with guidance from ground-truth distance maps instead of the latent flow matching
+model. Table 5 shows that potential guidance improves performance across all metrics. The ground-
+truth distance-map condition is an oracle setting, but it provides useful evidence that more accurate
+interface geometry could translate into substantially better rigid pose recovery.
+22
+
+
+1
+2
+4
+8
+10
+12
+Number of Particles
+11.50
+11.75
+12.00
+12.25
+12.50
+Mean RMSD (Å)
+Interface RMSD (Å)
+Complex RMSD (Å)
+DockQ
+0.06
+0.07
+0.08
+DockQ
+(a) Mean performance on DB5.5 versus number of
+particles used in FK steering.
+1
+2
+4
+8
+12
+Number of Sampled Distance Maps
+11.5
+12.0
+12.5
+13.0
+Mean RMSD (Å)
+Interface RMSD (Å)
+Complex RMSD (Å)
+DockQ
+0.060
+0.065
+0.070
+0.075
+0.080
+0.085
+DockQ
+(b) Mean performance on DB5.5 versus number of
+distance maps sampled and averaged.
+Figure 6: DB5.5 sensitivity to (a) the number of FK particles and (b) the number of sampled distance
+maps averaged for guidance.
+Table 5: Ablation study on the effect of distance guidance.
+CRMSD ↓
+IRMSD ↓
+DockQ ↑
+Dataset
+Method
+Mean
+Median
+Std
+Mean
+Median
+Std
+Mean
+Median
+Std
+DIPS-Het
+With guidance
+8.17
+5.94
+7.29
+8.95
+6.68
+7.71
+0.27
+0.16
+0.28
+No guidance
+8.73
+6.38
+7.55
+9.70
+7.90
+7.76
+0.20
+0.12
+0.20
+Ground truth D
+1.98
+0.92
+2.90
+2.18
+1.06
+2.77
+0.65
+0.76
+0.31
+DB5.5
+With guidance
+11.46
+11.52
+4.98
+11.40
+10.74
+5.15
+0.09
+0.05
+0.10
+No guidance
+14.86
+14.09
+5.96
+14.08
+13.27
+5.72
+0.05
+0.03
+0.07
+Ground truth D
+3.20
+2.49
+2.07
+3.32
+2.85
+2.03
+0.38
+0.41
+0.23
+G.2
+GENERATIVE DISTANCE MODEL ABLATION
+In this section, we compare our generative distance model with a simple MLP regressor that directly
+predicts the inter-chain residue distance map from the same input features. As shown in Table 6, the
+regressor underperforms the generative model across all metrics and datasets in our experiments. This
+result does not rule out stronger deterministic distance predictors, but it supports the practical value
+of the current generative design. A further benefit of the generative model is that sampled distance
+maps can be used to diversify candidate poses, as shown in Appendix H.
+Table 6: Ablation study comparing our generative distance model with a simple MLP regressor.
+CRMSD ↓
+IRMSD ↓
+DockQ ↑
+Dataset
+Method
+Mean
+Median
+Std
+Mean
+Median
+Std
+Mean
+Median
+Std
+DIPS-Het MLP regressor
+8.62
+6.73
+7.22
+9.32
+7.66
+7.41
+0.24
+0.12
+0.24
+Generative (ours)
+8.17
+5.94
+7.29
+8.95
+6.68
+7.71
+0.27
+0.16
+0.28
+DB5.5
+MLP regressor
+12.84
+11.92
+5.56
+12.82
+12.27
+5.58
+0.06
+0.04
+0.04
+Generative (ours)
+11.46
+11.52
+4.98
+11.40
+10.74
+5.15
+0.09
+0.05
+0.10
+H
+SENSITIVITY STUDIES
+H.1
+PARTICLE AND DISTANCE MAP SENSITIVITY STUDIES
+Here, we study the effects of the number of particles used in FK steering and the number of sampled
+distance maps used for guidance. Figure 6a shows that the best performance occurs around 4 particles,
+which is the value used in our experiments. Beyond 4 particles, performance quickly plateaus and
+does not recover. This suggests that a small set of high-quality pose candidates may be sufficient
+for docking, whereas increasing particle diversity alone is not necessarily beneficial. Efficiency also
+23
+
+
+1
+4
+6
+Number of Distance Maps
+6.5
+7.0
+7.5
+8.0
+8.5
+9.0
+Mean RMSD (Å)
+Interface RMSD (Å)
+Complex RMSD (Å)
+DockQ
+0.28
+0.30
+0.32
+DockQ
+Figure 7: Mean top-1 performance on DIPS-Het versus number of distance maps sampled.
+decreases as the number of particles increases, with runtime reaching 25 seconds per complex when
+sampling 12 particles.
+Figure 6b shows a similar pattern: performance decreases as more distance maps are sampled and
+averaged for guidance. In this sensitivity study, sampled distance maps are averaged before being
+passed to the guidance equations in Section 4. This averaging likely causes the performance drop
+because it can create smeared constraints that blur contacts and non-contacts. In contrast, using
+sampled distance maps as separate seeds to diversify generated poses improves performance across
+metrics. In Figure 7, we plot RMSD and DockQ against the number of generated distance maps, each
+corresponding to one pose. The metrics generally improve as the number of distance map-conditioned
+samples increases, consistent with the multi-modal nature of docking: high-quality poses tend to lie
+in sharp, well-separated modes defined by residue-residue constraints. Averaging distance maps blurs
+these constraints, whereas sampling multiple maps allows each run to explore a distinct mode.
+H.2
+PROTEIN LANGUAGE MODEL EMBEDDING SENSITIVITY STUDY
+Table 7: Performance Difference between ESM-2-650M and E1-600M embeddings.
+CRMSD ↓
+IRMSD ↓
+DockQ ↑
+Dataset
+Method
+Mean
+Median
+Std
+Mean
+Median
+Std
+Mean
+Median
+Std
+DIPS-Het ESM-2-650M
+8.34
+6.92
+6.60
+9.08
+6.78
+7.30
+0.24
+0.13
+0.25
+E1-600M (ours)
+8.17
+5.94
+7.29
+8.95
+6.68
+7.71
+0.27
+0.16
+0.28
+DB5.5
+ESM-2-650M
+12.77
+12.72
+5.55
+12.12
+12.00
+4.37
+0.08
+0.04
+0.11
+E1-600M (ours)
+11.46
+11.52
+4.98
+11.40
+10.74
+5.15
+0.09
+0.05
+0.10
+In Table 7, we compare the performance of GUIDEDOCK when using ESM-2-650M (Lin et al.,
+2023) versus E1-600M (Jain et al., 2025) embeddings for protein sequence representation. In these
+experiments, switching from E1-600M to ESM-2-650M yields only modest changes across metrics,
+suggesting that the gains of GUIDEDOCK are not solely attributable to the choice of protein language
+model. The performance difference may be more pronounced with smaller PLMs, which we leave to
+future work.
+I
+SELECTIVE TWO-STAGE DOCKING
+To examine the potential efficiency gain in a high-throughput setting, we evaluated a two-stage
+workflow on the 206 usable DIPS-Het examples. A first-stage method predicts a pose for every pair;
+its highest-scoring predictions are accepted directly, and full-search HDOCK handles the remaining
+pairs. GUIDEDOCK predictions are ranked by agreement between the generated distance map and
+24
+
+
+predicted pose, while EBMDock predictions are ranked by lowest energy. HDOCK alone produces
+191/206 acceptable-or-better poses, using DockQ ≥0.23 as the threshold.
+Table 8: Selective first-stage docking followed by HDOCK on DIPS-Het. Time savings are estimated
+relative to HDOCK alone for the GUIDEDOCK workflow.
+First-stage
+Acceptable or better
+Mean DockQ
+Time
+acceptance
+GuideDock
+EBMDock
+GuideDock
+EBMDock
+saved
+10%
+191/206
+189/206
+0.87
+0.86
+6.7%
+20%
+192/206
+183/206
+0.83
+0.80
+13.9%
+50%
+169/206
+148/206
+0.64
+0.60
+37.7%
+The estimated sequential time savings in Table 8 use the RTX 3090 GUIDEDOCK sampling time
+of 5 seconds per case, add 5.25 seconds per case for confidence scoring, and include the measured
+HDOCK time for the remaining cases. At 20% acceptance, the workflow avoids 42 HDOCK calls,
+retains 189 of the 191 HDOCK-successful cases, and recovers three additional cases, giving 192/206
+successes and an estimated 13.9% time saving. Accepting 50% yields larger estimated savings but
+reduces the number of acceptable poses to 169/206. These results illustrate the accuracy-cost tradeoff
+under the evaluated benchmark conditions.
+J
+EXAMPLE COMPLEXES
+This section provides additional visualizations of generated complexes compared with other MSA-
+free deep learning baselines. DIPS-Het complex IDs follow the convention {PDB code}-{binder
+chain}-{receptor chains}.
+K
+DIPS-HET CHAIN-PAIR IDENTIFIERS
+The following 206 identifiers are from the recovered evaluation archive. Each identifier is formatted
+as PDB code, binder chain or chains, and receptor chain or chains, separated by underscores.
+1M57 D ABC
+5JKC A B
+7NNL D ABC
+4OYD A B
+7RNW B AYZ
+6GZC D ABC
+4EEC A BC
+5H67 C AB
+5A63 C ABD
+6FTO C AB
+5JH5 D ABC
+6C0Y I AEM
+7ATE B ACD
+7CNR D ABC
+4HRT D ABC
+4XSS F BE
+5H67 B AC
+5JH5 B ACD
+7F5M B AC
+3ZV0 B ACD
+7SZ0 A BCD
+5M5E C BD
+7RNW Z ABY
+4EEC B AC
+6R17 D ABC
+6C0Y E AIM
+3A5Z D ABC
+6J4O A B
+5DOB A B
+7ATE D ABC
+5HQP D ABC
+2A4R C ABD
+5VLL Z AY
+1JLT A B
+3SXU B AC
+6GZC A BCD
+6GZC C ABD
+2FBW D ABC
+5D7G D ABC
+4DFC A B
+6FTO A BC
+7QIH A B
+7SZ0 C ABD
+4IYP A C
+6R17 B ACD
+6KMQ A B
+6FTO B AC
+3MEU B ACD
+5QZU A B
+7SZ0 B ACD
+7F5M C AB
+2P1O A BC
+1M57 B ACD
+3SXU A BC
+5D7G C ABD
+1QOV M HL
+7LTS D ABC
+3A5Z C ABD
+2A4R A BCD
+7U7N C ABD
+2DSP B I
+3C5W P AC
+4UE6 B R
+3G5O C ABD
+1TY4 A BCD
+3ZV0 A BCD
+3G5O D ABC
+7NNL A BCD
+4Y5O A B
+5VLL Y AZ
+5CK3 A B
+4HRT C ABD
+7U7N A BCD
+2FBW C ABD
+4QLB E ACG
+4OZ1 A BC
+2A4R D ABC
+3MEU A BCD
+6GZC B ACD
+5M5E B CD
+7ATE C ABD
+5HQP A BCD
+3A5Z B ACD
+4I5N B AC
+3OJY C AB
+6B1U E AB
+1TY4 D ABC
+1YRT A B
+3L4Q A C
+2F8V T AB
+4QLB C AEG
+7MU2 A B
+6R17 A BCD
+7LTS C ABD
+7U7N D ABC
+7ATE A BCD
+4Y61 A B
+1E1H D ABC
+4QLB A CEG
+4XSS B EF
+3BPQ D ABC
+1TY4 C ABD
+3C5W C AP
+3OJY A BC
+25
+
+
+Ground Truth
+GUIDEDOCK
+EBMDock
+ElliDock
+2SIC
+DockQ = 1.00
+DockQ = 0.51
+DockQ = 0.07
+DockQ = 0.14
+1IRA
+DockQ = 1.00
+DockQ = 0.14
+DockQ = 0.023
+DockQ = 0.097
+4HRT-D-
+ABC
+DockQ = 1.00
+DockQ = 0.71
+DockQ = 0.048
+DockQ = 0.020
+5YRH-A-
+B
+DockQ = 1.00
+DockQ = 0.70
+DockQ = 0.23
+DockQ = 0.060
+Figure 8: Example complexes generated by GUIDEDOCK compared to common MSA-free baselines.
+Each row corresponds to a complex, and each column corresponds to a method.
+26
+
+
+7KM6 H L
+2A4R B ACD
+3G5O A BCD
+7CNR C ABD
+5A63 B ACD
+3BPQ C ABD
+6NVW A B
+5M5E D BC
+5ZWB A B
+7U7N B ACD
+2F8V A BT
+7LTS A BCD
+3BPQ A BCD
+2FBW B ACD
+3SND A BCD
+5KY7 A B
+3C5W A CP
+6FC1 A B
+7RNW A BYZ
+4LN0 B AC
+4XSS E BF
+6C0Y A EIM
+4HRT B ACD
+2FBW A BCD
+5MR3 C ABD
+5MR3 B ACD
+4ZXS A B
+1QOV L HM
+2V4I D ABC
+1M57 A BCD
+6CWX A B
+7SZ0 D ABC
+5A63 D ABC
+1LPH A B
+6B1U A BE
+6B1U B AE
+2D5R A B
+2HHF A B
+5VLL A YZ
+3ZV0 D ABC
+7NNL C ABD
+7N1N A B
+4J2L A C
+3G5O B ACD
+2V4I C ABD
+7F5M A BC
+5ME5 A B
+5IC6 B AE
+1EGP A B
+2V4I A BCD
+1TY4 B ACD
+5HQP C ABD
+3BPQ B ACD
+5D7G A BCD
+5YRH A B
+4I5N A BC
+3SND B ACD
+4LN0 C AB
+6U07 A B
+4H62 K QV
+5MR3 A BCD
+4H62 V KQ
+5ZWL E G
+2F8V B AT
+3A5Z A BCD
+2P1O B AC
+2P1O C AB
+7ZVY A G
+5IC6 A BE
+1E1H B ACD
+4I5N C AB
+4OZ1 B AC
+6ZDX A B
+4QLB G ACE
+1M57 C ABD
+4LN0 A BC
+2V4I B ACD
+5JH5 A BCD
+7LTS B ACD
+7NNL B ACD
+4H62 Q KV
+5D7G B ACD
+6R17 C ABD
+5H67 A BC
+1E1H C ABD
+1MU2 A B
+4OZ1 C AB
+1E1H A BCD
+4HRT A BCD
+5HQP B ACD
+5A63 A BCD
+5BRK A B
+3OJY B AC
+1JEQ A B
+5JH5 C ABD
+7CNR B ACD
+7VKB A B
+7CNR A BCD
+3ZV0 C ABD
+1QOV H LM
+5MR3 D ABC
+5W3X A B
+27

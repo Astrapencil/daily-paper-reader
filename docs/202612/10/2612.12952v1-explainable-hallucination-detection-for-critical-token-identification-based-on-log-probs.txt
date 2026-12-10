@@ -1,0 +1,707 @@
+Title: Explainable Hallucination Detection for Critical Token Identification Based on Log-probs
+
+URL Source: https://arxiv.org/pdf/2612.12952v1
+
+Published Time: Wed, 09 Dec 2026 03:00:48 GMT
+
+Number of Pages: 22
+
+Markdown Content:
+> PREPRINT 1
+
+# Explainable Hallucination Detection for Critical Token Identification Based on Log-probs 
+
+Zohaib Ehtesham Tatiana Kalganova Nikolaos Boulgouris 
+
+Brunel University of London Brunel University of London Brunel University of London Uxbridge, United Kingdom Uxbridge, United Kingdom Uxbridge, United Kingdom Zohaib.Ehtesham2@brunel.ac.uk Tatiana.Kalganova@brunel.ac.uk Nikolaos.Boulgouris@brunel.ac.uk (Corresponding author) 
+
+Abstract —Hallucination scores for Large Language Model (LLM) outputs indicate whether a response is likely hallucinated, but do not explain why, i.e., a scalar score provides no insight into which tokens in the response drove that judgement. Prior work for hallucination detection used generation-time log-probabilities and evaluated feature importance only in aggregate, across an entire dataset. In our work, we show that hallucination assess-ment for an individual LLM response can be explained at the level of its own tokens, and the critical tokens that have primarily contributed to the hallucination decision can be identified. We identify such tokens by training a recurrent network to pre-dict hallucination using generation-time log-probability features, and then we apply SHAP and LIME to the trained network to obtain instance-level, token-level explainability attributions for individual responses. These explanations reveal the specific words (critical tokens) whose log-probability patterns drive the classifier’s hallucination decision, and for single-word errors they coincide with the annotated hallucinated words, offering a systematic way to identify which tokens contributed most critically to a given LLM response. Our experimental results show that explanation of hallucination predictions is achievable at the level of individual tokens for hallucinations with annotated spans, without access to model internals or repeated inference. 
+
+Impact Statement —LLM-generated content is increasingly used in settings where users cannot easily verify factual accuracy themselves, yet existing hallucination checks typically require human review or reference text that may not exist for open-ended queries. This work shows that a model’s own token-level confidence, available at negligible extra cost during gen-eration, carries a genuine relationship with hallucination. This relationship is strong enough to train a small probe model on and interrogate with standard interpretability tools in place of the LLM itself. Practitioners building lightweight trust filters can use this to surface specific spans worth human review at negligible additional cost, understanding that it identifies 
+
+where to look rather than confirming whether a response is correct. More broadly, localising errors to specific tokens is a necessary precondition for models that could eventually monitor and correct their own output – the errors must first be locatable before they can be addressed, a capability this work demonstrates for single-word errors. 
+
+Index Terms —explainable AI, hallucination detection, token-level attribution, large language models, log-probability, recur-rent neural networks. 
+
+This work has been funded by the European Union under the ELOQUENCE project (Grant Agreement No. 101135916). Views and opinions expressed are however those of the authors only and do not necessarily reflect those of the European Union or the European Commission. Neither the European Union nor the granting authority can be held responsible for them. 
+
+I. I NTRODUCTION 
+
+# LARGE language models (LLMs) frequently generate con-fident, fluent hallucinations that appear indistinguishable at the surface level from confident, correct answers. Most hallucination detectors return a single scalar verdict for a response as a whole, giving no insight into which tokens drove that judgement. Directly attributing such a verdict back to individual tokens using standard interpretability methods (e.g. SHAP, LIME) is possible at small scale [1], but its per-response cost makes it impractical at the scale of a large training corpus. Most directly relevant to this work, Shapiro et al. [2] (HALT) detect hallucinations from generation-time log-probabilities alone. Its authors additionally examine which input features the trained model relies on – but only in aggregate, computing mean absolute gradient-times-input con-tributions over the validation split of HUB, their multi-domain benchmark. They also report an incremental feature ablation, adding engineered features one at a time to the raw log-probabilities, in which the largest step in overall F1 comes from the entropy over alternative tokens (0.618 to 0.647). Both analyses describe the detector at the dataset level; neither identifies which of its own tokens drove its own hallucination score for a given response. In the present paper, we address the gap in the existing literature and show that it is possible to achieve instance-level critical token identification over a log-probability based hallucination classifier. Specifically, we use SHAP and LIME to identify tokens that plausibly relate to a hallucination assessment. In addition, we explain when critical token identification holds up or breaks down, and explore whether hallucinated and clean sentences yield distinguishable attribution patterns. For the purpose of identifying critical tokens, we build on HALT’s log-probability feature family, evaluated on FAVA [3] – a sentence-level, span-annotated hallucination benchmark and constituent dataset of HALT’s own HUB. We compare several feature configurations and recurrent architectures rather than assuming any single one in advance (Section III). We treat classification performance not as the object of interest but as a validity check: a model at chance level would yield SHAP and LIME attributions with no meaningful connection to hallucination, so exceeding chance is what licenses the at-arXiv:2612.12952v1 [cs.CL] 8 Dec 2026 2 PREPRINT 
+
+tributions that follow. Once the best-performing configuration is identified, we apply SHAP and LIME directly to that model, as applying explainability methods to the underlying LLM would be impractical. In this way, we obtain instance-level, token-level attributions for individual responses, in contrast to HALT’s dataset-level, feature-level attribution, evaluated on both FAVA’s binary hallucination label and its six fine-grained hallucination types. Figure 1 gives an overview of the full pipeline of our system, including the explainability branch that distinguishes our approach from HALT’s. The paper is organized as follows. Section II discusses prior work. Section III describes our explainability approach for the identification of critical tokens based on log probabilities. Experimental results are presented in Section IV. The proposed methodology and the achieved results are discussed in Section V. Finally, Conclusions are drawn in Section VI. II. R ELATED WORK 
+
+A. Prior Works on Hallucination Detection 
+
+Hallucination detectors differ mainly in the evidence they deploy at inference time. Reference-based methods verify a response against external evidence: FActScore [4] splits long-form text into atomic facts and checks each against a knowl-edge source, SAFE [5] uses a search-enabled LLM to rate each fact, and FAVA [3] retrieves evidence to detect and edit typed hallucination spans. MiniCheck [6] shows that a small fine-tuned checker can reach GPT-4-level accuracy when verifying claims against grounding documents, at far lower cost. Self-verification methods such as Chain-of-Verification [7] instead have the model plan and answer its own verification questions before revising its response. These methods give fine-grained verdicts but need retrieval or several additional model calls per response, and reference-based methods also depend on the relevant evidence being available. A separate line of work sidesteps generation-time signals entirely. SelfCheckGPT [8] and semantic entropy [9], [10] detect unreliable generation by sampling a response mul-tiple times and measuring consistency across samples, at the cost of repeated inference. Lin et al. [11] show that the semantic dispersion of sampled responses alone predicts response quality for black-box models, again at the cost of multiple generations. SAPLMA [12] instead classifies hidden-layer activations, requiring access to model internals that are unavailable behind an inference API. INSIDE [13] combines the two ideas, measuring the consistency of several sampled responses in the model’s hidden-state embedding space, while semantic entropy probes [14] approximate semantic entropy from the hidden states of a single generation, removing the sampling cost. Lookback Lens [15] detects contextual hal-lucinations from the ratio of attention paid to the provided context versus newly generated tokens. Later probing work finds that the truthfulness signal is concentrated in the tokens of the exact answer and that such probes generalise poorly across datasets [16], and token-level probes trained on entity labels can flag hallucinated entities in long-form text as it is generated [17]. Both families of method report strong detection performance, but neither is compatible with a single forward pass over a closed-weight model, and neither produces an ex-planation of the prediction beyond the scalar score itself. The signal we use – generation-time log-probabilities – requires neither repeated sampling nor internal access. 
+
+B. Logprob-Based Signals for Hallucination Detection 
+
+Token-level probability signals have been used before as a cheap, single-pass alternative to sampling-based hallucination detection. Token-level uncertainty can also be aggregated into claim-level scores for fact-checking, as in Claim Conditioned Probability [18]. Quevedo et al. [19] extract four aggregate log-probability statistics per response – minimum and average token probability, the largest deviation between the evaluator’s top-token probability and that of the generated token, and the smallest probability spread across the vocabulary – and feed them to a logistic regression or shallow neural classifier, treating each response as a single feature vector rather than a sequence and, in several configurations, using a separate evaluator model to score text generated by a different model. Most directly relevant to this work, Shapiro et al. [2] (HALT) model logprob sequences – the top-20 per-step token log-probabilities combined with five engineered uncertainty features (average log-probability, a rank-based decisiveness proxy, and three entropy variants), 25 dimensions per timestep in total – with a bidirectional GRU, trained as a binary hallucination classifier on HUB, a large multi-domain bench-mark they also introduce. HALT outperforms both aggregate-statistic baselines and Lettuce [20], a much larger fine-tuned encoder, on overall macro-F1 across HUB – achieving this while using about 30 × fewer parameters. We adopt HALT’s feature set, benchmark, and binary target directly as the empirical foundation of this work. Critically, HALT’s authors also examine which input features the trained model relies on, computing gradient-times-input contributions – but these are averaged over HUB’s validation split, yielding only dataset-level statements (e.g. which of the 25 feature dimensions matter most, on average). This aggregation is explicit in their released implementation, where both the batch and time dimensions are collapsed before any importance score is reported. No result in their attribution analysis isolates a single response and identifies which of its own tokens drove its own 
+
+prediction. Section IV-L evaluates this paper’s FAVA-trained classifier [3] on FavaBench. Bar-Shalom et al. [21] retain the sorted top-k probabilities of the next-token distribution at every generation step (by default 
+
+k = 1000 ) and use a transformer encoder, for binary classi-fication, with no attribution analysis. Verbalized confidence has separately been shown to be miscalibrated relative to a model’s internal probabilities [22]. Across this line of work, the common pattern is a single scalar prediction per response, with attribution – where attempted at all – restricted to dataset-wide feature importance rather than any individual response’s own tokens. Token-level uncertainty scores such as CCP [18] are closer in granularity, but they score the generating model’s confidence rather than explain a trained detector’s decision. Token- and span-level labels have also been studied directly. HaDeS [23] defines a reference-free, token-level detection task ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 3
+
+on perturbed Wikipedia text, and RAGTruth [24] annotates naturally generated retrieval-augmented responses at the word level. These resources train detectors to predict which tokens are hallucinated; in those systems, FAVA’s annotated spans are used instead to test whether the attributions of a sentence-level detector point to those tokens. 
+
+C. Proxy Models and Sequence Attribution 
+
+Applying SHAP or LIME directly to an autoregressive LLM, rather than to a lightweight proxy, is possible at small scale: Haq et al. [1] apply SHAP (via KernelExplainer) and LIME directly to the next-token probability of GPT-3.5, LLaMA-2-13B, and Falcon-40B, aggregating attribution into a response-level “Hallucination Score” evaluated on 817 TruthfulQA questions and 400 QAGS summaries. Their own reported per-response cost (1.5–3 s under perturbation-based attribution) is prohibitive at the scale of FAVA’s training corpus used here (Section III), motivating our use of a small recurrent model as an explainable stand-in instead. More importantly, their evaluation validates the Hallucination Score only at the response level (TruthfulQA) or sentence level (QAGS) against a binary factuality label; the tokens contributing to that score are identified automatically via named-entity recognition and lexical heuristics, not against annotated hallucination spans; their token-level diagnostic (Token Attribution Error) measures how far factual-token attributions deviate from a mean profile estimated on factual instances, and no result in their paper measures whether the attribution actually ranks the correct 
+
+tokens above clean ones within a response – a token-level heatmap (their Fig. 10) is an illustrative example, not asystematic evaluation. This leaves open the possibility that a correct response-level score coexists with attribution mass that does not localise to the true hallucinated span. Section IV-I of this paper addresses exactly that question, measuring LIME’s token-level localisation against FAVA’s ground-truth annotated spans directly, per error type, and this evaluation is a distin-guishing feature of the present work. This design pattern – training a lightweight, fully differ-entiable proxy so that standard interpretability tools become tractable – has been validated independently in recent work applying proxy models to black-box LLM interpretability [25] and in surrogate modelling that approximates an LLM’s latent knowledge space through structured prompting to audit its encoded medical associations and biases [26], though neither applies the pattern to generation-time confidence signals or to hallucination attribution specifically. For the attribution step itself, we build on two methods with different mecha-nisms. SHAP [27] is applied via a GradientExplainer approach grounded in Integrated Gradients [28]; LIME [29] is applied via its standard perturbation-based local surrogate procedure, independent of gradients. We attribute predictions via gradients (for SHAP) and local perturbation (for LIME) rather than attention weights, following evidence that attention weights do not always correspond to the features a model relies on [30], a claim that has itself been contested [31] and that we treat as motivation rather than settled fact. Notably, this positions our approach differently from HALT’s own gradient-times-input analysis: both use a gradient-based attribution mechanism, but HALT aggregates it into a single dataset-wide summary, whereas we report it per response. 
+
+D. Positioning 
+
+Table I summarises the gap addressed by this work. Existing logprob-based methods are binary and, where attribution is attempted at all, restrict it to dataset-wide feature importance rather than any individual response’s own tokens; methods that avoid logprobs entirely trade this simplicity for repeated infer-ence or internal model access. To the best of our knowledge, no existing method produces token-level attribution at the level of an individual response’s own prediction. Token-level detectors and uncertainty scores [23], [18], [17] predict which tokens are hallucinated, but none explains which tokens drove a detector’s own sentence- or response-level decision. This work does not aim to improve on HALT’s detection accuracy. Building on HALT’s log-probability features (Section III) and evaluating on FAVA, part of HALT’s HUB benchmark, it asks whether individual predictions, for both binary and multi-label hallucination detection, can be explained at the level of their own tokens, and where that explanation breaks down (Section IV-I). Published results from other methods evaluated on FAVA’s own benchmark, FavaBench, are reported alongside this paper’s own FavaBench evaluation in Section IV-M, once that evaluation itself has been presented (Section IV-L). III. C RITICAL TOKEN IDENTIFICATION METHODOLOGY 
+
+Figure 1 summarises the full pipeline described in this section, from teacher-forced [32] feature extraction through the recurrent classifier to the SHAP and LIME attribution branch detailed in Section III-F; the recurrent classifier itself builds directly on HALT’s own feature family and architecture family (Section II), and the pipeline’s novel components – the log-probability difference vector, the multi-label head, and, centrally, the explainability branch and its ground-truth validation – are identified explicitly where they are introduced below. 
+
+A. Dataset and Token-Level Feature Extraction 
+
+The proposed framework is evaluated on FAVA (FAct Verification with Augmentation) [3], which provides 30,073 Wikipedia-grounded LLM responses with fine-grained, span-level hallucination annotations. We operate at sentence level :each sentence within a response is treated as an independent classification unit. Hallucinated response text is reconstructed by retaining <delete> span content and discarding <mark> 
+
+corrections, and responses are split into sentences using 
+
+nltk.sent_tokenize . Sentence-level labels are then as-signed by parsing the raw FAVA annotation into a sequence of tagged and untagged spans and tracking each span’s po-sition in this reconstructed text; a sentence receives a given hallucination type if its own token span overlaps that type’s recorded annotation span. This overlap-based procedure is necessary because the paired annotation types (entity, relation, contradictory) interleave the original and corrected text mid-sentence, so a plain substring search for the sentence text 4 PREPRINT                                                                                    
+
+> TABLE I COMPARISON WITH RELATED LOGPROB -BASED AND BLACK -BOX HALLUCINATION DETECTION METHODS .
+> Capability Quevedo et al. [19] Shapiro et al. [2] Bar-Shalom et al. [21] SelfCheckGPT [8] This Work
+> Signal Type Aggregate logprob statistics Top-20 logprob sequence +5engineered features Sorted top-knext-token distribution sequence Multiple stochastic samples Four configurations compared: log-probability difference vector, HALT features, raw top-20, and combinations (20–45 dims) Model Access Logprobs only 1Logprobs only Logprobs only Text only Logprobs only Architecture Logistic regression /shallow neural network Bidirectional GRU Transformer N/A (sampling-based) Six architectures compared: GRU, BiGRU, LSTM, BiLSTM (mean pooling) and BiGRU/BiLSTM with attention Task Binary classification Binary classification Binary classification (hal-lucination and contami-nation) Binary classification Binary classification +multi-label (6 hallucina-tion types) Supervision Binary benchmark la-bels Binary benchmark la-bels (HUB) Binary benchmark labels None (consistency-based) Binary + multi-label span annotations (FAVA, aHUB constituent dataset) Inference Cost Single pass Single pass Single pass Multiple generations (e.g. 20 samples) Single pass Attribution Method None Gradient ×Input None None SHAP (Gradient-Explainer) +LIME (perturbation-based) Attribution Granu-larity N/A Dataset-level only
+> (feature importance averaged across all responses) N/A N/A Feature-level and instance-level (per-response, per-token), SHAP and LIME each at both levels Explains Which To-kens Drove This Re-sponse’s Score No No No No Yes
+
+within the raw annotation is unreliable for these three types. This yields 164,029 sentences across the 30,073 responses (57.7% hallucinated, 42.3% clean). Token-level log-probabilities are extracted via teacher forc-ing, following the approach used by HALT [2]. Let’s as-sume (p = p1, . . . , p L) prompt p and a candidate response 
+
+r = ( r1, . . . , r M ), where L and M are the number of tokens in the respective sequences, we concatenate them into a single input sequence and perform a single forward pass through the language model Mθ :
+
+[p1, . . . , p L, r 1, . . . , r M ] Mθ
+
+−−→ logits .
+
+For each response token position i, the logit at position 
+
+L + i − 1 predicts token ri. We extract chosen logprob i =log pθ (ri | p, r <i ), i.e., the log-probability of the actual 
+
+response token under the model. Unlike greedy generation, where the selected token is always at the top of the rank, teacher forcing allows ri to occupy any rank, making this a direct measure of how strongly the model agrees with the candidate text as written, rather than with text it would have generated itself. We additionally extract the top-20 log-probabilities [log pθ, 1, . . . , log pθ, 20 ] at each position, captur-ing the full local shape of the model’s predictive distribution. 
+
+B. Feature Engineering 
+
+For each sentence, teacher forcing [32] yields a matrix X ∈
+
+RM ×45 , where M is the number of tokens in the sentence. We compare four feature configurations derived from this matrix. These are explained below. 
+
+Base vector (20 features). The log-probability of the cho-sen token is combined with a 19-dimensional log-probability difference vector g = [g1, . . . , g 19 ] (called the gap vector in [33]), encoding the shape of the top-20 distribution as consecutive differences, gj = log pθ,j − log pθ,j +1 for j =1, . . . , 19 . Its elements g1, . . . , g 19 appear in tables and figures as gap_1_2 , . . . , gap_19_20 . A sharp drop after rank 1 indicates that the top choice is a confident, unambiguous pre-diction while a shallow, gradual decay indicates competition between alternatives. 
+
+Vector + Engineered (25 features). This feature set appends five engineered features from HALT: average log-probability across the top-20 (AvgLogP); a rank proxy (the 0-indexed rank of the chosen token); overall entropy over the renormalised top-20 distribution ( Hoverall ); alternatives-only entropy excluding the chosen token ( Halts ); and the temporal delta of a binary decision entropy computed only between the chosen token and its single best alternative, 
+
+∆Hdec (t) = Hdec (t) − Hdec (t − 1) ,
+
+where Hdec (t) = −[pc log pc+(1 −pc) log(1 −pc)] and pc is the ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 5Prompt + Candidate Response Target LLM                        
+
+> Teacher forcing, single pass
+> t1t2tT
+> ℓ1
+> ℓ2
+> ℓ20
+> .........
+> Response
+> log-probs
+> Feature extraction
+> Log-prob. differences (19-dim) HALT features (5-dim) Chosen logprob
+> Raw ℓ1: T
+> Concatenation
+> Features + raw ℓt
+> Recurrent classifier
+> 6 architectures
+> Pooling
+> Attention or mean
+> Output heads
+> Binary sigmoid + multi-label sigmoid
+> Hallucination label SHAP + LIME
+> Explainability
+> Token attribution
+> Which words matter (Validated vs. FAVA spans)
+> Fig. 1. Pipeline overview. The system extracts response log-probs ℓ1: T
+> from the target LLM via teacher forcing. The matrix visualizes tokens
+> t1. . . t Tagainst the top-20 log-probs ℓ1. . . ℓ 20 at each position. These are concatenated with engineered features – a log-probability difference vector, the chosen-token log-probability, and HALT’s five features – and processed by a recurrent classifier, compared across six architectures. Pooled outputs feed binary and multi-label heads producing a hallucination score, while the same trained classifier is separately explained via SHAP and LIME to produce feature-level and token-level attributions, validated against FAVA’s ground-truth spans.
+
+softmax probability of the chosen token relative to its single strongest competitor. In our implementation, tokens outside the top 20 ( 0.9% of tokens, mostly sentence-initial) are assigned a rank proxy of 0 (rank 1); the value of chosen_logprob 
+
+is their true log-probability. The proportion is similar in hal-lucinated and clean sentences ( 0.83% and 1.01% ), Therefore, this encoding is unlikely to drive the attribution results. 
+
+Base vector + Engineered + Raw Top-20 (45 features). 
+
+Appends the uncompressed top-20 log-probabilities directly, giving the model access to the full distributional shape without any compression. 
+
+HALT (25 features). Reconstructs HALT-L’s input vector, i.e. the raw top-20 log-probabilities and HALT’s five engi-neered features, providing a controlled ablation: any perfor-mance difference between this configuration and the preceding 45-feature configuration is attributable to our added features, since both use the same architecture. Being HALT’s own feature set rather than ours, it is named plainly as HALT. One difference remains: HALT places the selected token’s log-probability first, then the top-19 alternatives [2]; this configuration uses the top-20 of the distribution defined above, and computes the engineered features over those 20 values. 
+
+C. Classifier Model Architecture 
+
+All models share token-level input features of the same dimensionality per configuration (Section III-B) and a linear classification head with dropout ( pd = 0.2). We compare six recurrent architectures, varying two independent design choices: cell type (GRU vs. LSTM) and directionality (uni-directional vs. bidirectional), with a further pooling variant (Attention) tested on top of each bidirectional configuration: GRU, BiGRU, BiGRUAttention, LSTM, BiLSTM, and BiLST-MAttention. All these configurations use hidden size 128 (256-dimensional states when bidirectional). Non-attention variants use mean pooling over the real token positions, i.e, a masked mean of the hidden states; the two Attention variants instead learn a scalar score per timestep (a single linear scoring layer) and take a weighted sum over the sequence, allowing the model to concentrate on the most informative token positions rather than averaging uniformly. Rather than assuming any single architecture is preferable, we test all six across all four feature configurations, follow-ing HALT’s own approach to justifying architecture choices empirically (their GRU-vs-LSTM-vs-RNN comparison) rather than by a priori argument. The best-performing (architecture, feature configuration) combination on the validation metric (Section III-E) is used as the primary model for the SHAP and LIME attribution analysis in Section III-F. The binary head produces a single sigmoid output, trained with binary cross-entropy loss. A separate multi-label head produces six sigmoid outputs, one per FAVA hallucination type (entity, relation, contradictory, invented, unverifiable, sub-jective), trained as the sum of six independent binary cross-entropy terms. Each sentence is represented as a multi-label binary vector over these six types. Labels are assigned at the sentence level by aggregating FAVA’s span-level annotations: if any annotated span within a sentence carries type t, the sentence receives label t = 1 . Types are treated as independent binary classification targets, each with its own output head, rather than as mutually exclusive classes. In this way, a single sen-tence carrying multiple annotated types (Table IV) is simply assigned label 1 on each of those types simultaneously. This is also why per-type performance is reported as six independent binary metrics (Section III-E) rather than as a single multi-class metric. 
+
+D. Training Setup 
+
+Models are trained with Adam optimiser (learning rate 
+
+1×10 −3), batch size 64, for up to 150 epochs with early stop-ping (patience 20 epochs, monitored on validation loss). Fea-tures are standardised per-feature using statistics fitted on the training split only. Data is split 70/15/15 (train/validation/test) with fixed seeds; the split is performed at the response level (grouping all sentences from the same LLM response into the same fold), preventing leakage from correlated log-prob patterns across sentences within a response. All results are reported as mean ± population standard deviation (dividing by N ) across 5 seeds. 6 PREPRINT 
+
+E. Evaluation and Baseline Comparison 
+
+The primary metric used is the Area under the Receiver Operating Characteristic Curve (AUC-ROC), with accuracy reported secondarily. The four feature configurations are com-pared across all six classifier architectures, yielding 24 config-urations in total. The HALT feature set reproduces HALT-L’s input features only (up to the ordering difference noted in Section III-B). Cell type and directionality can match HALT-L (a bidirectional GRU), but the rest of the architecture does not: our variants use a 2-layer, hidden-128 GRU with no input-projection stage and mean pooling, while HALT-L uses a 5-layer, hidden-256 GRU preceded by a LayerNorm and a 2-layer MLP projecting its 25-dimensional input features to 128 dimensions, with its own pooling mechanism [2]. This con-figuration is not task-matched to HALT-L: HALT-L’s reported AUROC of 61.3 on FAVA-Annotations (70.7 on RAGTruth, for reference) [2] is obtained at response granularity, with HALT-L trained on HUB’s Chat, Data-to-Text, Summarization and QA clusters (which include other FAVA-derived data) and evaluated on the FAVA-Annotations test split, whereas our models operate at sentence granularity, in-distribution. The two settings measure different tasks, and this configuration’s role is to isolate the effect of our added features relative to HALT’s input features within our own architecture, not to claim a numerical improvement over HALT-L’s reported figure. For the multi-label task, we report per-type AUC-ROC across all six hallucination categories plus a macro-average, testing whether features based on log-probs are more sensitive to factual errors (entity, relation, contradictory) than to soft, fluent errors (unverifiable, subjective) that may carry high model confidence despite being unfaithful. 
+
+F. Interpretability via SHAP and LIME 
+
+Our aim is too understand which input features and token positions drive the model’s hallucination predictions – at the level of an individual response, rather than aggregated across the dataset. To this end, two complementary attribution meth-ods are applied to the best-performing feature configuration and architecture identified in Section III-E. 
+
+SHAP. SHAP (SHapley Additive exPlanations) is ap-plied via GradientExplainer, which estimates Shapley val-ues through sampled interpolation paths between a back-ground distribution and the input, averaging gradients along each path – an approximation grounded in Integrated Gra-dients [28], [34]. Because this method operates purely through automatic differentiation, it applies cleanly to our custom attention-pooling layer without requiring architecture-specific support, unlike layer-wise propagation methods (e.g. DeepSHAP), which require every operation in the forward pass to be individually supported [27], [35]. Unlike HALT’s own Gradient ×Input attribution, which averages contributions over HUB’s validation split to produce a single dataset-wide feature ranking, our SHAP attributions are computed per response; feature importance is reported aggregated over the 200 explained sentences, and per-token scores are used for localization. The background set (100 sentences) and the explained set (200 sentences) are both drawn from hallucinated sentences only; inputs are standardised, and attributions are averaged over real token positions and then over sentences. 
+
+LIME. LIME (Local Interpretable Model-agnostic Explana-tions) is applied per-sample: for a given sentence, perturbed versions of its feature sequence are generated, each is passed through the trained model, and a local linear surrogate is fit to the resulting predictions. The output is a set of per-position importance weights, valid locally around that specific input, indicating which token positions most influenced the prediction for that sentence. 
+
+Binary head. A single explanation pass is run over the scalar output. Each method yields a per-feature importance vector (aggregated over sentences for the rankings reported) and a per-token importance vector, identifying which features and which token positions most strongly influenced the binary hallucination decision. 
+
+Multi-label head. SHAP and LIME are run independently for each of the six output heads, producing six separate feature-importance vectors per response, one per hallucination type. Running per-label rather than aggregating across heads is necessary to test our hypothesis that factual hallucination types (entity, relation, contradictory) are detected via differ-ent logprob signals than soft types (unverifiable, subjective); aggregating across heads would obscure any such distinction. 
+
+Cross-checks and stability. SHAP and LIME are each applied to both feature importance and token localization. For feature importance, SHAP is primary; LIME is also run at the feature level, with each of the 45 features as one interpretable component, switched off across all token positions of a sentence (set to its training mean, i.e. zero after standardisation), using 300 perturbations on the 200 explained sentences. Absolute coefficients are averaged and ranked, and agreement with SHAP is the Spearman correlation between the two rankings, averaged over three LIME random seeds. For localization, LIME is primary; token-level SHAP scores each token by the sum of its SHAP values over the 45 features, and we report both the signed sum and the sum of absolute values alongside signed and absolute LIME coefficients, with the same token-AUC on the same sentences and ground-truth spans. The comparison uses the targeted evaluation set of Section III-G; the label-specific heads are scored only against spans of their own type. SHAP and LIME differ in mechanism (gradient-based Shapley estimates versus local perturbation surrogates), so agreement between them is a check on the attributions themselves. For stability, SHAP is rerun on all five seeds with the same 100 background and 200 explained sentences, and we report the minimum, median and maximum rank per feature with bootstrap 95% confidence intervals (1000 resamples of the explained sentences), plus a run with a balanced explained set (100 hallucinated and 100 clean sentences). LIME localization is repeated on all five seeds and with five LIME random seeds, and SHAP localization with five background draws, on fixed sentence sets. The reference runs (binary seed 2, multi-label seed 4) are unchanged. Case studies illustrating individual attribution behaviour are drawn from the span-localization analysis below (Sec-tion III-G), selected as the best-, median-, and worst-scoring ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 7
+
+examples by token-level AUC within the evaluated subset – rather than an arbitrary or hand-picked sample – so that the illustrative examples reported in Section IV are representative of a characterised distribution rather than cherry-picked in either direction. 
+
+G. LIME Span Localization Against Ground Truth 
+
+The analyses in Section III-F identify which features drive predictions. A stronger test is whether LIME’s per-token 
+
+coefficients correctly identify which words in a sentence are actually hallucinated. FAVA’s paired annotation types (entity, relation, contradictory) provide an explicit <delete> span marking the hallucinated content; for each evaluable sentence, we construct a binary ground-truth vector over token positions (1 if the token falls inside an annotated erroneous span, 0 otherwise) and treat LIME’s per-token Ridge coefficients as a ranking score, computing AUC-ROC between the two: 1.0 if every span token outranks every clean token, 0.5 at chance [36]. Unverifiable and subjective errors almost never have a <delete> span inside their own tag, so there is no type-specific ground-truth span to localize against, and the type breakdowns cover entity, relation, and contradictory only (invented spans exist but are not evaluated here); evaluable coverage is limited accordingly. This analysis is run twice: once using the shared binary head’s attributions, and once using each multi-label head’s own attributions restricted to its own type, to test whether a head trained specifically to detect one error type localizes that type’s span more precisely than the general-purpose binary head does. The ground-truth mask covers every annotated <delete> span in the sentence; a type-matched variant, which scores each head only against spans inside its own type’s tag, is reported as a robustness check (Table XXI). 
+
+H. Validity and Confound Checks 
+
+Two checks assess whether these results reflect genuine logprob structure rather than an artefact. First, a length-only classifier (sentence length as the sole feature) is trained on the same binary task, to rule out a sentence-length confound. Such a confound led us to exclude the HaluEval QA subset [37], which we initially considered as an additional dataset: its hallucinated answers are on average 3.5× longer than its correct answers, so every feature set reaches near-perfect AUC (Appendix A). Second, the length of each hallucinated span is measured directly from FAVA’s XML annotations (<delete> content for paired types, full tag content for unpaired types) and compared against per-label AUC, to test whether hallucination span length – rather than the semantic factual/soft distinction hypothesised above – better explains the multi-label AUC ordering. IV. R ESULTS 
+
+We first evaluate the detection performance of six recurrent architectures and four feature configurations, on both binary classification and multi-label classification of FAVA’s six hal-lucination types, and assess the contribution of each feature                                                 
+
+> TABLE II FAVA S ENTENCE -L EVEL DATASET STATISTICS
+> Statistic Value Total responses 30,073 Total sentences 164,029 Hallucinated sentences 94,640 (57.7%) Clean sentences 69,389 (42.3%) Avg. tokens per sentence 22 .85
+> Train / Val / Test (response-level split) ≈114,820 / 24,604 / 24,605 TABLE III PER -T YPE PREVALENCE AND MEDIAN SPAN LENGTH
+> Type Sentences % of Sentences Median Span (words) entity 19,652 12.0% 1relation 19,063 11.6% 1contradictory 15,834 9.7% 15 unverifiable 15,420 9.4% 14 invented 15,051 9.2% 19 subjective 14,534 8.9% 13 TABLE IV LABEL CO-O CCURRENCE PER SENTENCE
+> Labels per sentence Count %0 (clean) 69,389 42.3% 1 type 89,899 54.8% 2 types 4,573 2.8% 3 types 163 0.1% 4 types 5<0.1%
+
+group, since attributions are only meaningful if the classifier performs above chance. We then verify that detection is not explained by sentence length, and show that hallucination span length accounts for the difference in difficulty between error types. Next, gradient attribution, SHAP and LIME are applied to the best-performing model to identify the features that drive its predictions, to test whether its token-level attributions point to the annotated hallucinated words, and to compare attributions between hallucinated and clean sentences; the stability of these results across seeds and between SHAP and LIME is then assessed. Finally, we evaluate transfer to out-of-distribution data (FavaBench) and compare against published results on FAVA. All results use the setup of Section III: teacher-forced log-probability features, a 70/15/15 split at the response level (all sentences from one LLM response in the same fold, to prevent leakage), and the mean ± population standard deviation over five seeds. 
+
+A. Dataset Statistics 
+
+Table II summarises the sentence-level FAVA dataset. Ta-ble III reports per-type prevalence; sentences may carry more than one type simultaneously, though co-occurrence is rare (Table IV). The median span length column in Table III anticipates a finding developed fully in Section IV-E: entity and rela-tion errors are typically single-word substitutions, while the remaining four types span full clauses (13–19 words). The difference in span length turns out to be the primary driver of per-label detection difficulty. 8 PREPRINT 
+
+B. Binary Classification 
+
+We first test whether the classifier detects hallucination at the sentence level. Table V reports mean test AUC-ROC (± population standard deviation across 5 seeds) for all six architectures across all four feature configurations. HALT-L’s AUROC of 0.613 on FAVA-Annotations [2] is not di-rectly comparable, as it is obtained at response granular-ity with a different training mix (Section III-E). The best-performing configuration is BiGRU + vector eng raw , at 
+
+0.9265 ± 0.0019 (BiGRUAttention ties BiGRU exactly, at 
+
+0.9265 ± 0.0024 ). At this architecture’s fixed hidden size of 128 (Section III), a BiGRU classifier on a 45-dimensional feature set has approximately 431K parameters, several orders of magnitude smaller than FAVA’s 7B-parameter fine-tuned editor (Table XXVIII). Table VI reports the corresponding test accuracy as asecondary metric. Bidirectional models consistently outperform their unidi-rectional counterparts across every feature configuration (e.g. BiGRU exceeds GRU by 0.005 –0.007 AUC-ROC throughout). Attention pooling’s contribution makes no consistent differ-ence: on the best feature set, BiGRU and BiGRUAttention tie exactly ( 0.9265 ), while BiLSTMAttention ( 0.9264 ) and BiLSTM ( 0.9260 ) differ by less than one standard deviation. We therefore do not find that attention pooling reliably outper-forms mean pooling once bidirectionality is already accounted for; bidirectionality, not the choice of pooling mechanism, is the architectural factor most consistently associated with higher performance in this setting. 
+
+C. Multi-Label Classification 
+
+The multi-label task tests whether the same features also distinguish the six hallucination types. Table VII reports the macro-AUC of all six architectures across all four feature configurations. The best-performing combination is BiGRU + vector eng raw , at 0.8952 ± 0.0011 , the same combination as in the binary task. As in the binary task, bidirectionality provides a clear, con-sistent gain over unidirectional variants. Attention pooling’s effect again reverses direction across cell families: BiGRUAt-tention ( 0.8942 ) sits marginally below BiGRU ( 0.8952 ) on the best feature set, while BiLSTMAttention ( 0.8950 ) sits marginally above BiLSTM ( 0.8942 ) on the same feature set. Both differences are within roughly one combined standard deviation; which suggests that attention does not have asystematic positive or negative effect. Table VIII gives the AUC-ROC of BiGRU + vec-tor eng raw for each of the six hallucination types, ordered from highest to lowest. The per-type ordering in Table VIII does not separate cleanly into “factual” types ( entity , relation , contradictory )versus “soft” types (unverifiable , subjective ) as originally hypothesised: contradictory (factual) outperforms entity and 
+
+relation (also factual), while unverifiable and subjective (soft) rank third and fifth rather than at the bottom. Section IV-E shows that the actual organising variable is hallucination span length, not semantic category. Across architectures and feature sets (Tables IX and X), invented is always the easiest type, 
+
+relation always the hardest and subjective always fifth; the middle three ( contradictory , unverifiable and entity ) lie within about 0.01 of each other and change order in some rows. 
+
+D. Feature Ablation 
+
+To identify which feature groups contribute to detection, Table XI isolates the contribution of each feature group for the binary task, and Table XII does the same for the multi-label task, using the best-performing architecture for each task (BiGRU in both cases). Across binary and multi-label classification, 
+
+vector_eng_raw is the strongest or tied-strongest feature set for BiGRU, but every AUC difference in Tables XI and XII is at most 0.0021 , i.e, of the same order as the standard deviation across seeds (0.0007 to 0.0024 ). The log-probability difference vector and the raw top-20 are linearly related, so they are alternative encodings of the same distribution, not independent sources of signal. 
+
+E. Validity and Confound Analysis 
+
+Two checks establish that the binary AUC is genuine and that the multi-label per-label ordering has a principled, mechanistic explanation rather than an unexplained artefact. 
+
+a) Length confound: A known failure mode for logprob-based detectors is that longer sequences trivially produce different aggregate statistics purely as a function of length (as was the case for HaluEval QA, Appendix A). Table XIII reports a length-only classifier. Sentence lengths are nearly identical across classes (medi-ans equal; means differ by under one word), and a classifier using length alone achieves an AUC of 0.52 – indistinguish-able from chance. The high binary AUC ( ≈ 0.93 ) is therefore driven by genuine token-level logprob structure, not sentence length, in sharp contrast to HaluEval QA, where every feature set reaches an AUC of ≈ 0.998 because of its length confound (Appendix A). 
+
+b) Span-length mechanism: Table XIV reports the mea-sured length of each hallucinated span directly from FAVA’s XML annotations. Entity and relation substitutions are almost always a single word (a name, date, or number); the remaining four types span full clauses (median 13–19 words). Table XIV’s ordering by span length tracks the multi-label AUC ordering in Table VIII closely, including for unverifiable and subjective, whose long spans (median 14, 13 words) place them third and fifth in the AUC ranking, above relation, despite being “soft” error types. Two comparisons do not fit: entity (1 word) scores slightly above subjective (13 words; 0.8979 vs. 0.8845 ), and entity and relation share an identical median span length (1 word) yet differ in AUC by 0.058 (0.8979 vs. 0.8397 ) – larger than span length alone would predict. We develop the full mechanistic account tying span length, the SHAP feature split, and the LIME localisation results together in Section V. ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 9
+
+TABLE V BINARY CLASSIFICATION — T EST AUC-ROC ( MEAN ± POPULATION STANDARD DEVIATION , 5 SEEDS ). B EST PER ROW IN BOLD .Architecture base vector (20) vector eng (25) vector eng raw (45) halt (25) GRU 0.9174 ± 0.0012 0.9187 ± 0.0014 0.9202 ± 0.0024 0.9202 ± 0.0017 
+
+BiGRU 0.9239 ± 0.0021 0.9258 ± 0.0024 0.9265 ± 0.0019 0.9254 ± 0.0018 BiGRUAttention 0.9240 ± 0.0027 0.9257 ± 0.0007 0.9265 ± 0.0024 0.9244 ± 0.0013 LSTM 0.9182 ± 0.0025 0.9203 ± 0.0009 0.9227 ± 0.0028 0.9217 ± 0.0019 BiLSTM 0.9216 ± 0.0012 0.9232 ± 0.0021 0.9260 ± 0.0018 0.9249 ± 0.0017 BiLSTMAttention 0.9224 ± 0.0019 0.9240 ± 0.0018 0.9264 ± 0.0019 0.9244 ± 0.0013 TABLE VI BINARY CLASSIFICATION — T EST ACCURACY (MEAN ± POPULATION STANDARD DEVIATION , 5 SEEDS ). B EST PER ROW IN BOLD .Architecture base vector vector eng vector eng raw halt GRU 0.8424 ± 0.0025 0.8433 ± 0.0025 0.8449 ± 0.0036 0.8449 ± 0.0036 
+
+BiGRU 0.8489 ± 0.0019 0.8523 ± 0.0024 0.8532 ± 0.0021 0.8504 ± 0.0028 BiGRUAttention 0.8505 ± 0.0037 0.8510 ± 0.0021 0.8530 ± 0.0024 0.8501 ± 0.0021 LSTM 0.8439 ± 0.0029 0.8458 ± 0.0027 0.8489 ± 0.0035 0.8479 ± 0.0014 BiLSTM 0.8474 ± 0.0023 0.8491 ± 0.0022 0.8527 ± 0.0031 0.8508 ± 0.0017 BiLSTMAttention 0.8480 ± 0.0028 0.8510 ± 0.0026 0.8537 ± 0.0022 0.8496 ± 0.0017 TABLE VII MULTI -L ABEL CLASSIFICATION — M ACRO -AUC ( MEAN ± POPULATION STANDARD DEVIATION , 5 SEEDS ). B EST PER ROW IN BOLD .Architecture base vector (20) vector eng (25) vector eng raw (45) halt (25) GRU 0.8771 ± 0.0007 0.8790 ± 0.0015 0.8788 ± 0.0015 0.8801 ± 0.0016 
+
+BiGRU 0.8922 ± 0.0015 0.8931 ± 0.0010 0.8952 ± 0.0011 0.8941 ± 0.0007 BiGRUAttention 0.8931 ± 0.0011 0.8938 ± 0.0010 0.8942 ± 0.0007 0.8934 ± 0.0009 LSTM 0.8774 ± 0.0018 0.8790 ± 0.0010 0.8814 ± 0.0015 0.8814 ± 0.0010 
+
+BiLSTM 0.8890 ± 0.0019 0.8914 ± 0.0005 0.8942 ± 0.0005 0.8921 ± 0.0012 BiLSTMAttention 0.8905 ± 0.0022 0.8931 ± 0.0016 0.8950 ± 0.0011 0.8931 ± 0.0014 TABLE VIII PER -T YPE AUC-ROC — B EST CONFIGURATION (B IGRU +   
+
+> VECTOR ENG RAW
+
+); ± IS THE POPULATION STANDARD DEVIATION OVER 5 S EEDS 
+
+Type Mean AUC Standard deviation invented 0.9502 ±0.0022 contradictory 0.9003 ±0.0037 unverifiable 0.8987 ±0.0038 entity 0.8979 ±0.0030 subjective 0.8845 ±0.0015 relation 0.8397 ±0.0031 
+
+Macro average 0.8952 ±0.0011 
+
+F. Gradient Attribution for the Binary Head 
+
+The following subsections address attribution on the best-performing model (BiGRU + vector eng raw). Plain gradient attribution is reported first as a reference method; SHAP (Sec-tion IV-G) is the primary method. Plain gradient attribution (|∂ ˆy/∂x f,t |, computed on standardised inputs, averaged over real token positions and then over 500 balanced test sentences, 250 hallucinated and 250 clean) is retained here as it provides a complete, single-pass 45-feature ranking useful for supple-mentary comparison. It is not the primary attribution method used in this paper: plain gradients rank chosen_logprob 
+
+first for every hallucination type (per-label gradient rankings on 300 balanced test sentences per type head, not tabulated), whereas Section IV-G shows that it is not first under SHAP, obscuring a distinction that SHAP (which measures prediction shift relative to a training baseline, rather than local gradient magnitude) reveals clearly. Table XV reports the top 10 of 45 features for the binary head (BiGRU + vector eng raw, seed 2, AUC = 0 .9300 ); the full ranking, and a rank-level analysis of the log-probability differences and raw log-probabilities that also uses permutation importance, are reported in [33]. For this attribution analysis we report the 45 features at a finer granularity than the three cumulative configurations of Section III-B: the chosen-token log-probability alone, the 19-dimensional log-probability difference vector, HALT’s five engineered features, and the raw top-20 log-probabilities, reported as four separate groups in Table XV and Fig. 2 – so, unlike the 20-feature “Base vector” configuration, which combines the chosen-token log-probability and the difference vector, the chosen-token log-probability and the difference vector are attributed separately here. The feature chosen_logprob remains the single strongest feature by gradient magnitude (a 1.49 × margin over the next-best, rank_proxy ). All five HALT-engineered features occupy the top 10 except avg_logp (rank 40, negligible once chosen_logprob is present). Difference features dominate the middle of the ranking; raw top-20 log-probabilities beyond rank 1 cluster at the bottom (ranks 26–45) with low, undifferentiated importance (full ranking in [33]). Figure 2 summarises the ranking as a group-level pattern. Despite comparable dimensionality (19 vs. 20), the difference vector’s per-feature mean ( 0.00306 ) is approximately 1.8 times that of the raw top-20 ( 0.00168 ). 
+
+G. SHAP Attribution by Label 
+
+SHAP is applied to each label head separately, to determine whether different hallucination types rely on different features. 10 PREPRINT 
+
+TABLE IX PER -L ABEL AUC A CROSS ARCHITECTURES (FEATURE SET = VECTOR ENG RAW ); ± IS THE POPULATION STANDARD DEVIATION OVER 5 SEEDS . B EST PER COLUMN IN BOLD .Architecture entity relation contradictory invented unverifiable subjective GRU 0.8776 ± 0.0036 0.8187 ± 0.0036 0.8848 ± 0.0026 0.9405 ± 0.0022 0.8862 ± 0.0033 0.8651 ± 0.0033 BiGRU 0.8979 ± 0.0030 0.8397 ± 0.0031 0.9003 ± 0.0037 0.9502 ± 0.0022 0.8987 ± 0.0038 0.8845 ± 0.0015 
+
+BiGRUAttention 0.8962 ± 0.0026 0.8389 ± 0.0032 0.8985 ± 0.0026 0.9485 ± 0.0021 0.8946 ± 0.0016 0.8818 ± 0.0026 LSTM 0.8818 ± 0.0044 0.8232 ± 0.0004 0.8885 ± 0.0036 0.9413 ± 0.0023 0.8879 ± 0.0037 0.8656 ± 0.0050 BiLSTM 0.8962 ± 0.0034 0.8393 ± 0.0020 0.8998 ± 0.0024 0.9500 ± 0.0012 0.8980 ± 0.0018 0.8819 ± 0.0026 BiLSTMAttention 0.8976 ± 0.0041 0.8402 ± 0.0034 0.9001 ± 0.0033 0.9506 ± 0.0020 0.8981 ± 0.0031 0.8838 ± 0.0020 TABLE X PER -L ABEL AUC A CROSS FEATURE SETS (ARCHITECTURE = B IGRU); ± IS THE POPULATION STANDARD DEVIATION OVER 5 SEEDS . B EST PER COLUMN IN BOLD .Feature set entity relation contradictory invented unverifiable subjective base vector (20) 0.8942 ± 0.0026 0.8364 ± 0.0023 0.8981 ± 0.0024 0.9489 ± 0.0028 0.8944 ± 0.0028 0.8814 ± 0.0033 vector eng (25) 0.8974 ± 0.0038 0.8371 ± 0.0021 0.8974 ± 0.0030 0.9486 ± 0.0025 0.8965 ± 0.0034 0.8818 ± 0.0022 vector eng raw (45) 0.8979 ± 0.0030 0.8397 ± 0.0031 0.9003 ± 0.0037 0.9502 ± 0.0022 0.8987 ± 0.0038 0.8845 ± 0.0015 
+
+halt (25) 0.8958 ± 0.0018 0.8374 ± 0.0028 0.9006 ± 0.0028 0.9495 ± 0.0019 0.8990 ± 0.0045 0.8825 ± 0.0010 TABLE XI FEATURE ABLATION — B INARY CLASSIFICATION (B IGRU) Comparison AUC Diff. Interpretation base vector (.9239) vs. halt (.9254) 
+
++0 .0015 for halt Log-probability difference vector vs. raw top-20 +HALT features; under one standard deviation, so the two encodings are not distinguishable here halt (.9254) vs. vec-tor eng raw (.9265) 
+
++0 .0011 for vector eng raw Adding 
+
+chosen_logprob 
+
++ the difference vector on top of HALT features is about half astandard deviation; 
+
+chosen_logprob 
+
+and the difference vector are added together, so the gain cannot be assigned to the differences vector eng (.9258) vs. vector eng raw (.9265) 
+
++0 .0007 for vector eng raw Raw top-20 adds a marginal gain beyond the 5engineered features, well within seed variation base vector (.9239) vs. vector eng (.9258) 
+
++0 .0019 for vector eng HALT features help slightly across archi-tectures 
+
+SHAP via GradientExplainer (100 background samples and 200 explained samples per head, both drawn from hallucinated sentences only; standardised inputs, averaged over real token positions and then over sentences; BiGRU + vector eng raw) is the primary attribution method used in this paper, in place of plain gradients, because it measures how much a feature shifts a prediction relative to the training distribution rather than local sensitivity alone. The six type heads come from the multi-label model (seed 4, macro-AUC = 0 .8965 ); the binary head comes from the binary model (seed 2, AUC = 0 .9300 ), the same checkpoint as the gradient run. Table XVI reports the top 5 features per label, including the binary head for 
+
+TABLE XII FEATURE ABLATION — M ULTI -L ABEL CLASSIFICATION (B IGRU) Comparison AUC Diff. Interpretation base vector (.8922) vs. halt (.8941) 
+
++0 .0019 for halt About one standard deviation; the configurations differ in more than the encoding (chosen_logprob 
+
+vs. HALT features), so not attributable to raw logprobs halt (.8941) vs. vec-tor eng raw (.8952) 
+
++0 .0011 for vector eng raw Adding 
+
+chosen_logprob 
+
++ the difference vector is about one standard deviation; not attributable to the difference vector alone vector eng (.8931) vs. vector eng raw (.8952) 
+
++0 .0021 for vector eng raw Largest difference in the table, but the raw top-20 is linearly recoverable from the differences and avg_logp , so the raw top-20 adds no new information base vector (.8922) vs. vector eng (.8931) 
+
++0 .0009 for vector eng HALT engineered features help modestly, within about one standard deviation TABLE XIII LENGTH CONFOUND CHECK (B INARY )Group N Mean words Median words Hallucinated 94,640 18.1 17.0 Clean 69,389 17.2 17.0 Length-only AUC-ROC: 0.5176 
+
+comparison. Figure 3 visualises the SHAP ranks as a heatmap restricted to the 13 features (of 45) that appear in at least one head’s top 5, preserving individual-feature resolution rather than averaging into groups, which would obscure the exact pattern ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 11 
+
+TABLE XIV HALLUCINATION SPAN LENGTH BY TYPE 
+
+Type n spans Mean (words) Median entity 21,837 1.4 1relation 20,349 1.8 1subjective 14,561 13.7 13 unverifiable 15,406 14.2 14 contradictory 15,890 14.8 15 invented 15,041 19.7 19 TABLE XV GRADIENT ATTRIBUTION (R EFERENCE ) — B INARY HEAD , T OP 10 OF 45 FEATURES 
+
+Rank Feature Mean |grad | Group 1 chosen_logprob 0.008063 Chosen-token logprob 2 rank_proxy 0.005402 HALT engineered 3 h_overall 0.005253 HALT engineered 4 h_alts 0.004823 HALT engineered 5 gap_3_4 0.004270 Log-prob. difference 6 gap_2_3 0.004149 Log-prob. difference 7 gap_4_5 0.004102 Log-prob. difference 8 rank1_logprob 0.003982 Raw top-20 9 gap_7_8 0.003959 Log-prob. difference 10 delta_h_dec 0.003953 HALT engineered Chosen log-prob (n=1) HALT engineered (n=5) Log-prob. difference (n=19 )  
+
+> Raw top-20 (n=20 )
+> 0.000 0.002 0.004 0.006 0.008
+> Mean | ∂output/ ∂input|
+> 0.0081 0.0042 0.0031 0.0017
+> Gradient Attribution by Feature Group —Binary Head
+
+Fig. 2. Mean gradient attribution by feature group, binary head. The log-probability difference vector receives about 1.8× the per-feature attribution of the raw top-20 log-probabilities. binary entity relation contradictory invented unverifiable subjective                                                                               
+
+> chosen_logprob rank_proxy h_overall h_alts rank1_logprob gap_2_3 gap_3_4 gap_4_5 gap_5_6 gap_6_7 gap_7_8 gap_9_10 gap_10_11
+> 1111614 713 36537 33 45 252228132331125747321 3445420 12 576714 411 10 610 813 8323 11 816 95615 812 96728911 12 10 95622 915 12 11 416 23 14 17 816 74
+> SHAP Rank, Features Appearing in Any Head's Top 5 (13 of 45 Features)
+> 510 15 20 25 30 35 40 45
+> SHAP rank
+
+Fig. 3. SHAP rank for the 13 features appearing in any head’s top 5. 
+
+rank_proxy ’s row shows the clearest version of the factual/fluent split: rank 3–13 for binary/entity/relation/ contradictory, collapsing to rank 33–45 for invented/unverifiable/ subjective. The complete 45-feature matrix is reported in [33]. These are reference-run ranks; seed ranges are in Section IV-K. 
+
+described below. 
+
+The central finding is that chosen_logprob is not uni-versally the top SHAP feature. In the reference run it ranks first for entity, relation, contradictory, and the binary head, but not for invented, unverifiable, and subjective, where h_alts 
+
+or h_overall rank first instead – unlike plain gradient attribution (Section IV-F), which ranks chosen_logprob 
+
+first regardless of label. The chosen_logprob contrast is sensitive to the seed and the method (Section IV-K): across five seeds chosen_logprob ranks first on the binary, entity, relation and contradictory heads in every seed but 4th to 19th on the invented, unverifiable and subjective heads, it ranks first on invented and unverifiable once clean sentences are added to the explained set, and LIME ranks it first on every type head. 
+
+rank_proxy shows the same split more robustly: rank 3–6 (of 45) for entity, relation, and contradictory in the reference run, falling to 33–45 for invented, unverifiable, and subjective (3–11 against 23–42 across five seeds). The full 45 × 7 rank matrix underlying these ranks is reported in [33]. We discuss why the split between entity, relation and contradictory on one side and invented, unverifiable and subjective on the other emerges, and what it implies, in Section V. 
+
+H. LIME Feature Importance by Label 
+
+To compare SHAP and LIME on the same footing, LIME is also applied at the feature level on 200 explained sentences per head (BiGRU + vector eng raw; binary seed 2, multi-label seed 4). These are the sentences of the fixed five-seed SHAP sample (Section IV-K), not of the reference SHAP run above. This means that LIME and SHAP are compared on identical inputs. Each of the 45 features is one interpretable component, switched off across all token positions of a sentence, with 300 perturbations per sentence; features are ranked by mean absolute coefficient (Section III-F). Table XVII gives the ten highest-ranked features per head. SHAP and LIME agree on the factual types: for entity and relation, both rank chosen_logprob first and h_alts and 
+
+h_overall within the top five, and the SHAP and LIME rankings of all 45 features correlate at ρ = 0 .75 to 0.89 per head (Table XVIII). SHAP and LIME differ on the fluent types (invented, unverifiable and subjective), where LIME keeps 
+
+chosen_logprob first and SHAP moves it down; h_alts 
+
+stays in the top three under both SHAP and LIME for invented, unverifiable and subjective, and h_overall does too for invented and subjective. Seed stability and the full comparison are presented in Section IV-K. 
+
+I. Span Localization Against Ground Truth 
+
+Sections IV-F–IV-H establish which features drive pre-dictions. The localization analysis tests something stronger: whether LIME’s per-token coefficients correctly identify which words in a sentence are actually hallucinated, using FAVA’s 
+
+<delete> annotations as ground truth. For each evaluable sentence, a binary vector marks whether each token falls inside an annotated erroneous span, and LIME’s token-level Ridge coefficients are used as a ranking score; AUC-ROC over these pairs is 1.0 if every span token outranks every clean token, 0.5 at chance. The same evaluation is repeated with 12 PREPRINT 
+
+TABLE XVI SHAP A TTRIBUTION — T OP 5 F EATURES PER LABEL (G RADIENT EXPLAINER )                                        
+
+> Label 1st 2nd 3rd 4th 5th binary chosen_logprob h_overall h_alts gap_2_3 rank1_logprob
+> entity chosen_logprob h_alts rank_proxy gap_2_3 h_overall
+> relation chosen_logprob h_overall h_alts rank1_logprob gap_2_3
+> contradictory chosen_logprob h_overall h_alts gap_2_3 rank_proxy
+> invented h_alts h_overall rank1_logprob gap_3_4 gap_5_6
+> unverifiable h_alts gap_6_7 gap_4_5 gap_9_10 gap_7_8
+> subjective h_overall h_alts rank1_logprob gap_10_11 gap_2_3
+
+TABLE XVII LIME F EATURE IMPORTANCE : T HE TEN HIGHEST -R ANKED FEATURES PER HEAD (F EATURE -L EVEL LIME, M EAN ABSOLUTE COEFFICIENT OVER THE 
+
+200 E XPLAINED SENTENCES , LIME R ANDOM SEED 42)                                                                              
+
+> Rank Binary Entity Relation Contradictory Invented Unverifiable Subjective 1h_overall chosen_logprob chosen_logprob chosen_logprob chosen_logprob chosen_logprob chosen_logprob
+> 2chosen_logprob h_alts h_alts h_overall h_alts h_alts h_overall
+> 3rank1_logprob rank_proxy rank_proxy gap_5_6 h_overall h_overall h_alts
+> 4rank_proxy gap_2_3 gap_2_3 gap_6_7 rank1_logprob gap_6_7 rank1_logprob
+> 5gap_2_3 h_overall h_overall gap_2_3 gap_3_4 rank1_logprob gap_6_7
+> 6h_alts delta_h_dec rank1_logprob rank_proxy gap_5_6 gap_3_4 gap_7_8
+> 7delta_h_dec rank1_logprob delta_h_dec h_alts gap_6_7 gap_8_9 rank2_logprob
+> 8gap_3_4 gap_6_7 gap_6_7 rank1_logprob gap_12_13 gap_7_8 gap_10_11
+> 9gap_7_8 rank20_logprob gap_4_5 gap_4_5 rank_proxy gap_5_6 delta_h_dec
+> 10 gap_4_5 rank18_logprob rank6_logprob gap_1_2 gap_18_19 gap_2_3 gap_8_9
+
+TABLE XVIII AGREEMENT BETWEEN SHAP AND LIME ON FEATURE IMPORTANCE (R EFERENCE SEEDS , S AME 200 E XPLAINED SENTENCES PER HEAD ; THE SHAP RANKS ARE THOSE OF THE FIXED SAMPLE IN TABLE XXIII). C ELLS ARE IMPORTANCE RANKS OUT OF 45 (1 = M OST IMPORTANT ); SHAP H AS ONE 
+
+RANKING PER HEAD AND LIME O NE PER RANDOM SEED (42, 7, 99). ρ: S PEARMAN CORRELATION OF THE SHAP AND LIME R ANKINGS OF ALL 45 FEATURES , A VERAGED OVER THE THREE LIME S EEDS                                                                                                                                               
+
+> chosen_logprob rank_proxy h_alts h_overall
+> LIME seed LIME seed LIME seed LIME seed Head ρSHAP 42 799 SHAP 42 799 SHAP 42 799 SHAP 42 799 Binary 0.81 122110 44436662112Entity 0.75 1111333322225555Relation 0.89 1111734332222555Contradictory 0.75 1111563527583222Invented 0.84 411137 913 22 12222333Unverifiable 0.83 611124 12 13 15 12229333Subjective 0.83 911140 29 22 26 23321223
+
+token-level SHAP, on exactly the same sentences and spans, scoring each token by the sum of its absolute SHAP values over the 45 features (signed scores are given for the binary head). For token-level SHAP, the 100 background sentences are drawn from the hallucinated training sentences (for the label-specific heads, from training sentences positive for that label); explained sentences come from the test split. Every table in this section therefore reports LIME and SHAP side by side. Entity, relation, and contradictory errors carry explicit paired <delete> spans. Unverifiable and subjective errors almost never have a <delete> span inside their own tag (6 and 4 spans among roughly 1,900 sentences each), so they cannot be evaluated against type-specific spans. Invented errors carry <delete> spans inside their own tag, but the type breakdowns below cover entity, relation, and contradictory only. Only sentences with a usable ground-truth span are evaluable, which limits coverage. 
+
+a) Binary head: BiGRU + vector eng raw, seed 2, AUC 
+
+= 0 .9300 . Of 500 sampled hallucinated test sentences, 205 (41.0%) were evaluable. Mean token-AUC is 0.7752 ± 0.2583 
+
+for LIME and 0.7783 ± 0.2657 for absolute SHAP (signed SHAP: 0.7475 ± 0.2742 ), and the mean score of span tokens is 37 .69 × that of clean tokens for LIME and 2.80 × for SHAP. Table XIX summarises each set of sentences in three ways: the median token-AUC, the mean, and the share of sentences whose token-AUC exceeds 0.7. Each method is run five times on the same sentences (LIME seeds 42, 7, 99, 1, 2; five SHAP repeats, each with a new background draw and new GradientExplainer sampling), and the table gives the mean and population standard deviation of each statistic over these repeats. The last column is a 95% confidence interval for the median, obtained by bootstrap resampling of the sentences (1000 resamples, drawn with replacement, within the first repeat), so it reflects which sentences happen to be sampled rather than randomness in the attribution method. The repeat standard deviations are at most 0.011 for LIME and 0.008 
+
+for SHAP at N ≥ 70 (up to 0.043 for the 11 contradictory sentences), and the 95% confidence intervals over sentences are several times wider (Table XIX), so sentence sampling rather than method randomness dominates the uncertainty. The upper block of Table XIX breaks the binary-head results down by type, revealing that localisation quality is highly type-dependent. Each sentence is assigned a primary type (entity, then relation, then contradictory; about 15 sentences with other types are excluded), and the ground-truth mask covers every annotated <delete> span in the sentence. 
+
+Entity and relation errors localise well under both LIME and SHAP; contradictory errors do not, despite being ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 13 
+
+TABLE XIX SPAN LOCALIZATION (T OKEN -AUC) OF LIME (S IGNED ) AND SHAP. M EDIAN , M EAN AND SHARE OF SENTENCES WITH TOKEN -AUC ABOVE 0.7, AS 
+
+MEAN ± POPULATION STANDARD DEVIATION OVER FIVE REPEATS ; 95% C ONFIDENCE INTERVAL OF THE MEDIAN FROM 1000 B OOTSTRAP 
+
+RESAMPLES OF THE SENTENCES IN THE FIRST REPEAT . A LL HEADS ARE SCORED AGAINST ALL ANNOTATED SPANS (T YPE -M ATCHED RESULTS IN 
+
+TABLE XXI)                                                                                                                                                                                                                                    
+
+> Set Subset NMethod Median Mean Share with token-AUC >0.7
+> 95% confidence interval of median Binary all 205 LIME 0.890 ±0.010 0.776 ±0.004 0.643 ±0.017 [0.809, 0.947] SHAP | · | 0.888 ±0.007 0.777 ±0.006 0.718 ±0.022 [0.833, 0.917] SHAP signed 0.830 ±0.017 0.750 ±0.009 0.590 ±0.031 [0.717, 0.944] entity 109 LIME 0.914 ±0.011 0.802 ±0.004 0.666 ±0.016 [0.850, 0.967] SHAP | · | 0.921 ±0.004 0.838 ±0.008 0.785 ±0.024 [0.875, 0.967] relation 70 LIME 0.932 ±0.005 0.781 ±0.004 0.689 ±0.011 [0.796, 0.966] SHAP | · | 0.913 ±0.008 0.824 ±0.007 0.780 ±0.025 [0.839, 0.947] contradictory 11 LIME 0.558 ±0.031 0.526 ±0.014 0.182 ±0.058 [0.389, 0.678] SHAP | · | 0.513 ±0.043 0.474 ±0.015 0.273 ±0.058 [0.208, 0.729] true positives 184 LIME 0.883 ±0.011 0.777 ±0.005 0.637 ±0.017 [0.804, 0.945] SHAP | · | 0.894 ±0.008 0.780 ±0.007 0.716 ±0.024 [0.831, 0.931] false negatives 21 LIME 0.943 ±0.012 0.768 ±0.007 0.695 ±0.023 [0.759, 1.000] SHAP | · | 0.863 ±0.020 0.747 ±0.012 0.733 ±0.023 [0.724, 0.905] Label-specific entity 472 LIME 0.862 ±0.008 0.774 ±0.002 0.623 ±0.008 [0.800, 0.920] heads SHAP | · | 0.896 ±0.004 0.815 ±0.003 0.744 ±0.015 [0.859, 0.917] relation 482 LIME 0.759 ±0.008 0.711 ±0.002 0.553 ±0.007 [0.717, 0.815] SHAP | · | 0.838 ±0.008 0.771 ±0.004 0.689 ±0.009 [0.821, 0.857] contradictory 95 LIME 0.515 ±0.009 0.468 ±0.006 0.168 ±0.025 [0.485, 0.549] SHAP | · | 0.465 ±0.023 0.425 ±0.002 0.238 ±0.005 [0.329, 0.552]
+
+detected reliably at the sentence level (Table VIII shows con-tradictory and entity sentence-level AUC are similar, 0.9003 
+
+and 0.8979 ). Mean span coefficient for contradictory is 0.0194 
+
+versus 0.0203 for clean tokens – essentially indistinguishable. SHAP gives the same ordering of types, with a median of 0.51 
+
+for contradictory against 0.92 and 0.91 for entity and relation. We discuss the mechanism behind the difference between entity/relation and contradictory errors, and its connection to the SHAP feature split (Section IV-G), in Section V. Figure 4 shows the localisation at the token level directly, rather than as a bolded span in a table cell, for seven sentences spanning four error types. As a robustness check, the last two rows of the binary block of Table XIX split the 205 evaluable sentences by whether the binary model’s own prediction was correct (true positive: output above 0.5; false negative: output at or below 0.5). Under LIME, false negatives have higher median token-AUC ( 0.94 ) than true positives ( 0.88 ); under SHAP, false negatives and true positives are close ( 0.86 against 0.89 ). With only 21 false negatives, neither difference should be over-read; what LIME and SHAP both show is that the hallucinated span is still localised well when the model’s own scalar prediction is wrong. We discuss the implications of localising spans on misclassified sentences for using attribution as a diagnostic tool in Section V. 
+
+1) Multilabel Label-Specific Heads: A natural hypothesis is that routing LIME through the label-specific output head (e.g. the entity head for entity-labelled sentences) should localise better than the shared binary head, since each head is optimised for a single error type. The lower block of Table XIX tests the hypothesis (BiGRU + vector eng raw, seed 4, macro-AUC = 0 .8965 ; up to 500 sentences per label, same span-alignment procedure). The lower block of Table XIX rejects this hypothesis (coverage 94 .4% , 96 .4% and 19 .0% for entity, relation and contradictory): label-specific heads do not outperform the shared binary head for any of the three types with sufficient coverage to evaluate. Entity drops from median AUC 0.91 
+
+(binary head, Table XIX) to 0.86 (entity head); relation drops from 0.93 to 0.76 . The contradictory head does not merely fail to improve on the shared binary head – it actively inverts the expected ranking (ratio 0.29 ×: mean span coefficient 0.0152 
+
+vs. mean clean coefficient 0.0527 ), meaning perturbing a gen-uinely hallucinated token decreases the model’s contradictory prediction on average. Token-level SHAP shows the same pattern: the label-specific heads are no better than the shared binary head (median 0.90 , 0.84 and 0.47 for the entity, relation and contradictory heads, against 0.92 , 0.91 and 0.51 for the binary head on the same types), and for contradictory the span tokens score below clean tokens ( 0.57 ×). We return to this inversion, and its connection to the SHAP feature split (Section IV-G), in Section V. As a robustness check, a type-matched rerun on the targeted evaluation set, scoring each head only against spans inside its own type’s tag, gives the same ordering of types (entity highest, contradictory lowest): median token-AUC 0.87 ± 0.02 
+
+for entity, 0.70 ± 0.03 for relation and 0.45 ± 0.03 for contradictory ( N = 111 , 98 and 12 ; median ± standard deviation over five LIME repeats, Table XXI). As with LIME, entity and relation errors localise well and contradictory does not: the contradictory head is at or below chance (mean 0.38 to 0.43 ) on only 12 sentences. Section IV-K compares the two methods directly. 
+
+J. LIME Attribution in Hallucinated and Clean Sentences 
+
+Span localization considers hallucinated sentences only; LIME attributions are therefore also compared between hallu-cinated and clean sentences. 
+
+a) Binary head: BiGRU + vector eng raw, seed 2; 100 sentences, 50 hallucinated / 50 clean; 500 perturbations each. 14 PREPRINT Gain insight into his leadership skills as chief of staff of the First United States Army during Second War I and was known for his unmatched tactical brilliance. He received American citizenship in the late 1980s. Directed by Edward Burns, the movie stars Jennifer Aniston and Charlie Diaz. Additionally, the Hong Kong-Zhuhai-Macau Bridge was closed to public transport and most other traffic from April 6 backwards. Alabel does not hold the distinction of being the official municipality of Sarangani and is referred to as Lungsod sa Alabel in the local Cebuano language, Bayan ng Alabel in Filipino, and Inged nu Alabil in Maguindanao. With a captivating storyline inspired by Douglass Wallop's novel, "The Year the Yankees Lost the Pennant," and a surprise ending where a meteor destroys the stadium, this musical takes us on a journey where the New York Yankees reign supreme in Major League Baseball. long-standing company tradition, employees at the headquarters must wear Gap clothing every Friday. Gap Inc. operates zero primary divisions:                       
+
+> LIME attribution Ground-truth span Overlap
+> (a) Entity AUC 1.000, span Second
+> (b) Entity AUC 0.000, span 1980s
+> (c) Entity AUC 1.000, span Charlie
+> (d) Relation AUC 1.000, span backwards
+> (e) Contradictory AUC 0.768, span Alabel does not hold th
+> (f) Invented AUC 0.801, span and a surprise ending w
+> (g) Unverifiable AUC 1.000, span zero
+
+Fig. 4. LIME token attribution against FAVA’s ground-truth hallucination spans. Yellow marks a token’s own positive LIME coefficient (intensity proportional to its value); pink marks a token inside the annotated hallucination span; orange marks both. Panels (a)–(c) (entity), (d) (relation), and (e) (contradictory) are drawn from the coverage-limited span-localization evaluation (Table XIX), where these three types carry an explicit paired <delete> span. Panels (f) (invented) and (g) (unverifiable) are shown for illustration only: they are not part of the quantitative type breakdown above, and use the full tagged span as ground truth for this illustration. TABLE XX LIME F EATURE -L EVEL LOCALISATION BY LABEL — P OSITIVE VS .NEGATIVE EXAMPLES 
+
+Label Pos. Coef. Neg. Coef. Ratio invented 0.1968 0.0264 7.45 ×
+
+contradictory 0.2852 0.0472 6.04 ×
+
+unverifiable 0.2039 0.0343 5.95 ×
+
+entity 0.2754 0.0728 3.78 ×
+
+subjective 0.1109 0.0390 2.85 ×
+
+relation 0.1337 0.0508 2.63 ×
+
+Hallucinated sentences show a 36.5% higher mean peak LIME coefficient than clean sentences (0.1822 vs. 0.1335 , ratio 
+
+1.36 ×). 
+
+b) Multi-label head: BiGRU + vector eng raw, seed 4; 60 sentences per label, 30 positive / 30 negative. Table XX reports the ratio of mean peak LIME coefficient between positive and negative examples per label. The ratio ordering in Table XX (invented > contradictory >
+
+unverifiable > entity > subjective > relation) broadly tracks hallucination span length (Section IV-E; entity is the one exception, ranking above subjective despite its much shorter span), not the per-label AUC ordering: longer spans concen-trate more feature-level LIME signal regardless of detection mechanism. The ratio is a feature-level measure, not a token-position measure; whether LIME’s token-level coefficients actually localise the ground-truth hallucinated span is tested in Section IV-I. 
+
+K. Cross-Method Agreement and Seed Stability 
+
+The attribution results in Sections IV-F–IV-J come from one reference checkpoint per task. The checks below test whether they depend on the model seed or on the attribution method. SHAP is also used for token localization and LIME for feature importance (Section III-F). Feature importance is compared in Table XVIII and token localization in Table XXI. The SHAP and LIME rankings of the 45 features correlate at ρ = 0 .75 
+
+to 0.89 per head. The methods agree on the entity, relation and contradictory heads, ranking chosen_logprob first and 
+
+rank_proxy 3rd to 7th. They differ on the fluent types: LIME ranks chosen_logprob first on every type head, whereas SHAP ranks it 4th to 9th for invented, unverifiable and subjective, and rank_proxy falls to 13th to 26th under LIME (median over three LIME random seeds) against 24th to 40th under SHAP. Across LIME random seeds the 45-feature rank vectors correlate at 0.88 to 0.93 on the binary head and 0.84 to 0.97 over all heads; the top features are stable, and only closely valued mid-ranked features change places (Table XVIII). ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 15                                                                                                            
+
+> TABLE XXI TYPE -M ATCHED TOKEN LOCALIZATION OF SHAP AND LIME ON THE
+> SAME SENTENCES . C ELLS GIVE THE MEDIAN TOKEN -AUC ±
+> STANDARD DEVIATION OVER FIVE REPEATS (LIME S EEDS ; SHAP BACKGROUND DRAWS AND SAMPLING )AND ,IN BRACKETS ,THE MEAN .BINARY HEAD ISSCORED AGAINST ALL ANNOTATED SPANS ,LABEL -S PECIFIC HEADS AGAINST THEIR OWN TYPE ’SSPANS
+> N
+> LIME median (mean) SHAP median (mean)
+> Signed scores
+> binary 205 0.890 ±0.010 (0.776) 0.859 ±0.013 (0.755) entity 111 0.874 ±0.016 (0.765) 0.813 ±0.047 (0.731) relation 98 0.699 ±0.028 (0.685) 0.656 ±0.014 (0.648) contradictory 12 0.454 ±0.032 (0.340) 0.523 ±0.009 (0.427)
+> Absolute scores
+> binary 205 0.855 ±0.014 (0.766) 0.889 ±0.008 (0.780) entity 111 0.864 ±0.018 (0.759) 0.881 ±0.014 (0.783) relation 98 0.732 ±0.015 (0.698) 0.803 ±0.007 (0.738) contradictory 12 0.416 ±0.020 (0.343) 0.362 ±0.051 (0.380)
+
+For localization, token-level SHAP and LIME give similar token-AUC on the same sentences (Table XXI). With signed scores, as in Table XIX, LIME’s medians are higher by 
+
+0.03 to 0.06 on the binary, entity and relation heads; with magnitudes ( |SHAP | against |LIME |), SHAP is higher by 
+
+0.02 to 0.07 . For contradictory, both SHAP and LIME are at or below chance (mean 0.34 to 0.43 , median 0.36 to 0.52 ), on only 12 sentences. Drawing the SHAP background from all training sentences instead of the filtered pool raises the 
+
+|SHAP | medians (averaged over the five repeats) by 0.005 to 
+
+0.021 on the binary, entity and relation heads and by 0.12 on the 12 contradictory sentences. The factual/fluent split holds in every seed (Table XXIII). All seeds use the same 100 background and 200 explained sentences (data seed 1), so the variation reflects model seeds only. chosen_logprob ranks first on the binary, entity, relation and contradictory heads in all five seeds, and be-tween 4th and 19th on invented, unverifiable and subjective; 
+
+rank_proxy ranks 3rd to 11th on the binary, entity, relation and contradictory heads and 23rd to 42nd on invented, unver-ifiable and subjective. Pairwise Spearman correlation between the 45-feature rankings of different seeds has a mean of 0.94 
+
+(binary), 0.92 (entity), 0.94 (relation), 0.93 (contradictory), 
+
+0.91 (invented), 0.93 (unverifiable) and 0.93 (subjective), with a minimum of 0.88 (invented). This fixed sample differs from the per-seed samples of the reference runs (Fig. 3), so indi-vidual ranks differ for some heads (e.g. chosen_logprob 
+
+on unverifiable: 14 vs. 6), though the full rankings correlate at > 0.97 per head; the bootstrap 95% confidence intervals in Table XXIII resample the 200 explained sentences of the reference seed on this fixed sample (1000 resamples). With clean sentences added to the explained set, rank_proxy ’s split is unchanged but chosen_logprob also ranks first on invented and unverifiable (Table XXII), so its contrast is specific to explaining hallucinated sentences. 
+
+a) LIME localization across seeds: LIME localization varies modestly across seeds. Each model seed is evaluated on its own targeted set (500 hallucinated test sentences, of which those with an annotated <delete> span are evaluable); for the reference run (binary seed 2) the targeted set reproduces                                                     
+
+> TABLE XXII SHAP R ANK WITH A BALANCED EXPLAINED SET (100 H ALLUCINATED ,100 C LEAN ). ρIS THE SPEARMAN CORRELATION WITH THE
+> HALLUCINATED -O NLY RUN
+> Head ρchosen_ rank_ h_ h_ logprob proxy alts overall
+> binary 0.993 111 32entity 0.996 1325relation 0.994 1732contradictory 0.992 1523invented 0.983 129 23unverifiable 0.992 123 27subjective 0.972 436 12
+
+the binary-head result in Table XIX ( N = 205 , mean 0.7752 ). On the binary head, scored against all annotated spans, mean token-AUC is 0.74 ± 0.02 across five model seeds (per-seed median 0.72 to 0.90 ; Table XXIV) and changes by at most 
+
+0.02 across LIME random seeds (Table XXVI). The label-specific heads (Table XXV) are scored only against spans inside their own type’s tag, so their N is smaller than in the lower block of Table XIX, which uses a larger per-label sample and the full span mask; the per-type results cover entity, relation and contradictory only. Standard deviations are population standard deviations over seeds. 
+
+L. Out-of-Distribution Evaluation on FavaBench 
+
+All preceding results in Section IV are in-distribution: the classifier is trained and evaluated on sentences from FAVA’s synthetic corpus [3], in which ChatGPT paraphrases Wikipedia passages and ChatGPT and GPT-4 insert the errors, with Llama 3.1 8B Instruct [38] supplying the log-probability features at both training and test time. To characterise how the approach behaves outside this regime, we evaluate the trained binary and multi-label checkpoints directly on FavaBench, the human-annotated benchmark released alongside FAVA [3], us-ing its publicly available annotations.json release (460 passages, 4,343 sentences after the same sentence-level tok-enization used throughout this work). Critically, FavaBench’s responses are naturally generated by ChatGPT and Llama-2, whereas the training sentences are Wikipedia passages into which ChatGPT and GPT-4 inserted errors [3]. This evaluation therefore keeps the scoring model fixed but changes the source and style of the text being scored, a distribution shift the classifier never sees during training. Binary detection (reference checkpoint, seed 2) falls from 
+
+0.9300 to 0.5897 AUC-ROC and from 0.879 to 0.412 F1 (both rows reported together in Table XXVIII below) –only marginally above chance on AUC-ROC – with recall remaining high (0.884 ) while precision collapses (0.269 ), indicating the classifier defaults to flagging most sentences as hallucinated once the log-probability features it relies on no longer carry their in-distribution meaning. The gap between high recall and low precision is also consistent with a shift in label priors: 57.7% of sentences in the training corpus are hallucinated, versus 24.4% on FavaBench, so a classifier calibrated to the training base rate is expected to over-predict the positive class once evaluated on a benchmark where hallucinated sentences are a minority, independent of whether its features still carry a useful ranking signal. Multi-label 16 PREPRINT 
+
+TABLE XXIII SHAP R ANK STABILITY ACROSS FIVE SEEDS ON ONE FIXED SENTENCE SAMPLE (R ANK OF 45; 1 = M OST IMPORTANT ). R EFERENCE SEED : B INARY 
+
+SEED 2 AND MULTI -L ABEL SEED 4 ON THIS SAMPLE , W HICH DIFFERS FROM THE SAMPLE IN FIG . 3. B OOTSTRAP 95% C ONFIDENCE INTERVALS (1000 RESAMPLES ) A RE GIVEN FOR C H O S E N _L O G P R O B AND R A N K _P R O X Y ONLY 
+
+Model seed Head Feature Reference seed 1 2 3 4 5 Min Median Max 95% confidence interval Binary chosen_logprob 1 1 1 1 1 1 1 1 1 [1, 2] 
+
+rank_proxy 10 10 10 10 9 8 8 10 10 [7, 12] 
+
+h_alts 3 3 3 3 5 6 3 3 6 –
+
+h_overall 2 2 2 2 2 2 2 2 2 –Entity chosen_logprob 1 1 1 1 1 1 1 1 1 [1, 1] 
+
+rank_proxy 3 5 3 3 3 4 3 3 5 [3, 4] 
+
+h_alts 2 2 2 2 2 2 2 2 2 –
+
+h_overall 5 4 5 5 5 5 4 5 5 –Relation chosen_logprob 1 1 1 1 1 1 1 1 1 [1, 1] 
+
+rank_proxy 7 11 7 5 7 7 5 7 11 [6, 11] 
+
+h_alts 3 2 3 3 3 2 2 3 3 –
+
+h_overall 2 3 2 2 2 3 2 2 3 –Contradictory chosen_logprob 1 1 1 1 1 1 1 1 1 [1, 1] 
+
+rank_proxy 5 5 5 5 5 5 5 5 5 [5, 5] 
+
+h_alts 2 3 4 4 2 3 2 3 4 –
+
+h_overall 3 2 3 2 3 2 2 2 3 –Invented chosen_logprob 4 19 6 11 4 4 4 6 19 [4, 6] 
+
+rank_proxy 37 28 24 25 37 27 24 27 37 [32, 41] 
+
+h_alts 1 1 2 1 1 2 1 1 2 –
+
+h_overall 2 2 1 2 2 1 1 2 2 –Unverifiable chosen_logprob 6 11 17 4 6 15 4 11 17 [2, 10] 
+
+rank_proxy 24 24 23 24 24 29 23 24 29 [22, 27] 
+
+h_alts 1 2 1 1 1 1 1 1 2 –
+
+h_overall 9 9 9 7 9 16 7 9 16 –Subjective chosen_logprob 9 11 11 5 9 10 5 10 11 [5, 17] 
+
+rank_proxy 40 36 28 38 40 42 28 38 42 [34, 43] 
+
+h_alts 2 1 3 1 2 1 1 1 3 –
+
+h_overall 1 2 1 3 1 2 1 2 3 –
+
+TABLE XXIV LIME T OKEN -AUC PER MODEL SEED , B INARY HEAD (M EAN ±
+
+POPULATION STANDARD DEVIATION OVER FIVE SEEDS )
+
+Signed |coef |
+
+Seed N Mean Median Mean Median 1 231 0.714 0.716 0.735 0.762 2 205 0.775 0.900 0.773 0.868 3 214 0.762 0.815 0.740 0.791 4 222 0.722 0.767 0.730 0.776 5 211 0.727 0.824 0.765 0.847 All 0.740 ± 0.024 0.749 ± 0.017 
+
+TABLE XXV LIME T OKEN -AUC A CROSS FIVE MODEL SEEDS (M EAN ± POPULATION 
+
+STANDARD DEVIATION ). L ABEL -S PECIFIC HEADS , S CORED ON THEIR 
+
+OWN TYPE (B INARY HEAD IN TABLE XXIV); T HE LAST COLUMN IS THE 
+
+MEDIAN OF THE REFERENCE RUN WITH LIME S EED 42 (S IGNED )
+
+Head Signed |coef | N per seed Reference-run median (seed 42) entity 0.785 ± 0.015 0.792 ± 0.029 99–111 0.861 relation 0.720 ± 0.029 0.747 ± 0.043 83–107 0.697 contradictory 0.467 ± 0.073 0.428 ± 0.052 12–17 0.453 
+
+TABLE XXVI SENSITIVITY OF LIME M EAN TOKEN -AUC (S IGNED ) TO THE LIME RANDOM SEED , R EFERENCE MODELS 
+
+Head Seed 42 Seed 7 Seed 99 Range binary 0.775 0.784 0.776 0.009 entity 0.773 0.766 0.757 0.016 relation 0.677 0.696 0.688 0.019 contradictory 0.348 0.353 0.354 0.006 
+
+performance (macro-AUC 0.8965 → 0.549 , seed 4) is uneven across types rather than uniformly collapsed, as Table XXVII reports. 
+
+TABLE XXVII PER -T YPE TRANSFER TO FAVA BENCH . F1 USES PER -TYPE DECISION THRESHOLDS SELECTED BY MAXIMISING F1 ON THE IN -DISTRIBUTION VALIDATION FOLD ; NO FAVA BENCH DATA WAS USED IN THRESHOLD SELECTION .Type AUC-ROC F1 invented 0.643 0.126 unverifiable 0.599 0.034 entity 0.536 0.159 relation 0.520 0.022 subjective 0.507 0.000 contradictory 0.488 0.026 Overall (macro) 0.549 0.061 
+
+Invented shows the strongest transfer (AUC 0.643 ), consis-tent with this paper’s span-length mechanism (Section IV-E, Section V): fabricated content tends to produce locally anoma-lous log-probabilities regardless of which model generated it, so some of that signal survives the change in text source. Contradictory, subjective, and relation – the types that already relied most heavily on whole-distribution features (h_overall ) or on subtle single-token substitutions rather than on a locally anomalous token – fall to chance or below, indicating that whatever signal they carry in-distribution does not transfer once the text distribution changes. Relation’s collapse is compounded by an even sharper prior shift than the binary case: relation-type errors are present in 11 .6% of all sentences of the training corpus but under 1% of FavaBench sentences, so the classifier’s learned relation prior alone is enough to produce far more false positives than true positives for this type, independent of any change in its underlying features. The F1 column shows the drop more sharply: the ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 17 
+
+multi-label macro-average F1 falls from 0.568 in-distribution to 0.061 on FavaBench, a ninefold drop, even at each type’s own validation-optimal threshold, with subjective reaching zero entirely. Those thresholds themselves are informative – 
+
+0.18 –0.39 across the six types, well below the 0.505 used for the binary head – meaning the model is systematically underconfident on FavaBench even where it retains some ranking signal (Table XXVII’s AUC-ROC column). Optimal thresholding still leaves F1 near zero, so the drop is a feature problem, not a calibration problem: no threshold recovers usable precision once the scored text comes from a different distribution. We treat the FavaBench result as a boundary condition on the present approach rather than a limitation specific to attribution: the finding concerns detection transfer, and we do not evaluate SHAP or LIME attribution itself on FavaBench, since a classifier operating at chance level has no meaningful prediction left to attribute. This FavaBench result is not offered as a comparison against FAVA’s, FRED’s, or PFME’s own reported FavaBench numbers (Table XXVIII): those methods are evaluated within their own setups, whereas this evaluation deliberately applies a classifier trained on synthetic, error-inserted text to naturally generated responses, a harder setting. We report it instead as a direct, honest measurement of how far the present feature family generalises outside its training regime, and as motiva-tion for log-probability features that are robust to shifts in the text distribution – a direction we return to in Section V-D. 
+
+M. Published Results on the FAVA Dataset 
+
+To place the in-distribution and FavaBench results in con-text, Table XXVIII surveys results reported on FAVA-derived data by other methods, alongside this paper’s own numbers, marking which of FavaBench (the small human-annotated benchmark) and FAVA’s much larger synthetic corpus each row actually uses. FAVA’s own paper and this paper’s FavaBench row (Section IV-L) train on the synthetic corpus and evaluate on FavaBench; HALT evaluates on FavaBench alone (via its FAVA-Annotations subset); FRED, PFME, and this paper’s in-distribution row (Binary and Multi-Label Classification, above) use the synthetic corpus alone, never touching Fav-aBench. FAVA, FRED, and this paper report F1 using the same per-type-precision/recall/F1-averaged-across-six-types methodol-ogy; for PFME, the overall figure ( *) is its reported overall accuracy (OA) [40], not an F1. HALT reports AUROC and a binary F1, but performs no fine-grained per-type classification, so its F1 is not on the same per-type-averaged basis as the other rows. None of these rows form a single ranked compar-ison: methods evaluated on FavaBench are not comparable to those evaluated on FAVA’s synthetic corpus, so Table XXVIII is a survey rather than a leaderboard. The FLOPs column is likewise not a like-for-like comparison – the transformer-based rows are per response, the two recurrent rows are per sentence, and PFME’s figure reflects a multi-call LLM-plus-retrieval pipeline, while ours reflects a single forward pass through a 431K-parameter classifier – but it is the only compute-cost measure reported for every row, since none of FAVA, FRED, PFME, or HALT’s papers report wall-clock latency or throughput for their methods. How each FLOPs figure is obtained is described in Appendix B. V. D ISCUSSION 
+
+A. Is Instance-Level Attribution Achievable? 
+
+Several independent pieces of evidence suggest the answer is yes. The binary classifier substantially exceeds the length-only confound baseline established in Section IV-E ( 0.9265 vs. 
+
+0.5176 ), confirming that what SHAP and LIME are attributing is genuine token-level logprob structure rather than an artefact correlated with sentence length. More directly relevant to the instance-level claim itself, SHAP’s divergence from plain gradient attribution is not noise: if SHAP’s per-label feature rankings (Section IV-G) were arbitrary, there would be no reason for rank_proxy to locate the same factual/fluent boundary across five seeds and across explained sets, nor for that boundary to subsequently predict, via a completely sep-arate analysis (LIME span localization, Section IV-I), which error types can and cannot be localised to specific tokens. The evidence is strongest for rank_proxy , whose split is stable across seeds, across explained sets, and visible (more weakly) under LIME. chosen_logprob ’s contrast holds across seeds under SHAP but not under LIME or when clean sentences are in the explained set, so we do not rest the argument on it (Section IV-K). Two attribution methods with different mechanisms agreeing on where rank_proxy 
+
+matters, and on how well different error types localise, is considerably stronger evidence of a real, recoverable mech-anism than any single analysis alone. This agreement cannot be taken for granted, since post hoc explanation methods often disagree on the same prediction [41]. The feature ablation (Table XI) and the gradient attribution (Figure 2) bear on a related but narrower question: whether the log-probability difference vector is doing real work. When both encodings are available, the classifier relies on the differences far more than on the raw top-20 values (per-feature mean gradient 1.8×
+
+higher), but the differences are a linear function of those raw values and the ablation differences are within seed-to-seed variation. The evidence supports the difference vector as the encoding the classifier prefers to read, not as a source of signal beyond what the raw top-20 already contain. 
+
+B. The Span-Length Mechanism: Where Attribution Holds Up and Where It Breaks Down 
+
+The central organising finding of this paper is that logprob-based detection and attribution power scales with hallucination 
+
+span length , not with the factual/soft distinction originally hypothesised (Section III). This single mechanism ties together three results that would otherwise look unrelated: the multi-label AUC ordering, the SHAP feature split, and which errors LIME can and cannot localise. Entity and relation are near-universally single-word substi-tutions (median span 1; Table XIV), while the remaining four types span full clauses (13–19 words). A one-word substitution leaves the rest of the sentence fluent, so the aggregate logprob signal over the whole sequence is diluted by many unaffected 18 PREPRINT                                    
+
+> TABLE XXVIII RESULTS REPORTED BY OTHER METHODS ON FAVA-D ERIVED EVALUATION DATA
+> Method Model Type Task / Metric On FavaBench? On FAVA? Overall F1 Binary F1 FLOPs Notes
+> FAVA [3] Fine-tuned LLM (Llama-2-7B) Binary + fine-grained (6 types) Yes Yes 48.1 (ChatGPT) / 47.2 (Llama2-Chat) 79.6 (ChatGPT) / 80.3 (Llama2-Chat)
+> ∼1.68 T / response †
+> Trained on FAVA’s synthetic corpus, evaluated on FavaBench. FRED [39] Fine-tuned LLM (Phi-4, 14B) Binary + fine-grained (6 types) No Yes 79.8 92.1 ∼3.66 T / response †
+> Split size not stated; F1 is from FRED’s own evaluation on FAVA. PFME [40] LLM pipeline (Llama3-8B, prompted + retrieval) Binary + fine-grained (6 types), 500-example subset No Yes 30.9 (OA) *69.6 ≳15 T / response ‡
+> Partial lower bound; excludes the undisclosed-size segmentation call. HALT [2] RNN (5-layer BiGRU,
+> ∼5M params) Binary only Yes No N/A 77.9 (AUC-ROC: 0.613)
+> ∼243 M / sentence †
+> Binary only, no per-type task; class-balanced macro-F1 61.6. This work (in-distribution) RNN (Bi-GRU/GRU family,
+> ∼431K params) Binary + fine-grained (6 types) No Yes 56.8 (AUC-ROC: 0.897) 87.9 (AUC-ROC: 0.930)
+> ∼19.5 M / sentence F1 at validation-optimal thresholds. This work (FavaBench, out-of-distribution) RNN (Bi-GRU/GRU family,
+> ∼431K params) Binary + fine-grained (6 types) Yes Yes 6.1 (AUC-ROC: 0.549) 41.2 (AUC-ROC: 0.590)
+> ∼19.5 M / sentence Trained on FAVA’s synthetic corpus, evaluated on FavaBench; F1 at validation-optimal thresholds.
+
+tokens. This is consistent with relation sitting at the bottom of the per-label AUC ranking and entity below the three longest-span types (Table VIII), and with unverifiable and subjective – despite being “soft” error types – ranking third and fifth rather than last, consistent with their long spans. The same distinction reappears, independently, in the SHAP feature split. A single substituted word is locally atypical: the model assigns it an anomalous rank_proxy , which is among the top five SHAP features for entity and contradictory (Table XVI) and ranks 6th for relation (Fig. 3). A fluent, multi-word fabrication (invented, unverifiable) contains no single anomalous token – each word is individually plausible given its local context – so rank_proxy ’s importance falls sharply (rank 33 to 45 of 45 in the reference run, 23 to 42 across five seeds, against 3 to 11 for entity, relation and contradic-tory). The model instead falls back on distributional-shape features ( h_alts , h_overall ) that aggregate uncertainty across the whole distribution rather than flagging one position. 
+
+chosen_logprob moves in the same direction under SHAP on hallucinated sentences (rank 4 to 19 across five seeds for invented, unverifiable and subjective, against rank 1 for entity, relation and contradictory in every seed), but this part of the split is weaker: it disappears when clean sentences are added to the explained set, and LIME ranks chosen_logprob first on every type head, as plain gradient attribution does. The robust part of the split is therefore rank_proxy and the rise of the entropy features. Plain gradient attribution cannot see this distinction (Section IV-F), since gradients measure local sensitivity, which remains nonzero for chosen_logprob 
+
+regardless of whether that sensitivity corresponds to a genuine shift away from the training distribution. Span length also determines which errors LIME can and cannot localise. Point-substitution errors give LIME a sin-gle position whose removal sharply changes the prediction, producing high median token-AUC (entity 0.91 , relation 
+
+0.93 ). Contradictory errors are distributed across a full clause (median 18 tokens in the evaluable subset); no single per-turbed token resolves the contradiction, so LIME’s coefficients spread diffusely and localisation collapses to chance ( 0.56 
+
+median AUC), despite the sentence-level classifier detect-ing contradictory sentences about as reliably as entity ones (0.9003 vs. 0.8979 AUC). The label-specific contradictory head confirms this independently: its LIME ranking actively 
+
+inverts (ratio 0.29 ×), because its highest-ranked distributional feature, h_overall (second after chosen_logprob in Table XVI), is a whole-distribution statistic that a single-ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 19 
+
+token perturbation barely moves – masking one word can leave the aggregate distributional signal the head actually relies on essentially unchanged, or even shift it in the wrong direction. The SHAP feature identity, the LIME localisation collapse, and the label-specific inversion all point to the same underlying fact: contradictory detection operates on a sequence-global mechanism that has no single token to point to. One comparison resists the span-length account and is worth stating plainly rather than smoothing over: entity and relation share an identical median span length (1 word) yet differ in AUC by 0.058 (0.8979 vs. 0.8397 ), a larger gap than several other adjacent comparisons in Table VIII. A plausible explanation, consistent with Table XVI, where rank_proxy 
+
+is in the entity head’s top five but not the relation head’s, is lexical class: relational errors often substitute common prepositions or verbs, whose alternative-token probabilities are less anomalous than a substituted named entity even at equal span length, making the point substitution itself intrinsically harder to detect. We have not tested this explanation directly (Section V-D), so it should be read as the most plausible account given the available evidence rather than a confirmed finding. A further, practically important nuance concerns what attri-bution is useful for . Section IV-I found that false negatives – sentences the binary classifier scores incorrectly – have higher 
+
+median token-AUC under LIME ( 0.94 ) than true positives (0.88 ), and about the same under SHAP ( 0.86 against 0.89 ). The methods continue to isolate the genuinely hallucinated span even when the classifier’s own scalar output is wrong, because the span tokens remain the most locally diagnostic positions in the sentence regardless of whether that diag-nostic signal proved sufficient to flip the binary decision. This partially decouples the value of the attribution from the correctness of the prediction it explains: a human reviewer consulting LIME’s highlighted span may still be pointed to the right words even on a sentence the classifier gets wrong, which matters for using this framework as a triage aid rather than as a standalone verdict. 
+
+C. Comparison to HALT’s Own Attribution 
+
+HALT’s own attribution analysis [2] is, in mechanism, close to our plain gradient reference method (Section IV-F): both compute gradient-based sensitivity and aggregate it, HALT across HUB’s validation split, ours (as a reference point) across 500 sentences for the binary head and 300 per type head. Our results give a direct demonstration of what that kind of aggregation can hide. Plain gradient attribution ranks 
+
+chosen_logprob first for every label without exception (Table XV for the binary head; the per-label gradient rank-ings, on 300 balanced test sentences per type head, are not tabulated), which would suggest a single, uniform detection mechanism across all six hallucination types. Only by (a) switching to SHAP, which measures distributional shift rather than local sensitivity, and (b) evaluating per-label rather than in aggregate, does the factual/fluent split in Section IV-G become visible at all. This is not a claim that HALT’s own dataset-level analysis is wrong – their aggregate conclusions about which of their 25 features matter on average are a different, valid question – but it is direct evidence for this paper’s central methodological premise: dataset-level attribution can obscure a mechanism that only appears once individual instances or labels are examined separately. HALT’s dataset-level gradient 
+
+× input ranking also places H alts , RankProxy and H overall 
+
+among its top ten features [2], which matches the entropy and rank_proxy features that our per-label SHAP analysis surfaces. 
+
+D. Limitations 
+
+The span-localization evaluation (Section IV-I) has limited coverage: only 205 of 500 sampled hallucinated sentences (41% ) are evaluable, unverifiable and subjective errors almost never carry a <delete> span inside their own tag, and the contradictory type specifically yields only N = 11 evalu-able sentences in the binary-head breakdown (Table XIX) – enough to see a clear, mechanistically-corroborated signal (chance-level localisation, confirmed independently by the label-specific head’s inversion), but too few to support fine-grained claims within the contradictory category itself. The entity/relation residual gap noted above is our best available explanation given the evidence at hand, not a directly tested one; isolating lexical class from span length would require either a dataset with more independent variation between the two or a targeted ablation we did not run. All results are drawn from a single dataset (FAVA) and a single scoring model (Llama 3.1 8B Instruct); whether the span-length mechanism, the SHAP feature split, or the localisation results generalise to other datasets, scoring models, or decoding settings is untested; the FavaBench result (Section IV-L) makes features robust to shifts in the text distribution a necessary next step, and a matched RAGTruth [24] comparison with HALT-L is deferred to future work. Reference attributions come from one checkpoint per task (binary seed 2, multi-label seed 4); five-seed stability of the SHAP rankings is reported in Table XXIII. SHAP and LIME feature rankings correlate at 0.75 to 0.89 per head but differ on chosen_logprob for the fluent types, and the contradictory localization comparison between SHAP and LIME rests on 12 sentences. Finally, LIME’s local linear surrogate is a coarse approximation whose reliability on longer or more syntactically complex spans has not been separately characterised beyond the aggregate token-AUC results already reported. Token-AUC against annotated spans measures plau-sibility, i.e. agreement with the error spans recorded when the errors were inserted [3], which is distinct from faithfulness to the classifier’s computation [42]; removal-based tests such as ERASER’s comprehensiveness and sufficiency [36] would complement it. VI. C ONCLUSION 
+
+This paper asked whether a hallucination detector’s own predictions can be explained at the level of an individual response’s own tokens, rather than only in aggregate across a dataset. Building on HALT’s log-probability feature family [2], we trained a lightweight recurrent classifier – augmented with a compact log-probability difference vector encoding 20 PREPRINT 
+
+distributional shape – on FAVA [3], a sentence-level, span-annotated hallucination benchmark, achieving 0.9265 AUC-ROC on binary hallucination detection and 0.8952 macro-AUC across six fine-grained hallucination types (five-seed means), with a length-only classifier ruling out sentence length as a confound (Section IV-E). Treating this classifier’s accuracy as a validity check rather than an end in itself, we applied SHAP and LIME directly to it, each at both the feature level and the token level, to obtain instance-level , token-level attributions – something no prior logprob-based method, including HALT’s own dataset-level Gradient ×Input analysis, provides. The questions posed in the Introduction have concrete an-swers. First, instance-level attribution is achievable: the SHAP feature split (most robustly rank_proxy , which is stable across five seeds and visible under LIME) and a separate LIME span-localization evaluation against FAVA’s ground-truth annotations point to the same underlying split, and token-level SHAP gives comparable localization, which is stronger evidence of a real, recoverable mechanism than any single analysis could provide on its own. Second, where that explanation holds up and where it breaks down is governed by a single, identifiable variable: hallucination span length, not the factual/soft distinction we originally hypothesised. Point substitutions (entity, relation) are typically one word, are locally atypical, and are exactly the errors LIME localises well (median token-AUC 0.91 and 0.93 against ground-truth spans). Distributed, clause-level errors (contradictory) are detected reliably at the sentence level but cannot be localised to a single token (median token-AUC 0.56 , confirmed independently by an inverted ranking on the label-specific contradictory head), because the underlying signal is a whole-distribution property rather than a positional one. Third, hallucinated and clean sentences do yield distinguish-able attribution patterns, at the feature level rather than the token level (Section IV-J): LIME’s peak coefficient is 1.36 ×
+
+higher for hallucinated than for clean sentences on the binary head, and 2.6× to 7.5× higher for positive than negative examples on the label-specific heads, on small samples of 100 and 60 sentences respectively. The practical implication follows directly from this split. Where a hallucination is a point substitution, this framework identifies the specific word a human reviewer should verify, and continues to do so even on sentences the classifier itself misclassifies, since attribution quality is partially decoupled from prediction correctness (Section V). Where a hallucination is a distributed, whole-sentence fabrication or contradiction, the same framework can still flag the sentence but cannot yet point to the responsible span – a limitation to communicate honestly rather than paper over, since mistaking sentence-level detection for token-level explanation in exactly the cases where it fails would be worse than not offering token-level attribution at all. As with the underlying detector, this framework is best understood as a triage and localisation aid, not a standalone verdict on factual correctness. The limitations discussed in Section V-D point directly to future work: testing whether the residual entity/relation gap is genuinely attributable to lexical class rather than span length alone; extending span-localization coverage beyond paired-annotation types; and evaluating whether the span-length mechanism, the SHAP feature split, and the localisation results reported here generalise across other datasets, scoring models, and decoding settings – including a fair, matched comparison against HALT-L on RAGTruth, deferred here specifically because HALT-L’s reported FAVA result was ob-tained in a response-level setting with a different training mix, not directly comparable to the sentence-level, in-distribution results reported throughout this paper. REFERENCES [1] I. Haq, M. Saqib, Y. Zhang, and I. A. Khan, “Quantifying factual divergence in generative models: SHAP-LIME based hallucination score for LLMs,” Multimedia Systems , vol. 32, 2026, art. no. 146. [2] A. Shapiro, K. Taneja, and A. Goel, “HALT: Hallucination assessment via log-probs as time series,” in Proc. Conf. Empirical Methods in Natural Language Processing (EMNLP) , 2026, pp. 9174–9190. [3] A. Mishra, A. Asai, V. Balachandran, Y. Wang, G. Neubig, Y. Tsvetkov, and H. Hajishirzi, “Fine-grained hallucination detection and editing for language models,” arXiv preprint arXiv:2401.06855 , 2024. [4] S. Min, K. Krishna, X. Lyu, M. Lewis, W.-t. Yih, P. W. Koh, M. Iyyer, L. Zettlemoyer, and H. Hajishirzi, “FActScore: Fine-grained atomic eval-uation of factual precision in long form text generation,” in Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2023. [5] J. Wei, C. Yang, X. Song, Y. Lu, N. Hu, J. Huang, D. Tran, D. Peng, R. Liu, D. Huang, C. Du, and Q. V. Le, “Long-form factuality in large language models,” in Advances in Neural Information Processing Systems (NeurIPS) , 2024. [6] L. Tang, P. Laban, and G. Durrett, “MiniCheck: Efficient fact-checking of LLMs on grounding documents,” in Proceedings of the 2024 Confer-ence on Empirical Methods in Natural Language Processing (EMNLP) ,2024, pp. 8818–8847. [7] S. Dhuliawala, M. Komeili, J. Xu, R. Raileanu, X. Li, A. Celikyilmaz, and J. Weston, “Chain-of-verification reduces hallucination in large language models,” in Findings of the Association for Computational Linguistics: ACL 2024 , 2024, pp. 3563–3578. [8] P. Manakul, A. Liusie, and M. J. F. Gales, “SelfCheckGPT: Zero-resource black-box hallucination detection for generative large language models,” in Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2023. [9] L. Kuhn, Y. Gal, and S. Farquhar, “Semantic uncertainty: Linguistic invariances for uncertainty estimation in natural language generation,” in International Conference on Learning Representations (ICLR) , 2023, arXiv:2302.09664. [10] S. Farquhar, J. Kossen, L. Kuhn, and Y. Gal, “Detecting hallucinations in large language models using semantic entropy,” Nature , 2024. [11] Z. Lin, S. Trivedi, and J. Sun, “Generating with confidence: Uncertainty quantification for black-box large language models,” Transactions on Machine Learning Research , 2024, arXiv:2305.19187. [12] A. Azaria and T. Mitchell, “The internal state of an LLM knows when it’s lying,” in Findings of the Association for Computational Linguistics: EMNLP 2023 , 2023. [13] C. Chen, K. Liu, Z. Chen, Y. Gu, Y. Wu, M. Tao, Z. Fu, and J. Ye, “INSIDE: LLMs’ internal states retain the power of hallucination detection,” in International Conference on Learning Representations (ICLR) , 2024, arXiv:2402.03744. [14] J. Kossen, J. Han, M. Razzak, L. Schut, S. Malik, and Y. Gal, “Semantic entropy probes: Robust and cheap hallucination detection in LLMs,”        
+
+> arXiv preprint arXiv:2406.15927 , 2024, also presented at the ICML 2024 Workshop on Foundation Models in the Wild. [15] Y.-S. Chuang, L. Qiu, C.-Y. Hsieh, R. Krishna, Y. Kim, and J. R. Glass, “Lookback Lens: Detecting and mitigating contextual hallucinations in large language models using only attention maps,” in Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2024, pp. 1419–1436. [16] H. Orgad, M. Toker, Z. Gekhman, R. Reichart, I. Szpektor, H. Kotek, and Y. Belinkov, “LLMs know more than they show: On the intrinsic representation of LLM hallucinations,” in International Conference on Learning Representations (ICLR) , 2025, arXiv:2410.02707. [17] O. Obeso, A. Arditi, J. Ferrando, J. Freeman, C. Holmes, and N. Nanda, “Real-time detection of hallucinated entities in long-form generation,”
+> arXiv preprint arXiv:2509.03531 , 2025. ZOHAIB EHTESHAM et al. : EXPLAINABLE HALLUCINATION DETECTION FOR CRITICAL TOKEN IDENTIFICATION BASED ON LOG-PROBS 21
+
+[18] E. Fadeeva, A. Rubashevskii, A. Shelmanov, S. Petrakov, H. Li, H. Mubarak, E. Tsymbalov, G. Kuzmin, A. Panchenko, T. Baldwin, P. Nakov, and M. Panov, “Fact-checking the output of large language models via token-level uncertainty quantification,” in Findings of the Association for Computational Linguistics: ACL 2024 , 2024, pp. 9367– 9385. [19] E. Quevedo, J. Yero, R. Koerner, P. Rivas, and T. Cerny, “Detecting hallucinations in large language model generation: A token probability approach,” arXiv preprint arXiv:2405.19648 , 2024. [20] ´A. Kov´ acs and G. Recski, “LettuceDetect: A hallucination detection framework for RAG applications,” arXiv preprint arXiv:2502.17125 ,2025. [21] G. Bar-Shalom, F. Frasca, D. Lim, Y. Gelberg, Y. Ziser, R. El-Yaniv, G. Chechik, and H. Maron, “Beyond next token probabilities: Learnable, fast detection of hallucinations and data contamination on LLM output distributions,” in Proceedings of the AAAI Conference on Artificial Intelligence , vol. 40, 2026, pp. 30 058–30 066, arXiv:2503.14043. [22] M. Xiong, Z. Hu, X. Lu, Y. Li, J. Fu, J. He, and B. Hooi, “Can LLMs express their uncertainty? an empirical evaluation of confidence elicita-tion in LLMs,” in International Conference on Learning Representations (ICLR) , 2024. [23] T. Liu, Y. Zhang, C. Brockett, Y. Mao, Z. Sui, W. Chen, and B. Dolan, “A token-level reference-free hallucination detection benchmark for free-form text generation,” in Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) ,2022. [24] C. Niu, Y. Wu, J. Zhu, S. Xu, K. Shum, R. Zhong, J. Song, and T. Zhang, “RAGTruth: A hallucination corpus for developing trustworthy retrieval-augmented language models,” in Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , 2024. [25] J. Liu, H. Yu, Z. Yan, and X. Zhang, “Revitalizing black-box inter-pretability: Actionable interpretability for LLMs via proxy models,” 
+
+arXiv preprint arXiv:2505.12509 , 2025. [26] C. Han, S. Kim, D. W. Kim, L. A. Celi, J. Kim, S. Bae, and D. Yoon, “Surrogate modeling for interpreting black-box LLMs in medical pre-dictions,” arXiv preprint arXiv:2604.20331 , 2026. [27] S. M. Lundberg and S.-I. Lee, “A unified approach to interpreting model predictions,” in Advances in Neural Information Processing Systems (NeurIPS) , 2017. [28] M. Sundararajan, A. Taly, and Q. Yan, “Axiomatic attribution for deep networks,” in Proceedings of the 34th International Conference on Machine Learning (ICML) , 2017. [29] M. T. Ribeiro, S. Singh, and C. Guestrin, ““why should I trust you?”: Explaining the predictions of any classifier,” in Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining (KDD) , 2016. [30] S. Jain and B. C. Wallace, “Attention is not explanation,” in Proceedings of the 2019 Conference of the North American Chapter of the Associa-tion for Computational Linguistics (NAACL) , 2019. [31] S. Wiegreffe and Y. Pinter, “Attention is not not explanation,” in 
+
+Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2019. [32] R. J. Williams and D. Zipser, “A learning algorithm for continually running fully recurrent neural networks,” Neural Computation , vol. 1, no. 2, pp. 270–280, 1989. [33] Z. Ehtesham, T. Kalganova, and N. Boulgouris, “A rank-level attribution analysis for log-prob-based hallucination detection,” in Proc. Int. Conf. Large Language Models (LLM) . Las Vegas, NV, USA: Springer Nature, Dec. 2026, accepted for publication. [34] G. Erion, J. D. Janizek, P. Sturmfels, S. M. Lundberg, and S.-I. Lee, “Improving performance of deep learning models with axiomatic attribution priors and expected gradients,” Nature Machine Intelligence ,vol. 3, no. 7, pp. 620–631, 2021. [35] A. Shrikumar, P. Greenside, and A. Kundaje, “Learning important features through propagating activation differences,” in Proceedings of the 34th International Conference on Machine Learning (ICML) , ser. Proceedings of Machine Learning Research, vol. 70, 2017, pp. 3145– 3153. [36] J. DeYoung, S. Jain, N. F. Rajani, E. Lehman, C. Xiong, R. Socher, and B. C. Wallace, “ERASER: A benchmark to evaluate rationalized NLP models,” in Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics (ACL) , 2020. [37] J. Li, X. Cheng, X. Zhao, J.-Y. Nie, and J.-R. Wen, “HaluEval: A large-scale hallucination evaluation benchmark for large language models,” in 
+
+Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP) , 2023, pp. 6449–6464. [38] A. Grattafiori, A. Dubey, A. Jauhri et al. , “The Llama 3 herd of models,” 
+
+arXiv preprint arXiv:2407.21783 , 2024. [39] L. Tan, K.-W. Huang, and K. Wu, “FRED: Financial retrieval-enhanced detection and editing of hallucinations in language models,” arXiv preprint arXiv:2507.20930 , 2025. [40] K. Deng, Z. Huang, C. Li, C. Lin, M. Gao, and W. Rong, “PFME: A modular approach for fine-grained hallucination detection and editing of large language models,” arXiv preprint arXiv:2407.00488 , 2024. [41] S. Krishna, T. Han, A. Gu, S. Wu, S. Jabbari, and H. Lakkaraju, “The disagreement problem in explainable machine learning: A prac-titioner’s perspective,” Transactions on Machine Learning Research ,2024, arXiv:2202.01602. [42] A. Jacovi and Y. Goldberg, “Towards faithfully interpretable NLP sys-tems: How should we define and evaluate faithfulness?” in Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics (ACL) , 2020. [43] J. Kaplan, S. McCandlish, T. Henighan, T. B. Brown, B. Chess, R. Child, S. Gray, A. Radford, J. Wu, and D. Amodei, “Scaling laws for neural language models,” arXiv preprint arXiv:2001.08361 , 2020. 
+
+APPENDIX 
+
+A. HaluEval QA: Confound Analysis 
+
+Table XXIX documents the excluded HaluEval QA subset. 
+
+TABLE XXIX HALU EVAL QA C ONFOUND ANALYSIS (N OT A MAIN RESULT )Feature set AUC-ROC Note base vector ≈ 0.998 Trivial – length confound halt ≈ 0.998 Same confound affects all feature sets 
+
+HaluEval QA’s correct answers are short extracted spans (mean 4.7 tokens) while its hallucinated answers are full, ChatGPT-generated sentences (mean 16.7 tokens) – a 3.5×
+
+length ratio that permits trivial classification by sentence length alone, independent of any genuine hallucination signal, so it is excluded from all main results and reported only as a documented negative result. 
+
+B. FLOPs Estimation 
+
+None of FAVA, FRED, PFME, or HALT report FLOPs, so the FLOPs column of Table XXVIII is this paper’s own estimate for every row except “This work,” where it is com-puted exactly from the architecture described in Section III. We distinguish an exact figure (no marker) from an estimate resting on one or two stated assumptions ( †) and an estimate that is also a partial lower bound, because at least one sub-component could not be estimated ( ‡). For the transformer-based methods (FAVA, FRED, and the LLM calls inside PFME), we use the standard forward-pass approximation FLOPs ≈ 2N per token, where N is the model’s parameter count – a widely used heuristic from the scaling-laws literature [43] that ignores attention’s quadratic term (negligible at these context lengths relative to the linear term) and counts a single forward pass, not training. For the GRU-based methods (HALT and this work), we use the exact, deterministic per-timestep cost of a GRU layer, 
+
+2 × 3 × h × (din + h) FLOPs per direction (the factor of 3 for the reset, update, and candidate gates, and the leading 2 converting multiply-accumulates to FLOPs), summed over layers, directions, and timesteps. The cost of a GRU scales linearly with sequence length, so the two recurrent models are 22 PREPRINT 
+
+compared per sentence, on the same input; the transformer-based rows are per response, using the response-length proxies described below. 
+
+This work (exact): with hidden size h = 128 , 2 layers, bidirectional, and a 45-dimensional input feature set (Sec-tion III), a single sentence of average length (22.85 tokens, Table II) costs ≈19.5 MFLOPs. For reference, scaling by the dataset’s own sentences-per-response ratio (164,029 sentences over 30,073 responses, Table II, ≈5.45 sentences/response) gives ≈0.107 GFLOPs/response. This figure uses no cross-paper assumptions, only the paper’s own architecture and dataset statistics. 
+
+HALT (estimated, two assumptions): HALT-L’s architec-ture – 5-layer bidirectional GRU, hidden size 256, preceded by a LayerNorm and a 2-layer GELU MLP projecting 25-dimensional input features to 128 dimensions [2] – costs 
+
+≈10.7 MFLOPs per token (LayerNorm excluded). HALT’s paper reports no overall response length, only per-cluster averages in words, so we cost HALT-L on the same average sentence as our own model (22.85 tokens; our one length as-sumption), giving ≈243 MFLOPs per sentence, roughly 12 .5×
+
+the cost of our classifier. We also assume the MLP’s hidden layer matches its output width of 128 (our one architecture assumption, since the paper does not state it). 
+
+FAVA (estimated lower bound): using FAVA’s fine-tuned Llama-2-7B editor (6.74B parameters) at 2N FLOPs/token and the mean response length of FAVA’s synthetic corpus (≈125 tokens, measured with the Llama 3.1 tokenizer), we estimate ≈1.68 TFLOPs/response. The estimate excludes the retrieved reference context FAVA’s pipeline also conditions on, so it is a lower bound on FAVA’s true inference cost. 
+
+FRED (estimated): FRED’s F1 figures in Table XXVIII are from FRED’s own evaluation on the FAVA dataset [39], so the same response-length proxy ( ≈125 tokens) applies here. At Phi-4’s 14.7B parameters and 2N FLOPs/token, this gives 
+
+≈3.66 TFLOPs/response. Token counts are measured with the Llama 3.1 tokenizer; Llama-2 and Phi-4 tokenize slightly differently, so both figures are approximate. 
+
+PFME (estimated, partial lower bound): PFME evaluates on a 500-example subset of FAVA’s own synthetic corpus [40], so the same length proxy applies. We can estimate two of PFME’s three pipeline stages: the detection-and-editing call (Llama3-8B-Instruct, 2N FLOPs/token) and the retrieval-embedding step ( gte-large-en-v1.5 , a public ≈434M-parameter model), giving an order-of-magnitude figure of 
+
+≳15 TFLOPs/response. The sentence-segmentation stage uses 
+
+gpt-3.5-turbo-instruct , whose parameter count Ope-nAI has never disclosed, so it is excluded entirely; the figure is therefore a partial lower bound and rests on more stacked assumptions (evidence-chunk count and length, per-sentence invocation structure) than the other four rows, so it should be read with less confidence than FAVA’s, FRED’s, or HALT’s estimates.

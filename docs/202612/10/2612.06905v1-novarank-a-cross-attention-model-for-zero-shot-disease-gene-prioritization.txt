@@ -1,0 +1,1008 @@
+Title: NovaRank: A Cross-Attention Model for Zero-Shot Disease-Gene Prioritization
+
+URL Source: https://arxiv.org/pdf/2612.06905v1
+
+Published Time: Mon, 07 Dec 2026 01:58:45 GMT
+
+Number of Pages: 21
+
+Markdown Content:
+# NovaRank: A Cross-Attention Model for Zero-Shot Disease-Gene Prioritization 
+
+# Chathura J. Gamage, Asela Hevapathige, Yu Xia, Sachith Seneviratne, Saman Halgamuge 
+
+The University of Melbourne 
+
+Abstract 
+
+Prioritizing candidate genes is an important step in identify-ing disease-causing genes. While existing machine learning methods effectively learn disease-specific patterns, they re-quire known disease genes and are trained per disease. Con-sequently, such methods fail on new or under-investigated dis-eases that lack this data. We therefore study zero-shot disease-gene prioritization, ranking genes for diseases the trained model has never encountered. NovaRank uses a disease-conditioned cross-attention model trained with a set-level con-trastive objective on positive-unlabeled data. During training on well-studied diseases, the model learns to map a disease’s clinical nature to the general mechanisms of genes. At infer-ence, given only a short clinical description of a new disease, the model performs disease-specific prioritization. Evaluated over ten repeated holdouts, our model leads all methods whose zero-shot status is verifiable on whole-list AUPRC and on the Recall@100 shortlist, and the top 1% of its ranking is 
+
+16 .7× enriched for known disease-associated genes on dis-eases the model has never seen, and 24 .5× on diseases it has. Permutation and cross-disease specificity controls confirm the shortlists are disease-specific, and Gene Ontology enrichment shows they are aligned with disease-appropriate biology. 
+
+# 1 Introduction 
+
+Identifying which genes underlie a genetic disease is a foun-dational step in genomics (Moreau and Tranchevent 2012), guiding variant interpretation (Richards et al. 2015), drug-target discovery (Nelson et al. 2015), and the design of di-agnostic gene panels (Martin et al. 2019). Because experi-mentally validating genes is expensive and time-consuming across the many complex protein-coding genes (Salzberg 2018), computational prioritization by likely relevance has become essential for concentrating effort on the most promis-ing candidates (Moreau and Tranchevent 2012; Zolotareva and Kleine 2019). Data-driven machine learning methods are the state of the art for gene prioritization, learning patterns in gene attributes to rank candidate genes (Schulte-Sasse et al. 2021; Vitsios and Petrovski 2020; Ratajczak et al. 2023). However, because these models require a disease’s already-known disease genes as training examples, they are trained one disease at a time 
+
+Accepted to AAAI-27 Main Technical Track. This extended version includes the full appendix. 
+
+Figure 1: NovaRank overview. (a) From text alone, with no example genes, curated disease-gene data, or per-disease training, the model ranks all 17 ,644 genes. (b) Evaluation grid; Setting 2 (unseen disease) is our primary setting. and do not generalize to new diseases. Other traditional ap-proaches face a similar bottleneck, relying on extensively curated mappings between disease and gene phenotype pro-files that newly described diseases naturally lack. Either way, existing methods demand pre-existing knowledge that a new or under-investigated disease does not yet have, which is exactly the setting where prioritization is most valuable. We therefore study zero-shot disease-gene prioritization: a single trained model ranks genes for a disease it has never seen, needing only a free-text clinical description of the dis-ease, with no known genes, no structured ontology profile, and no per-disease retraining. Instead of learning one disease at a time, the model learns across many well-studied diseases how a gene’s mechanistic properties (pathway memberships, biological processes, and molecular functions) relate to a disease’s clinical presentation. It then applies that relation to diseases it has not seen. In practice, a user provides a short clinical description and receives a ranked shorlist of candidate genes (Fig. 1a). Our approach, NovaRank, treats the clinical description as a query and the genes as the material being queried. A single cross-attention layer embeds the disease text into a query vector and each gene’s mechanistic description into a key; the attention weight a gene receives is its score (Fig. 1a). arXiv:2612.06905v1 [cs.LG] 4 Dec 2026 Since the model is not fitted on a specific disease and disease information enters only as a condition, it is capable of ranking genes for a new disease it has never seen in training. Zero-shot claims in this area are hard to verify, so we hold the evaluation to a standard that can be audited: gene text restricted to mechanism and naming no disease, a four-way grid over seen and unseen diseases and genes (Fig. 1b), and ten repeated holdouts. A disease with reliably established disease genes is no longer under-investigated, so ground truth exists only where the motivating problem has already been solved. Holding out a well-characterized disease is therefore the closest available proxy. Under that protocol, the top 1% 
+
+of NovaRank’s ranking is 16 .7× enriched for known disease-associated genes on diseases it has never seen. 
+
+Contributions. 
+
+• We propose, to our knowledge, the first learned zero-shot disease-gene prioritizer that ranks the entire genome from a free-text clinical description. By casting the prob-lem as disease-conditioned ranking via cross-attention, our model needs no per-disease training, seed genes, or curated disease-gene knowledge at inference. 
+
+• We introduce a theoretically grounded "bag of genes" concept that enables cross-attention architecture and a contrastive objective. We prove that it supplies the set structure needed to prevent attention degeneracy while respecting the uncertainty of Positive-Unlabeled data. 
+
+• We establish a rigorous, leakage-controlled evaluation protocol, demonstrating that our model learns a disease nature to gene mechanism mapping that generalizes to both unseen diseases and unseen genes, and that this holds with gene symbols and disease names removed and with whole disease families held out. 
+
+# 2 Related Work 
+
+We organize prior work by the inputs each method requires for the target disease, which determines both its applicability to a new disease and whether its zero-shot claims can be strictly verified. To the best of our knowledge, ours is the first learned zero-shot prioritizer that works from free clinical text and ranks the whole gene universe. 
+
+Methods requiring disease-specific priors. Most priori-tizers depend on pre-existing knowledge of the target dis-ease. Network propagation and functional-enrichment meth-ods (Köhler et al. 2008; Tranchevent et al. 2016; Chen et al. 2009) rely on the “guilt by association” principle (Oliver 2000), requiring already-known seed genes as starting points. Supervised approaches (Schulte-Sasse et al. 2021; Vitsios and Petrovski 2020; Ratajczak et al. 2023; Gamage et al. 2026; Kolosov, Daly, and Artomov 2021), including deep models that bypass explicit seeds (Rahaie, Alinejad-Rokny et al. 2023), still train per disease, and knowledge-graph methods require the target disease to already exist as a cu-rated node (Köksal et al. 2026; Huang et al. 2024). A new disease offers neither known disease genes nor training data, so these are incompatible with the zero-shot setting. 
+
+Methods requiring curated phenotype profiles. 
+
+Phenotype-driven prioritizers (Phenolyzer (Yang, Robin-son, and Wang 2015), Phen2Gene (Zhao et al. 2020), GADO (Deelen et al. 2019), HPO-overlap (Köhler et al. 2021)) match a disease’s curated Human Phenotype On-tology (HPO) profile against per-gene profiles, requiring structured annotation on both sides; coverage is skewed toward well-characterized entities (Stoeger et al. 2018; Haynes, Tomczak, and Khatri 2018; Köhler et al. 2021). However, as an HPO profile for a disease can be prepared even without seed genes, we compare against them. 
+
+Zero-shot text and LLM baselines. Information re-trieval (IR) algorithms (TF-IDF (Salton and Buckley 1988), BM25 (Robertson and Zaragoza 2009), and Sentence-BERT (Reimers 2019)) can rank genes by matching their descriptions directly to the clinical query. Requiring no seeds or retraining, they serve as our primary verifiable zero-shot baselines. Large language models (LLMs) can also prioritize genes from free text, with GPT-4 establishing state-of-the-art diagnostic baseline performance (Kim et al. 2024). Yet, they cannot be certified as strictly zero-shot because their large training corpora leak information for held-out diseases. 
+
+Our Novelty. Our individual components are standard: a general-domain sentence-transformer encoder (Wang et al. 2020; Reimers 2019), scaled dot-product attention (Vaswani et al. 2017), a multiple-instance learning (MIL) formu-lation (Ilse, Tomczak, and Welling 2018), and positive-unlabeled supervision (Bekker and Davis 2020). At inference the scorer is a two-tower bilinear form trained with hard neg-atives mined from other queries’ positives, both standard in dense retrieval (Karpukhin et al. 2020; Xiong et al. 2020) and neither claimed as novel here; what those methods assume and we lack is labelled query–passage relevance, our labels being positive-unlabeled and defined only over a gene set .The contribution lies in their combination with our proposed "Bag of Genes" concept. The disease query attends over the genes in the bag and scores each gene. The same genes are ranked differently for each target disease. In attention-based MIL (Ilse, Tomczak, and Welling 2018) the query is instead a learned vector shared across all bags and instances, and so cannot vary with the target; it also needs negative bags, which PU data lacks. Our −conditioning ablation (Sec. 4.4) reduces NovaRank to exactly such a fixed learned query, and zero-shot FE@1% falls from 16 .7× to 11 .3×.
+
+# 3 Method 
+
+We cast gene prioritization as disease-conditioned ranking :given only free text describing a disease, score every gene in a fixed universe G = {g1, . . . , g N } (N =17 ,644 ) and re-turn them ordered so that genes more likely to be associ-ated with the query disease rank higher, with no curated disease-gene knowledge used at inference. The scorer is a single disease-conditioned cross-attention layer, trained with a bag-level contrastive multiple-instance objective on weak positive–unlabeled (PU) labels. Figure 2 gives an overview; Appendix B gives the full procedure as pseudocode and Ap-pendix A the proofs. Figure 2: Architecture of NovaRank. (A) A frozen sentence encoder maps the clinical disease description to a query vector and each gene’s mechanism-only text to a key and a value. (B) A single cross-attention head scores the genes in a bag against the disease query; the attention weights are the per-gene scores and also pool the values into a bag-level statistic π(B | d).
+
+(C) Training contrasts a dense bag, seeded with known positives, against a sparse bag whose hard negatives are other diseases’ positives, under a margin loss. (D) At inference the entire gene universe is scored as one bag and returned as a ranked shortlist. 
+
+3.1 Problem formulation 
+
+Let D = Dtr ∪ D te partition diseases into training and held-out (zero-shot) sets. Each disease d has text Td and a positive gene set Pd ⊂ G (|P d|=150 ); Ud = G \ P d is unlabeled and may contain true positive genes P⋆d ⊇ P d. Each gene has mechanism-only (see Section 4.1) text Tg . Writing T for the space of text strings, we seek 
+
+sθ : T × T → R, rd = argsort ↓
+
+> g∈G
+
+sθ (Td, T g ), (1) where argsort ↓ orders genes by decreasing score, so the highest-scoring gene is ranked first. Both arguments are text: the scorer sees a disease only through Td and a gene only through Tg , which makes it applicable to a disease that has no entry in any curated resource. The scorer is fit only on 
+
+{(Td, Pd)}d∈D tr , such that for d ∈ D te the ranking rd places 
+
+P⋆d near the top from Td alone: no seed genes, curated phe-notype profile, or per-disease retraining. Treating Ud as un-labeled rather than negative requires one assumption, which ties the true prevalence of a disease’s genes to the positive-to-bag-size ratio ρ used later to build training bags (Sec. 3.4). 
+
+Assumption 1 (Sparsity) . |P ⋆d |/N ≪ ρ for every disease d.
+
+A polygenic disease has at most a few hundred true genes out of 17 ,644 , well below the fraction ρ we place into a training bag. Such a bag is therefore enriched for d without our assuming that any particular unlabeled gene is negative. With ρ=0 .1 the assumption fails only beyond ∼1,760 true genes per disease; our labelled sets give |P d|/N = 0 .0085 ,
+
+12 × below ρ, and even each disease’s top 1,000 Open Targets associations ( 0.057 ) stay below it. 
+
+3.2 Text embeddings 
+
+A frozen sentence encoder ϕ(·) mean-pools final token states 
+
+{ht} under mask {mt} into a fixed-size vector: 
+
+ϕ(T ) = 
+
+ P 
+
+> t
+
+mt ht
+
+  P  
+
+> t
+
+mt
+
+ ∈ RD . (2) We precompute xd = ϕ(Td) and eg = ϕ(Tg ) once; ϕ is frozen, so training touches only the attention projections and head. Tg has disease names and references stripped; Td con-tains no gene symbols. Here D is the output dimension of ϕ.A general-domain encoder ( all-MiniLM-L6-v2 (Wang et al. 2020)) is deliberately used in place of a specialized biomedical encoder so that encoder memorization of disease-gene links is an implausible explanation for the results; Ap-pendix H shows the result is not an artifact of this choice. 3.3 Disease-conditioned cross-attention scorer 
+
+For a bag B = {g1, . . . , g n} with embeddings ei and disease embedding xd:
+
+q = Wq xd + bq , ki = Wkei, vi = Wv ei, (3) with Wq , Wk, Wv learned projections and bq a learned query bias. The disease enters the scorer only here, through q;the projections and bq are shared across all diseases. The bias is not rank-neutral: ⟨bq , ki⟩ adds a disease-independent term to every gene’s score, and with xd zeroed the query reduces to bq alone, a single learned query shared by all diseases (the −conditioning ablation of Sec. 4.4). The disease-gene compatibility and resulting attention weight are 
+
+sθ (Td, T gi ) = si = ⟨q, ki⟩√dk
+
+, a(B) 
+
+> i
+
+= softmax i(si),
+
+(4) The logit si is the scorer of Eq. (1): it depends on the dis-ease and the gene alone, not on which bag gi was sampled into. The read-out weight a(B) 
+
+> i
+
+normalizes it over the bag 
+
+B, so its magnitude is bag-dependent while its order is not (Lemma 1); ranking by either is therefore equivalent. The head also pools values into a bag statistic, 
+
+z =
+
+> n
+
+X
+
+> i=1
+
+a(B) 
+
+> i
+
+vi, π(B | d) = σ w⊤ψ(z) + c ∈ [0 , 1] ,
+
+(5) with ψ a MLP, w and c the head’s weight and bias, and ρ re-served throughout for the positive sampling ratio of Sec. 3.4. This bag statistic π is what gets supervised during training; the per-gene weights a(B) 
+
+> i
+
+are what get read out at inference. 
+
+3.4 Bagging and hard-negative mining 
+
+Because labels are at the bag level, we sample a fixed number of bag pairs of fixed size b per training disease. A dense bag mixes a few positives among unlabeled (background) genes, 
+
+B+ 
+
+> d
+
+= {g ∼ P d}k+ ∪ { g ∼ U d}b−k+ , k+ = ⌈ρb ⌉, (6) and a sparse contrasting bag draws its “hard negatives” from 
+
+other diseases’ positives rather than from Ud alone, so the model has to learn disease specificity rather than just recog-nizing generally well-studied genes: 
+
+B− 
+
+> d
+
+=
+
+n
+
+g ∼ [ 
+
+> d′̸=d
+
+Pd′ \ P d
+
+o
+
+> k+
+
+∪ { g ∼ U d}b−k+ . (7) All draws within a bag are made without replacement, and every pool in Eqs. (6)–(7) other than Pd itself is disjoint from 
+
+Pd. No unlabeled gene is ever given an individual negative label; only the bag-level statistic is supervised. 
+
+Proposition 1 (Bag degeneracy) . If |B| = 1 , the read-out score is a(B)1 ≡ 1 for every θ, and ∇Wq ,Wk π(B | d) = 0.
+
+A bag of one gives attention nothing to weigh against: all the weight lands on that single gene whatever the query and key vectors are. Bagging with b ≥ 2 is therefore what makes 
+
+Wq , Wk trainable at all. Proofs in Appendix A. 
+
+Proposition 2 (Expected positive-rate gap) . For every train-ing disease d: (i) by construction, |B+ 
+
+> d
+
+∩ P d| = k+ and 
+
+|B− 
+
+> d
+
+∩ P d| = 0 deterministically, since B+ 
+
+> d
+
+’s positive slots are drawn only from Pd while B− 
+
+> d
+
+’s hard-negative and back-ground slots are both drawn from sets disjoint from Pd
+
+(Eqs. 6–7). (ii) Let Hd = S  
+
+> d′̸=d
+
+Pd′ \P d be the hard-negative pool and qd = |H d ∩ P ⋆d |/|H d| the fraction of it that is truly associated with d (pleiotropy). Then 
+
+E|B+ 
+
+> d
+
+∩ P ⋆d | − E|B− 
+
+> d
+
+∩ P ⋆d | = k+ (1 − qd) ≥ 0, (8) 
+
+with equality only if every hard negative is a true gene of d.Under disease exclusivity ( qd=0 ) the gap is the full k+.
+
+A dense bag is stacked with genes already known to belong to d; a sparse bag is built from genes known to belong to 
+
+other diseases. Most genes in either are unlabeled and may in truth be positives, yet the dense bag is guaranteed to contain more d-relevant genes in expectation. That margin enables the contrastive loss without ever trusting an unlabeled gene either way, and Assumption 1 keeps it from being swamped by true positives hidden in the shared background. Pleiotropy shrinks the gap but never reverses it. Estimating P⋆d by each disease’s extended Open Targets association list, qd ranges from 0.06 to 0.16 (mean 0.12 ), so the gap stays at least 
+
+0.84 k+; two diseases share on average only 9.4 of their 150 
+
+labelled genes. Injecting pleiotropy up to qd≈0.93 lowers accuracy monotonically, as Eq. (8) predicts (Appendix T). 
+
+3.5 Contrastive objective 
+
+We minimize a margin-based contrastive loss over a shared disease query: 
+
+L(θ) = Ed EB+ 
+
+> d, B −
+> d
+
+hπ(B− 
+
+> d
+
+| d)−π(B+ 
+
+> d
+
+| d)+ m
+
+> +
+
+i
+
+, (9) with margin m > 0. This asks only for the relative statement that a bag containing d’s genes is more relevant to d than one that is not, which is all that weak PU labels can support. Note that a bag-level BCE is not an admissible alternative here: it would require asserting that a sparse bag is negative ,whereas its genes are merely unlabeled and may well be true positives. The contrastive form lets us supervise at the bag level without ever making that assertion. The comparison the PU setting does admit, against a per-gene BCE, is reported in Appendix F. 
+
+3.6 Training and inference 
+
+Training samples (B+ 
+
+> d
+
+, B − 
+
+> d
+
+) pairs, computes both bag statis-tics under a shared query, and minimizes Eq. (9) by Adam (Kingma and Ba 2014); only {Wq , Wk, Wv } and the head {ψ, w, c } are updated, with softmax taken over the bag’s genes. At inference the entire universe is fed as a single bag ( n=N ): 
+
+a(G) 
+
+> i
+
+= softmax i
+
+ ⟨Wq xd+bq , Wk ei⟩√dk
+
+
+
+, (10) for i = 1 , . . . , N , with no labels, bags, or curated disease-gene knowledge involved. Training normalizes the softmax over b=50 genes and inference over all N =17 ,644 , but the normalizer is a positive constant shared by every gene in a bag and cancels from every pairwise comparison: Lemma 1 (Rank invariance to bag size) . Fix a disease d and let B, B ′ be any two bags (of possibly different sizes) with 
+
+gi, g j ∈ B ∩ B′. Then 
+
+argsort ↓
+
+> g∈B
+
+a(B)(d, g ) = argsort ↓
+
+> g∈B
+
+sθ (Td, T g )= argsort ↓
+
+> g∈B
+
+⟨Wq xd + bq , Wkeg ⟩,
+
+(11) 
+
+where a(B)(d, g ) is the weight gene g receives when scored within bag B. Moreover, for any g, g ′ ∈ B ∩B′, a(B)(d, g ) ≥
+
+a(B)(d, g ′) if and only if a(B′)(d, g ) ≥ a(B′)(d, g ′): the mag-nitudes depend on the normalizer, the ordering does not. 
+
+The ordering the model learns on 50 -gene bags is therefore the ordering it produces over all 17 ,644 , so inference com-putes Eq. (1) exactly rather than approximating it. A score is interpretable only relative to the genes it was normalized against, so the model delivers an ordering by likely relevance, not a calibrated probability of association. Scoring a disease costs O(N Dd k), linear in universe size, and reduces to a single batched matrix multiplication. Proof in Appendix A, pseudocode in Appendix B. 
+
+# 4 Experimental Setup 
+
+4.1 Data 
+
+Gene descriptions ( Tg ). To construct the mechanism-only gene texts, we retrieve structured annotations from My-Gene.info (Wu, MacLeod, and Su 2013), including the gene symbol, full name, biotype, curated pathway memberships (aggregated from KEGG, Reactome, WikiPathways, and PID), and Gene Ontology (Ashburner et al. 2000) terms (spanning molecular function, biological process, and cel-lular component). We retain exclusively mechanism-level terms, filtering out any pathway or ontology term whose name references a disease or phenotype. Each candidate gene is then rendered into a text template: “Gene g ⟨name ⟩ is a 
+
+⟨biotype ⟩. It is involved in pathways including: ⟨pathways ⟩.Molecular functions and processes: ⟨processes ⟩”. 
+
+Disease descriptions ( Td). The clinical disease descrip-tions are sourced from the Open Targets Platform (Ochoa et al. 2023) and rendered as: “Clinical profile and physiologi-cal symptoms of ⟨disease ⟩: ⟨description ⟩”. This text specifies symptoms and phenotypes identically to a real user’s query, but we rigorously verify that all gene symbols are excluded to prevent data leakage. The 47 diseases span neurological and psychiatric, oncological, immune and inflammatory, car-dio and metabolic, and other complex traits, and splits are random over the whole cohort. 
+
+Training labels. For gene labels, we use the Open Tar-gets Platform (Ochoa et al. 2023). For each disease, we treat the top 150 genes ranked by overall association evidence as the known positives Pd, leaving all remaining genes in the universe as unlabeled. Fixing |P d| = 150 standardizes the positive count across all diseases; it was not tuned for perfor-mance, and the result is robust to this choice from 50 to 300 
+
+(Appendix V). Of these 150 , only a random 120 are exposed to training for a training disease; the remaining 30 are with-held and treated as unlabeled background, and serve as the evaluation targets in Setting 1 (Sec. 4.2). The positive labels and the clinical descriptions are from different Open Targets data streams, ensuring no artefactual correlation between the inputs and the targets. 
+
+4.2 Evaluation protocol 
+
+Splits and repeated holdouts. We randomly hold out 17 
+
+of the 47 diseases from training, and independently with-hold a random 10% of the gene universe from every train-ing bag; those gene embeddings are never an input during training and are scored only at evaluation. The full train-and-evaluate cycle is repeated over ten independent seeds, each drawing a fresh disease holdout and a fresh gene hold-out, and every result is reported as the mean over those runs with a 95% Student-t confidence interval (half-width 
+
+t0.975 ,9 s/ √10 , with s the across-run standard deviation). Hyperparameters were fixed on holdout seeds disjoint from these ten; the configuration and its sensitivity are given in Appendix L. 
+
+Evaluation grid. We evaluate on a 2×2 grid over a disease axis (was the test disease trained on?) and a gene axis (was the test gene’s embedding trained on?), giving four settings (Fig. 1b). In Setting 1 the disease is seen, but only 120 of its 150 positives are exposed as labels; the remaining 30 are disguised as unlabeled background and are the sole evalua-tion targets, so ranking them highly still tests generalization. 
+
+Setting 2 , our primary setting, withholds the disease entirely: all 150 of its positives appear only as unlabeled background during training. Settings 3 and 4 repeat Settings 1 and 2 on the withheld genes, scoring only held-out positives whose embeddings the model never saw. 
+
+Metrics. Our primary metric is FE@1% , the fold-enrichment of true genes in the top 1% of the ranking ( ∼176 
+
+genes) over the count expected at random: an FE@1% of 
+
+17 means the shortlist is 17 × as enriched as random se-lection. We take it as primary because it matches how a prioritizer is actually used, producing a short candidate list for experimental validation, and is comparable across dis-eases with different positive counts. Recall@100 measures the same actionable head as a yield. To score the whole ranking we report NDCG (Järvelin and Kekäläinen 2002) and AUPRC (Saito and Rehmsmeier 2015); in this positive-unlabeled setting AUPRC is a conservative underestimate, since a highly ranked true-but-unlabeled gene is penalized as a false positive. MRR, median rank, Recall@ {10 , 50 } and AUROC are tabulated for every method in Appendix I. 
+
+4.3 Baselines 
+
+We evaluate representatives of the families surveyed in Sec. 2, omitting prioritizers that require known disease genes or per-disease training (Ratajczak et al. 2023; Gamage et al. 2026; Vitsios and Petrovski 2020; Chen et al. 2009; Tranchevent et al. 2016) since they cannot run on a new disease at all. No two prioritizers in this literature consume the same in-formation about a target disease, so raw accuracy is not by Setting 1: Seen disease, unseen labels Setting 2: Unseen (zero-shot) disease Method FE@1% ↑ R@100 ↑ NDCG ↑ AUPRC ↑ FE@1% ↑ R@100 ↑ NDCG ↑ AUPRC ↑                                                                                                                            
+
+> Proposed model and ablations
+> NovaRank (ours) 24.5 ±0.8 0.208 ±0.006 0.466 ±0.007 0.105 ±0.007 16.7 ±1.1 0.123 ±0.009 0.574 ±0.011 0.098 ±0.009
+> −hard negatives 23.2 ±1.1 0.183 ±0.010 0.393 ±0.007 0.045 ±0.004 16.6 ±1.2 0.117 ±0.010 0.566 ±0.010 0.080 ±0.008
+> −conditioning 12.8 ±0.8 0.094 ±0.007 0.348 ±0.006 0.023 ±0.003 11.3 ±0.8 0.082 ±0.009 0.537 ±0.005 0.055 ±0.005
+> −bi-encoder 14.3 ±0.6 0.100 ±0.008 0.356 ±0.005 0.024 ±0.003 11.2 ±1.2 0.073 ±0.008 0.536 ±0.014 0.052 ±0.007
+> −mean-pool 9.9 ±1.1 0.066 ±0.016 0.327 ±0.011 0.021 ±0.006 7.0 ±1.3 0.047 ±0.014 0.498 ±0.014 0.042 ±0.009
+> Text-only retrieval (tier 1, ranked)
+> Cosine 6.4 ±0.6 0.054 ±0.005 0.305 ±0.002 0.010 ±0.001 6.9 ±0.7 0.049 ±0.006 0.493 ±0.005 0.031 ±0.003 TF-IDF 3.0 ±0.2 0.017 ±0.002 0.277 ±0.002 0.004 ±0.000 3.1 ±0.4 0.020 ±0.003 0.452 ±0.004 0.014 ±0.001 BM25 4.0 ±0.3 0.022 ±0.002 0.280 ±0.002 0.005 ±0.000 3.4 ±0.5 0.024 ±0.004 0.455 ±0.004 0.015 ±0.002
+> Popularity, disease-blind control (tier 1, ranked)
+> Popularity 14.9 ±1.5 0.094 ±0.010 0.354 ±0.005 0.018 ±0.002 15.0 ±1.0 0.096 ±0.008 0.570 ±0.009 0.065 ±0.005
+> Needs a curated HPO profile (tier 2, ranked)
+> HPO overlap 13.0 ±0.7 0.111 ±0.006 0.369 ±0.006 0.036 ±0.003 14.2 ±1.4 0.111 ±0.011 0.579 ±0.013 0.093 ±0.009 Network RWR 10.7 ±0.7 0.087 ±0.006 0.355 ±0.005 0.031 ±0.002 12.2 ±1.1 0.094 ±0.009 0.560 ±0.010 0.076 ±0.007 Phen2Gene 11.1 ±0.9 0.089 ±0.008 0.358 ±0.008 0.033 ±0.004 12.2 ±1.0 0.096 ±0.009 0.559 ±0.011 0.075 ±0.008 GADO 5.6 ±0.5 0.037 ±0.005 0.305 ±0.004 0.010 ±0.001 5.1 ±0.7 0.033 ±0.006 0.487 ±0.008 0.027 ±0.003
+> Memorized knowledge, unverifiable zero-shot (tier 3, not ranked) Phenolyzer ⋆14.9 ±0.9 0.120 ±0.007 0.409 ±0.008 0.058 ±0.005 15.6 ±1.3 0.123 ±0.009 0.608 ±0.011 0.116 ±0.009 GPT-4o ⋆15.8 ±0.6 0.145 ±0.006 0.424 ±0.007 0.079 ±0.005 13.4 ±0.7 0.131 ±0.007 0.589 ±0.005 0.108 ±0.006
+
+Table 1: Settings 1 and 2. Mean ±95% CI over 10 repeated holdouts, each a different random 17 -disease split; all metrics higher-is-better ( ↑). Bold = best, underline = second among ranked methods. ⋆ Phenolyzer and GPT-4o may already hold the held-out disease’s genes in a curated database or in pretraining, so they are shown for reference and not ranked. itself a meaningful ranking. We therefore group compara-tors by what each is permitted to consult about the held-out target and rank only within a group. The resulting three tiers order methods by reliance on curated knowledge, which inversely tracks our confidence in their zero-shot validity (input mappings in Appendix G). Access is assessed per set-ting, so a method’s tier changes when a setting withholds more (Settings 3 and 4). Tier 1 consults no curated per-gene or per-disease database and mirrors our model’s inputs: TF-IDF (Salton and Buckley 1988), BM25 (Robertson and Zaragoza 2009), and cosine similarity between gene and dis-ease embeddings, plus a popularity prior estimated on the training diseases. Because our positives are each disease’s top genes by association evidence, this prior approximates a marginal of the label-generating process: it estimates how often a gene is labelled positive for any disease. It therefore bounds what study bias alone can deliver. Tier 2 needs no seed genes but does require a manually curated HPO profile for the target disease: HPO phenotype overlap (Köhler et al. 2021), an HPO-seeded network random walk (Köhler et al. 2008), Phen2Gene (Zhao et al. 2020), and GADO (Deelen et al. 2019). These are verifiable zero-shot competitors, with the caveat that HPO annotations reflect historical study bias. 
+
+Tier 3 cannot be certified zero-shot because it has uncontrol-lable access to established associations: Phenolyzer (Yang, Robinson, and Wang 2015), which maps the disease name against curated databases, and GPT-4o (Hurst et al. 2024), prompted at temperature 0 to rank genes from the clinical description. We cannot hold our test diseases out of their corpora, so we report this tier as a memorized-knowledge reference rather than ranking it. 
+
+4.4 Ablation Studies 
+
+Each ablation alters one component while holding the train-ing data, bagging, and objective fixed (Table 1; Appendix E). Three of them cross the two mechanisms the model relies on. 
+
+No disease conditioning zeroes the disease embedding, so the query reduces to the shared bias bq : one learned query for every disease, which is exactly attention-based MIL (Ilse, Tomczak, and Welling 2018); zero-shot FE@1% falls from 
+
+16 .7× to 11 .3×. The bi-encoder keeps our bag objective and bilinear scorer but removes the within-bag softmax coupling, training each gene with an independent dot-product objec-tive. By Lemma 1 the bi-encoder and the full model share an inference-time function class and differ only in training, so their gap ( 16 .7× vs. 11 .2× zero-shot FE@1%) isolates the bag mechanism itself. Mean-pooling removes both. No hard-negative mining instead draws all sparse-bag genes from background rather than from other diseases’ positives. Every ablation underperforms the full model across all four metrics and both disease settings. The three architectural ab-lations separate from it by wide margins; hard-negative min-ing is the subtler of the four, costing little at the head of the ranking but separating clearly on zero-shot AUPRC ( 0.098 
+
+vs. 0.080 ) and on cross-disease specificity (Fig. 3). With the scorer held fixed, replacing the bag-contrastive objec-tive with per-gene PU cross-entropy changes accuracy only slightly, and in either direction (Appendix F). But the cross-attention scorer has no per-gene variant at all, since attention is defined over a set. Bagging is therefore an architectural requirement. 5 Results & Discussion 
+
+Seen and unseen diseases (Settings 1 and 2). Setting 1 evaluates prioritization for well-studied diseases with known disease-associated genes, whereas Setting 2 tests strict zero-shot generalization to new diseases. On our primary metric, top-1% fold-enrichment (FE@1%), our model attains the highest point estimate of any method in both settings, in-cluding tier 3. In the zero-shot setting (Setting 2) it reaches 
+
+16 .7× enrichment, above Phenolyzer ( 15 .6×), HPO overlap (14 .2×) and GPT-4o ( 13 .4×); the popularity prior ( 15 .0×)sits within our interval and is addressed below. On seen dis-eases (Setting 1) the enrichment rises to 24 .5×. Among ver-ifiable methods (Tiers 1 and 2) it leads R@100 and AUPRC in the zero-shot setting and places a close second on NDCG, where curated HPO overlap marginally exceeds it ( 0.579 
+
+vs. 0.574 , overlapping intervals). On Setting 1 it ranks first across all four metrics. The two Tier-3 tools attain slightly higher zero-shot AUPRC (Phenolyzer 0.116 , GPT-4o 0.108 
+
+vs. ours 0.098 ), but they consult resources we deliberately forgo, cannot be certified zero-shot, and are surpassed on both the primary FE@1% metric and on seen diseases. 
+
+Separation from the popularity prior. The popularity prior ignores the disease entirely and ranks genes by how often they appear as positives across training diseases. It is strong here because it is fitted to our label source: Open Targets evidence favours well-studied genes, so the same genes top many diseases’ lists. At 15 .0× FE@1% its mean sits inside our 16 .7±1.1 interval, but compared holdout by holdout ours is higher in 9/10 (paired Wilcoxon p=0 .002 ). On Recall@100, a stricter shortlist than FE@1% ( 100 genes rather than 176 ), ours is higher in all 10 (p=0 .001 ), with a disease-level margin of +0 .023 (95% cluster-bootstrap inter-val [0 .002 , 0.044] ). It also leads on every other head-of-list metric (R@10, R@50, MRR; Appendix I). The separation is decisive on the whole-list ranking. Zero-shot AUPRC is 
+
+0.098 ± 0.009 against 0.065 ± 0.005 , and on seen diseases 
+
+0.105 ± 0.007 against 0.018 ± 0.002 ; the intervals do not overlap in either setting, ours is higher in all 10 paired holdouts ( p=0 .001 ), and the disease-level margin is +0 .027 [0 .008 , 0.048] (Appendix C). This disease-blind prior emits one ranking for every disease by construction, whereas ours emits distinct rankings that recover disease-appropriate bi-ology (shown below; Appendix J), and it stays 2.8–7.7×
+
+enriched among equally unstudied genes, where the prior is at chance (Appendix M). A gene linked to no training disease scores zero under the prior however well its mechanism is known; ours ranks it from text (Settings 3 and 4). 
+
+The rankings are disease-specific. Two controls, both in-dependent of the accuracy intervals, show the model reads the disease text rather than emitting one global gene prior. Shuf-fling the disease-text assignment lowers zero-shot AUPRC from 0.098 to 0.075 (one-sided empirical p < 0.001 over 
+
+1000 derangements). And across the 17 holdout diseases the model’s top-100 lists overlap at a mean Jaccard of only 0.21 ;ablating hard-negative mining raises this to 0.33 . Fig. 3 shows overlap low off-diagonal but high between related diseases such as cancers. 
+
+Figure 3: Pairwise top-100 Jaccard overlap between the ranked gene lists the proposed model produces for each pair of the 17 holdout diseases. 
+
+The rankings recover disease-appropriate biology. For each held-out disease, top-1% gene shortlist for over-representation of Gene Ontology (GO) terms and pathways against all the genes (hypergeometric test) the recovered terms match the disease. Clustering each disease’s GO en-richment profile groups the holdout diseases into coherent classes, with the selected terms enriched 3.4× more in their own class than in others (Fig. 4). Every disease is ranked over the same gene annotations, so enrichment that differs by disease reflects the disease conditioning rather than the annotations themselves. 
+
+Figure 4: Enrichment of the top-1% predicted genes across the 17 holdout diseases. Rows are the most differentially enriched GO terms and pathways; colour is fold-enrichment standardized across diseases. 
+
+Generalization to unseen genes (Settings 3 and 4). Set-tings 3 and 4 withhold a random 10% of genes from every training bag (full results in Appendix E). This gene hold-out does not restrict every method equally. For our model, the held-out genes’ embeddings are never an input during training. The popularity prior, in contrast, still scores each held-out gene by its frequency as a positive across training diseases, and the reference-tier methods likewise retain their annotations for these genes. As a result, the popularity prior scores higher on top-1% enrichment in both settings ( 25 .0×
+
+and 16 .6× against our 20 .6× and 15 .7×), while our model leads on AUPRC by 3.0× and 3.4×. Among fairly compara-ble methods, our model produces the most enriched shortlists in both settings, indicating that the disease-conditioned at-tention transfers to gene representations it never trained on rather than memorizing gene identities. 
+
+Robustness of the zero-shot result. Five further analyses, each on the ten reported holdouts unless stated, support the reading above. Names removed: retraining with gene sym-bols stripped from the gene text and disease names stripped from the disease text leaves FE@1% unchanged ( 16 .6× vs. 
+
+16 .6× for the matched control) and keeps 96% of AUPRC, still above the popularity prior (Appendix S). Disease fam-ilies held out: holding out each disease together with its whole Open Targets disease family keeps 89% of FE@1% (14 .9×; cosine 7.1×), and AUPRC stays significantly above the popularity prior on the same splits (Appendix U). Label depth: from 50 to 300 labelled positives per disease, FE@1% stays at or above 14 .4× and the model beats cosine similarity on at least 37 of 47 diseases at every depth (Appendix V). 
+
+Pleiotropy: injecting true positives into the hard negatives lowers accuracy monotonically, as Proposition 2 predicts (Appendix T). Gene-level attention: on held-out diseases, labelled positives receive 2.5× the median unlabelled gene’s attention, and 1.5× more under their own disease’s query than under other diseases’ queries; for held-out developmen-tal and epileptic encephalopathy, 19 of the top 20 genes are known disease genes (Appendix X). 
+
+# 6 Conclusion 
+
+We introduced NovaRank, a disease-conditioned cross-attention model that prioritizes genes for diseases it has never seen, from a free-text clinical description alone. The novel “bag-of-genes” formulation is what makes this architecture trainable, and we ground it both theoretically and empiri-cally. Across four evaluation settings NovaRank leads every method whose zero-shot status can be verified on whole-list ranking, and matches the best of them at the head of the list. The stronger prioritizers reach their accuracy by consulting curated knowledge bases or by memorizing known disease-gene associations, which is what makes their zero-shot per-formance impossible to verify. Our rankings are disease-specific: the top-ranked genes carry biology appropriate to each disease. Ablating disease conditioning, cross-attention, or hard-negative mining degrades performance in every set-ting, supporting each design choice, and the result holds with gene and disease names removed, with whole disease fami-lies held out, and across label depths. 
+
+Limitations and future work. Our results come from a corpus of 47 diseases, which bounds both accuracy and sta-tistical power (Appendix D). The 47 diseases span the main therapeutic areas, and holding out whole disease families keeps 89% of the zero-shot enrichment. The current method is not tied to that set, and we expect the model to learn better when the corpus is extended. Currently, attributes of genes are provided using textual descriptions, whereas expression atlases, loss-of-function intolerance scores, Copy Number Variants and GWAS statistics carry mechanism information that the current description does not possess. Extending the scorer to accept these alongside text is our immediate future step. We also score genes independently, ignoring the inter-actions captured by protein-interaction networks, regulatory networks and knowledge graphs. Finally, we withheld cu-rated disease-gene knowledge in order to make the zero-shot claim verifiable. In deployment, however, a system should use all available knowledge, pairing the text scorer with cu-rated evidence wherever it exists. 
+
+# Acknowledgments 
+
+CJG acknowledges the Melbourne Research Scholarship. This work was supported by the Australian Research Coun-cil (ARC DP210101135) and a National Health and Medical Research Council Synergy Grant (NHMRC GA202712). 
+
+# References 
+
+Ashburner, M.; Ball, C. A.; Blake, J. A.; Botstein, D.; But-ler, H.; Cherry, J. M.; Davis, A. P.; Dolinski, K.; Dwight, S. S.; Eppig, J. T.; et al. 2000. Gene ontology: tool for the unification of biology. Nature genetics , 25(1): 25–29. Bekker, J.; and Davis, J. 2020. Learning from positive and unlabeled data: A survey. Machine learning , 109(4): 719– 760. Benjamini, Y.; and Hochberg, Y. 1995. Controlling the false discovery rate: a practical and powerful approach to multiple testing. Journal of the Royal statistical society: series B (Methodological) , 57(1): 289–300. Chen, J.; Bardes, E. E.; Aronow, B. J.; and Jegga, A. G. 2009. ToppGene Suite for gene list enrichment analysis and candi-date gene prioritization. Nucleic acids research , 37(suppl_2): W305–W311. Deelen, P.; van Dam, S.; Herkert, J. C.; Karjalainen, J. M.; Brugge, H.; Abbott, K. M.; van Diemen, C. C.; van der Zwaag, P. A.; Gerkes, E. H.; Zonneveld-Huijssoon, E.; et al. 2019. Improving the diagnostic yield of exome-sequencing by predicting gene–phenotype associations using large-scale gene expression analysis. Nature communications , 10(1): 2837. Gamage, C. J.; Xia, Y.; Rupasinghe, R.; Senevirathne, S.; Senanayake, D.; Malepathirana, T.; Hevapathige, A.; Cor-bett, M.; O’Brien, T. J.; Petrou, S.; et al. 2026. Knowledge Inclusive Machine Learning for Disease Gene Prioritisation. 
+
+bioRxiv , 2026–04. Haynes, W. A.; Tomczak, A.; and Khatri, P. 2018. Gene annotation bias impedes biomedical research. Scientific re-ports , 8(1): 1362. Huang, K.; Chandak, P.; Wang, Q.; Havaldar, S.; Vaid, A.; Leskovec, J.; Nadkarni, G. N.; Glicksberg, B. S.; Gehlenborg, N.; and Zitnik, M. 2024. A foundation model for clinician-centered drug repurposing. Nature Medicine , 30(12): 3601– 3613. Hurst, A.; Lerer, A.; Goucher, A. P.; Perelman, A.; Ramesh, A.; Clark, A.; Ostrow, A.; Welihinda, A.; Hayes, A.; Rad-ford, A.; et al. 2024. Gpt-4o system card. arXiv preprint arXiv:2410.21276 .Ilse, M.; Tomczak, J.; and Welling, M. 2018. Attention-based deep multiple instance learning. In International conference on machine learning , 2127–2136. PMLR. Järvelin, K.; and Kekäläinen, J. 2002. Cumulated gain-based evaluation of IR techniques. ACM Transactions on Informa-tion Systems (TOIS) , 20(4): 422–446. Karpukhin, V.; Oguz, B.; Min, S.; Lewis, P.; Wu, L.; Edunov, S.; Chen, D.; and Yih, W.-t. 2020. Dense passage retrieval for open-domain question answering. In Proceedings of the 2020 conference on empirical methods in natural language processing (EMNLP) , 6769–6781. Kim, J.; Wang, K.; Weng, C.; and Liu, C. 2024. Assessing the utility of large language models for phenotype-driven gene prioritization in the diagnosis of rare genetic disease. The American Journal of Human Genetics , 111(10): 2190–2202. Kingma, D. P.; and Ba, J. 2014. Adam: A method for stochas-tic optimization. arXiv preprint arXiv:1412.6980 .Köhler, S.; Bauer, S.; Horn, D.; and Robinson, P. N. 2008. Walking the interactome for prioritization of candidate dis-ease genes. The American Journal of Human Genetics , 82(4): 949–958. Köhler, S.; Gargano, M.; Matentzoglu, N.; Carmody, L. C.; Lewis-Smith, D.; Vasilevsky, N. A.; Danis, D.; Balagura, G.; Baynam, G.; Brower, A. M.; et al. 2021. The human phenotype ontology in 2021. Nucleic acids research , 49(D1): D1207–D1217. Köksal, R.; Fritz, A.; Kumar, A.; Schmidts, M.; Tran, V. D.; and Backofen, R. 2026. DisGeneFormer: Precise Disease Gene Prioritization by Integrating Local and Global Graph Attention. bioRxiv , 2026–03. Kolosov, N.; Daly, M. J.; and Artomov, M. 2021. Prioriti-zation of disease genes from GWAS using ensemble-based positive-unlabeled learning. European Journal of Human Genetics , 29(10): 1527–1535. Martin, A. R.; Williams, E.; Foulger, R. E.; Leigh, S.; Daugh-erty, L. C.; Niblock, O.; Leong, I. U.; Smith, K. R.; Gerasi-menko, O.; Haraldsdottir, E.; et al. 2019. PanelApp crowd-sources expert knowledge to establish consensus diagnostic gene panels. Nature genetics , 51(11): 1560–1565. Moreau, Y.; and Tranchevent, L.-C. 2012. Computational tools for prioritizing candidate genes: boosting disease gene discovery. Nature Reviews Genetics , 13(8): 523–536. Nelson, M. R.; Tipney, H.; Painter, J. L.; Shen, J.; Nicoletti, P.; Shen, Y.; Floratos, A.; Sham, P. C.; Li, M. J.; Wang, J.; et al. 2015. The support of human genetic evidence for approved drug indications. Nature genetics , 47(8): 856–860. Ochoa, D.; Hercules, A.; Carmona, M.; Suveges, D.; Baker, J.; Malangone, C.; Lopez, I.; Miranda, A.; Cruz-Castillo, C.; Fumis, L.; et al. 2023. The next-generation Open Tar-gets Platform: reimagined, redesigned, rebuilt. Nucleic acids research , 51(D1): D1353–D1359. Oliver, S. 2000. Guilt-by-association goes global. Nature ,403(6770): 601–602. Rahaie, Z.; Alinejad-Rokny, H.; et al. 2023. DeepGenePrior: A deep learning model for prioritizing genes affected by copy number variants. PLOS Computational Biology , 19(7): e1011249. Ratajczak, F.; Joblin, M.; Hildebrandt, M.; Ringsquandl, M.; Falter-Braun, P.; and Heinig, M. 2023. Speos: an ensemble graph representation learning framework to predict core gene candidates for complex diseases. Nature Communications ,14(1): 7206. Reimers, N. 2019. Sentence-bert: Sentence embed-dings using siamese bert-networks. arXiv preprint arXiv:1908.10084 .Richards, S.; Aziz, N.; Bale, S.; Bick, D.; Das, S.; Gastier-Foster, J.; Grody, W. W.; Hegde, M.; Lyon, E.; Spector, E.; et al. 2015. Standards and guidelines for the interpretation of sequence variants: a joint consensus recommendation of the American College of Medical Genetics and Genomics and the Association for Molecular Pathology. Genetics in medicine , 17(5): 405–423. Robertson, S.; and Zaragoza, H. 2009. The probabilistic relevance framework: BM25 and beyond , volume 4. Now Publishers Inc. Saito, T.; and Rehmsmeier, M. 2015. The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets. PloS one , 10(3): e0118432. Salton, G.; and Buckley, C. 1988. Term-weighting ap-proaches in automatic text retrieval. Information processing & management , 24(5): 513–523. Salzberg, S. L. 2018. Open questions: How many genes do we have? Schulte-Sasse, R.; Budach, S.; Hnisz, D.; and Marsico, A. 2021. Integration of multiomics data with graph convolu-tional networks to identify new cancer genes and their asso-ciated molecular mechanisms. Nature Machine Intelligence ,3(6): 513–526. Stoeger, T.; Gerlach, M.; Morimoto, R. I.; and Nunes Amaral, L. A. 2018. Large-scale investigation of the reasons why potentially important genes are ignored. PLoS biology , 16(9): e2006643. Tranchevent, L.-C.; Ardeshirdavani, A.; ElShal, S.; Alcaide, D.; Aerts, J.; Auboeuf, D.; and Moreau, Y. 2016. Candidate gene prioritization with Endeavour. Nucleic acids research ,44(W1): W117–W121. Vaswani, A.; Shazeer, N.; Parmar, N.; Uszkoreit, J.; Jones, L.; Gomez, A. N.; Kaiser, Ł.; and Polosukhin, I. 2017. Attention is all you need. Advances in neural information processing systems , 30. Vitsios, D.; and Petrovski, S. 2020. Mantis-ml: disease-agnostic gene prioritization from high-throughput genomic screens by stochastic semi-supervised learning. The Ameri-can Journal of Human Genetics , 106(5): 659–678. Wang, W.; Wei, F.; Dong, L.; Bao, H.; Yang, N.; and Zhou, M. 2020. Minilm: Deep self-attention distillation for task-agnostic compression of pre-trained transformers. Advances in neural information processing systems , 33: 5776–5788. Wu, C.; MacLeod, I.; and Su, A. I. 2013. BioGPS and MyGene. info: organizing online, gene-centric information. 
+
+Nucleic acids research , 41(D1): D561–D565. Xiong, L.; Xiong, C.; Li, Y.; Tang, K.-F.; Liu, J.; Bennett, P.; Ahmed, J.; and Overwijk, A. 2020. Approximate near-est neighbor negative contrastive learning for dense text re-trieval. arXiv preprint arXiv:2007.00808 .Yang, H.; Robinson, P. N.; and Wang, K. 2015. Phenolyzer: phenotype-based prioritization of candidate genes for human diseases. Nature methods , 12(9): 841–843. Zhao, M.; Havrilla, J. M.; Fang, L.; Chen, Y.; Peng, J.; Liu, C.; Wu, C.; Sarmady, M.; Botas, P.; Isla, J.; et al. 2020. Phen2Gene: rapid phenotype-driven gene prioritiza-tion for rare diseases. NAR genomics and Bioinformatics ,2(2): lqaa032. Zolotareva, O.; and Kleine, M. 2019. A survey of gene pri-oritization tools for mendelian and complex human diseases. 
+
+Journal of integrative bioinformatics , 16(4): 20180069. Appendix A Proofs 
+
+Proof of Proposition 1. For B = {g1}, a(B)1 =softmax i∈{ 1}(s1) = exp( s1)/ exp( s1) = 1 , independent of s1 and hence of Wq , Wk. Then z = a(B)1 v1 = v1, so 
+
+π(B | d) = σ(w⊤ψ(v1) + c) depends on θ only through 
+
+Wv and the head; its gradient with respect to Wq , Wk is identically zero. 
+
+Proof of Proposition 2. (i) is immediate from Eqs. (6)–(7): 
+
+B+ 
+
+> d
+
+’s k+ positive slots are sampled from Pd by defini-tion, and B− 
+
+> d
+
+’s k+ hard-negative slots are sampled from S  
+
+> d′̸=d
+
+Pd′ \ P d, which excludes Pd by construction; the re-maining b − k+ slots of both bags are drawn from the same background pool Ud = G \ P d, also disjoint from Pd.For (ii), since Pd ⊆ P ⋆d , each of the k+ positive draws in B+ 
+
+> d
+
+is a true positive with certainty, contributing ex-actly k+ to E[|B+ 
+
+> d
+
+∩ P ⋆d |]. The background slots in B+
+
+> d
+
+and B− 
+
+> d
+
+are drawn from the identical distribution over Ud
+
+and so contribute equal expected true positives to both sides, cancelling in the difference. The k+ hard-negative slots of 
+
+B− 
+
+> d
+
+are drawn without replacement from Hd; each slot is nonetheless marginally uniform over Hd, so by linearity of expectation they contribute k+ qd true positives. The dif-ference is therefore k+ − k+qd = k+(1 − qd) ≥ 0, with equality only when qd=1 . Assumption 1 does not enter the expectation; it keeps the common background contribution, and hence the variance it adds to both bags, small relative to this gap. Pleiotropic genes, with true links to more than one disease, enter only through qd: they can add true positives to B− 
+
+> d
+
+’s hard-negative slots but never remove the k+ certain ones from B+ 
+
+> d
+
+, so the gap can shrink but cannot change sign, and it vanishes only at qd=1 .
+
+Proof of Lemma 1. Write si = ⟨q, ki⟩/√dk for the logit of gene gi under query q = Wq xd + bq ; this depends only on 
+
+d and gi, not on which bag gi was sampled into. For any bag B, a(B) 
+
+> i
+
+= exp( si)/Z B with ZB = P 
+
+> j∈B
+
+exp( sj ) > 0
+
+a common constant across i ∈ B, so a(B) 
+
+> i
+
+≥ a(B) 
+
+> j
+
+⇐⇒ 
+
+exp( si) ≥ exp( sj ) ⇐⇒ si ≥ sj , since exp( ·) is strictly increasing and ZB cancels. So argsort ↓ over a(B) 
+
+> i
+
+and over si
+
+agree on B; the second equality in Eq. (11) then follows since 
+
+si = ⟨Wq xd + bq , Wkei⟩/√dk is that inner product times the positive constant 1/√dk. Now take gi, g j ∈ B ∩ B′ with 
+
+B̸ = B′: the logits si, s j are the same real numbers in either bag, so a(B) 
+
+> i
+
+≥ a(B) 
+
+> j
+
+⇐⇒ si ≥ sj ⇐⇒ a(B′) 
+
+> i
+
+≥ a(B′) 
+
+> j
+
+,even though ZB̸ = ZB′ and the absolute values a(B)
+
+> i
+
+̸ = a(B′)
+
+> i
+
+may differ. The pairwise order does not depend on |B|.
+
+# B Full Algorithm 
+
+Algorithm 1: Disease-conditioned cross-attention MIL 
+
+Require: universe G; positives {P d}, unlabeled Ud = G \ Pd; frozen encoder ϕ; texts {Td}, {Tg }
+
+Require: M bags/disease, bag size b, ratio ρ, margin m 
+
+> 1:
+
+xd ← ϕ(Td), eg ← ϕ(Tg ) {precompute; ϕ frozen}  
+
+> 2:
+
+init θ={Wq , bq , Wk, Wv , ψ, w, c }; k+ ← ⌈ ρb ⌉ 
+
+> 3:
+
+def Attend (d, B ): q=Wq xd+bq ;
+
+si=⟨q, Wkei⟩/√dk; return ai=softmax i(si) 
+
+> 4:
+
+def BagStat (d, B ): a=Attend (d, B );
+
+z= P 
+
+> i
+
+aiWv ei; return σ(w⊤ψ(z)+ c) 
+
+> 5:
+
+Training  
+
+> 6:
+
+repeat  
+
+> 7:
+
+ℓ ← 0 
+
+> 8:
+
+for disease d in a minibatch, ×M bag pairs do  
+
+> 9:
+
+B+ ← k+ pos. ∼ P d, b−k+ bkg. ∼ U d {dense}  
+
+> 10:
+
+B− ← k+ hard neg. ∼ S 
+
+> d′̸=d
+
+Pd′ \P d, b−k+ bkg. 
+
+∼ U d {HNM}  
+
+> 11:
+
+π+ ← BagStat (d, B +), π− ← BagStat (d, B −) 
+
+> 12:
+
+ℓ ← ℓ + [ π− − π+ + m ]+ {Eq. (9)}  
+
+> 13:
+
+end for  
+
+> 14:
+
+θ ← Adam (θ, ∇θ ℓ) {projections + head; ϕ frozen}  
+
+> 15:
+
+until converged  
+
+> 16:
+
+Inference (rank all genes for query disease d) 
+
+> 17:
+
+{ai}Ni=1 ← Attend (d, G) {whole universe as one bag}  
+
+> 18:
+
+return ranking argsort ↓i ai {Eq. (10)} 
+
+# C Statistical Protocol 
+
+All tabulated values are mean ± a 95% Student-t confidence interval over the K=10 repeated holdouts, with half-width 
+
+t0.975 ,K −1 s/ √K and s the across-run standard deviation. Because those holdouts draw their diseases from a com-mon pool of 47 and overlap across runs, they are correlated ,and these intervals should be read as indicative rather than as an exact test. We therefore add two paired analyses. Per holdout , every method is scored on the same ten splits, and a one-sided paired Wilcoxon signed-rank test over the ten split-level means asks how consistently the model is ahead. 
+
+Per disease , a cluster bootstrap resamples the held-out dis-eases as the independent unit rather than the correlated runs (10 4 resamples), after aggregating to one value per unique held-out disease (all 47 diseases appear in at least one run’s holdout). Table 2 reports both against the popularity prior in Setting 2. The model is also ahead of every ranked baseline on FE@1% in at least 9 of 10 holdouts. Against the popular-ity prior the disease-level margin is +0 .023 [0 .002 , 0.044] 
+
+on Recall@100 and +0 .027 [0 .008 , 0.048] on AUPRC, both excluding zero; on FE@1% it is +1 .1× [−1.2, 3.5] , posi-tive but not separated at the disease level, so our head-of-list claim against the prior rests on the per-holdout test and on Recall@100. We also use two further controls: a text-shuffle per-mutation test ( 1000 derangements of the disease-text as-signment, one-sided empirical p) and hypergeometric over-representation with Benjamini–Hochberg correction (Ben-Metric Holdouts ahead ( p) Disease-level margin [95% CI] FE@1% 9/10 (0.002) +1 .1 [ −1.2, 3.5]       
+
+> R@100 10/10 (0.001) +0 .023 [0 .002 ,0.044]
+> AUPRC 10/10 (0.001) +0 .027 [0 .008 ,0.048]
+
+Table 2: Paired Setting-2 comparison against the popularity prior. Holdouts in which NovaRank scores higher, with the one-sided Wilcoxon p over the ten holdouts, and the disease-level cluster-bootstrap margin. All three per-holdout tests remain at p ≤ 0.04 after Holm correction over the full family of baselines and metrics. jamini and Hochberg 1995) for the enrichment analysis (back-ground = the 17 ,644 -gene universe). 
+
+Model selection and evaluation use disjoint seeds. 
+
+Training hyperparameters were fixed by a grid search on one set of repeated holdouts, and all reported results are computed on ten further random splits never used for se-lection; the estimates are therefore unbiased with respect to hyperparameter selection, though they remain conditioned on a single 47 -disease corpus. At the tuned configuration the general-domain MiniLM and the biomedical PubMedBERT encoders were within noise of one another (grid zero-shot AUPRC 0.113 vs. 0.110 ); we adopt MiniLM for the leakage argument of Sec. 3.2 rather than on accuracy grounds. Cu-rated baselines (HPO overlap, HPO-seeded network RWR, Phen2Gene, GADO, Phenolyzer) are run with their published tools at default parameters, given each disease’s HPO-term profile or name; the GPT-4o protocol is given in full in Ap-pendix O. 
+
+# D Extended Limitations 
+
+Statistical power. The disease set is limited ( 47 diseases; 
+
+30 training, 17 held out). The repeated holdouts draw from one corpus and overlap across runs. The 47 diseases span the main therapeutic areas; extending the hierarchical Open Targets list mostly adds sub-types of these diseases rather than new areas. 
+
+Heterogeneous per-disease advantage. The small aver-age margin over the popularity prior masks a strongly bi-modal per-disease pattern. The zero-shot advantage is large and positive for text-informative, highly polygenic diseases (major depressive disorder, developmental and epileptic en-cephalopathy, type 2 diabetes) and small-to-negative for a few popularity-dominated cohorts; the model exceeds the popularity prior on 27 /47 held-out diseases. 
+
+Tier 3 Baselines Phenolyzer and GPT-4o post higher whole-list AUPRC on unseen diseases (Setting 2: 0.116 and 
+
+0.108 vs. our 0.098 ), and curated HPO overlap narrowly leads on NDCG ( 0.579 vs. 0.574 ). These tools consult re-sources that a new disease does not have, and all of them are surpassed on our primary FE@1% metric. 
+
+Label provenance and residual leakage. Our positives are Open Targets association scores and not guaranteed to be independently validated causal genes. So the label set inher-its that resource’s study bias. Separately, the corpus contains a few closely related diseases: developmental and epilep-tic encephalopathy is an ontology descendant of epilepsy, amyotrophic lateral sclerosis of motor neuron disease, and Crohn’s disease and ulcerative colitis are siblings under in-flammatory bowel disease. These are potential leakage paths in runs that hold one member out while training on the other, and they also strain the disease-exclusivity idealization in Proposition 2(ii), since one member’s positives may be sam-pled as hard negatives for the other. As Proposition 2 notes, this can only shrink the dense-versus-sparse margin, never reverse it. The family holdout of Appendix U removes these paths entirely, holding each disease out together with its whole Open Targets family, and keeps 89% of the zero-shot FE@1%. 
+
+# E Additional Experiments on Performance on Genes unexposed to the model (Setting 3 and 4) 
+
+Generalization to unseen genes (Settings 3–4). To con-firm the model ranks genes by their text and learned disease compatibility rather than by memorized identity, we addi-tionally withhold a random 10% of the gene universe from every training bag (Table 3); those embeddings never en-ter training, and we score the held-out positives that fall in the withheld set. Among the methods held to the same no-curation constraints, the proposed model is the strongest on both settings: on Setting 3 (seen disease, unseen gene) its top 
+
+1% is 20 .6× enriched (AUPRC 0.087 ), and on the hardest Setting 4 (unseen disease and unseen gene) it again leads that group on both FE@1% ( 15 .7×) and AUPRC ( 0.044 ). Absolute numbers are naturally lower when the disease and the gene are both new, and the knowledge tools that have already seen the withheld gene rank higher there; that the cross-attention still tops every information-restricted method on both settings is consistent with generalisation across both dimensions of the zero-shot problem. In these settings the popularity prior and the curated and memorized tiers retain the withheld gene’s annotations the model was denied, and are shown as reference. 
+
+# F More architectural ablations 
+
+Supervision vs. architecture. To test whether the gain comes from the bag-contrastive objective or the cross-attention scorer, we cross three scorers with two super-vision schemes at the tuned configuration (Table 4; one held-out split). Holding the scorer fixed, swapping the bag-contrastive objective for per-gene positive-unlabeled BCE moves accuracy only modestly and in either direction (MLP-interaction 0.100 → 0.086 ; bi-encoder 0.052 → 0.072 ); the contrastive bag objective is therefore not itself the source of the advantage. Its role is to make the cross-attention scorer trainable, and that scorer reaches 0.123 , above every scorer × supervision alternative. 
+
+# G Method comparison 
+
+Table 5 classifies every comparator by what it consumes. Some methods can recall a known association, while oth-ers must infer one, and ranking both on a single list would Setting 3: Seen disease × unseen gene Setting 4: Unseen disease × unseen gene Method FE@1% ↑ R@100 ↑ NDCG ↑ AUPRC ↑ FE@1% ↑ R@100 ↑ NDCG ↑ AUPRC ↑                                                                                                                            
+
+> Proposed model and ablations
+> NovaRank (ours) 20.6 ±3.5 0.185 ±0.034 0.379 ±0.032 0.087 ±0.022 15.7 ±2.5 0.126 ±0.022 0.307 ±0.021 0.044 ±0.015
+> −hard negatives 20.2 ±3.6 0.157 ±0.029 0.298 ±0.019 0.027 ±0.008 14.7 ±2.3 0.111 ±0.019 0.278 ±0.010 0.020 ±0.006
+> −conditioning 12.4 ±2.8 0.093 ±0.021 0.269 ±0.016 0.017 ±0.008 10.5 ±1.7 0.079 ±0.016 0.260 ±0.008 0.013 ±0.006
+> −bi-encoder 14.7 ±2.7 0.098 ±0.025 0.275 ±0.014 0.017 ±0.005 10.8 ±2.0 0.071 ±0.017 0.263 ±0.013 0.012 ±0.005
+> −mean-pool 10.1 ±1.9 0.081 ±0.018 0.253 ±0.014 0.013 ±0.006 8.4 ±1.9 0.061 ±0.020 0.250 ±0.013 0.012 ±0.006
+> Text-only retrieval (tier 1, ranked)
+> Cosine 7.4 ±1.0 0.055 ±0.008 0.239 ±0.008 0.008 ±0.001 7.3 ±1.5 0.055 ±0.014 0.242 ±0.009 0.008 ±0.002 TF-IDF 4.0 ±0.7 0.028 ±0.006 0.218 ±0.006 0.003 ±0.001 3.6 ±0.6 0.024 ±0.005 0.219 ±0.007 0.003 ±0.002 BM25 4.4 ±0.7 0.030 ±0.006 0.219 ±0.007 0.004 ±0.001 3.9 ±0.5 0.025 ±0.005 0.221 ±0.008 0.004 ±0.002
+> Retains the withheld gene’s annotations (not ranked) Popularity 25.0 ±3.9 0.169 ±0.034 0.335 ±0.024 0.029 ±0.009 16.6 ±2.0 0.112 ±0.017 0.283 ±0.011 0.013 ±0.003 HPO overlap 16.2 ±1.8 0.133 ±0.016 0.307 ±0.013 0.039 ±0.008 15.9 ±2.6 0.125 ±0.020 0.326 ±0.025 0.048 ±0.013 Network RWR 14.4 ±2.0 0.108 ±0.017 0.296 ±0.015 0.034 ±0.009 13.6 ±2.4 0.107 ±0.021 0.301 ±0.021 0.036 ±0.010 Phen2Gene 14.7 ±2.3 0.121 ±0.020 0.291 ±0.018 0.030 ±0.008 13.6 ±2.0 0.112 ±0.019 0.295 ±0.019 0.031 ±0.009 GADO 6.0 ±1.0 0.039 ±0.005 0.235 ±0.008 0.007 ±0.002 6.3 ±1.1 0.048 ±0.010 0.240 ±0.007 0.007 ±0.002 Phenolyzer 17.4 ±1.8 0.145 ±0.015 0.349 ±0.014 0.061 ±0.007 17.0 ±2.5 0.142 ±0.020 0.350 ±0.024 0.064 ±0.015 GPT-4o 18.9 ±1.6 0.174 ±0.013 0.360 ±0.019 0.081 ±0.011 17.1 ±1.7 0.158 ±0.018 0.349 ±0.026 0.071 ±0.014
+
+Table 3: Settings 3 and 4 (unseen gene) with run-level uncertainty (mechanism-only). Genes hidden from every training bag; we rank the true disease-genes that fall in the hidden set. Mean ±95% CI over 10 repeated holdouts. Bold = best and underline = second among the ranked information-restricted methods (tier 1 without the popularity prior). On these settings the popularity prior and the curated and memorized tiers are held as reference, because each retains the withheld gene’s annotations the model was denied. Table 4: Supervision × scorer at the tuned configuration (Set-ting 2 zero-shot AUPRC, one held-out split). Cross-attention has no per-gene variant (attention is defined over a set). Scorer Bag-contrastive Per-gene BCE 
+
+Cross-attention (ours) 0.123 -MLP-interaction 0.100 0.086 Bi-encoder 0.052 0.072 obscure which results are verifiably zero-shot. We therefore categorize each method by how well we can certify that it neither holds memorized associations for the test diseases nor consults databases that contain them. 
+
+Tier 1 consumes only the free-text description that exists for any disease or gene that has been clinically characterized and what the model encounters during training is control-lable. Therefore its zero-shot status is verifiable end to end. 
+
+Tier 2 reaches genes through a curated phenotype profile. It requires the disease and genes to have been phenotypi-cally characterized already, which a newly described disease has not been. Tier 3 can return the answer directly, either from a curated disease-gene database or from associations memorized during pretraining, and we cannot hold our test diseases out of either resource. Therefore tier 3 is reported as reference. 
+
+# H Alternate Encoders 
+
+Re-embedding the same mechanism-only gene and clinical disease text with alternate encoders and retraining the pro-posed model preserves the result: zero-shot AUPRC is 0.105 
+
+with PubMedBERT, 0.077 with SapBERT, and 0.052 with BGE-base (FE@1% 17 .8, 13 .5, 10 .3), against 0.098 and 
+
+16 .7× with MiniLM and 6.9× for untrained cosine similar-ity. The biomedical PubMedBERT performs comparably to the general-domain MiniLM, so the gain lies in our formula-tion rather than in domain pretraining, and MiniLM, which is unlikely to have memorized disease-gene links, loses little by being general-domain. 
+
+# I Extended Metrics for Prioritization Performance 
+
+Tables 14–17 give additional per-setting metric breakdown for every method (AUROC, MRR, median rank, and the Recall@ k grid). 
+
+# J Biological Validation 
+
+The top-1% predictions recover disease-appropriate biol-ogy despite the gene descriptions containing no explicit dis-ease information. Glutamatergic and glycinergic signalling, voltage-gated potassium channels, neurotransmitter recep-tors, and neurotransmitter reuptake are selectively enriched for developmental and epileptic encephalopathy, migraine, motor neuron disease, and ALS. Adrenergic and seroton-ergic receptor signalling is enriched for hypertension and coronary artery disease, while regulation of alpha-beta T cell activation is most strongly enriched for psoriasis and celiac disease, with weaker enrichment in melanoma. Terms were tested by hypergeometric over-representation of each dis-ease’s top-1% shortlist against the 17,644-gene background Method Disease-side input Gene / knowledge resource Verifiable zero-shot Tier                                         
+
+> Tier 1: minimal knowledge, free-text description only (ranked)
+> NovaRank (ours) +abl. disease description gene mechanism text ✓1Cosine (MiniLM) / TF-IDF / BM25 disease description gene mechanism text ✓1Popularity none (disease-blind) training-set gene freq. ✓1
+> Tier 2: needs a curated phenotype profile, phenotype-mediated (ranked)
+> HPO overlap curated HPO profile gene-HPO annotations ✓∗2Network RWR curated HPO profile HPO seeds +PPI network ✓∗2Phen2Gene curated HPO profile gene-phenotype KB ✓∗2GADO curated HPO profile gene ×HPO expr. model ✓∗2
+> Tier 3: direct disease-to-gene lookup or memorized associations (reference) Phenolyzer disease name curated disease-gene DB ×3
+> GPT-4o name / description memorized pretraining ×3
+
+Table 5: What each method consumes, and why it is ranked or held as reference. Tier 1 needs only the free-text disease description that exists even for a brand-new disease. Tier 2 reaches genes through a curated phenotype profile (a phenotype-to-gene path): it needs the disease to be phenotypically characterized but does not look up the causal gene directly. Tier 3 can return the held-out disease’s genes directly, through a curated disease-gene database (Phenolyzer) or associations memorized in pretraining (GPT-4o); its zero-shot status is therefore unverifiable, as we cannot certify the resource never saw the held-out disease. We rank tiers 1 and 2 and hold tier 3 as reference in the zero-shot setting. ∗Tier 2 is ranked but not perfectly leakage-free: HPO gene-phenotype annotations are themselves partly derived from known disease-gene links. Network RWR is run HPO-seeded, taking seeds from the curated phenotype profile rather than from known disease genes. On Settings 3 and 4 (Table 3) the popularity prior joins tier 2 and tier 3 as reference, because there it retains the held-out gene’s training associations the model was denied. with Benjamini–Hochberg correction. 
+
+# K Implementation details 
+
+The scorer uses dk=dv =256 with dropout 0.3, trained with Adam (Kingma and Ba 2014) at learning rate 3×10 −4, bag size b=50 , positive ratio ρ=0 .1, margin m=0 .2, and M =500 
+
+bag pairs per disease. This configuration was fixed by a grid search on a separate set of repeated holdouts, and every reported result is computed on ten further random splits never used for selection. 
+
+# L Configuration and Sensitivity 
+
+Table 6 lists the configuration used for every reported result and how zero-shot FE@1% responds when each setting is varied. The configuration was fixed by a grid search on hold-out seeds disjoint from the ten reported ones (Appendix C); grid values are on those selection seeds, so they are compa-rable with one another but not with Table 1 in absolute terms. Accuracy is flat over a wide range of every setting, and the chosen values sit on those plateaus. 
+
+# M Popularity-Controlled Evaluation 
+
+The signal survives inside popularity strata. We split the 17 ,644 genes into ten equal-sized strata by the prior and recomputed enrichment within each, taking the top 1% of the stratum. Because the prior is an integer count over the training diseases and most genes are never a training positive, the eight lowest strata consist entirely of genes with a popularity prior of zero: within them the prior carries no information and scores at chance, while the NovaRank model does not.                                                  
+
+> Setting Value Setting 2 FE@1% when var-ied Bag size b50 15 .7–17 .2×for b∈[10 ,50]
+> Positive ratio ρ0.116 .2–16 .7×for ρ≤0.1;
+> 15 .1×at 0.3
+> Margin m0.216 .1×vs. 13 .9×at m=0 .4†
+> Bag pairs / disease M500 12 .2,16 .4,19 .0,19 .2×for
+> M=100 –1000 †
+> Learning rate 3×10 −4above 10 −4†
+> Labelled positives |P d|150 ≥14 .4×for |P d|∈
+> [50 ,300]
+> dk=dv; dropout 256 ;0.3–
+
+Table 6: Configuration and sensitivity. † From the selection grid. Bag size: Appendix R; positive ratio: Appendix W; label depth: Appendix V. 
+
+# N Per-Disease Results 
+
+Table 18 gives the full distribution for all 47 diseases, each averaged over the runs in which it was held out. 
+
+# O GPT-4o Baseline Protocol 
+
+Protocol. Model gpt-4o , temperature 0, response format 
+
+json_object , one call per disease per variant, K = 200 
+
+genes requested. The system message is: “You are an expert medical geneticist. Given a disease, you identify the human protein-coding genes most likely to be causally associated with it, ranked by confidence, using official HGNC gene sym-bols.” The user message supplies either “Disease: ⟨name ⟩;Clinical description: ⟨description ⟩” (the disease-name vari-ant) or “Clinical description of a disease: ⟨description ⟩”,Stratum Prior (mean) Positives FE@1% model FE@1% prior 0 0.00 6.4 3.55 ±1.24 0.87 ±0.37 1 0.00 7.3 6.28 ±1.60 1.12 ±0.41 2 0.00 6.2 2.82 ±1.29 0.33 ±0.23 3 0.00 6.4 4.12 ±1.68 0.37 ±0.25 4 0.00 7.3 3.75 ±1.26 1.05 ±0.37 5 0.00 6.4 6.84 ±1.79 0.37 ±0.25 6 0.00 7.0 4.47 ±2.26 1.25 ±0.43 7 0.00 7.2 7.72 ±2.28 0.92 ±0.36 8 0.24 16.5 7.77 ±1.63 10.02 ±0.75 9 1.80 79.4 6.08 ±0.92 3.79 ±0.51 
+
+Table 7: Setting-2 enrichment computed within equal-sized popularity strata, mean ±95% CI over ten repeated holdouts. Strata 0–7 contain only genes the prior scores at zero, so every gene in them is equally unstudied. The model is 2.8 to 
+
+7.7× enriched there while the prior sits at chance, which is the result an explanation based on study bias alone cannot produce. followed by “List the K human genes most likely to be as-sociated with this disease, ranked from most to least likely. Use official HGNC gene symbols only . . . Respond ONLY as JSON . . . ” . A symbol returned at rank j is scored 
+
+(K−j+1) /K . Symbols are upper-cased and matched against our 17 ,644 -gene universe; unmatched or hallucinated sym-bols are dropped. 
+
+LLM failure modes. API queries returned a median of 230 
+
+symbols per disease (range 180 to 1,949 ), of which 26 .7% 
+
+matched our universe. Eight and six diseases respectively produced a refusal or an unparsable response and contribute an empty ranking. Only a minority of the returned symbols are usable: many do not correspond to any real gene and were removed, and some valid symbols fall outside our protein-coding universe. The effective list is therefore about 52 in-universe genes per disease. 
+
+# P Mechanism only gene description filtering 
+
+The gene-text blocklist. A pathway or Gene Ontology term is dropped if its name matches "disease | disorder | syndrome | cancer | carcinoma | tumor | tumour | neoplas | sarcoma | leukemia | leukaemia | lymphoma | melanoma | glioma | adenoma | diabet | alzheimer | parkinson | hunting-ton | amyotrophic | sclerosis | epilepsy | seizure | schizophren | depress | autism | asthma | arthritis | hepatitis | cardiomy-opathy | atheroscleros | obesity | infection | viral | prion | myocarditis | copy number variation | deletion syndrome | encephalopath ", case-insensitive, applied after truncation to the top five pathways and top ten GO terms per gene. We also verified that no disease description contains a gene symbol: searching each description for every universe symbol of at least four characters as a whole word finds none. Appendix S goes further and removes gene symbols and disease names from the inputs altogether. 
+
+# Q Data sources and compute 
+
+Data All disease descriptions, disease-gene association scores and disease identifiers come from the Open Targets Platform, retrieved on 2 April 2026 through the v4 GraphQL API. Gene annotations (symbol, full name, biotype, pathway membership aggregated from KEGG, Reactome, WikiPath-ways and PID, and Gene Ontology terms) come from My-Gene.info, retrieved the same day. The HPO gene-phenotype annotations used by the curated baselines come from the Human Phenotype Ontology release current at that date. 
+
+Gene universe. The universe is the 17 ,644 genes for which MyGene.info returned a usable annotation record at retrieval time. 
+
+Model size and compute. The scorer and head together hold three 384 × 256 projections Wq , Wk, Wv at 98 ,304 
+
+each, and a two-layer head of 32 ,768 + 128 weights. The sentence encoder is frozen and contributes no trainable pa-rameters. Each model trains in roughly 45 minutes on one Apple M-series GPU through the PyTorch MPS backend at the reported configuration, and the full reported grid is 100 
+
+models (ten holdouts × five architectures × full and gene-holdout variants), about 75 GPU-hours. The GPT-4o baseline is 94 API calls in total, two per disease, at temperature 0.
+
+# R Bag-Size Sweep 
+
+Accuracy rises from b = 2 to a maximum at b = 20 and falls away steadily to b = 200 (three random holdout seeds per bag size).                                 
+
+> bk+ρeff AUPRC FE@1%
+> Positive rate not held fixed
+> 210.50 0.058 ±0.044 11.5 ±6.2 510.20 0.072 ±0.025 13.8 ±4.4
+> Controlled curve (Positive rate held fixed)
+> 10 10.10 0.085 ±0.021 15.8 ±4.6 20 20.10 0.097 ±0.039 17.2 ±6.1 50 50.10 0.087 ±0.056 15.7 ±7.1 100 10 0.10 0.070 ±0.069 13.6 ±7.8 200 20 0.10 0.061 ±0.060 12.2 ±8.7
+
+Table 8: Setting-2 accuracy against training bag size at the tuned configuration, mean ±95% CI over three random hold-out seeds. The controlled curve holds the positive rate at exactly 0.1; the first two rows raise it to 0.5 and 0.2, because 
+
+k+ cannot fall below one. 
+
+# S Name-Stripped Inputs 
+
+A frozen encoder could in principle carry disease-gene as-sociations through names alone: the symbol SCN2A in a gene text, or the name of a disease in its query. We there-fore re-embedded the inputs with names removed and re-trained the model from scratch on the same ten holdouts. Gene texts drop the HGNC symbol (“alpha-1-B glycopro-tein is a protein-coding gene. . . ” instead of “Gene A1BG (alpha-1-B glycoprotein) is a protein-coding. . . ”), and in the strictest condition the full gene name as well, leaving only the biotype, pathways and GO terms. Disease texts drop the disease name from the template and from the body of the description. Cosine similarity is recomputed on the same stripped embeddings, so each row compares like with like. Removing gene symbols, disease names, or both leaves FE@1% unchanged ( 16 .5–17 .0× against 16 .6×) and keeps at least 96% of AUPRC. With both removed, the AUPRC mar-gin over the popularity prior is +0 .023 (disease-level 95% 
+
+interval [0 .004 , 0.043] ), close to the +0 .026 of the matched control with names present. Removing the full gene names as well, which also deletes genuine functional information (“sodium channel, voltage-gated, type II”), still keeps 91% 
+
+of FE@1% and 88% of AUPRC, and the model stays more than 2.5× above cosine similarity on the same embeddings. Names are therefore not the channel through which the model ranks genes; it ranks them by matching pathway and process annotations to the clinical description. 
+
+# T Pleiotropy Injection 
+
+Proposition 2 predicts that the expected dense-minus-sparse positive gap is k+(1 − qd), where qd is the fraction of hard negatives that are truly associated with d. We test this di-rectly by controlling qd. For each training disease we split its hard-negative pool into genes that do and do not appear in 
+
+d’s extended Open Targets association list (beyond the 150 
+
+labelled), and draw a fraction q of each sparse bag’s hard negatives from the first part. Accuracy decreases monotonically as qd increases, the ordering Eq. (8) predicts, and the paper model’s natural contamination ( qd≈0.12 ) lies between the uncontaminated (qd=0 ) and lightly contaminated ( 0.23 ) conditions. Natural pleiotropy in this corpus is therefore far from the regime in which the contrast weakens; eliminating it entirely changes FE@1% only from 16 .7× to 17 .4×.
+
+# U Disease-Family Holdouts 
+
+Random disease holdouts can place a disease in the test set while a close relative stays in training. Transfer between related diseases is the intended mechanism, but to bound how much of the result depends on it we grouped the 47 
+
+diseases into 18 families of two or three, using the Open Targets disease ontology, and held each family out as a unit, so that no disease is ever evaluated with a relative in training. Each family was held out under three seeds and compared with random holdouts over the same three seeds. Holding out whole families keeps 89% of FE@1%, 87% 
+
+of Recall@100 and 85% of AUPRC. The model beats cosine similarity on 35 of 47 diseases ( p < 10 −6), and on the same splits it stays above the popularity prior on every metric, significantly on AUPRC ( +0 .024 , disease-level 95% interval 
+
+[0 .008 , 0.042] , p < 0.001 ). The zero-shot result is therefore not carried by close relatives in training. 
+
+# V Sensitivity to Label Depth 
+
+We label each disease’s top 150 Open Targets genes as pos-itive. To test whether the result depends on that depth, we refreshed each disease’s association list to 300 genes and re-built the labels at K ∈ { 50 , 100 , 150 , 200 , 250 , 300 }, each with a fresh 80 /20 train/test split of the positives, and re-trained on the ten holdouts. Because the split is redrawn, the 
+
+K=150 row differs slightly from Table 1. The result is stable across a six-fold range of label depth. FE@1% stays at or above 14 .4× and AUPRC rises from 
+
+0.086 to 0.121 as more true genes are labelled, the expected behaviour of a positive-unlabeled ranker whose unlabelled top genes become labelled. The model’s FE@1% mean is above the popularity prior’s at every K, and it beats cosine similarity on 37 to 41 of 47 diseases throughout. The reported results therefore do not depend on the choice of K=150 .
+
+# W Sensitivity to the Positive Ratio 
+
+The positive ratio ρ sets how many labelled positives a dense bag holds ( k+ = ⌈ρb ⌉ with b=50 ). We retrained at five values on the ten holdouts. 
+
+ρ=0 .1 sits at the top of a plateau: accuracy is flat for 
+
+ρ ≤ 0.1 and declines significantly once dense bags carry more positives, consistent with Assumption 1, under which a smaller labelled fraction keeps the dense bag’s contrast against unlabelled background clean. The margin and the number of bag pairs were set on the selection grid (Table 6): 
+
+m=0 .2 beats 0.4 (16 .1× vs. 13 .9×), and accuracy plateaus from 500 bag pairs per disease ( 19 .0× vs. 19 .2× at 1000 on the selection seeds). 
+
+# X Gene-Level Attention 
+
+Every metric in this paper is computed on per-gene scores, so the evaluation already tests the attention weights directly; by Lemma 1 the weights learned on 50 -gene bags and the weights over the whole universe order genes identically. Dense and sparse bags differ only in their positive slots, so raising π(B+) over π(B−) can only be achieved by moving attention onto positives. The following statistics, computed on the held-out diseases of the ten reported runs, confirm this: 
+
+• Over the whole universe, a disease’s labelled positives receive a median 2.5× the attention of the median unla-belled gene, and more than it on all 47 diseases. 
+
+• In training-style bags ( b=50 , five positives = 10% of the slots), positives receive 30% of the attention mass, three times their uniform share, and the most-attended gene is a positive 62% of the time, against 54% for the model without disease conditioning ( 31 /47 diseases, p < 
+
+0.001 ). 
+
+• A disease’s positives receive 1.5× more attention un-der their own disease’s query than under other diseases’ queries (higher on 38 /47 diseases, p < 10 −8); without disease conditioning this ratio is 1 by construction. For held-out developmental and epileptic encephalopathy, 19 
+
+of the top 20 genes are known disease genes, led by GABA-A receptor subunits and the ion channels SCN1A, SCN2A and CACNA1A. Attention therefore operates over genes rather than words, and concentrates on each disease’s known genes. Gene / disease text FE@1% R@100 AUPRC Cosine FE AUPRC original / original 16.6 ±0.8 0.124 ±0.007 0.098 ±0.010 6.9 0.031 no symbol / original 17.0 ±1.2 0.126 ±0.009 0.096 ±0.009 7.5 0.033 original / no name 16.5 ±1.3 0.120 ±0.009 0.094 ±0.010 6.4 0.029 no symbol / no name 16.6 ±1.1 0.121 ±0.006 0.094 ±0.005 7.1 0.031 no symbol or full name / no name 15.1 ±1.5 0.112 ±0.011 0.086 ±0.010 5.9 0.027 
+
+Table 9: Setting 2 after retraining on name-stripped inputs, mean ±95% CI over the ten holdouts. The first row is a matched control retrained alongside the others. Popularity, which uses no text, scores FE@1% 14 .9, R@100 0.097 and AUPRC 0.065 
+
+on every row.               
+
+> Condition qdFE@1% R@100 AUPRC No hard negatives –16.6 ±1.2 0.117 ±0.010 0.080 ±0.008 Paper model 0.12 16.7 ±1.1 0.123 ±0.009 0.098 ±0.009 Injected 0.00 17.4 ±1.2 0.131 ±0.009 0.102 ±0.012 Injected 0.23 16.4 ±1.1 0.122 ±0.009 0.093 ±0.008 Injected 0.46 13.8 ±1.2 0.097 ±0.012 0.076 ±0.010 Injected 0.70 10.5 ±2.1 0.076 ±0.017 0.065 ±0.012 Injected 0.93 9.7 ±1.5 0.069 ±0.012 0.059 ±0.012
+
+Table 10: Setting 2 against the realised hard-negative contamination qd, mean ±95% CI over the ten holdouts.                 
+
+> NovaRank Metric Random Family Popularity Cosine FE@1% 16.8 14.9 13.6 7.1 R@100 0.123 0.107 0.087 0.050 AUPRC 0.095 0.081 0.057 0.031
+
+Table 11: Setting 2 under family holdouts, averaged over all 
+
+47 diseases and three seeds. Popularity is fitted on the same family-out training sets. 
+
+# Y Transfer, Polygenicity and Description Length 
+
+Dissimilar diseases. The model transfers what it learns on training diseases to new ones. To test diseases with no close relative, we ranked each held-out disease by the similarity of its description embedding to that of its nearest training dis-ease. On the quarter of held-out diseases least similar to any training disease, the model reaches 10 .2× FE@1%, above cosine similarity ( 7.2×) and on par with curated HPO overlap (10 .0×). Transfer between related diseases is also clinically meaningful: cerebral palsy, long thought non-genetic, shares genes with neurodevelopmental disorders, and the model ranks it at 31 × (Table 18). 
+
+Polygenicity. All 47 diseases have 150 labelled genes, and 
+
+42 of 46 with GWAS data have more than 100 GWAS-associated genes (median 644 ). FE@1% does not decline with the number of GWAS genes (Spearman 0.05 , p=0 .72 ;tertiles 16 .8, 16 .2 and 17 .7×), and highly polygenic diseases score above the 16 .7× average: major depressive disorder 
+
+43 ×, bipolar disorder 37 ×, type 2 diabetes 27 ×. Sparsity still holds for them (Sec. 3.1). 
+
+Description length. Clinical descriptions range from 40 
+
+to 794 characters (median 252 ). Length does not predict ac-curacy (Spearman ρ=−0.02 with FE@1%, p=0 .91 ; −0.10 
+
+with AUPRC, p=0 .51 ), so the model does not require long descriptions. NovaRank Popularity Cosine Wins vs. 
+
+K FE@1% R@100 AUPRC FE@1% AUPRC FE@1% AUPRC cosine 50 23.2 ±3.4 0.186 ±0.029 0.086 ±0.021 23.1 0.044 10.8 0.026 37/47 100 19.5 ±1.6 0.152 ±0.017 0.100 ±0.017 18.4 0.058 8.5 0.030 40/47 150 17.3 ±1.1 0.132 ±0.013 0.102 ±0.012 16.0 0.076 7.1 0.031 41/47 200 15.8 ±0.9 0.114 ±0.010 0.105 ±0.010 14.7 0.090 6.0 0.033 41/47 250 15.3 ±0.8 0.109 ±0.007 0.114 ±0.008 14.1 0.104 5.3 0.036 41/47 300 14.4 ±0.8 0.101 ±0.007 0.121 ±0.010 12.9 0.116 4.8 0.038 41/47 
+
+Table 12: Setting 2 against the number of labelled positives K per disease, mean ±95% CI over ten holdouts. “Wins” counts diseases on which NovaRank’s FE@1% exceeds cosine similarity’s (disease-level Wilcoxon p < 10 −6 at every K). 
+
+ρ k + FE@1% R@100 AUPRC p
+
+0.04 2 16.2 ±1.4 0.121 ±0.011 0.090 ±0.009 0.69 0.06 3 16.7 ±1.2 0.128 ±0.011 0.097 ±0.009 0.32 
+
+0.10 5 16.7 ±1.1 0.123 ±0.009 0.098 ±0.009 –0.20 10 15.8 ±1.3 0.117 ±0.011 0.094 ±0.010 <0.001 
+
+0.30 15 15.1 ±1.3 0.112 ±0.011 0.089 ±0.011 <0.001 
+
+Table 13: Setting 2 against the positive ratio ρ (bold: paper setting), mean ±95% CI over ten holdouts. p: paired test of the FE@1% difference from ρ=0 .1.Method AUROC ↑ MRR ↑ R@10 ↑ R@50 ↑ MedRank ↓
+
+NovaRank (ours) 0.742 ±0.007 0.577 ±0.033 0.093 ±0.005 0.172 ±0.008 2919 ±213 
+
+− hard negatives 0.728 ±0.007 0.275 ±0.022 0.039 ±0.005 0.121 ±0.010 2822 ±175 
+
+− conditioning 0.723 ±0.008 0.202 ±0.035 0.018 ±0.002 0.060 ±0.005 3301 ±208 
+
+− bi-encoder 0.753 ±0.005 0.178 ±0.035 0.018 ±0.003 0.061 ±0.007 2595 ±143 
+
+− mean-pool 0.669 ±0.008 0.120 ±0.042 0.017 ±0.006 0.040 ±0.013 4461 ±212 Cosine 0.634 ±0.006 0.092 ±0.010 0.007 ±0.001 0.029 ±0.003 5502 ±196 TF-IDF 0.556 ±0.006 0.027 ±0.004 0.002 ±0.001 0.011 ±0.002 8637 ±260 BM25 0.551 ±0.006 0.043 ±0.005 0.003 ±0.001 0.013 ±0.002 8840 ±245 Popularity 0.747 ±0.011 0.132 ±0.026 0.013 ±0.002 0.055 ±0.005 2258 ±207 
+
+Reference - curated or memorized knowledge (not ranked) 
+
+HPO overlap 0.664 ±0.005 0.359 ±0.033 0.037 ±0.002 0.080 ±0.006 4664 ±123 
+
+Network RWR 0.679 ±0.007 0.303 ±0.026 0.032 ±0.002 0.065 ±0.004 4370 ±176 
+
+Phen2Gene 0.708 ±0.007 0.284 ±0.044 0.033 ±0.005 0.066 ±0.006 3847 ±170 
+
+GADO 0.631 ±0.009 0.142 ±0.024 0.008 ±0.001 0.019 ±0.003 5403 ±202 
+
+Phenolyzer 0.730 ±0.008 0.523 ±0.028 0.060 ±0.004 0.094 ±0.006 3531 ±153 
+
+GPT-4o 0.562 ±0.003 0.707 ±0.033 0.091 ±0.004 0.124 ±0.006 9376 ±147 
+
+Table 14: Full metric breakdown, Setting 1 (seen disease, held-out label genes) (ten repeated holdouts; mean ±95% CI). Bold = best among ranked (no-curation) methods per column; curated tools ( italic ) are unranked reference. (Sec. I). 
+
+Method AUROC ↑ MRR ↑ R@10 ↑ R@50 ↑ MedRank ↓
+
+NovaRank (ours) 0.711 ±0.012 0.453 ±0.060 0.021 ±0.003 0.080 ±0.009 3589 ±315 
+
+− hard negatives 0.698 ±0.010 0.439 ±0.076 0.017 ±0.002 0.069 ±0.007 3513 ±319 
+
+− conditioning 0.706 ±0.009 0.385 ±0.049 0.012 ±0.001 0.048 ±0.006 3914 ±223 
+
+− bi-encoder 0.708 ±0.022 0.326 ±0.116 0.010 ±0.003 0.039 ±0.005 3597 ±516 
+
+− mean-pool 0.647 ±0.021 0.162 ±0.064 0.007 ±0.003 0.029 ±0.012 4946 ±614 Cosine 0.623 ±0.010 0.307 ±0.026 0.007 ±0.001 0.028 ±0.003 5688 ±301 TF-IDF 0.546 ±0.011 0.149 ±0.036 0.003 ±0.001 0.013 ±0.002 8414 ±341 BM25 0.543 ±0.010 0.181 ±0.046 0.004 ±0.001 0.015 ±0.003 8492 ±329 Popularity 0.753 ±0.016 0.369 ±0.067 0.012 ±0.001 0.053 ±0.005 2332 ±351 
+
+Reference - curated or memorized knowledge (not ranked) 
+
+HPO overlap 0.672 ±0.009 0.694 ±0.067 0.030 ±0.003 0.080 ±0.007 4617 ±275 
+
+Network RWR 0.677 ±0.010 0.609 ±0.058 0.023 ±0.002 0.067 ±0.006 4237 ±294 
+
+Phen2Gene 0.711 ±0.010 0.494 ±0.072 0.021 ±0.003 0.064 ±0.007 3731 ±252 
+
+GADO 0.632 ±0.016 0.260 ±0.055 0.006 ±0.001 0.017 ±0.003 5302 ±382 
+
+Phenolyzer 0.730 ±0.010 0.837 ±0.035 0.038 ±0.003 0.096 ±0.007 3282 ±221 
+
+GPT-4o 0.563 ±0.004 0.890 ±0.033 0.048 ±0.002 0.125 ±0.006 8393 ±104 
+
+Table 15: Full metric breakdown, Setting 2 (unseen / zero-shot disease) (ten repeated holdouts; mean ±95% CI). Bold = best among ranked (no-curation) methods per column; curated tools ( italic ) are unranked reference. (Sec. I). Method AUROC ↑ MRR ↑ R@10 ↑ R@50 ↑ MedRank ↓
+
+NovaRank (ours) 0.731 ±0.014 0.505 ±0.096 0.096 ±0.024 0.155 ±0.031 3379 ±336 
+
+− hard negatives 0.727 ±0.015 0.154 ±0.057 0.035 ±0.010 0.112 ±0.022 3141 ±412 
+
+− conditioning 0.724 ±0.015 0.101 ±0.065 0.024 ±0.013 0.070 ±0.019 3597 ±436 
+
+− bi-encoder 0.749 ±0.020 0.091 ±0.047 0.018 ±0.008 0.062 ±0.019 2828 ±450 
+
+− mean-pool 0.670 ±0.020 0.059 ±0.040 0.016 ±0.012 0.053 ±0.017 4504 ±423 Cosine 0.638 ±0.015 0.058 ±0.018 0.007 ±0.004 0.031 ±0.005 5430 ±404 TF-IDF 0.559 ±0.008 0.020 ±0.013 0.002 ±0.002 0.015 ±0.003 8316 ±344 BM25 0.554 ±0.008 0.026 ±0.015 0.004 ±0.002 0.018 ±0.005 8473 ±315 Popularity 0.920 ±0.007 0.188 ±0.107 0.030 ±0.014 0.112 ±0.025 647 ±83 
+
+Reference - curated or memorized knowledge (not ranked) 
+
+HPO overlap 0.677 ±0.010 0.258 ±0.054 0.050 ±0.009 0.099 ±0.015 4391 ±329 
+
+Network RWR 0.695 ±0.014 0.226 ±0.045 0.044 ±0.010 0.082 ±0.015 4047 ±251 
+
+Phen2Gene 0.723 ±0.012 0.190 ±0.049 0.035 ±0.010 0.082 ±0.017 3778 ±341 
+
+GADO 0.632 ±0.008 0.060 ±0.026 0.007 ±0.004 0.017 ±0.005 5686 ±256 
+
+Phenolyzer 0.748 ±0.012 0.417 ±0.056 0.083 ±0.007 0.113 ±0.011 3072 ±334 
+
+GPT-4o 0.570 ±0.006 0.552 ±0.046 0.104 ±0.011 0.139 ±0.012 8576 ±297 
+
+Table 16: Full metric breakdown, Setting 3 (seen disease × unseen gene) (ten repeated holdouts; mean ±95% CI). Bold = best among ranked (no-curation) methods per column; curated tools ( italic ) are unranked reference. (Sec. I). 
+
+Method AUROC ↑ MRR ↑ R@10 ↑ R@50 ↑ MedRank ↓
+
+NovaRank (ours) 0.707 ±0.012 0.223 ±0.072 0.044 ±0.016 0.093 ±0.021 3955 ±241 
+
+− hard negatives 0.696 ±0.014 0.115 ±0.050 0.022 ±0.007 0.077 ±0.014 3794 ±243 
+
+− conditioning 0.702 ±0.015 0.072 ±0.036 0.018 ±0.012 0.056 ±0.014 4138 ±360 
+
+− bi-encoder 0.702 ±0.021 0.088 ±0.069 0.015 ±0.011 0.043 ±0.015 4030 ±585 
+
+− mean-pool 0.648 ±0.015 0.056 ±0.042 0.013 ±0.010 0.039 ±0.018 5038 ±500 Cosine 0.627 ±0.020 0.064 ±0.024 0.008 ±0.003 0.031 ±0.008 5559 ±472 TF-IDF 0.544 ±0.010 0.030 ±0.020 0.003 ±0.003 0.012 ±0.005 8566 ±471 BM25 0.542 ±0.010 0.035 ±0.022 0.004 ±0.003 0.016 ±0.005 8646 ±497 Popularity 0.757 ±0.017 0.082 ±0.045 0.014 ±0.009 0.065 ±0.014 2264 ±368 
+
+Reference - curated or memorized knowledge (not ranked) 
+
+HPO overlap 0.671 ±0.018 0.359 ±0.083 0.053 ±0.015 0.098 ±0.018 4368 ±535 
+
+Network RWR 0.673 ±0.018 0.258 ±0.065 0.039 ±0.008 0.078 ±0.016 4369 ±419 
+
+Phen2Gene 0.707 ±0.020 0.200 ±0.065 0.038 ±0.011 0.084 ±0.021 4027 ±377 
+
+GADO 0.627 ±0.025 0.064 ±0.030 0.008 ±0.004 0.025 ±0.007 5637 ±618 
+
+Phenolyzer 0.727 ±0.019 0.422 ±0.070 0.085 ±0.019 0.113 ±0.020 3458 ±485 
+
+GPT-4o 0.561 ±0.009 0.514 ±0.094 0.098 ±0.015 0.124 ±0.018 9021 ±399 
+
+Table 17: Full metric breakdown, Setting 4 (unseen disease × unseen gene) (ten repeated holdouts; mean ±95% CI). Bold = best among ranked (no-curation) methods per column; curated tools ( italic ) are unranked reference. (Sec. I). Disease Open Targets ID |P d| NovaRank AUPRC of comparators ∆AUPRC FE@1% AUPRC Popularity HPO GPT-4o vs. popularity major depressive disorder MONDO_0002009 150 43.3 0.364 0.133 0.014 0.171 +0.230 developmental and epileptic encephalopat MONDO_0100620 150 35.7 0.303 0.085 0.198 0.163 +0.218 type 2 diabetes mellitus MONDO_0005148 150 27.3 0.254 0.051 0.009 0.134 +0.204 type 1 diabetes mellitus MONDO_0005147 150 27.8 0.266 0.083 0.043 0.032 +0.183 bipolar disorder MONDO_0004985 150 37.3 0.278 0.133 0.009 0.065 +0.145 polycystic ovary syndrome EFO_0000660 150 18.8 0.155 0.045 0.030 0.125 +0.110 epilepsy EFO_0000474 150 24.3 0.153 0.045 0.251 0.229 +0.108 essential tremor EFO_0003108 150 24.7 0.152 0.049 0.021 0.041 +0.103 cerebral palsy EFO_1000632 150 31.2 0.152 0.082 0.031 0.043 +0.070 migraine disorder MONDO_0005277 150 30.2 0.172 0.115 0.009 0.077 +0.057 schizophrenia MONDO_0005090 150 26.3 0.114 0.062 0.032 0.050 +0.052 ovarian cancer MONDO_0008170 150 24.3 0.164 0.125 0.281 0.247 +0.038 atrial fibrillation EFO_0000275 150 18.7 0.085 0.051 0.182 0.164 +0.034 rheumatoid arthritis EFO_0000685 150 20.9 0.085 0.056 0.118 0.136 +0.029 obesity EFO_0001073 150 21.6 0.091 0.069 0.016 0.113 +0.022 Parkinson disease MONDO_0005180 150 26.5 0.119 0.097 0.163 0.109 +0.022 narcolepsy MONDO_0021107 150 15.1 0.042 0.025 0.046 0.043 +0.017 Alzheimer disease MONDO_0004975 150 18.0 0.068 0.057 0.069 0.126 +0.011 psoriasis EFO_0000676 150 17.8 0.077 0.067 0.072 0.138 +0.011 prostate cancer MONDO_0008315 150 18.8 0.091 0.082 0.128 0.120 +0.009 atopic eczema EFO_0000274 150 9.8 0.043 0.036 0.039 0.047 +0.008 breast cancer MONDO_0007254 150 22.4 0.154 0.146 0.156 0.157 +0.008 Ischemic stroke HP_0002140 150 10.7 0.044 0.038 0.025 0.060 +0.006 hypertension EFO_0000537 150 15.3 0.053 0.047 0.039 0.067 +0.005 Crohn’s disease EFO_0000384 149 21.5 0.090 0.085 0.008 0.109 +0.005 glaucoma MONDO_0005041 150 6.3 0.028 0.025 0.065 0.089 +0.004 idiopathic pulmonary fibrosis EFO_0000768 150 2.0 0.015 0.015 0.095 0.081 +0.000 celiac disease EFO_0001060 150 8.1 0.025 0.028 0.020 0.061 -0.002 autism spectrum disorder EFO_0003756 150 9.1 0.036 0.040 0.061 0.140 -0.004 motor neuron disease EFO_0003782 150 8.5 0.041 0.046 0.248 0.230 -0.005 macular degeneration EFO_0009606 150 1.3 0.010 0.016 0.110 0.122 -0.006 osteoporosis EFO_0003882 150 3.8 0.026 0.038 0.034 0.106 -0.012 systemic lupus erythematosus MONDO_0007915 150 5.3 0.021 0.034 0.211 0.088 -0.013 heart failure EFO_0003144 150 12.7 0.041 0.056 0.015 0.060 -0.014 ulcerative colitis EFO_0000729 150 15.0 0.064 0.079 0.029 0.078 -0.014 multiple sclerosis MONDO_0005301 150 11.7 0.053 0.067 0.017 0.040 -0.015 glioblastoma MONDO_0018177 150 0.3 0.014 0.029 0.033 0.076 -0.015 lung cancer MONDO_0008903 150 23.3 0.129 0.145 0.105 0.261 -0.016 asthma MONDO_0004979 150 10.9 0.028 0.045 0.025 0.070 -0.017 amyotrophic lateral sclerosis MONDO_0004976 150 9.3 0.038 0.057 0.281 0.216 -0.019 coronary artery disease EFO_0001645 150 6.3 0.041 0.063 0.046 0.147 -0.022 colorectal cancer MONDO_0005575 150 18.2 0.094 0.119 0.285 0.269 -0.026 melanoma EFO_0000756 150 17.3 0.067 0.108 0.205 0.252 -0.042 osteoarthritis MONDO_0005178 150 6.2 0.015 0.063 0.035 0.045 -0.048 endometriosis EFO_0001065 150 1.7 0.016 0.064 0.011 0.060 -0.048 pancreatic neoplasm EFO_0003860 150 20.2 0.078 0.134 0.138 0.137 -0.057 leukemia EFO_0000565 150 2.8 0.022 0.079 0.243 0.293 -0.058 
+
+Table 18: Per-disease Setting-2 (zero-shot) results for all 47 diseases, each averaged over the repeated holdouts in which it was held out, sorted by the margin over the popularity prior. (Appendix N).

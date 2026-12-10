@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-09</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-10</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 19 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 04:04:40 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-10 08:23:53 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日共筛出19篇文献（精读7篇、速读12篇），其中两篇9.0分的工作最突出：医学视觉语言RAG中的空间感知关系对齐（SARA），以及面向百万级构建块库的层级反应驱动GFlowNet（HRFlowNet）。</p>
-<p>最值得关注的方向有两个：一是RAG在医学影像和病理场景中“检索什么、如何对齐”的精细化设计（SARA、RAGOR-CT、PathoVERA），二是生成式模型在超大化学库中如何按反应规则做高效搜索（HRFlowNet、Trajectory-Balance）。</p>
-<p>普通读者可先读这两篇9.0分工作的摘要与方法图，再按兴趣从病理推理或抗体亲和力优化中选一篇速读跟进。</p>
+<p>2026-12-10 日报共筛出 19 篇，精读 7 篇、速读 12 篇，重点集中在具身定位与分子发现两个 9.0 分方向。最值得看的是《ThinkLoc》如何把定位转化为可执行的 grounding 动作，以及《Generator Disagreement Acquisition》如何用生成器分歧提升分子探索的样本效率。普通读者可先读这两篇精读，再按兴趣从速读里的高分辨率视觉证据搜索与生物医学自改进引擎延伸。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -83,9 +81,9 @@
     <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SARA: Spatially-Aware Relation Alignment with Dynamic Scope Control for Retrieval-Augmented Medical Vision-Language Models">SARA: Spatially-Aware Relation Alignment with Dynamic Scope Control for Retrieval-Augmented Medical Vision-Language Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="HRFlowNet: Hierarchical Reaction-Driven GFlowNet for Million-Scale Building-Block Libraries">HRFlowNet: Hierarchical Reaction-Driven GFlowNet for Million-Scale Building-Block Libraries</span></li><li><span class="dpr-home-dashboard-paper-title" title="Disentangling the causal roles of cell state and abundance in spatial omics">Disentangling the causal roles of cell state and abundance in spatial omics</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ThinkLoc: Making Localization Thinkable through Grounding Actions">ThinkLoc: Making Localization Thinkable through Grounding Actions</span></li><li><span class="dpr-home-dashboard-paper-title" title="Generator Disagreement Acquisition for Sample-Efficient Molecular Discovery">Generator Disagreement Acquisition for Sample-Efficient Molecular Discovery</span></li><li><span class="dpr-home-dashboard-paper-title" title="ProSPECT: Progress-State Consistency for Task Progress Tracking and Error Propagation Control in LLM Agents">ProSPECT: Progress-State Consistency for Task Progress Tracking and Error Propagation Control in LLM Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>5</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>7</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="PathoVERA: Learning and Using Visual Evidence for Generalizable Pathology Reasoning">PathoVERA: Learning and Using Visual Evidence for Generalizable Pathology Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Bridging Scoring and Generation: Trajectory-Balance Learning for Antibody Affinity Maturation">Bridging Scoring and Generation: Trajectory-Balance Learning for Antibody Affinity Maturation</span></li><li><span class="dpr-home-dashboard-paper-title" title="RAGOR-CT: Learning Where and How to Retrieve Organ-Specific Evidence via Reinforcement Learning for 3D CT Radiology Report Generation">RAGOR-CT: Learning Where and How to Retrieve Organ-Specific Evidence via Reinforcement Learning for 3D CT Radiology Report Generation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Hierarchical Visual Evidence Search for Training-Free High-Resolution Image Understanding">Hierarchical Visual Evidence Search for Training-Free High-Resolution Image Understanding</span></li><li><span class="dpr-home-dashboard-paper-title" title="BioMedEureka: Turning Real-World Patient Journeys Into A Self-Improving Biomedical Discovery Engine">BioMedEureka: Turning Real-World Patient Journeys Into A Self-Improving Biomedical Discovery Engine</span></li><li><span class="dpr-home-dashboard-paper-title" title="Enhancing Visually Grounded Reasoning Through Counterfactual Cross-View Policy Optimization">Enhancing Visually Grounded Reasoning Through Counterfactual Cross-View Policy Optimization</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>8</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>4</strong></span></div>
 </section>

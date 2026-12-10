@@ -1,0 +1,1737 @@
+Language-driven quantification of tumor-infiltrating lymphocytes
+in breast cancer whole-slide images
+Michelle Stegeman1*, Fr´ed´erique Meeuwsen1, Enrico Munari2, Giuseppe Bogina3, Mieke
+van Bockstal4,5, Esther H. Lips6, Jeroen van der Laak1, and Francesco Ciompi1
+1Department of Pathology, Radboud University Medical Center, Nijmegen, The Netherlands
+2Department of Pathology and Diagnostics, University and Hospital Trust of Verona, Verona, Italy
+3PathologyUnit, IRCCS Sacro Cuore Don Calabria Hospital, Negrar di Valpolicella (VR), Italy
+4Department of Pathology, Cliniques Universitaires Saint-Luc, Brussels, Belgium
+5Pˆole MORF, Institut de Recherche Exp´erimentale et Clinique (IREC), Universit´e catholique de Louvain,
+Brussels, Belgium
+6The Netherlands Cancer Institute, Amsterdam, The Netherlands
+*Corresponding author: michelle.stegeman@radboudumc.nl
+Abstract
+Vision-language models enable image analysis through natural language prompts. Here, we developed a
+framework that converts digital pathology image–text similarity from a pretrained vision-language model
+into a continuous biomarker score using a small annotated development dataset to select natural language
+prompts and similarity thresholds, without fine-tuning the model or training a downstream predictor.
+We evaluated the framework using tumor-infiltrating lymphocyte (TIL) quantification in breast cancer
+across 1,140 whole-slide images from triple-negative breast cancer (TNBC) and human epidermal growth
+factor receptor 2 (HER2)-positive breast cancer, including 82 images with pathologist-assigned visual
+TIL scores for framework configuration and 1,058 images from external cohorts for validation. Prompt-
+derived TIL scores showed performance within the range of three previously reported supervised TIL
+quantification methods and moderate to strong correlations with pathologist visual TIL scores (Spearman
+ρ = 0.70−0.75). Associations with pathological complete response after neoadjuvant therapy were cohort-
+and subtype-dependent, with associations observed in both TNBC and HER2-positive biopsy cohorts.
+In 569 TNBC surgical resections, median-dichotomized prompt-derived scores stratified groups with
+significantly different overall survival (log −rank p = 0.012). These findings demonstrate that pretrained
+vision-language representations can support quantitative TIL assessment and provide a framework that
+could be explored for other quantitative biomarkers.
+Keywords:
+Computational pathology; vision-language models; quantitative biomarker assessment;
+tumor-infiltrating lymphocytes; breast cancer
+1
+Introduction
+Biomarkers play an important role in clinical practice by supporting diagnosis, prognosis, treatment
+selection, and disease monitoring. In histopathology, subtle differences in cell morphology and tissue
+structure can contain crucial clinically relevant information that is assessed visually by a pathologist.
+Quantification of those features can be labor-intensive and subject to inter- and intra-observer variability
+[1–4]. Their clinical utility therefore depends on both their biological and clinical associations, and on
+the ability to measure them accurately, reproducibly, and consistently across observers. To improve the
+consistency, standardized assessment guidelines and computational approaches have been developed for
+more objective quantification.
+A relevant example is the assessment of tumor-infiltrating lymphocytes (TILs) in breast cancer, which
+have gained significant attention in recent years, but reproducible assessment remains challenging [5–7].
+TILs reflect the host immune response against tumors and have been associated with prognosis and
+response to therapy [8, 9]. Their relevance is particularly well established for patients with early-stage
+triple-negative breast cancer (TNBC) and human epidermal growth factor receptor 2 (HER2)-positive
+breast cancer. To standardize TIL assessment in breast cancer, the International Immuno-Oncology
+1
+arXiv:2612.07604v1  [cs.CV]  4 Dec 2026
+
+
+Biomarker Working Group on Breast Cancer (TILs WG) [10] developed guidelines defining TILs as the
+proportion of the intratumoral stromal area occupied by mononuclear inflammatory cells.
+Several computational approaches for automated TIL assessment on digital whole-slide images (WSIs)
+have been developed and evaluated [11–13]. While some methods directly predict slide-level TIL scores
+[14, 15], many follow the visual TIL assessment guidelines by first segmenting tumor and stromal regions,
+followed by detecting lymphocytes [16–21]. These approaches have demonstrated promising performance,
+but they typically rely on supervised, task-specific deep learning techniques and therefore require a large
+amount of annotated training data, making model development and adaptation to new tasks resource-
+intensive.
+Recent advances in computer science have shifted focus from task-specific models towards foundation
+models.
+Rather than being optimized for a specific task, these models are pretrained on large-scale
+datasets, often using self-supervision, to learn representations that can be transferred across a variety
+of downstream tasks with minimal to no supervision. In computational pathology, histology foundation
+models [22–28] have demonstrated impressive capabilities in generalizing across tissues, institutions,
+and downstream tasks, including few-shot and prototype-based classification, segmentation, and image
+retrieval. Among these, vision-language models (VLMs), including PLIP [29], CONCH [30], PRISM
+[31], and BioMedCLIP [32], have further developed these capabilities by jointly learning from paired
+image and text data. By pairing images with natural language concepts, VLMs enable language guided
+downstream tasks such as zero-shot classification, image–text retrieval, and image captioning.
+Evaluations of vision and vision-language foundation models for biomarker assessment have primarily
+focused on classification tasks, such as predicting a binarized biomarker status from WSIs [33–35]. For
+biomarkers that are assessed quantitatively on a continuous scale, such as TILs, categorical prediction
+does not address the challenge of measuring the biomarker itself. Recent work has shown that pathology
+vision foundation model features can also support continuous TIL assessment through label-efficient
+supervised regression [15], but this still requires training a biomarker-specific prediction model. Whether
+the image–text alignment learned by pathology VLMs can provide a quantitative signal from which a
+continuous biomarker can directly be derived without fine-tuning the VLM or training a task-specific
+downstream model remains an open research question.
+Here, we introduce and evaluate a framework for quantitative biomarker assessment that derives
+continuous measurements directly from image–text similarity generated by publicly available pretrained
+VLMs (Figure 1). The framework uses a small development dataset to select a fixed configuration, the
+VLM, natural language prompts, image resolution, and similarity thresholds, after which this configu-
+ration is applied unchanged to external datasets. We investigate this approach using TIL assessment in
+breast cancer as a use case, reproducing the key steps of the established visual TIL scoring workflow by
+combining natural language prompts for the localization of tumor-associated stroma with a continuous
+lymphocyte-related similarity signal. We select a single configuration using the development dataset and
+evaluate it without further adjustment across independent datasets by comparison with pathologist visual
+TIL assessment, three previously reported supervised methods, and clinical outcomes. Finally, we in-
+vestigate whether the underlying image–text similarity contains signals corresponding to the histological
+concepts described by the prompts.
+2
+Methods
+2.1
+Materials
+In this section, we report the details of the datasets used in this study, including their tissue type, origin,
+available annotations and their use in the development and validation of our method.
+2.1.1
+TIGER WSITILS development dataset
+We included the publicly available TIGER WSITILS training dataset [36] released as part of the TIGER
+challenge [37] and used it without additional preprocessing or modifications. This contains 82 WSIs
+(22 surgical resections and 60 biopsies) from patients with TNBC or HER2-positive breast cancer from
+Radboud University Medical Center (Radboudumc) (Nijmegen, the Netherlands) and the Jules Bordet
+Institute (Belgium), including slide-level visual TIL scores assigned by board-certified breast pathologists,
+following the recommendation of the TILs WG [10]. We used this dataset as a development set, exclu-
+sively for framework configuration, including selection of the vision-language model, image resolution,
+natural language prompts, and similarity thresholds.
+2
+
+
+Figure 1: Prompt-guided framework for estimating tumor-infiltrating lymphocytes in whole-
+slide images. (a) Image–text similarity map generation. Whole-slide images are divided into overlap-
+ping tissue patches, which are encoded by the vision encoder of a pretrained vision-language model.
+Natural language prompts describing target tissues are encoded by the corresponding language encoder.
+Cosine similarity between image and text embeddings is computed for each tissue patch, generating a
+continuous prompt-specific similarity mask. (b) Thresholding and mask generation. The similarity maps
+are processed by applying a fixed threshold to obtain a binary tumor-associated stroma mask and a
+continuous lymphocyte density mask. The prompts and similarity thresholds are jointly optimized using
+slide-level reference labels. (c) TIL biomarker mask and slide-level score. The two resulting masks are
+multiplied to obtain a single mask with a density measure within regions of interest for TIL scoring. A
+slide-level TIL score is calculated as the average cosine similarity. (d) Framework configuration selection
+and joint prompt–threshold optimization. A development dataset with slide-level pathologist visual TIL
+scores is used to configure the framework. Candidate pretrained VLMs and image resolutions are evalu-
+ated and selected based on performance. The stromal and lymphocyte prompts and their corresponding
+similarity thresholds are jointly optimized. Agreement between prompt-derived and reference TIL scores
+is assessed using Pearson correlation. The best overall configuration, comprising the selected VLM and
+image resolution together with the optimized prompts and thresholds, is selected based on the average
+Pearson and Spearman correlation and finally applied to external WSIs.
+2.1.2
+External biopsy evaluation datasets
+Three independent biopsy datasets were used to evaluate the fixed prompt-derived TIL configuration
+against pathologist visual TIL assessment and pathological complete response (pCR) following neoad-
+juvant chemotherapy (NACT): the IRCCS Sacro Cuore Don Calabria Hospital (SCDC) dataset, the
+Cliniques Universitaires Saint-Luc (DIGITILS) dataset, and the Netherlands Cancer Institute (NKI)
+dataset. In all three datasets, pCR was based on the local histopathological assessment of the resection
+specimen after NACT and indicated the absence of invasive cancer in the breast and axillary lymph nodes.
+SCDC derived pCR from the PINDER scoring system [38] (PINDER=1i for breast and PINDER=1+2
+for lymph nodes). NKI and DIGITILS used ypT0/is, ypN0, allowing residual ductal carcinoma in situ
+(DCIS) in the absence of invasive disease. In DIGITILS, pCR was determined using the Residual Cancer
+Burden (RCB) scoring system [39], with RCB-0 corresponding to ypT0/is, ypN0.
+SCDC biopsy dataset
+The dataset from the SCDC hospital (Verona, Italy) contained 56 hematoxylin
+and eosin (H&E)-stained biopsies from patients with TNBC (n = 15) and HER2-positive breast cancer
+(n = 41).
+Each slide was assigned a slide-level TIL score on a 0–100% scale by a board-certified
+pathologist. Stromal tumor-infiltrating lymphocytes (sTILs) were scored by one pathologist following
+the recommendations of the TILs WG.
+3
+
+
+DIGITILS biopsy dataset
+The dataset from the Cliniques Universitaires Saint-Luc (Brussels, Bel-
+gium) included 77 H&E-stained biopsies from patients with TNBC (n = 34) or HER2-positive breast
+cancer (n = 43). The TNBC slides [40] were assessed by 40 pathologists in the IVITA study [1]. The
+HER2-positive slides originated from a separate study [41] and were assessed by three pathologists. In
+both cohorts, sTILs were scored following the recommendations of the TILs WG, and the median score
+across pathologists was used as the reference.
+NKI biopsy dataset
+The dataset from the NKI (Amsterdam, Netherlands) consisted of 218 H&E-
+stained WSIs from routine diagnostic cases of patients with TNBC. sTILs were scored by two pathologists
+following the recommendations of the TILs WG.
+2.1.3
+RUMC-SURV surgical resection dataset
+The RUMC-SURV dataset contained 707 surgical resections from Radboudumc (Nijmegen, the Nether-
+lands), including TNBC n = 569 and HER2-positive cases n = 138. This dataset was used to evaluate
+the association between prompt-derived TIL scores and overall survival (OS). OS was defined as the time
+in months from the date of breast cancer diagnosis to death from any cause. The patients who were alive
+at last follow-up were right-censored at that date. The dataset, although coming from the same center,
+was independent of the TIGER WSITILS development dataset.
+2.1.4
+Additional reference datasets
+TIGER WSIROIS stroma reference set
+To assess whether image–text similarity localized tumor-
+associated stroma, we used the TIGER WSIROIS training dataset [42]. A subset of 151 TNBC cases
+from The Cancer Genome Atlas (TCGA) with pixel-level annotations originating from the Breast Cancer
+Semantic Segmentation (BCSS) dataset [43] were used.
+TILs WG reference-image set
+To assess whether lymphocyte-related image–text similarity reflected
+quantitative variation in TIL density, we used 81 reference image patches from the International Immuno-
+Oncology Biomarker Working Group on Breast Cancer [44]. The initiative provided these images as
+educational reference material of sTIL assessment. The reference images covered a range of sTIL scores
+from 1% to 95%. For each image, the reference sTIL score was used as the reference value without
+further modification.
+2.2
+Prompt-derived biomarker quantification framework
+We developed a framework for deriving slide-level biomarkers from WSIs using image–text embeddings
+generated by pathology vision-language foundation models. To apply the framework to a new biomarker,
+the required inputs are: 1) a development dataset with slide-level reference labels for optimization of
+the framework configurations, 2) target concepts describing the tissue regions or cells relevant to the
+biomarker, and 3) candidate natural language prompts for each target concept. Each target concept
+represents a histological feature of interest and is associated with corresponding natural language prompts
+used to identify relevant regions within a WSI.
+First, WSIs are converted into prompt-specific image–text similarity heatmaps (Figure 1.a). These
+heatmaps are transformed into binary localization or continuous masks (Figure 1.b). The resulting masks
+are aggregated to derive quantitative biomarkers (Figure 1.c). To select a fixed framework configuration,
+the model, prompts and similarity thresholds are optimized using the development dataset (Figure 1.d).
+Pixel-level image–text similarity maps.
+To obtain pixel-level heatmaps representing image–text
+similarity, each WSI was partitioned into overlapping patches, denoted pi ∈P, where P is the set of all
+patches. Only patches containing tissue were included. For each pixel x, we define Px ⊂P as the set of
+patches that include pixel x. The cosine similarity between an image patch pi and a textual prompt t is
+denoted by CS(pi, t). The pixel-level similarity is obtained by averaging similarity scores of all patches
+containing that pixel.
+CS(x, t) =
+1
+|Px|
+X
+pi∈Px
+CS(pi, t)
+(1)
+4
+
+
+As defined in Equation 1, for each textual prompt t, the resulting similarity map assigns a continuous
+image–text cosine similarity score to each pixel x, based on the average similarity across overlapping
+tissue-containing patches covering that pixel.
+Prompt-based binary localization.
+For target concepts that define a region of interest, the contin-
+uous similarity map was converted into a binary localization mask using a predefined threshold. This
+threshold was selected during joint optimization on the development dataset as described in section 2.2.
+The binary localization mask (M t) for a target prompt t was generated using threshold θs, with each
+pixel x classified as
+Mt(x) =
+(
+1
+if CS(x, t) ≥θs
+0
+otherwise
+(2)
+As defined in Equation 2, (M t) = 1 indicates relevance to the target concept, whereas (M t) = 0
+indicates non-relevant regions.
+Prompt-based continuous quantification.
+For target concepts represented as continuous measures
+or density-like signals, low similarity values from the image–text similarity map were filtered by threshold
+θl and set to 0. The threshold was applied to suppress regions with a wide variety of low similarity values
+while maintaining the relative differences in similarity among the rest of the regions. The continuous
+mask Dt(x) for target prompt t was generated by applying threshold θl.
+Dt(x) =
+(
+0
+if CS(x, t) < θl
+CS(x, t)
+otherwise
+(3)
+where Dt(x) represents the thresholded prompt similarity at pixel x and serves as a continuous proxy
+for the density of the target concept.
+Slide-level biomarker quantification.
+Two masks can be combined through element-wise opera-
+tions, including multiplication, addition, or subtraction, to obtain a single mask relevant for assessing
+the biomarker. The resulting mask was used for slide-level biomarker quantification.
+Configuration optimization.
+The prompts and thresholds were jointly optimized using the slide-level
+reference labels from the development dataset. This strategy selects the configuration with the strongest
+correlation with the reference values, without requiring independent optimization of each component or
+pixel-level annotations of the target concept.
+For each target concept, we defined a structured prompt space to identify two main components:
+1) sentence formulations and 2) target-concept descriptions. The target concepts and corresponding
+sentence formulations were curated by a board-certified pathologist to capture semantic variability in
+histological descriptions. Candidate prompts were generated by inserting each target concept-specific
+description into the sentence templates by replacing the placeholder “CLASSNAME”.
+2.3
+Application to TIL quantification
+We applied the framework to TIL quantification in breast cancer. Following the workflow recommended
+by the TILs WG, the TILs are assessed as the average lymphocyte prompt cosine similarity within
+tumor-associated stromal regions. We therefore used two target concepts: 1) tumor-associated stroma
+(STR) and 2) lymphocytes (LYM). The tumor-associated stroma mask was represented as a binary
+localization mask, and lymphocytes were represented by a continuous similarity mask. The two masks
+were multiplied to restrict the lymphocyte signal to regions classified as tumor-associated stroma. The
+slide-level score was calculated as the average cosine similarity within tumor-associated stromal regions
+as defined in Equation 4. Here Xs denotes the pixels classified as tumor-associated stroma, and Dt(x)
+denotes the thresholded lymphocyte mask at location pixel x.
+TILscore =
+1
+|Xs|
+X
+x∈Xs
+Dt(x)
+(4)
+Within each model–resolution configuration, prompt and threshold combinations were selected by
+maximizing Pearson correlation between prompt-derived and visual TIL score. Pearson correlation was
+5
+
+
+used as the objective because the prompt-based TIL score is intended to provide a quantitative estimate
+of TIL density. The final model–resolution configuration was selected using the mean of Pearson and
+Spearman correlations.
+Prompt and threshold optimization was performed jointly for the tumor-associated stroma (STR)
+and lymphocytes (LYM) target concepts, using the target concept descriptions and sentence templates
+described in Supplementary listing S1. For each prompt, ten evenly spaced threshold values were sampled
+between the 2.5th and 97.5th percentiles of the dataset-wide cosine-similarity distribution. An exhaustive
+grid search identified the threshold pair that maximized associations with visual TIL reference scores.
+2.3.1
+Vision-language foundation models
+We considered several publicly available pathology vision-language foundation models for the analysis, as
+summarized together with their inclusion and exclusion criteria in Table S1. The two publicly available
+pathology-specific VLMs, PLIP and CONCH, were selected for the framework evaluation. They provide
+aligned image and text representations at the patch level, enabling direct computation of patch-level
+image–text similarity. For both models, images were resized to 224 × 224 pixels and encoded into 512-
+dimensional image embeddings. The corresponding text encoders produced embeddings in the same
+aligned feature space, and image–text similarity was computed using cosine similarity.
+PRISM was not included in the framework evaluation because its image and text representations are
+aligned at the slide level, whereas our framework relies on patch-level image–text similarity. However,
+PRISM was included in a separate exploratory evaluation of lymphocyte-related image–text similarity
+using reference image patches, alongside PLIP and CONCH.
+2.3.2
+Tumor-associated stroma classification
+To assess whether image–text cosine similarity can identify the stromal region relevant to TIL quan-
+tification, we evaluated its performance in classifying tumor-associated stroma using densely annotated
+patches from the TIGER WSIROIS stroma reference set. The annotations contained seven tissue classes
+that were broader than the tumor-associated stroma class and were therefore merged into a rest cate-
+gory. WSIs were divided into non-overlapping patches of 224 × 224 pixels at each of the four evaluated
+resolutions: 0.5, 1.0, 2.0, and 4.0 µm/px. For each patch, the proportion of pixels annotated as stroma
+was calculated from the corresponding pixel-level annotation mask. Patch counts and tissue coverage
+statistics for each class and resolution are reported in Table S3. A patch was assigned a positive label
+when its annotated proportion of stromal tissue exceeded a coverage threshold, with thresholds ranging
+from 10% to 100%.
+For each model, image resolution, and stromal tissue-coverage threshold, patches were balanced by
+random downsampling of the majority class. Patch-level classification performance was evaluated using
+stratified five-fold cross-validation. For each candidate stromal prompt, AUC was calculated indepen-
+dently on each held-out fold and averaged across the five folds. The prompt with the highest mean
+cross-validation AUC was used to summarize performance for each model–resolution combination.
+2.3.3
+Quantitative TIL assessment
+To assess whether the models’ image–text cosine similarity reflects variation in lymphocyte density, we
+correlated cosine similarity to lymphocyte-related text prompts with established sTIL scores of the TILs
+WG reference-image set. We expected that images with higher lymphocyte density would show higher
+cosine similarity to prompts describing greater lymphocyte abundance, such that a positive correlation
+between cosine similarity and reference TIL scores would indicate that the model captures a quantitative
+signal related to sTIL density.
+This is relevant for TIL quantification, which requires assessment of
+lymphocyte density within the tumor-associated stroma.
+For each vision-language model, we evaluated 88 unique text prompts describing lymphocyte presence
+or abundance, including prompts such as ”There is an abundance of Immune cells“ and ”High numbers
+of Tumor-infiltrating lymphocytes are visible“ (Supplementary listing S1). For each image–prompt pair,
+we calculated the cosine similarity between the image and text embeddings generated by the model. To
+measure the prompt-based association with sTIL density, cosine similarity values were correlated with
+the reference sTIL scores across the 81 images.
+6
+
+
+2.3.4
+Supervised reference methods
+For comparison with the prompt-derived approach, we included three of the highest-performing super-
+vised TIL quantification methods previously evaluated in the TIGER study [37]: biototem1, cellsvision2,
+and didsr 3. All three methods are open-source, with implementations publicly available on GitHub.
+Implementations followed those used in the original study, and no further adaptations or task-specific
+optimization were performed.
+2.3.5
+Statistics and reproducibility
+The development dataset contained 82 WSIs.
+Associations between prompt-derived and pathologist visual TIL scores were quantified using Pear-
+son’s correlation coefficient (r) and Spearman’s rank correlation coefficient (ρ). The numbers of cases
+included were 218 WSIs from NKI, 77 from DIGITILS, and 56 from SCDC.
+For analyses of pCR, discrimination was quantified using the area under the receiver operating char-
+acteristic curve (AUC). Analyses were performed separately by cohort and molecular subtype and the
+numbers of cases included in each analysis were: SCDC TNBC n = 15, SCDC HER2-positive n = 41,
+DIGITILS TNBC n = 34, DIGITILS HER2-positive n = 43, and NKI TNBC n = 218. Confidence in-
+tervals (CIs) for AUCs were estimated using non-parametric bootstrap resampling with 1,000 resamples.
+For each bootstrap iteration, n observations were sampled with replacement from the original cohort,
+where n was the cohort sample size. Bootstrap samples containing only one pCR class were excluded.
+CIs were calculated using the 2.5th and 97.5th percentiles of the resulting bootstrap AUC distribution.
+Statistical significance was assessed using a one-sided permutation test with 2,000 permutations. For
+each permutation, the pCR labels were randomly permuted while the TIL scores were held fixed, and
+the AUC was recalculated. The permutation P value was defined as the proportion of permuted AUCs
+greater than or equal to the observed AUC. A fixed random seed was used for reproducibility of both
+bootstrap resampling and permutation testing. Statistical significance was defined as P < 0.05.
+OS was evaluated on 707 cases and separately in TNBC n = 569 and HER2-positive n = 138
+surgical resection cohorts. OS was defined as the time in months from breast cancer diagnosis to death
+from any cause, with patients alive at the last follow-up right-censored at that date. For each method,
+TIL scores were dichotomized at the cohort-specific median into high- and low-score groups. Survival
+distributions were estimated using Kaplan–Meier curves and compared using the log-rank test. Analyses
+were performed in Python (version 3.9.15) using the KaplanMeierFitter and logrank test functions
+from the Python lifelines package (version 0.27.8).
+3
+Results
+Selection of the prompt-derived TIL configuration
+We first established the prompt-derived TIL biomarker configuration using the TIGER WSITILS de-
+velopment dataset. This dataset was used exclusively for selection of the vision-language model, image
+resolution, stromal and lymphocyte prompts, and corresponding similarity thresholds.
+Candidate prompts (Supplementary listing S1) were constructed from concepts relevant to TIL as-
+sessment according to the TILs WG recommendations. Six stromal descriptions were combined with
+11 sentence templates, resulting in 66 stromal prompts, and eight lymphocyte descriptions were com-
+bined with 11 templates, resulting in 88 lymphocyte prompts. Exhaustive evaluation of all stromal–
+lymphocyte prompt combinations resulted in 5,808 prompt pairs. CONCH and PLIP were evaluated
+across four image resolutions (Figure S1) and 100 threshold combinations for each prompt pair. Within
+each model–resolution setting, prompt and threshold combinations were optimized on the development
+dataset, and the configurations with the highest Pearson correlation between prompt-derived TIL score
+and pathologist visual TIL score are summarized in Table S2.
+For external evaluation, the final model–resolution configuration was selected using the mean of the
+Pearson and Spearman correlations with visual TIL scores in the development dataset. Based on this
+criterion, CONCH at 0.5 µm/px was selected, with the stromal prompt “An area with focal desmoplastic
+stroma” and the lymphocyte prompt “There is a large number of mononuclear lymphoid cells”, together
+1https://github.com/biototem/TIGER_challenge_2022
+2https://github.com/XulinChen/Algorithm-for-Tiger-Challenge
+3https://github.com/DIDSR/DIDSR-TiGER
+7
+
+
+Table 1: Correlation of computational TIL scores with pathologist visual assessment. Pearson
+(P) and Spearman (S) correlations are reported for each method across NKI, DIGITILS, and SCDC.
+Bold formatting denotes the best-performing method for each dataset and metric, underlining denotes
+the second-best method.
+Method
+NKI
+DIGITILS
+SCDC
+P
+S
+P
+S
+P
+S
+our approach
+0.66
+0.70
+0.76
+0.75
+0.80
+0.73
+biototem
+0.66
+0.67
+0.64
+0.75
+0.76
+0.82
+cellsvision
+0.55
+0.59
+0.85
+0.83
+0.74
+0.69
+didsr
+0.64
+0.64
+0.65
+0.72
+0.87
+0.78
+with their corresponding similarity thresholds. This configuration achieved a Pearson correlation of 0.830
+and a Spearman correlation of 0.847.
+Further evaluation of the prompt formulation showed that performance depended on both the sentence
+and concept formulation (Figures S2 and S3). Variation across lymphocyte descriptions was greater
+than that across stromal descriptions, indicating greater sensitivity to the terminology used for the
+lymphocytes.
+Prompts containing the term “mononuclear lymphoid cells” generally resulted in the
+highest correlations on the development dataset. Stromal descriptions referring to “desmoplastic” or
+“peritumoral stroma” achieved higher performance than more generic descriptions such as “connective
+tissue” or “stroma”.
+Optimization revealed that both model architecture and image resolution strongly influenced biomarker
+performance, with CONCH consistently outperforming PLIP. The optimal configuration achieved a
+strong correlation with pathologist-derived TIL scores and was fixed for all external validation anal-
+yses.
+Following configuration selection, the fixed prompt-derived TIL configuration was evaluated without
+further modification across independent evaluation datasets. With this configuration, we assessed: (1) its
+correlation with pathologist-assessed TIL scores on biopsies, (2) its association with response to NACT
+in biopsies, and (3) its ability to stratify survival outcomes in surgical resection specimens.
+Prompt-derived TIL scores correlate with pathologist visual TIL assessment
+To evaluate generalization beyond the data used for configuration, we evaluated the correlation between
+prompt-derived and pathologist-assessed TIL scores across three independent datasets from different
+institutions and patient populations: NKI, DIGITILS, and SCDC. NKI included TNBC cases, whereas
+DIGITILS and SCDC included both TNBC and HER2-positive cases.
+Across the three datasets, prompt-derived TIL scores showed a moderate to strong correlation with
+visual TIL assessment. Pearson correlations ranged from 0.66 to 0.80 and Spearman correlations from
+0.70 to 0.75 (Table 1).
+In the NKI dataset, containing TNBC cases only, the prompt-derived TIL score correlated with visual
+TIL assessment with Pearson r = 0.66 and Spearman ρ = 0.70. On the DIGITILS dataset, containing
+HER2-positive and TNBC biopsies, the Pearson and Spearman correlations were r = 0.76 and ρ = 0.75,
+respectively. On the SCDC dataset, correlations of r = 0.80 and ρ = 0.73 showed a strong correlation
+with pathologist visual TIL scoring on HER2-positive and TNBC biopsies.
+Across datasets, the moderate to strong correlation indicates that the fixed prompt-derived configu-
+ration maintained its association with visual TIL assessment when applied without further optimization
+to independent datasets. Comparison with supervised reference methods showed that the performance
+is within the range observed across the three reference methods, although relative performance varied
+between cohorts.
+Prompt-derived TIL scores associate with treatment response in biopsies
+We next evaluated whether prompt-derived TIL scores discriminated pCR following NACT across the
+available TNBC and HER2-positive breast cancer biopsy cohorts (Figure 2).
+In the SCDC TNBC cohort, the prompt-derived score resulted in an AUC of 0.66, but this was
+associated with wide confidence intervals (95% CI 0.282–1.000) and the permutation test was not sig-
+nificant (p = 0.1515). This cohort contained only 15 TNBC cases. Visual TIL scoring as well as the
+8
+
+
+Figure 2: Association between computational TIL scores and pathological complete response
+after neoadjuvant therapy. Model performance for association with pathological complete response is
+shown for TNBC cohorts (top row) and HER2-positive breast cancer cohorts (bottom row). Bar heights
+indicate the AUC for each model, with numeric AUC values displayed at the base of each bar. Error
+bars represent the 95% confidence intervals estimated by bootstrapping with 1,000 resamples. Statistical
+significance of each AUC was assessed using a one-sided permutation test with 2,000 permutations and
+is indicated via * p<0.05, ** p<0.01, *** p<0.001
+supervised reference methods similarly showed wide confidence intervals and a pattern of near-random
+and non-significant discrimination.
+In the larger NKI TNBC cohort, the prompt-derived TIL scores showed more modest discrim-
+ination (AUC 0.58, 95% CI 0.504–0.661), although the association remained statistically significant
+(p = 0.0145). In the DIGITILS TNBC cohort, prompt-derived TIL scores resulted in an AUC of 0.75
+(95% CI 0.554–0.912), which was also statistically significant (p = 0.0075). In both cohorts, visual TIL
+scores showed higher AUCs than the prompt-derived scores, with statistically significant discrimination
+for both approaches. The supervised reference methods also showed significant discrimination in both
+cohorts.
+Similar heterogeneous associations were observed in the HER2-positive cohorts. In the SCDC HER2-
+positive cohort, prompt-derived TIL scores resulted in an AUC of 0.63 (95% CI 0.412–0.826, p = 0.1125),
+while visual TIL scoring resulted in a similar AUC of 0.64. The supervised reference methods resulted in
+numerically higher AUCs (0.73–0.78) and showed statistically significant results. In the DIGITILS HER2-
+positive cohort, the prompt-based TIL score resulted in an AUC of 0.67 (p = 0.0285), whereas visual
+TIL scoring resulted in an AUC of 0.64 and was not statistically significant. The supervised reference
+methods showed similar AUC scores (AUC range, 0.65–0.70), with statistically significant discrimination.
+The discrimination of pCR using TIL scoring varied across cohorts and molecular subtypes. The
+prompt-derived and visual TIL scores showed cohort-dependent performance, with differences in AUC
+between the scores in both directions across cohorts and no consistent pattern favoring either score.
+Significant associations with pCR were observed for the prompt-derived score in several cohorts, as well
+as for visual TIL scoring and the supervised reference methods.
+Prompt-derived TIL scores stratify survival in TNBC surgical resections
+We next evaluated overall survival stratification in the RUMC-SURV surgical resection dataset. Scores
+were dichotomized into high- and low-TIL groups using the method-specific median score.
+Among 569 TNBC cases, Kaplan–Meier curves showed separation between the high- and low-TIL
+groups, with higher prompt-derived TIL scores associated with longer overall survival (Figure 3a). The
+difference between groups was statistically significant by log-rank testing (p = 0.012).
+Among the
+9
+
+
+supervised reference methods, one method also showed significant separation (p = 0.022), whereas the
+remaining methods showed weaker log-rank p-values (0.061 and 0.093) (Figure S5).
+In the 138 HER2-positive surgical resections, no statistically significant survival separation was ob-
+served for the prompt-derived score or the supervised reference methods (Figure 3b and Figure S4).
+These analyses indicate that the prompt-derived score captured variation associated with overall
+survival in the TNBC resection cohort, whereas an association was not observed in the HER2-positive
+cohort.
+(a) TNBC surgical resections.
+(b) HER2-positive surgical resections.
+Figure 3: Survival stratification by computational TIL scores. Kaplan–Meier survival curves
+are shown for (a) 569 patients with TNBC and (b) 138 patients with HER2-positive breast cancer.
+Computational TIL scores are dichotomized into high and low computational TIL groups using the
+method-specific median score.
+Image–text similarity captures tissue and quantitative variation
+Finally, we investigated whether the image–text similarity signals underlying the slide-level score corre-
+sponded to the histological concepts described by the prompts.
+Visual inspection showed that thresholded tumor-associated stroma similarity maps could identify
+regions that overlapped with predictions from a supervised TIL method, although examples with limited
+agreement were also observed (Figure 4). We next assessed tumor-associated stroma classification at the
+patch level using densely annotated tissue regions. Across VLMs and image resolutions, classification
+performance generally increased when a larger proportion of stromal tissue was required for a patch to
+be labeled positive (Figure S6), although performance varied between model–resolution combinations.
+Performance reported at 4.0 µm/px was unstable and substantially fewer patches were available at this
+resolution (Table S3).
+We assessed whether the variance in image–text similarity to lymphocyte-related prompts correlated
+with reference TIL scores in 81 reference images. For the 88 evaluated lymphocyte prompts, correlations
+differed substantially across models and prompts (Table S4). The maximum observed Pearson correlation
+was 0.707, obtained with PLIP, whereas the maximum Spearman correlation was 0.714, obtained with
+CONCH. For CONCH and PRISM, four of the five highest ranking prompts overlapped between the
+Pearson- and Spearman-based rankings.
+4
+Discussion
+We developed and evaluated a framework that derives quantitative biomarker scores directly from image–
+text similarity generated by pretrained pathology VLMs, without fine-tuning the model or fitting a down-
+stream predictor. Using TIL assessment in breast cancer, we combined a prompt-derived localization
+mask for tumor-associated stroma with a continuous lymphocyte-related similarity mask to obtain a
+slide-level score. A configuration selected using a small development dataset maintained its correlation
+10
+
+
+(a) Resection: agreement.
+(b) Biopsy: agreement.
+(c) Resection: over-segmentation.
+(d) Biopsy: over-segmentation.
+Figure 4: Illustrative examples of tumor-associated stroma localization. H&E images (left) are
+compared with tumor-associated stroma masks generated by the supervised reference method biototem
+(middle) and the prompt-derived approach (right). Blue overlays indicate regions classified as tumor-
+associated stroma. In (a) and (b), both methods identify corresponding tumor-associated stromal regions
+in a resection specimen and a biopsy, respectively. In (c) and (d), the prompt-derived approach labels
+nearly all tissue as tumor-associated stroma, whereas the supervised reference method identifies a more
+restricted region.
+with pathologist visual TIL assessment across external cohorts, performed within the range of three
+previously reported supervised methods, and showed associations with clinical outcomes.
+The selected configuration showed moderate to strong correlations with pathologist visual TIL as-
+sessment across three independent biopsy datasets, within the range observed for the three evaluated
+supervised reference methods (biototem, cellsvision, and didsr), although their relative performance var-
+ied between cohorts. These results support the aim of deriving a continuous TIL-related score from
+pretrained image–text representations without model fine-tuning or task-specific predictor training.
+Our findings complement recent work on label-efficient computational stromal TIL assessment (EC-
+TIL) [15], which demonstrated that features from pretrained pathology models can support continuous
+TIL quantification through supervised regression and multicentre validation. Whereas ECTIL trains a
+task-specific regression model on pretrained image features to predict slide-level TIL scores, our approach
+derives continuous scores directly from image–text similarity without training a downstream predictor.
+Both approaches corroborate the value of pretrained data representations, which may reduce the amount
+and granularity of task-specific annotation required for quantitative biomarker assessment.
+We also evaluated whether the fixed prompt-derived scores captured variation associated with clinical
+outcomes, although neither pCR nor survival information was used during configuration selection. Asso-
+ciations with pCR varied across cohorts and molecular subtypes, both in discriminatory performance and
+statistical significance. Prompt-derived TIL scores showed statistically significant discrimination of pCR
+in three of the five evaluated cohorts. Discrimination was modest in the NKI TNBC cohort, stronger in
+DIGITILS TNBC, and uncertain in the small SCDC TNBC cohort, while in the HER2-positive cohorts
+a significant association was observed in DIGITILS but not in the smaller SCDC cohort. The relatively
+small cohort sizes, especially for SCDC TNBC with only 15 cases, limit statistical power and the pre-
+cision of some findings. The results suggest that the prompt-derived scores, which were configured to
+reflect visual TIL assessment, captured variation associated with treatment response, with associations
+broadly similar to those observed for visual TIL scores.
+The survival findings are consistent with this interpretation. In 569 TNBC surgical resections, higher
+prompt-derived TIL scores were associated with longer overall survival when patients were stratified using
+each method’s median score. No significant survival separation was observed in the 138 HER2-positive
+cases, which is consistent with previously reported analyses of supervised TIL scores on the RUMC-
+SURV TNBC dataset [37], although this does not necessarily indicate an absence of association as the
+analysis relied on cohort-specific median dichotomization. The pCR and survival analyses suggest that
+11
+
+
+prompt-derived similarity scores capture variation associated with clinical endpoints with associations
+similar to those observed for visual and supervised computational TIL scoring.
+The analysis of the image–text similarity maps provides insight into how the score relates to the
+targeted histological concepts. Prompt-derived stromal regions overlapped with supervised tissue pre-
+dictions in some examples but differed in others, and patch-level discrimination improved when positive
+patches contained a larger proportion of stroma, indicating that the prompt-driven localization was able
+to localize the prompted concept. Similarly, the image–text similarity to lymphocyte-related prompts
+was positively associated with visual TIL scores in the reference-image set, supporting that representa-
+tions contain information related to variation in lymphocyte density. The variation across VLMs, image
+resolutions, and prompt formulations showed that a pretrained VLM does not automatically provide a
+task-specific quantitative score from an arbitrary prompt. Instead, the relationship between the image–
+text similarity and the quantitative score must be configured for the intended biomarker. Our framework
+does this by using a development dataset to systematically select and optimized configurations that best
+align the derived score with reference labels.
+The optimization experiments, performed on the selected configuration, provided further insight
+into how prompt selection influences TIL quantification performance. We found that the lymphocyte
+description had a greater influence on performance than the stromal description. This was expected
+because the lymphocyte similarity map provides the continuous values averaged into the slide-level
+score, whereas the binary stromal mask determines the tumor-associated stroma region to which those
+values are restricted. Changing the lymphocyte prompt changes the measured signal, while changing
+the stromal prompt changes the region to which it is measured. For example the prompt “there is a
+large number of mononuclear lymphoid cells” performed better than prompts using broader terminology
+such as “immune cells” or “white blood cells”. This suggests that descriptions explicitly mentioning
+lymphocyte abundance and aligning more closely with the TIL assessment guidelines can better target
+relevant information in the pretrained representations. Prompt performance also depends on the image–
+text associations learned during VLM pretraining, which differs across models. Although knowledge of a
+models’ pretraining data could inform prompts design to align with the learned associations, the relevant
+data are often inaccessible. By evaluating a broad range of prompt formulations against a development
+dataset, our framework reduces the need to rely on this prior knowledge.
+Our work has some limitations. First, the selection of the VLM, image resolution, prompts, and
+similarity thresholds is data-driven and therefore depends on the quality and representativeness of the
+development dataset. In this work, a relatively small development dataset of 82 WSIs with high-quality
+expert-assigned visual TIL scores was sufficient to identify a configuration.
+The external validation
+confirmed that the selected configuration maintained its association with visual TIL assessment, but
+not whether the same configuration would be selected using a different development dataset. Repeated
+selection across different development sets would help establish the stability of the selected configuration
+and the number and representativeness of reference annotations required. Second, the prompt-derived
+score represents a continuous measure of image–text similarity rather than a calibrated percentage of
+stromal area occupied by lymphocytes. Although this limits direct interpretation on the visual TIL scale,
+it does not prevent comparison through correlation or the evaluation of the associations with clinical
+outcomes.
+Although evaluated here for TIL assessment, the framework was designed as a general approach
+to continuous biomarker quantification, and the selected VLMs are not specific to breast cancer. By
+changing natural language prompts to histological concepts that are relevant for other biomarkers, and
+combining their similarity maps, the framework could be applied to other organs. This could accelerate
+quantitative biomarker research by enabling the evaluation of multiple hypotheses involving different
+histological concepts and their interactions, using a limited set of slide-level reference annotations for
+configuration selection.
+A related approach was recently demonstrated by SPARK [45], which uses
+autonomous agents to generate and evaluate biologically motivated histological hypotheses. However,
+SPARK quantifies hypotheses using a set of predefined masks obtained from task-specific models. Our
+framework could expand such an approach with more flexible quantification by deriving localization and
+continuous similarity maps via natural language prompts. This allows hypotheses with candidate tissue
+concepts to be quantified without first developing a dedicated model for a new target tissue.
+Future work is needed to evaluate the framework for other biomarkers. The current implementation
+was evaluated for a biomarker that can be represented by two concepts, a tumor-associated stroma mask
+and a lymphocyte density mask. Their combination by multiplication reflects visual TIL assessment, but
+other biomarkers may require additional concepts or more complex relationships between them. Future
+work could focus on alternative similarity-map processing, mask combinations, aggregation strategies,
+12
+
+
+and configuration objectives, providing further flexibility to the framework. For example, clinical out-
+comes could be used as a configuration target, allowing configurations to be optimized without requiring
+visual reference scores.
+5
+Conclusion
+We demonstrate that pretrained pathology VLMs can be used to derive continuous TIL-related scores
+without model fine-tuning or downstream predictor training. The agreement with visual TIL assessment
+across independent cohorts and the observed associations with clinical outcomes suggest that pretrained
+image–text representations contain information relevant to quantitative assessment.
+The analyses of
+similarity maps and prompts indicate that the results depend on both the histological information rep-
+resented by the model and their natural language formulation, showing that the VLM, image resolution,
+prompts, and thresholds must be selected against task-specific reference labels to obtain a relevant quan-
+titative signal. The framework offers the potential to investigate whether combinations of histological
+concepts can be used to quantify biomarkers, although applying this to other biomarkers remains to be
+evaluated.
+6
+Code availability
+Code developed for this study will be made publicly available upon publication.
+7
+Data availability
+The minimum dataset required to interpret and reproduce the analyses in this study consists of histopathol-
+ogy whole-slide images and corresponding annotations used in the TIGER challenge and external vali-
+dation sets.
+TIGER public training data
+are available via the AWS Open Data Registry https://registry.
+opendata.aws/tiger/, which hosts the full set of training whole-slide images and manual annotations
+for the TIGER WSIROIS stroma reference set (WSIROI) and TIGER WSITILS development dataset
+(WSITILS) subsets.
+TILs WG reference-image set
+The reference image set used for sTIL assessment is publicly avail-
+able through the International Immuno-Oncology Biomarker Working Group on Breast Cancer website
+(https://www.tilsinbreastcancer.org/more_reference_images_and_pitfall_exercises/).
+The RUMC-SURV surgical resection dataset
+is not directly accessible to preserve the integrity of
+the TIGER benchmark, and is available via indirect (i.e., restricted) access by submitting algorithms for
+evaluation via the Grand Challenge platform https://tiger.grand-challenge.org. Access is limited
+to model evaluation; raw data are not downloadable. Joining the platform using a verified user account
+and submitting a model gives immediate indirect access to the data. Data are available for the duration
+of the platform’s operation for at least five years since the launch of the challenge.
+NKI, DIGITILS and SCDC datasets
+consist of histopathology images and associated clinical out-
+come data. Access to these datasets is subject to ethical approval, patient consent, and institutional data-
+use agreements. Access to these datasets can be requested directly through the respective data-owning
+clinical trial groups or institutions. Requests for NKI should be directed to Esther Lips (e.lips@nki.nl).
+Requests for DIGITILS should be directed to Mieke van Bockstal (mieke.vanbockstal@saintluc.uclouvain.be).
+Requests for SCDC should be directed to Giuseppe Bogina (giuseppe.bogina@sacrocuore.it).
+8
+Contributions
+M.S. designed and implemented the methodology, conducted all computational experiments and anal-
+yses, and wrote the manuscript. F.M., a board-certified pathologist, curated the terminology of the
+concepts and the natural language prompts used in the framework. E.M. and G.B. contributed to data
+13
+
+
+curation and annotation for the SCDC dataset. M.B. contributed to data curation and annotation for the
+DIGITILS dataset. E.H.L. contributed to data curation and annotation for the NKI dataset. J.v.d.L. co-
+supervised the study and contributed to manuscript revision. F.C. conceived and supervised the study,
+co-designed experiments, supervised the implementation and analyses, and contributed to manuscript
+revision. All authors read and approved the final manuscript.
+9
+Funding
+F.C., J.vd.L., and M.S. received funding from the Innovative Medicines Initiative 2 Joint Undertaking
+under grant agreement No 945358. This Joint Undertaking receives support from the European Union’s
+Horizon 2020 research and innovation program and EFPIA. www.ihi.europe.eu. The views expressed
+are those of the authors only, and neither the IMI JU nor the Commission is liable for any use that may
+be made of the information contained therein.
+10
+Ethics
+Patients gave written informed consent, opted in, or did not opt-out (according to local clinical regula-
+tions) for the use of tissue for research purposes, which was approved by the ethical committees for all
+clinical cohorts and clinical trials. For DIGITILS, the institutional ethics committee approved this study
+(file number: RETRO-TNBC-15-2019/03JUL/297 for the TNBC cohort, file name: RETRO-HER2-15
+for the HER2-positive cohort). The use of the slides from SCDC for the study was approved by the
+Ethics Committee for Clinical Research of the Provinces of Verona and Rovigo under number 25046.
+The use of the slides from NKI for the study was approved by the institutional review board of the
+Netherlands Cancer Institute under number CFMPB737.
+References
+[1] Mieke R. Van Bockstal, Aline Fran¸cois, Serdar Altinay, Laurent Arnould, Maschenka Balken-
+hol, Glenn Broeckx, Octavio Burgu`es, Cecile Colpaert, Franceska Dedeurwaerdere, Benjamin
+Dessauvagie, Val´erie Duwel, Giuseppe Floris, Stephen Fox, Clara Gerosa, Delfyne Hastir, Shabnam
+Jaffer, Eline Kurpershoek, Magali Lacroix-Triki, Andoni Laka, Kathleen Lambein, Ga¨etan Marie
+MacGrogan, Caterina Marchi`o, Maria-Dolores Martin Martinez, Sharon Nofech-Mozes, Dieter
+Peeters, Alberto Ravarino, Emily Reisenbichler, Erika Resetkova, Souzan Sanati, Anne-Marie
+Schelfhout, Vera Schelfhout, Abeer Shaaban, Renata Sinke, Claudia M. Stanciu-Pop, Carolien
+H. M. van Deurzen, Koen K. Van de Vijver, Anne-Sophie Van Rompuy, Anne Vincent-Salomon,
+Hannah Y. Wen, Serena Wong, Caroline Bouzin, and Christine Galant.
+Interobserver variabil-
+ity in the assessment of stromal tumor-infiltrating lymphocytes (stils) in triple-negative inva-
+sive breast carcinoma influences the association with pathological complete response: the ivita
+study.
+Modern Pathology, 34(12):2130–2140, 2021.
+doi:
+10.1038/s41379-021-00865-z.
+URL
+https://doi.org/10.1038/s41379-021-00865-z.
+[2] Mieke R. Van Bockstal, Maxine Cooks, Iris Nederlof, Mari¨el Brinkhuis, Annemiek Dutman, Monique
+Koopmans, Loes Kooreman, Bert van der Vegt, Leon Verhoog, Celine Vreuls, Pieter Westenend,
+Marleen Kok, Paul J. van Diest, Inne Nauwelaers, Nele Laudus, Carsten Denkert, David Rimm,
+Kalliopi P. Siziopikou, Scott Ely, Dimitrios Zardavas, Mustimbo Roberts, Giuseppe Floris, Jo-
+han Hartman, Balazs Acs, Dieter Peeters, John M.S. Bartlett, Els Dequeker, Roberto Salgado,
+Fabiola Giudici, Stefan Michiels, Hugo Horlings, and Carolien H. M. van Deurzen. Interobserver
+agreement of PD-L1/SP142 immunohistochemistry and tumor-infiltrating lymphocytes (TILs) in
+distant metastases of triple-negative breast cancer: A proof-of-concept study. a report on behalf
+of the international immuno-oncology biomarker working group. Cancers, 13(19):4910, 2021. doi:
+10.3390/cancers13194910. URL https://doi.org/10.3390/cancers13194910.
+[3] Azar Kazemi, Masoumeh Gharib, Nema Mohamadian Roshan, Shirin Taraz Jamshidi, Fabian
+St¨ogbauer, Saeid Eslami, and Peter J. Sch¨uffler.
+Assessment of the tumor-stroma ratio and
+tumor-infiltrating lymphocytes in colorectal cancer: Inter-observer agreement evaluation.
+Diag-
+nostics, 13(14):2339, 2023. doi: 10.3390/diagnostics13142339. URL https://doi.org/10.3390/
+diagnostics13142339.
+14
+
+
+[4] Carsten Denkert, Stephan Wienert, Audrey Poterie, Sibylle Loibl, Jan Budczies, Sunil Badve,
+Zsuzsanna Bago-Horvath, Anita Bane, Shahinaz Bedri, Jane Brock, Ewa Chmielik, Matthias Christ-
+gen, Cecile Colpaert, Sandra Demaria, Gert Van den Eynden, Giuseppe Floris, Stephen B. Fox,
+Dongxia Gao, Barbara Ingold Heppner, S. Rim Kim, Zuzana Kos, Hans H. Kreipe, Sunil R.
+Lakhani, Frederique Penault-Llorca, Giancarlo Pruneri, Nina Radosevic-Robin, David L. Rimm,
+Stuart J. Schnitt, Bruno V. Sinn, Peter Sinn, Nicolas Sirtaine, Sandra A. O’Toole, Giuseppe
+Viale, Koen Van de Vijver, Roland de Wind, Gunter von Minckwitz, Frederick Klauschen, Michael
+Untch, Peter A. Fasching, Toralf Reimer, Karen Willard-Gallo, Stefan Michiels, Sherene Loi,
+and Roberto Salgado.
+Standardized evaluation of tumor-infiltrating lymphocytes in breast can-
+cer: results of the ring studies of the international immuno-oncology biomarker working group.
+Modern Pathology, 29(10):1155–1164, 2016.
+doi:
+10.1038/modpathol.2016.109.
+URL https:
+//doi.org/10.1038/modpathol.2016.109.
+[5] Zuzana Kos, Elvire Roblin, Rim S. Kim, Stefan Michiels, Brandon D. Gallas, Weijie Chen, Koen K.
+van de Vijver, Shom Goel, Sylvia Adams, Sandra Demaria, Giuseppe Viale, Torsten O. Nielsen,
+Sunil S. Badve, W. Fraser Symmans, Christos Sotiriou, David L. Rimm, Stephen Hewitt, Carsten
+Denkert, Sibylle Loibl, Stephen J. Luen, John M. S. Bartlett, Peter Savas, Giancarlo Pruneri,
+Deborah A. Dillon, Maggie Chon U. Cheang, Andrew Tutt, Jacqueline A. Hall, Marleen Kok,
+Hugo M. Horlings, Anant Madabhushi, Jeroen van der Laak, Francesco Ciompi, Anne-Vibeke
+Laenkholm, Enrique Bellolio, Tina Gruosso, Stephen B. Fox, Juan Carlos Araya, Giuseppe Floris,
+Jan Hudeˇcek, Leonie Voorwerk, Andrew H. Beck, Jen Kerner, Denis Larsimont, Sabine Declercq,
+Gert Van den Eynden, Lajos Pusztai, Anna Ehinger, Wentao Yang, Khalid AbdulJabbar, Yinyin
+Yuan, Rajendra Singh, Crispin Hiley, Maise al Bakir, Alexander J. Lazar, Stephen Naber, Stephan
+Wienert, Miluska Castillo, Giuseppe Curigliano, Maria-Vittoria Dieci, Fabrice Andr´e, Charles Swan-
+ton, Jorge Reis-Filho, Joseph Sparano, Eva Balslev, I-Chun Chen, Elisabeth Ida Specht Stov-
+gaard, Katherine Pogue-Geile, Kim R. M. Blenman, Fr´ed´erique Penault-Llorca, Stuart Schnitt,
+Sunil R. Lakhani, Anne Vincent-Salomon, Federico Rojo, Jeremy P. Braybrooke, Matthew G.
+Hanna, M. Teresa Soler-Mons´o, Daniel Bethmann, Carlos A. Castaneda, Karen Willard-Gallo,
+Ashish Sharma, Huang-Chun Lien, Susan Fineberg, Jeppe Thagaard, Laura Comerma, Paula
+Gonzalez-Ericsson, Edi Brogi, Sherene Loi, Joel Saltz, Frederick Klaushen, Lee Cooper, Mohamed
+Amgad, David A. Moore, Roberto Salgado, Aini Hyyti¨ainen, Akira I. Hida, Alastair Thompson,
+Alex Lefevre, Allen Gown, Amy Lo, Anna Sapino, Andre M. Moreira, Andrea Richardson, Andrea
+Vingiani, Andrew M. Bellizzi, Angel Guerrero, Anita Grigoriadis, Ana C. Garrido-Castro, Ashley
+Cimino-Mathews, Ashok Srinivasan, Balazs Acs, Baljit Singh, Benjamin Calhoun, Benjamin Haibe-
+Kans, Benjamin Solomon, Bibhusal Thapa, Brad H. Nelson, Carmen Ballesteroes-Merino, Carmen
+Criscitiello, Carolien Boeckx, Cecile Colpaert, Cecily Quinn, Chakra S. Chennubhotla, Cinzia Soli-
+nas, Damien Drubay, Dhanusha Sabanathan, Dieter Peeters, Dimitrios Zardavas, Doris H¨oflmayer,
+Douglas B. Johnson, E. Aubrey Thompson, Edith Perez, Ehab A. ElGabry, Elizabeth F. Blackley,
+Emily Reisenbichler, Ewa Chmielik, Fabien Gaire, Fang-I Lu, Farid Azmoudeh-Ardalan, Franklin
+Peale, Fred R. Hirsch, Gabriela Acosta-Haab, Gelareh Farshid, Glenn Broeckx, Harmut Koeppen,
+Harry R. Haynes, Heather McArthur, Heikki Joensuu, Helena Olofsson, Ian Cree, Iris Nederlof,
+Isabel Frahm, Iva Brcic, Jack Chan, James Ziai, Jane Brock, Jelle Weseling, Jennifer Giltnane,
+Jerome Lemonnier, Jiping Zha, Joana Ribeiro, Jochen K. Lennerz, Jodi M. Carter, Johan Hartman,
+Johannes Hainfellner, John Le Quesne, Jonathan W. Juco, Jose van den Berg, Joselyn Sanchez,
+Jo¨el Cucherousset, Julien Adam, Justin M. Balko, Kai Saeger, Kalliopi Siziopikou, Karolina Siko-
+rska, Karsten Weber, Keith E. Steele, Kenneth Emancipator, Khalid El Bairi, Kimberly H. Alli-
+son, Konstanty Korski, Laurence Buisseret, Leming Shi, Loes F. S. Kooreman, Luciana Molinero,
+M. Valeria Estrada, Maartje Van Seijen, Magali Lacroix-Triki, Manu M. Sebastian, Marcelo L.
+Balancin, Marie-Christine Mathieu, Mark van de Vijver, Marlon C. Rebelatto, Martine Piccart,
+Matthew P. Goetz, Matthias Preusser, Mehrnoush Khojasteh, Melinda E. Sanders, Meredith M.
+Regan, Michael Barnes, Michael Christie, Michael Misialek, Michail Ignatiadis, Michiel de Maaker,
+Mieke Van Bockstal, Nadia Harbeck, Nadine Tung, Nele Laudus, Nicolas Sirtaine, Nicole Burchardi,
+Nils Ternes, Nina Radosevic-Robin, Oleg Gluz, Oliver Grimm, Paolo Nuciforo, Paul Jank, Pawan
+Kirtani, Peter H. Watson, Peter Jelinic, Prudence A. Francis, Prudence A. Russell, Robert H.
+Pierce, Robert Hills, Roberto Leon-Ferre, Roland de Wind, Ruohong Shui, Samuel Leung, Sami
+Tabbarah, Sandra C. Souza, Sandra O’Toole, Sandra Swain, Sarah Dudgeon, Scooter Willis, Scott
+Ely, Shahinaz Bedri, Sheeba Irshad, Shiwei Liu, Shona Hendry, Simonetta Bianchi, Sofia Bragan¸ca,
+Soonmyung Paik, Sua Luz, Thomas Gevaert, Timothy d’Alfons, Tom John, Tomohagu Sugie, Uday
+Kurkure, Veerle Bossuyt, Venkata Manem, Vincente Peg C´amaea, Weida Tong, William T. Tran, Yi-
+15
+
+
+hong Wang, Yves Allory, Zaheed Husain, Zsuzsanna Bago-Horvath, and the International Immuno-
+Oncology Biomarker Working Group. Pitfalls in assessing stromal tumor infiltrating lymphocytes
+(stils) in breast cancer. npj Breast Cancer, 6(1):17, 2020. doi: 10.1038/s41523-020-0156-0. URL
+https://doi.org/10.1038/s41523-020-0156-0.
+[6] Darren Kilmartin, Mark O’Loughlin, Xavier Andreu, Zsuzsanna Bag´o-Horv´ath, Simonetta Bianchi,
+Ewa Chmielik, G´abor Cserni, Paulo Figueiredo, Giuseppe Floris, Maria Pia Foschini, Anik´o
+Kov´acs, P¨aivi Heikkil¨a, Janina Kulka, Anne-Vibeke Laenkholm, Inta Liepniece-Karele, Caterina
+Marchi`o, Elena Provenzano, Peter Regitnig, Angelika Reiner, Aleˇs Ryˇska, Anna Sapino, Elisabeth
+Specht Stovgaard, Cecily Quinn, Vasiliki Zolota, Mark Webber, Davood Roshan, Sharon A. Glynn,
+and Grace Callagy. Intra-tumour heterogeneity is one of the main sources of inter-observer variation
+in scoring stromal tumour infiltrating lymphocytes in triple negative breast cancer. Cancers, 13
+(17):4410, 2021. doi: 10.3390/cancers13174410.
+[7] B´alint Cserni, Darren Kilmartin, Mark O’Loughlin, Xavier Andreu, Zsuzsanna Bag´o-Horv´ath, Si-
+monetta Bianchi, Ewa Chmielik, Paulo Figueiredo, Giuseppe Floris, Maria Pia Foschini, Anik´o
+Kov´acs, P¨aivi Heikkil¨a, Janina Kulka, Anne-Vibeke Laenkholm, Inta Liepniece-Karele, Caterina
+Marchi`o, Elena Provenzano, Peter Regitnig, Angelika Reiner, Aleˇs Ryˇska, Anna Sapino, Elis-
+abeth Specht Stovgaard, Cecily Quinn, Vasiliki Zolota, Mark Webber, Sharon A. Glynn, Rita
+Bori, Erika Cs¨org˝o, Orsolya Ol´ah-N´emeth, Tam´as Pancsa, Anita Sejben, Istv´an Sejben, Andr´as
+V¨or¨os, Tam´as Zombori, Tibor Ny´ari, Grace Callagy, and G´abor Cserni. Onest (observers needed
+to evaluate subjective tests) analysis of stromal tumour-infiltrating lymphocytes (stils) in breast
+cancer and its limitations.
+Cancers, 15(4):1199, 2023.
+doi:
+10.3390/cancers15041199.
+URL
+https://doi.org/10.3390/cancers15041199.
+[8] Lin He, Yaling Wang, Qian Wu, Yuhua Song, Xuezhen Ma, Biyuan Zhang, Haiji Wang, and Yong
+Huang. Association between levels of tumor-infiltrating lymphocytes in different subtypes of primary
+breast tumors and prognostic outcomes: a meta-analysis. BMC Women’s Health, 20(1):194, 2020.
+doi: 10.1186/s12905-020-01038-x. URL https://doi.org/10.1186/s12905-020-01038-x.
+[9] Guoxuan Gao, Zihan Wang, Xiang Qu, and Zhongtao Zhang. Prognostic value of tumor-infiltrating
+lymphocytes in patients with triple-negative breast cancer: a systematic review and meta-analysis.
+BMC Cancer, 20(1):179, 2020. doi: 10.1186/s12885-020-6668-z. URL https://doi.org/10.1186/
+s12885-020-6668-z.
+[10] Roberto Salgado, Carsten Denkert, Sandra Demaria, Nicolas Sirtaine, Frederick Klauschen, Gian-
+carlo Pruneri, Stephan Wienert, Gert Van den Eynden, Frederick L. Baehner, Frederique Penault-
+Llorca, E A Perez, E. Aubrey Thompson, William Fraser Symmans, Andrea L. Richardson, Jane
+Brock, Carmen Criscitiello, Helen Bailey, Michail Ignatiadis, Giuseppe Floris, Joseph A. Sparano,
+Zuzana Kos, Torsten O. Nielsen, David L. Rimm, Kimberly H. Allison, Jorge Sergio Reis-Filho,
+Sibylle Loibl, Christos Sotiriou, Giuseppe Viale, Sunil S. Badve, Sylvia Adams, Karen Willard-
+Gallo, and Sherene Loi. The evaluation of tumor-infiltrating lymphocytes (TILs) in breast cancer:
+recommendations by an international TILs working group 2014. Annals of Oncology, 26(2):259–271,
+2015. doi: 10.1093/annonc/mdu450. URL https://doi.org/10.1093/annonc/mdu450.
+[11] Mohamed Amgad, Elisabeth Specht Stovgaard, Eva Balslev, Jeppe Thagaard, Weijie Chen, Sarah
+Dudgeon, Ashish Sharma, Jennifer K. Kerner, Carsten Denkert, Yinyin Yuan, Khalid AbdulJab-
+bar, Stephan Wienert, Peter Savas, Leonie Voorwerk, Andrew H. Beck, Anant Madabhushi, Jo-
+han Hartman, Manu M. Sebastian, Hugo M. Horlings, Jan Hudeˇcek, Francesco Ciompi, David A.
+Moore, Rajendra Singh, Elvire Roblin, Marcelo Luiz Balancin, Marie-Christine Mathieu, Jochen K.
+Lennerz, I-Chun Chen, Jeremy P. Braybrooke, Giancarlo Pruneri, Sandra Demaria, Sylvia Adams,
+Stuart J. Schnitt, Sunil R. Lakhani, Federico Rojo, Laura Comerma, Sunil S. Badve, Mehrnoush
+Khojasteh, W. Fraser Symmans, Christos Sotiriou, Paula Gonzalez-Ericsson, Katherine L. Pogue-
+Geile, Rim S. Kim, David L. Rimm, Giuseppe Viale, Stephen M. Hewitt, John M. S. Bartlett,
+Fr´ed´erique Penault-Llorca, Shom Goel, Huang-Chun Lien, Sibylle Loibl, Zuzana Kos, Sherene
+Loi, Matthew G. Hanna, Stefan Michiels, Marleen Kok, Torsten O. Nielsen, Alexander J. Lazar,
+Zsuzsanna Bago-Horvath, Loes F. S. Kooreman, Jeroen A. W. M. van der Laak, Joel Saltz, Bran-
+don D. Gallas, Uday Kurkure, Michael Barnes, Roberto Salgado, Lee A. D. Cooper, Aini Hyyti¨ainen,
+Akira I. Hida, Alastair Thompson, Alex Lefevre, Allen Gown, Amy Lo, Anna Sapino, Andre Moreira,
+Andrea Richardson, Andrea Vingiani, Andrew M. Bellizzi, Andrew Tutt, Angel Guerrero-Zotano,
+16
+
+
+Anita Grigoriadis, Anna Ehinger, Anna C. Garrido-Castro, Anne Vincent-Salomon, Anne-Vibeke
+Laenkholm, Ashley Cimino-Mathews, Ashok Srinivasan, Balazs Acs, Baljit Singh, Benjamin Cal-
+houn, Benjamin Haibe-Kans, Benjamin Solomon, Bibhusal Thapa, Brad H. Nelson, Carlos Cas-
+taneda, Carmen Ballesteroes-Merino, Carmen Criscitiello, Carolien Boeckx, Cecile Colpaert, Ce-
+cily Quinn, Chakra S. Chennubhotla, Charles Swanton, Cinzia Solinas, Crispin Hiley, Damien
+Drubay, Daniel Bethmann, Deborah A. Dillon, Denis Larsimont, Dhanusha Sabanathan, Dieter
+Peeters, Dimitrios Zardavas, Doris H¨oflmayer, Douglas B. Johnson, E. Aubrey Thompson, Edi Brogi,
+Edith Perez, Ehab A. ElGabry, Elizabeth F. Blackley, Emily Reisenbichler, Enrique Bellolio, Ewa
+Chmielik, Fabien Gaire, Fabrice Andre, Fang-I Lu, Farid Azmoudeh-Ardalan, Forbius Tina Gru-
+osso, Franklin Peale, Fred R. Hirsch, Frederick Klaushen, Gabriela Acosta-Haab, Gelareh Farshid,
+Gert van den Eynden, Giuseppe Curigliano, Giuseppe Floris, Glenn Broeckx, Harmut Koeppen,
+Harry R. Haynes, Heather McArthur, Heikki Joensuu, Helena Olofsson, Ian Cree, Iris Nederlof,
+Isabel Frahm, Iva Brcic, Jack Chan, Jacqueline A. Hall, James Ziai, Jane Brock, Jelle Wesseling,
+Jennifer Giltnane, Jerome Lemonnier, Jiping Zha, Joana M. Ribeiro, Jodi M. Carter, Johannes
+Hainfellner, John Le Quesne, Jonathan W. Juco, Jorge Reis-Filho, Jose van den Berg, Joselyn
+Sanchez, Joseph Sparano, Jo¨el Cucherousset, Juan Carlos Araya, Julien Adam, Justin M. Balko,
+Kai Saeger, Kalliopi Siziopikou, Karen Willard-Gallo, Karolina Sikorska, Karsten Weber, Keith E.
+Steele, Kenneth Emancipator, Khalid El Bairi, Kim R. M. Blenman, Kimberly H. Allison, Koen K.
+van de Vijver, Konstanty Korski, Lajos Pusztai, Laurence Buisseret, Leming Shi, Liu Shi-wei, Lu-
+ciana Molinero, M. Valeria Estrada, Maartje van Seijen, Magali Lacroix-Triki, Maggie C. U. Cheang,
+Maise al Bakir, Marc van de Vijver, Maria Vittoria Dieci, Marlon C. Rebelatto, Martine Piccart,
+Matthew P. Goetz, Matthias Preusser, Melinda E. Sanders, Meredith M. Regan, Michael Christie,
+Michael Misialek, Michail Ignatiadis, Michiel de Maaker, Mieke van Bockstal, Miluska Castillo,
+Nadia Harbeck, Nadine Tung, Nele Laudus, Nicolas Sirtaine, Nicole Burchardi, Nils Ternes, Nina
+Radosevic-Robin, Oleg Gluz, Oliver Grimm, Paolo Nuciforo, Paul Jank, Petar Jelinic, Peter H.
+Watson, Prudence A. Francis, Prudence A. Russell, Robert H. Pierce, Robert Hills, Roberto Leon-
+Ferre, Roland de Wind, Ruohong Shui, Sabine Declercq, Sam Leung, Sami Tabbarah, Sandra C.
+Souza, Sandra O’Toole, Sandra Swain, Scooter Willis, Scott Ely, Seong-Rim Kim, Shahinaz Bedri,
+Sheeba Irshad, Shi-Wei Liu, Shona Hendry, Simonetta Bianchi, Sofia Braganca, Soonmyung Paik,
+Stephen B. Fox, Stephen J. Luen, Stephen Naber, Sua Luz, Susan Fineberg, Teresa Soler, Thomas
+Gevaert, Timothy d’Alfons, Tom John, Tomohagu Sugie, Veerle Bossuyt, Venkata Manem, Vin-
+cente Peg C´amaea, Weida Tong, Wentao Yang, William T. Tran, Yihong Wang, Yves Allory, Za-
+heed Husain, and International Immuno-Oncology Biomarker Working Group.
+Report on com-
+putational assessment of tumor infiltrating lymphocytes from the international immuno-oncology
+biomarker working group. npj Breast Cancer, 6(1):16, 2020. doi: 10.1038/s41523-020-0154-2. URL
+https://doi.org/10.1038/s41523-020-0154-2.
+[12] N. B. Baharun, A. Adam, M. A. H. Zailani, N. M. Rajpoot, Q. Xu, and R. R. M. Zin. Automated
+scoring methods for quantitative interpretation of tumour infiltrating lymphocytes (TILs) in breast
+cancer: A systematic review. BMC Cancer, 24(1):1202, 2024. doi: 10.1186/s12885-024-12962-8.
+URL https://doi.org/10.1186/s12885-024-12962-8.
+[13] Jeppe Thagaard, Glenn Broeckx, David B Page, Chowdhury Arif Jahangir, Sara Verbandt, Zuzana
+Kos, Rajarsi Gupta, Reena Khiroya, Khalid Abduljabbar, Gabriela Acosta Haab, Balazs Acs, Guray
+Akturk, Jonas S Almeida, Isabel Alvarado-Cabrero, Mohamed Amgad, Farid Azmoudeh-Ardalan,
+Sunil Badve, Nurkhairul Bariyah Baharun, Eva Balslev, Enrique R Bellolio, Vydehi Bheemaraju,
+Kim RM Blenman, Luciana Botinelly Mendon¸ca Fujimoto, Najat Bouchmaa, Octavio Burgues,
+Alexandros Chardas, Maggie Chon U Cheang, Francesco Ciompi, Lee AD Cooper, An Coosemans,
+Germ´an Corredor, Anders B Dahl, Flavio Luis Dantas Portela, Frederik Deman, Sandra Demaria,
+Johan Dor´e Hansen, Sarah N Dudgeon, Thomas Ebstrup, Mahmoud Elghazawy, Claudio Fernandez-
+Mart´ın, Stephen B Fox, William M Gallagher, Jennifer M Giltnane, Sacha Gnjatic, Paula I Gonzalez-
+Ericsson, Anita Grigoriadis, Niels Halama, Matthew G Hanna, Aparna Harbhajanka, Steven N Hart,
+Johan Hartman, Søren Hauberg, Stephen Hewitt, Akira I Hida, Hugo M Horlings, Zaheed Husain,
+Evangelos Hytopoulos, Sheeba Irshad, Emiel AM Janssen, Mohamed Kahila, Tatsuki R Kataoka,
+Kosuke Kawaguchi, Durga Kharidehal, Andrey I Khramtsov, Umay Kiraz, Pawan Kirtani, Liud-
+mila L Kodach, Konstanty Korski, Anik´o Kov´acs, Anne-Vibeke Laenkholm, Corinna Lang-Schwarz,
+Denis Larsimont, Jochen K Lennerz, Marvin Lerousseau, Xiaoxian Li, Amy Ly, Anant Madab-
+hushi, Sai K Maley, Vidya Manur Narasimhamurthy, Douglas K Marks, Elizabeth S McDonald,
+Ravi Mehrotra, Stefan Michiels, Fayyaz ul Amir Afsar Minhas, Shachi Mittal, David A Moore,
+17
+
+
+Shamim Mushtaq, Hussain Nighat, Thomas Papathomas, Frederique Penault-Llorca, Rashindrie D
+Perera, Christopher J Pinard, Juan Carlos Pinto-Cardenas, Giancarlo Pruneri, Lajos Pusztai, Ar-
+man Rahman, Nasir Mahmood Rajpoot, Bernardo Leon Rapoport, Tilman T Rau, Jorge S Reis-
+Filho, Joana M Ribeiro, David Rimm, Anne Roslind, Anne Vincent-Salomon, Manuel Salto-Tellez,
+Joel Saltz, Shahin Sayed, Ely Scott, Kalliopi P Siziopikou, Christos Sotiriou, Albrecht Stenzinger,
+Maher A Sughayer, Daniel Sur, Susan Fineberg, Fraser Symmans, Sunao Tanaka, Timothy Taxter,
+Sabine Tejpar, Jonas Teuwen, E Aubrey Thompson, Trine Tramm, William T Tran, Jeroen van der
+Laak, Paul J van Diest, Gregory E Verghese, Giuseppe Viale, Michael Vieth, Noorul Wahab, Thomas
+Walter, Yannick Waumans, Hannah Y Wen, Wentao Yang, Yinyin Yuan, Reena Md Zin, Sylvia
+Adams, John Bartlett, Sibylle Loibl, Carsten Denkert, Peter Savas, Sherene Loi, Roberto Salgado,
+and Elisabeth Specht Stovgaard. Pitfalls in machine learning-based assessment of tumor-infiltrating
+lymphocytes in breast cancer: A report of the international immuno-oncology biomarker working
+group on breast cancer. The Journal of Pathology, 260(5):498–513, 2023. doi: 10.1002/path.6155.
+URL https://doi.org/10.1002/path.6155.
+[14] Yoni Schirris, Mendel Engelaer, Andreas Panteli, Hugo Mark Horlings, Efstratios Gavves, and Jonas
+Teuwen. WeakSTIL: Weak whole-slide image level stromal tumor infiltrating lymphocyte scores are
+all you need. arXiv preprint arXiv:2109.05892, 2021.
+[15] Yoni Schirris, Rosie Voorthuis, Mark Opdam, Marte Liefaard, Gabe S. Sonke, Gwen Dackus, Vin-
+cent de Jong, Yuwei Wang, Annelot Van Rossum, Tessa G. Steenbruggen, Lars C. Steggink, Elis-
+abeth G. E. de Vries, Marc van de Vijver, Roberto Salgado, Efstratios Gavves, Paul J. van Diest,
+Sabine C. Linn, Jonas Teuwen, Renee Menezes, Marleen Kok, and Hugo M. Horlings. Label-efficient
+computational tumour infiltrating lymphocyte assessment in breast cancer (ECTIL): multicentre
+validation in 2340 patients with breast cancer. The Lancet Digital Health, 7(11):100921, 2025. doi:
+10.1016/j.landig.2025.100921. URL https://doi.org/10.1016/j.landig.2025.100921.
+[16] Sangjoon Choi, Soo Ick Cho, Wonkyung Jung, Taebum Lee, Su Jin Choi, Sanghoon Song, Gahee
+Park, Seonwook Park, Minuk Ma, S´ergio Pereira, Donggeun Yoo, Seunghwan Shin, Chan-Young
+Ock, and Seokhwi Kim. Deep learning model improves tumor-infiltrating lymphocyte evaluation
+and therapeutic response prediction in breast cancer. npj Breast Cancer, 9:71, 2023. doi: 10.1038/
+s41523-023-00577-4. URL https://doi.org/10.1038/s41523-023-00577-4.
+[17] Dusan Rasic, Elisabeth Ida Specht Stovgaard, Anne Marie Bak Jylling, Roberto Salgado, Johan
+Hartman, Mattias Rantalainen, and Anne-Vibeke Lænkholm. Ai assessment of tumor-infiltrating
+lymphocytes on routine h&e-slides as a predictor of response to neoadjuvant therapy in breast
+cancer—a real-world study. Virchows Archiv, 2025. doi: 10.1007/s00428-025-04283-3. URL https:
+//link.springer.com/10.1007/s00428-025-04283-3.
+[18] Joel Saltz, Ritu Gupta, L. Hou, T. Kurc, P. Singh, V. Nguyen, Dimitris Samaras, K. R. Shroyer,
+T. Zhao, R. Batiste, J. Van Arnam, Cancer Genome Atlas Research Network, Ilya Shmulevich,
+A. U. K. Rao, Alexander J. Lazar, Ashish Sharma, and V. Thorsson. Spatial organization and
+molecular correlation of tumor-infiltrating lymphocytes using deep learning on pathology images.
+Cell Reports, 23(1):181–193.e7, 2018. doi: 10.1016/j.celrep.2018.03.086. URL https://doi.org/
+10.1016/j.celrep.2018.03.086.
+[19] Huy Le, Ritu Gupta, L. Hou, Shahira Abousamra, D. Fassler, L. Torre-Healy, R. A. Moffitt, T. Kurc,
+D. Samaras, R. Batiste, T. Zhao, A. Rao, A. L. Van Dyke, Ashish Sharma, E. Bremer, John S.
+Almeida, and Joel Saltz. Utilizing automated breast cancer detection to identify spatial distributions
+of tumor-infiltrating lymphocytes in invasive breast cancer. The American Journal of Pathology,
+190(7):1491–1504, 2020. doi: 10.1016/j.ajpath.2020.03.012. URL https://doi.org/10.1016/j.
+ajpath.2020.03.012.
+[20] Mark Vater, Roberto Salgado, Elijah Blige, Heather Lefebvre, Ava Strahan, Margaret Gatti-Mays,
+Hope Rugo, Karla Ballman, Mark Watson, Yujia Wen, Roberto Leon-Ferre, Khalid Niazi, W. Fraser
+Symmans, Lisa Carey, Khalid AbdulJabbar, and Zaibo Li.
+QuTILs: Open-source image-based
+infiltrating immune cell detection for research application. Research Square, 2026. doi: 10.21203/
+rs.3.rs-9535059/v1. URL https://doi.org/10.21203/rs.3.rs-9535059/v1. Preprint.
+[21] Danielle J. Fassler, Luke A. Torre-Healy, Rajarsi Gupta, Alina M. Hamilton, Soma Kobayashi,
+Sarah C. Van Alsten, Yuwei Zhang, Tahsin Kurc, Richard A. Moffitt, Melissa A. Troester, Kather-
+ine A. Hoadley, and Joel Saltz.
+Spatial characterization of tumor-infiltrating lymphocytes and
+18
+
+
+breast cancer progression.
+Cancers, 14(9):2148, 2022.
+doi:
+10.3390/cancers14092148.
+URL
+https://www.mdpi.com/2072-6694/14/9/2148.
+[22] Xiyue Wang, Sen Yang, Jun Zhang, Minghui Wang, Jing Zhang, Wei Yang, Junzhou Huang,
+and Xiao Han. Transformer-based unsupervised contrastive learning for histopathological image
+classification. Medical Image Analysis, 81:102559, 2022. doi: 10.1016/j.media.2022.102559. URL
+https://doi.org/10.1016/j.media.2022.102559.
+[23] Alexandre Filiot, Ridouane Ghermi, Antoine Olivier, Paul Jacob, Lucas Fidon, Alice Mac Kain,
+Charlie Saillard, and Jean-Baptiste Schiratti. Scaling self-supervised learning for histopathology
+with masked image modeling. medRxiv, 2023. doi: 10.1101/2023.07.21.23292757. URL https:
+//www.medrxiv.org/content/early/2023/07/26/2023.07.21.23292757.
+[24] Mingu Kang, Heon Song, Seonwook Park, Donggeun Yoo, and S´ergio Pereira.
+Benchmarking
+self-supervised learning on diverse pathology datasets.
+In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition (CVPR), pages 3344–3354, 2023.
+doi:
+10.1109/CVPR52729.2023.00326. URL https://doi.org/10.1109/CVPR52729.2023.00326.
+[25] Richard J. Chen, Tong Ding, Ming Y. Lu, Drew F. K. Williamson, Guillaume Jaume, Andrew H.
+Song, Bowen Chen, Andrew Zhang, Daniel Shao, Muhammad Shaban, Mane Williams, Lukas Old-
+enburg, Luca L. Weishaupt, Judy J. Wang, Anurag Vaidya, Long Phi Le, Georg Gerber, Sharifa
+Sahai, Walt Williams, and Faisal Mahmood. Towards a general-purpose foundation model for com-
+putational pathology.
+Nature Medicine, 30(3):850–862, 2024.
+doi: 10.1038/s41591-024-02857-3.
+URL https://doi.org/10.1038/s41591-024-02857-3.
+[26] Jonas Dippel, Barbara Feulner, Tobias Winterhoff, Timo Milbich, Stephan Tietz, Simon Schal-
+lenberg, Gabriel Dernbach, Andreas Kunft, Simon Heinke, Marie-Lisa Eich, Julika Ribbat-Idel,
+Rosemarie Krupar, Philipp Anders, Niklas Prenißl, Philipp Jurmeister, David Horst, Lukas Ruff,
+Klaus-Robert M¨uller, Frederick Klauschen, and Maximilian Alber. Rudolfv: A foundation model
+by pathologists for pathologists, 2024. URL https://arxiv.org/abs/2401.04079.
+[27] Charlie Saillard, Rodolphe Jenatton, Felipe Llinares-L´opez, Zelda Mariet, David Cahan´e, Eric Du-
+rand, and Jean-Philippe Vert. H-optimus-0. https://github.com/bioptimus/releases/tree/
+main/models/h-optimus/v0,
+2024.
+URL https://github.com/bioptimus/releases/tree/
+main/models/h-optimus/v0. GitHub repository.
+[28] Eugene Vorontsov, Alican Bozkurt, Adam Casson, George Shaikovski, Michal Zelechowski, Kris-
+ten Severson, Eric Zimmermann, James Hall, Neil Tenenholtz, Nicolo Fusi, Ellen Yang, Philippe
+Mathieu, Alexander van Eck, Donghun Lee, Julian Viret, Eric Robert, Yi Kan Wang, Jeremy D.
+Kunz, Matthew C. H. Lee, Jan H. Bernhard, Ran A. Godrich, Gerard Oakley, Ewan Millar,
+Matthew Hanna, Hannah Wen, Juan A. Retamero, William A. Moye, Razik Yousfi, Christopher
+Kanan, David S. Klimstra, Brandon Rothrock, Siqi Liu, and Thomas J. Fuchs.
+A foundation
+model for clinical-grade computational pathology and rare cancers detection.
+Nature Medicine,
+30(10):2924–2935, 2024.
+doi:
+10.1038/s41591-024-03141-0.
+URL https://doi.org/10.1038/
+s41591-024-03141-0.
+[29] Zhi Huang, Federico Bianchi, Mert Yuksekgonul, Thomas J Montine, and James Zou. A visual–
+language foundation model for pathology image analysis using medical Twitter. Nature Medicine,
+29(9):2307–2316, 2023.
+doi:
+10.1038/s41591-023-02504-3.
+URL https://doi.org/10.1038/
+s41591-023-02504-3.
+[30] Ming Y. Lu, Bowen Chen, Drew F. K. Williamson, Richard J. Chen, Ivy Liang, Tong Ding,
+Guillaume Jaume, Igor Odintsov, Long Phi Le, Georg Gerber, Anil V. Parwani, Andrew Zhang,
+and Faisal Mahmood. A visual-language foundation model for computational pathology. Nature
+Medicine, 30(3):863–874, 2024.
+doi: 10.1038/s41591-024-02856-4.
+URL https://doi.org/10.
+1038/s41591-024-02856-4.
+[31] George Shaikovski, Adam Casson, Kristen Severson, Eric Zimmermann, Yi Kan Wang, Jeremy D.
+Kunz, Juan A. Retamero, Gerard Oakley, David Klimstra, Christopher Kanan, Matthew Hanna,
+Michal Zelechowski, Julian Viret, Neil Tenenholtz, James Hall, Nicolo Fusi, Razik Yousfi, Peter
+Hamilton, William A. Moye, Eugene Vorontsov, Siqi Liu, and Thomas J. Fuchs. Prism: A multi-
+modal generative foundation model for slide-level histopathology. arXiv preprint arXiv:2405.10254,
+2024. URL https://arxiv.org/abs/2405.10254.
+19
+
+
+[32] Sheng Zhang, Yanbo Xu, Naoto Usuyama, Hanwen Xu, Jaspreet Bagga, Robert Tinn, Sam Preston,
+Rajesh Rao, Mu Wei, Naveen Valluri, Cliff Wong, Andrea Tupini, Yu Wang, Matt Mazzola, Swad-
+heen Shukla, Lars Liden, Jianfeng Gao, Angela Crabtree, Brian Piening, Carlo Bifulco, Matthew P.
+Lungren, Tristan Naumann, Sheng Wang, and Hoifung Poon. A multimodal biomedical founda-
+tion model trained from fifteen million image–text pairs. NEJM AI, 2(1):AIoa2400640, 2025. doi:
+10.1056/AIoa2400640. URL https://ai.nejm.org/doi/full/10.1056/AIoa2400640.
+[33] Peter Neidlinger, Omar S. M. El Nahhas, Hannah Sophie Muti, Tim Lenz, Michael Hoffmeister,
+Hermann Brenner, Marko Van Treeck, Rupert Langer, Bastian Dislich, Hans Michael Behrens,
+Christoph R¨ocken, Sebastian Foersch, Daniel Truhn, Antonio Marra, Oliver Lester Saldanha, and
+Jakob Nikolas Kather. Benchmarking foundation models as feature extractors for weakly supervised
+computational pathology. Nature Biomedical Engineering, 10(6):1113–1123, 2026. doi: 10.1038/
+s41551-025-01516-3. URL https://www.nature.com/articles/s41551-025-01516-3.
+[34] Gabriele Campanella, Shengjia Chen, Manbir Singh, Ruchika Verma, Silke Muehlstedt, Jennifer
+Zeng, Aryeh Stock, Matt Croken, Brandon Veremis, Abdulkadir Elmas, Ivan Shujski, Noora Neit-
+taanm¨aki, Kuan-lin Huang, Ricky Kwan, Jane Houldsworth, Adam J. Schoenfeld, and Chad Van-
+derbilt. A clinical benchmark of public self-supervised pathology foundation models. Nature Com-
+munications, 16:3640, 2025. doi: 10.1038/s41467-025-58796-1. URL https://doi.org/10.1038/
+s41467-025-58796-1.
+[35] kaiko.ai, Ioannis Gatopoulos, Nicolas K¨anzig, Roman Moser, and Sebastian Ot´alora. eva: Evaluation
+framework for pathology foundation models. In Medical Imaging with Deep Learning, 2024. URL
+https://openreview.net/forum?id=FNBQOPj18N.
+[36] TIGER Challenge. Tiger challenge data portal, 2025. URL https://tiger.grand-challenge.
+org/Data/. Website; accessed 2025-01-03.
+[37] Mart Van van Rijthoven, Witali Aswolinskiy, Leslie Tessier, Roberto Salgado, Jeroen van der
+Laak, Francesco Ciompi, and TIGER consortium.
+Analysis of computational tumor-infiltrating
+lymphocytes in breast cancer from the results of the TIGER challenge.
+Nature Communica-
+tions, 17:6480, 2026. doi: 10.1038/s41467-026-72956-x. URL https://www.nature.com/articles/
+s41467-026-72956-x.
+[38] B. Goorts, K. M. A. Dreuning, J. B. Houwers, L. F. S. Kooreman, E. G. Boerma, R. M. Mann,
+M. B. I. Lobbes, and M. L. Smidt. MRI-based response patterns during neoadjuvant chemother-
+apy can predict pathological (complete) response in patients with breast cancer. Breast Cancer
+Research, 20(1):34, 2018.
+doi:
+10.1186/s13058-018-0950-x.
+URL https://doi.org/10.1186/
+s13058-018-0950-x.
+[39] W. Fraser Symmans, Florentia Peintinger, Christos Hatzis, Radhika Rajan, Henry Kuerer, Vicente
+Valero, Lina Assad, Anna Poniecka, Bryan Hennessy, Marjorie Green, Aman U. Buzdar, S. Eva
+Singletary, Gabriel N. Hortobagyi, and Lajos Pusztai. Measurement of residual breast cancer burden
+to predict survival after neoadjuvant chemotherapy. Journal of Clinical Oncology, 25(28):4414–4422,
+2007. doi: 10.1200/JCO.2007.10.6823. URL https://ascopubs.org/doi/abs/10.1200/JCO.2007.
+10.6823. PMID: 17785706.
+[40] M. R. Van Bockstal, F. Noel, Y. Guiot, F. P. Duhoux, F. Mazzeo, C. Van Marcke, L. Fellah,
+B. Ledoux, M. Berli`ere, and C. Galant. Predictive markers for pathological complete response after
+neo-adjuvant chemotherapy in triple-negative breast cancer. Annals of Diagnostic Pathology, 49
+(1):151634, 2020. doi: 10.1016/j.anndiagpath.2020.151634. URL https://doi.org/10.1016/j.
+anndiagpath.2020.151634.
+[41] M. R. Van Bockstal, H. Dano, N. Benhaddi, D. Dubois, J. Vanderveken, C. Van Marcke, A. Van-
+dermeulen, F. P. Duhoux, H. Vernaeve, M. Berli`ere, and C. Galant.
+Predictive markers for
+pathological complete response (pcr) after neo-adjuvant chemotherapy in her2-positive breast car-
+cinoma.
+Histology and Histopathology, 39(2):153–164, 2024.
+doi:
+10.14670/HH-18-626.
+URL
+https://doi.org/10.14670/HH-18-626.
+[42] Mart van Rijthoven, Witali Aswolinskiy, Leslie Tessier, Maschenka Balkenhol, Joep Bogaerts, Jeroen
+van der Laak, Roberto Salgado, and Francesco Ciompi. Tiger training dataset (roi-level annotations
+of wsirois subset), 2022.
+URL https://doi.org/10.5281/zenodo.6014422.
+Dataset; accessed
+2025-01-03.
+20
+
+
+[43] Mohamed Amgad, Habiba Elfandy, Hagar Hussein, Lamees A Atteya, Mai A T Elsebaie, Lamia S
+Abo Elnasr, Rokia A Sakr, Hazem S E Salem, Ahmed F Ismail, Anas M Saad, Joumana
+Ahmed, Maha A T Elsebaie, Mustafijur Rahman, Inas A Ruhban, Nada M Elgazar, Yahya
+Alagha, Mohamed H Osman, Ahmed M Alhusseiny, Mariam M Khalaf, Abo-Alela F Younes,
+Ali Abdulkarim, Duaa M Younes, Ahmed M Gadallah, Ahmad M Elkashash, Salma Y Fala,
+Basma M Zaki, Jonathan Beezley, Deepak R Chittajallu, David Manthey, David A Gutman,
+and Lee A D Cooper.
+Structured crowdsourcing enables convolutional segmentation of histol-
+ogy images. Bioinformatics, 35(18):3461–3467, 2019. doi: 10.1093/bioinformatics/btz083. URL
+https://doi.org/10.1093/bioinformatics/btz083.
+[44] International Immuno-Oncology Biomarker Working Group on Breast Cancer. International tils
+working group, 2026. URL https://www.tilsinbreastcancer.org/. Accessed 24 August 2026.
+[45] Florian Trost, Bide Zhang, Ines Aring, Marcus Bauer, Lennert Glamann, Michael Wessolly, Kyra
+Johnson, Heike G¨obel, Tristan Lerbs, Taban Sangenne, Peter Herrmann, Fabian Mairinger, Christo-
+pher Kopp, Sebastian Michels, Anna Rasokat, Matthias Heldwein, Steffen Wagner, Birgid Sch¨omig-
+Markiefka, J¨urgen Wolf, Sylvia Hartmann, Claudia Wickenhauser, Andrey Bychkov, Jens Peter
+Klussmann, Alexander Quaas, Reinhard Buettner, and Yuri Tolkach. An agentic framework for
+autonomous scientific discovery in cancer pathology. Nature Medicine, 32:2254–2266, 2026. doi:
+10.1038/s41591-026-04357-y. URL https://doi.org/10.1038/s41591-026-04357-y.
+[46] Wisdom Oluchi Ikezogwo, Mehmet Saygin Seyfioglu, Fatemeh Ghezloo, Dylan Stefan Chan Geva,
+Fatwir Sheikh Mohammed, Pavan Kumar Anand, Ranjay Krishna, and Linda Shapiro. Quilt-1m:
+One million image-text pairs for histopathology. arXiv preprint arXiv:2306.11207, 2023.
+[47] Hanwen Xu, Naoto Usuyama, Jaspreet Bagga, Sheng Zhang, Rajesh Rao, Tristan Naumann, Cliff
+Wong, Zelalem Gero, Javier Gonz´alez, Yu Gu, Yanbo Xu, Mu Wei, Wenhui Wang, Shuming Ma,
+Furu Wei, Jianwei Yang, Chunyuan Li, Jianfeng Gao, Jaylen Rosemon, Tucker Bower, Soohee Lee,
+Roshanthi Weerasinghe, Bill J. Wright, Ari Robicsek, Brian Piening, Carlo Bifulco, Sheng Wang,
+and Hoifung Poon.
+A whole-slide foundation model for digital pathology from real-world data.
+Nature, 630(8015):181–188, 2024. doi: 10.1038/s41586-024-07441-w. URL https://doi.org/10.
+1038/s41586-024-07441-w.
+[48] Ming Y. Lu, Bowen Chen, Drew F. K. Williamson, Richard J. Chen, Melissa Zhao, Aaron K.
+Chow, Kenji Ikemura, Ahrong Kim, Dimitra Pouli, Ankush Patel, Amr Soliman, Chengkuan Chen,
+Tong Ding, Judy J. Wang, Georg Gerber, Ivy Liang, Long Phi Le, Anil V. Parwani, Luca L.
+Weishaupt, and Faisal Mahmood. A multimodal generative AI copilot for human pathology. Na-
+ture, 634:466–473, 2024.
+doi:
+10.1038/s41586-024-07618-3.
+URL https://doi.org/10.1038/
+s41586-024-07618-3.
+[49] Jiabo Ma, Zhengrui Guo, Fengtao Zhou, Yihui Wang, Yingxue Xu, Jinbang Li, Fang Yan, Yu Cai,
+Zhengjie Zhu, Cheng Jin, Yi Lin, Xinrui Jiang, Chenglong Zhao, Danyi Li, Anjia Han, Zhen-
+hui Li, Ronald Cheong Kin Chan, Jiguang Wang, Peng Fei, Kwang-Ting Cheng, Shaoting Zhang,
+Li Liang, and Hao Chen. Towards a generalizable pathology foundation model via unified knowl-
+edge distillation. arXiv preprint arXiv:2407.18449, 2024. doi: 10.48550/arXiv.2407.18449. URL
+https://arxiv.org/abs/2407.18449.
+[50] Sunyi Zheng, Xiaonan Cui, Yuxuan Sun, Jingxiong Li, Honglin Li, Yunlong Zhang, Pingyi Chen,
+Xueping Jing, Zhaoxiang Ye, and Lin Yang. Benchmarking PathCLIP for pathology image analysis.
+Journal of Imaging Informatics in Medicine, 38(1):422–438, 2025. doi: 10.1007/s10278-024-01128-4.
+URL https://doi.org/10.1007/s10278-024-01128-4.
+[51] Yuxuan Sun, Chenglu Zhu, Sunyi Zheng, Kai Zhang, Lin Sun, Zhongyi Shui, Yunlong Zhang,
+Honglin Li, and Lin Yang. PathAsst: A generative foundation AI assistant towards artificial general
+intelligence of pathology. arXiv preprint arXiv:2305.15072, 2023. doi: 10.48550/arXiv.2305.15072.
+URL https://arxiv.org/abs/2305.15072.
+21
+
+
+A
+Supplementary Appendix
+A.1
+Supplementary Figures
+Figure S1: Illustration of resolution-dependent context in image patches. 224×224 pixel image
+patches are shown at 0.5, 1.0, 2.0, and 4.0 µm/px. The highlighted region in the 0.5 µm/px patch is
+shown by the green box within progressively larger tissue contexts at lower resolutions. Each panel has
+the same pixel dimensions but covers an increasing physical tissue area, trading fine cellular detail for
+broader architectural context.
+Figure S2: Influence of stromal and lymphocyte descriptions on prompt-derived TIL perfor-
+mance. Heatmap showing the maximum Pearson correlation with visual TIL scores on the development
+dataset for each combination of stromal and lymphocyte target descriptions using the selected configura-
+tion. For each description pair, performance was maximized across the corresponding sentence-template
+and similarity-threshold combinations. Marginal values indicate mean performance for each description
+across combinations.
+22
+
+
+Figure S3: Influence of stromal and lymphocyte sentence templates on prompt-derived TIL
+performance.
+Heatmap showing the maximum Pearson correlation with visual TIL scores on the
+development dataset for each combination of stromal and lymphocyte sentence templates using the
+selected configuration. For each template pair, performance was maximized across the corresponding
+stromal and lymphocyte target descriptions and similarity-threshold combinations.
+Marginal values
+indicate the mean performance for each template across combinations. [STR] and [LYM] indicate the
+positions of the stromal and lymphocyte descriptions within the corresponding sentence templates.
+23
+
+
+Figure S4: Survival stratification by computational TIL scores in HER2-positive breast can-
+cer surgical resections. Kaplan–Meier survival curves are shown for 138 patients with HER2-positive
+breast cancer stratified into high and low computational TIL groups using the method-specific median
+score.
+Figure S5: Survival stratification by computational TIL scores in TNBC surgical resections.
+Kaplan–Meier survival curves are shown for 569 patients with TNBC. Computational TIL scores are
+dichotomized into high and low computational TIL groups using the method-specific median score.
+24
+
+
+Figure S6: Patch-level identification of tumor-associated stroma using prompt-derived cosine
+similarity. Classification performance is shown across vision-language models, image resolutions, and
+tumor-associated stroma coverage thresholds used to define positive patches. For each model, resolution,
+and coverage threshold, AUC was calculated for each candidate stromal prompt using stratified five-fold
+cross-validation and averaged across folds. The maximum mean cross-validation AUC across candidate
+prompts is shown.
+25
+
+
+A.2
+Supplementary Tables
+Table S1: Overview of candidate pathology and biomedical vision-language foundation mod-
+els considered. Models are summarized by pretraining data, image input size, feature dimensionality,
+image-text alignment strategy, and model availability. Inclusion required pathology specific training, ac-
+cessible pretrained weights and aligned image and text representations for computing patch-level cosine
+similarity.
+Model
+Training data
+Vision
+Input
+Feature
+Size
+Exclusion criteria
+Image–
+text
+alignment
+Availability
+PLIP [29]
+208,414 pathology
+image–text pairs
+(OpenPath; CLIP
+initialization)
+224 × 224
+512
+Included
+Contrastive
+Open-source
+CONCH [30]
+1.17M histopathology
+image–caption pairs
+224 × 224
+512
+Included
+contrastive
++
+captioning
+open-source
+PRISM [31]
+587,196 WSIs with
+195,344 associated
+reports
+224 × 224
+1,280
+No direct patch-level
+image–text alignment
+Slide-level
+contrastive
++ report
+generation
+open-source
+BioMedCLIP
+[32]
+15.28M biomedical
+image–caption pairs
+(PMC-15M)
+336 × 336
+512
+Broad biomedical
+pretraining
+Contrastive
+Open-source
+QuiltNet
+(Quilt-1M)
+[46]
+Quilt-1M image–text
+pairs
+224 × 224
+512
+Not included in the
+evaluated model set
+Contrastive
+Open-source
+Prov-
+GigaPath
+[47]
+1.3B tiles from 171,189
+WSIs
+256 × 256
+1,024
+No patch-level
+image-text alignment
+Contrastive
+Open-weight
+PathChat
+[48]
+456,000 image–text
+instructions consisting of
+999,202 question–answer
+turns
+256 × 256
+N/A
+(generative
+model)
+No patch-level
+image-text alignment
+generative
+captions +
+contrastive
+proprietary
+GPFM [49]
+190 million tiles from
+72,280 WSIs
+512 × 512
+512
+Only pathology data
+Contrastive
+closed
+PathCLIP
+[50]
+over 200,000 image–text
+pairs
+224 × 224
+512
+Model not available
+Contrastive
+closed
+PathAsst
+[51]
+over 207K pathology
+image–text pairs
+not
+reported
+Model not available
+generative
+architec-
+ture
+closed
+26
+
+
+Table S2: Prompt and threshold optimization for TIL quantification across models and reso-
+lutions. Spearman (S) and Pearson (P) correlations are reported for the stromal and lymphocyte prompt
+combination achieving the highest Pearson correlation for each model and image resolution. Reported
+values correspond to the optimal Pearson-based configuration and may differ from those maximizing
+Spearman correlation.
+Method
+Resolution
+S
+P
+Prompts
+CONCH
+0.5 µm/px
+0.847
+0.830
+“An area with focal desmoplastic stroma” &
+“There is a large number of mononuclear lym-
+phoid cells”
+1.0 µm/px
+0.832
+0.837
+“Desmoplastic stroma” & “Immune cells”
+2.0 µm/px
+0.820
+0.828
+“This cross-section shows a large area of con-
+nective tissue” & “Immune cells”
+4.0 µm/px
+0.745
+0.751
+“Peritumoral stroma” & “There is a large
+number of immune cells”
+PLIP
+0.5 µm/px
+0.595
+0.563
+“Extensive stromal area is seen” & “There is
+a large number of immune cells”
+1.0 µm/px
+0.578
+0.626
+“Extensive desmoplastic response is seen” &
+“Scattered mononuclear lymphoid cells are
+seen in this image”
+2.0 µm/px
+0.688
+0.683
+“Extensive desmoplastic response is seen” &
+“High numbers of mononuclear cells are visi-
+ble”
+4.0 µm/px
+0.564
+0.614
+“Extensive desmoplastic response is seen” &
+“High numbers of mononuclear cells are visi-
+ble”
+Table S3: Distribution of extracted patches across tissue classes and resolutions.
+Values
+indicate the number of non-overlapping 224 × 224 patches containing each tissue class. As individual
+patches may contain multiple tissue classes, patches are counted independently for each class, and class-
+specific counts do not sum to the total number of unique patches. Values in parentheses indicate mean
+pixel-wise class coverage (%) ± standard deviation, representing the proportion of pixels within each
+patch assigned to the corresponding class.
+Class
+0.5 µm/px
+1.0 µm/px
+2.0 µm/px
+4.0 µm/px
+invasive tumor
+6,712 (36.9 ± 39.1)
+1,525 (37.4 ± 35.1)
+362 (37.4 ± 30.9)
+54 (33.7 ± 26.9)
+tumor-associated
+stroma
+8,220 (36.3 ± 34.8)
+1,818 (36.2 ± 30.4)
+407 (36.5 ± 25.9)
+61 (41.5 ± 21.9)
+in situ tumor
+697 (4.2 ± 18.6)
+185 (4.4 ± 17.6)
+58 (4.7 ± 15.4)
+11 (4.5 ± 12.6)
+healthy glands
+70 (0.1 ± 1.4)
+31 (0.1 ± 0.9)
+15 (0.1 ± 0.7)
+2 (0.1 ± 0.4)
+non-in situ necro-
+sis
+1,253 (6.1 ± 21.0)
+357 (5.8 ± 18.0)
+115 (5.6 ± 15.3)
+21 (4.0 ± 8.6)
+inflamed stroma
+3,436 (12.4 ± 25.3)
+892 (12.3 ± 22.3)
+245 (11.1 ± 17.5)
+46 (13.0 ± 14.9)
+rest
+1,604 (3.1 ± 12.6)
+484 (3.0 ± 10.9)
+130 (3.1 ± 10.4)
+28 (1.7 ± 2.6)
+Number of unique
+patches
+10,910
+2,113
+442
+62
+27
+
+
+Table S4: Prompt variability for lymphocyte-density estimation across vision-language mod-
+els. Spearman (S) and Pearson (P) correlations are shown for lymphocyte-related text prompts using
+image–text cosine similarity as a proxy for lymphocyte density. Mean values are computed over the top-
+five prompts ranked independently by each metric. ”Overlap“ indicates the number of prompts shared
+between Pearson-ranked and Spearman-ranked top-five prompt sets.
+Model
+Avg/Max P
+Avg/Max S
+Overlap
+CONCH
+0.594 / 0.608
+0.690 / 0.714
+4 / 5
+PLIP
+0.673 / 0.707
+0.585 / 0.604
+2 / 5
+PRISM
+0.283 / 0.305
+0.317 / 0.373
+4 / 5
+28
+
+
+A.3
+Supplementary Content
+Listing Supplementary 1: Prompt templates for stroma and lymphocyte quantification. Class-specific
+descriptions (classnames) and reusable sentence templates (templates) to generate text prompts for model
+inference. STR denotes stromal prompts and LYM denotes lymphocyte prompts.
+1
+{
+2
+"STR ": {
+3
+"classnames ": [
+4
+"connective
+tissue",
+5
+" Desmoplastic
+response",
+6
+" Desmoplastic
+stroma",
+7
+" Peritumoral
+stroma",
+8
+"Stromal
+area",
+9
+"stromal
+tissue",
+10
+],
+11
+12
+"templates ": [
+13
+"CLASSNAME",
+14
+"an image of
+CLASSNAME",
+15
+"An image
+with
+CLASSNAME",
+16
+"An image
+showing
+CLASSNAME",
+17
+"Extensive
+CLASSNAME
+is seen",
+18
+"An area
+with
+focal
+CLASSNAME",
+19
+"An image
+with
+extensive
+CLASSNAME",
+20
+"This
+area
+shows
+minimal
+CLASSNAME",
+21
+"Focal
+CLASSNAME
+can be
+appreciated ",
+22
+"An
+example
+of
+CLASSNAME
+within
+tissue",
+23
+"This cross -section
+shows a large
+area of
+CLASSNAME",
+24
+]
+25
+},
+26
+27
+"LYM ": {
+28
+"classnames ": [
+29
+"Immune
+cells",
+30
+" Inflammatory
+cells",
+31
+"Leukocytes",
+32
+" Mononuclear
+cells",
+33
+" Mononuclear
+lymphoid
+cells",
+34
+"Tumor - infiltrating
+cells",
+35
+"Tumor - infiltrating
+lymphocytes ",
+36
+"White
+blood
+cells",
+37
+],
+38
+39
+"templates ": [
+40
+"CLASSNAME",
+41
+"an image of
+CLASSNAME",
+42
+"An image
+with
+CLASSNAME",
+43
+"There is an
+abundance
+of
+CLASSNAME",
+44
+"There is a large
+number of
+CLASSNAME",
+45
+"High
+numbers
+of
+CLASSNAME
+are
+visible",
+46
+"An
+example
+of
+CLASSNAME
+within
+tissue",
+47
+"Scattered
+CLASSNAME
+are
+seen in this
+image",
+48
+"A slide
+with a large
+number of
+scattered
+CLASSNAME",
+49
+"This cross -section
+shows a large
+number of
+CLASSNAME",
+50
+"This
+image
+shows a large
+number of
+scattered
+CLASSNAME",
+51
+}
+52
+}
+29

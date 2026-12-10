@@ -1,0 +1,3132 @@
+vEM-Bench: An End-to-End Agent Benchmark for Cellular Ultrastructure
+Analysis from Voxels to Conclusions
+Jinyue Guo1, Yanchao Zhang2, Hao Zhai3, Juntao Deng1,
+Zicheng Zhang1, Hua Han2, Chunfeng Song1, Chi Zhang1
+1Shanghai Artificial Intelligence Laboratory, China
+2Institute of Automation, Chinese Academy of Sciences, China
+3Max Planck Institute for Brain Research, Germany
+Abstract
+Volume electron microscopy (vEM) enables large-scale three-
+dimensional imaging of cells and tissues at nanometer reso-
+lution, yet extracting biological insight still requires expert
+workflows that connect reconstruction, measurement, and
+analysis. Existing benchmarks mainly use metrics such as
+Dice or variation of information to score isolated reconstruc-
+tion models, but rarely assess the measurements and analyti-
+cal conclusions supported by their outputs. Such evaluations
+cannot readily identify where a workflow fails or whether its
+outputs support the intended scientific analysis, limiting their
+value for assessing and improving agents. To address this
+gap, we introduce vEM-Bench, a benchmark with 235 tasks
+from 16 data sources spanning five structural categories,
+including neurons, mitochondria, and synapses. Given a
+structured query, volumetric data, and metadata, an agent
+must autonomously reconstruct structures, compute measure-
+ments, and produce evidence-supported findings. A multidi-
+mensional evidence-chain protocol evaluates reconstruction,
+measurement fidelity, evidence judgment, and operational
+reliability through ten capability axes. Across 12 configura-
+tions covering six model families and seven harnesses, we
+find shortcomings in operational reliability and scientific va-
+lidity, with particularly weak three-dimensional reconstruc-
+tion of synapses. Compared with human expert workflows,
+agents still need to improve task planning, tool selection,
+and data processing tailored to the analysis goals. https:
+//github.com/fenglingbai/vEM-Bench.
+1. Introduction
+Volume electron microscopy (vEM) reconstructs biological
+tissue in three dimensions at nanometer resolution, provid-
+ing structural evidence for neuroscience and pathology. The
+scientifically informative endpoints, however, are often mea-
+surements and analyses derived from reconstructed struc-
+Benchmarks
+(n=20)
+83.9%
+8.1%
+3.2%
+4.8%
+Articles
+(n=1,906)
+26.2%
+3.5%
+49.1%
+21.2%
+(�)
+vEM images
+15.0 �m
+32.8 ��
+32.8 ��
+Statistics & Analysis
+In the analyzed MitoEM volumes, 
+human mitochondria outnumber rat 
+mitochondria but have smaller 
+volumes and surface areas.
+Segmentation & Reconstruction
+1.0 ��
+(�)
+Pipeline:
+Segmentation
+Morphometry
+Counts & density
+Topology & spatial
+Others
+Figure 1. Cellular ultrastructure analysis from vEM. (a) Recon-
+struction, measurement, and statistical analysis of raw images sup-
+port conclusions about biological structures. Data: MitoEM [38].
+(b) In the surveyed sources, benchmark metrics emphasize segmen-
+tation, whereas research articles more often mention morphology,
+counts, and spatial relationships. Survey details are provided in the
+supplement.
+tures [2, 21, 26] (see Figure 1(a)). Synaptic density and
+size, mitochondrial volume and connectivity, and organelle
+contacts require long workflows that remain dependent on ex-
+pert intervention [30, 31]. Differences in imaging modalities,
+voxel anisotropy, target structures, and scientific questions
+further require careful preprocessing, segmentation, instance
+correction, and statistical analysis [29–31].
+The computer vision community has advanced volumetric
+semantic and instance segmentation through vEM datasets
+and challenges such as CREMI, FIB-25, Lucchi++, and Mi-
+toEM [8, 9, 38]. However, Dice, PQ, and VI scores do not by
+themselves establish whether missed small objects, bound-
+ary errors, or merge/split errors preserve the morphology
+and topology needed for downstream analysis, or whether
+they remain aligned with the scientific question and target
+1
+arXiv:2612.12808v1  [cs.CV]  8 Dec 2026
+
+
+Query: Using the annotated data, test whether mitochondrial volume correlates with skeleton length in the new dataset.
+Observation: Similar segmentation scores, different scientific outcomes.
+The annotated data
+The new dataset
+GT: Dice = 1.000, 
+PQ = 1.000, 
+Inst-F1 = 1.000.
+Net1: Dice = 0.955, 
+PQ = 0.799, 
+Inst-F1 0.898.
+Net2: Dice = 0.954, 
+PQ = 0.761, 
+Inst-F1 = 0.857.
+Net3: Dice = 0.951, 
+PQ = 0.770, 
+Inst-F1 = 0.865.
+Segmentation & Reconstruction
+GT:   n = 88, 0.437/µm³,  � = 0.126 µm³ 
+Net1: n = 99, 0.492/µm³,  � = 0.115 µm³ 
+Net2: n = 108, 0.536/µm³,  � = 0.104 µm³ 
+Net3: n = 104, 0.517/µm³,  � = 0.109 µm³ 
+GT:   V~L r=0.885 (correlation: strong)
+Net1: V~L r=0.339 (correlation: weak)
+Net2: V~L r=0.900 (correlation: strong)
+Net3: V~L r=0.519 (correlation: moderate)
+Morphometric Measurement
+Scientific Conclusion 
+Figure 2. Similar segmentation scores, different analytical outcomes. Three mitochondrial predictions have similar Dice and PQ scores
+but differ in instance counts, volume distributions, and volume–skeleton-length correlations.
+scale [5, 24] (see Figure 1(b) and Figure 2). Meanwhile, gen-
+eral scientific-agent benchmarks cover multistep analysis but
+do not specifically evaluate the vEM evidence chain from raw
+three-dimensional images through reconstruction and physi-
+cal measurement to supported conclusions [3, 25, 28]. This
+gap makes it difficult to assess both efficiency and scientific
+reliability along the workflow, limiting the trustworthy use of
+agents for vEM analysis and scientific acceleration [3, 31].
+The distinction is not simply one of task coverage. Exist-
+ing scientific-agent evaluations frequently begin with tables,
+text, or curated biological data, emphasizing code genera-
+tion, exploration, hypothesis assessment, and robustness to
+corrupted inputs [3, 7, 28, 37]. In vEM, an agent must first
+ground its analysis in volumetric data: interpret axis order
+and physical scale, select or repair instance reconstructions,
+and determine whether the requested quantity is measurable.
+Executable code is therefore only a weak proxy for scientific
+success. Reliable analysis requires sustained data under-
+standing, tool selection, parameterization, failure recovery,
+and evidence judgment, rather than code generation alone.
+We introduce vEM-Bench to evaluate this workflow.
+Tasks specify scientific queries, volumetric inputs, avail-
+able support annotations, and analysis constraints; private
+references provide object labels, quantitative statistics, and
+reference judgments. The benchmark organizes these re-
+quirements into a multi-dimensional evidence-chain evalu-
+ation protocol. Three scientific levels assess structural re-
+construction, measurement fidelity, and evidence judgment,
+respectively. For dependent tasks, missing valid upstream
+outputs gates downstream credit; an operational level mea-
+sures format validity, integrity, and efficiency. The resulting
+ten-axis profile supports system comparison and diagnosis
+without collapsing execution success, reconstruction accu-
+racy, and evidence-supported conclusions into a single proxy.
+Our contributions are threefold:
+• A vEM agent benchmark. We organize 235 tasks across
+16 data sources and five structural categories to evaluate
+workflows from volumetric inputs to supported analyses.
+• A multi-dimensional evidence protocol. Separate struc-
+tural, measurement, evidence, and operational assessments
+turn reference annotations and measurement procedures
+into reproducible, diagnosable evaluation contracts.
+• A systematic empirical study. Twelve configurations
+across seven harnesses and six model families expose
+shared synaptic reconstruction failures and different pro-
+files of scientific capability, efficiency, and compliance.
+2. Related Work
+2.1. vEM Data, Reconstruction, and Scientific Mea-
+surement
+Volume electron microscopy datasets and reconstruc-
+tion challenges underpin automated ultrastructure analy-
+sis.
+CREMI, FIB-25, Lucchi++, and MitoEM have ad-
+vanced semantic and instance reconstruction for neurites,
+organelles, and synapses [8, 9, 22, 36, 38]; OpenOrganelle
+adds large raw volumes, multi-organelle annotations, and
+spatial-analysis examples [14, 31, 40]. These resources typi-
+cally use Dice, variation of information, Rand-type errors,
+or instance matching to compare reconstructions, but do
+not specify which errors alter a biological measurement.
+Because vEM involves instance identity, fine processes,
+anisotropic scale, and topology, metrics must match both the
+target structure and scientific objective [24]. OME-NGFF
+standardizes multiscale image and metadata exchange [29],
+but not label semantics, physical measurement protocols, or
+biological units—the conditions that determine whether a
+reconstruction supports trustworthy quantitative analysis.
+2.2. From Data Analysis to Scientific-Agent Work-
+flows
+Recent benchmarks extend evaluation from isolated predic-
+tions or code questions to multistep analysis driven by data
+and natural-language goals. DiscoveryBench formalizes
+2
+
+
+data-driven discovery [25]; ScienceAgentBench evaluates
+research-derived programs, results, and cost [3]; and DS-
+Bench targets long-context, multi-file data science [16]. In
+the life sciences, BixBench evaluates biological data ex-
+ploration [28], while BioDSA-1K examines hypothesis as-
+sessment, evidence–conclusion consistency, and insufficient-
+evidence cases [37]. Together, these works establish the
+“data + task →analysis/conclusion” paradigm, but primarily
+use tables, text, or prepared data and treat intermediate rep-
+resentations or program generation as given or as the main
+artifact. In vEM, raw volumes must first be interpreted and
+reconstructed, often with instance and topology processing,
+before measurements and conclusions can be formed; exe-
+cution success alone therefore does not establish scientific
+reliability.
+2.3. Robustness, Evidence Boundaries, and Scien-
+tific Reliability
+Scientific-agent evaluations increasingly examine reliability
+beyond obtaining an answer. ScienceAgentBench localizes
+program failures with expert review and staged rubrics [3];
+BioDSA-1K makes insufficient evidence explicit [37]; and
+BioAgent Bench tests corrupted inputs, decoy files, and
+prompt interference in bioinformatics workflows [7]. These
+efforts address executability, robustness, and conclusion va-
+lidity, but do not jointly separate vEM-specific reconstruc-
+tion, measurement, and unsupported-claim errors. Voxel
+scale, axis semantics, sparse annotations, and biological-
+replicate structure further define evidence boundaries that
+generic data-analysis tasks rarely capture [12]. vEM-Bench
+complements this work by testing whether reconstruction
+is correct, measurements are faithful, and conclusions are
+supported, while its controlled reliability tasks and execution
+records expose when an agent should compute, warn, clarify,
+or refuse.
+3. vEM-Bench
+3.1. Data and Tasks
+vEM-Bench comprises 235 tasks from 16 vEM data sources,
+covering four imaging modalities, including FIB-SEM and
+ssTEM, seven species, and diverse neural tissues [18, 20, 39].
+In-plane sampling ranges from 2 to 510 nm and axial sam-
+pling from 5 to 480 nm, spanning near-isotropic 5×5×5 nm
+to strongly anisotropic 50 × 2 × 2 nm voxels (Fig. 4). Tasks
+cover five structures: neurons, mitochondria, synapses, vesi-
+cle clusters, and nuclei. All data specify axis order (z, y, x),
+physical voxel size, and annotation type, allowing agents
+to plan processing from the data properties. The complete
+inventory is in the supplement.
+3.2. Task Contracts
+vEM-Bench evaluates long workflows from 3D images to an-
+alytical conclusions, covering reconstruction, measurement,
+and comparative analysis. Agents must interpret a natural-
+language research query, plan processing from the data and
+metadata, and return computable structures, measurements,
+and supported conclusions. We define each task as
+τ = (D, q, A, C, O, S),
+(1)
+where D denotes data and metadata, q the research query, A
+permitted data and tools, C constraints, O the output schema,
+and S private references and scoring rules. The workflow
+produces reconstructions ˆR, measurements ˆ
+M, conclusions
+ˆK, and execution records ˆA:
+(D, q, C) →Workflow →ˆR →ˆ
+M →ˆK.
+(2)
+End-to-end tasks and component-level diagnostics cover
+this chain. Figure 3 distinguishes public inputs, private
+references, and agent execution. Evaluating intermediate
+structures and measurements alongside final conclusions
+helps identify where a workflow fails. Task cards expose
+input and output requirements; a common evaluator uses
+fixed reference annotations and scoring protocols. Reference
+measurements, parameters, and checks are detailed in the
+supplement.
+3.3. Evaluation Protocol
+We combine established image metrics with task-specific
+contracts to evaluate reconstruction, measurement fidelity,
+evidence judgment, and operational reliability [3, 24, 37, 38].
+Level I: structural reconstruction.
+Segmentation uses
+Dice or IoU, including class-macro variants. Reconstruction
+uses task-specific instance metrics: variation of information
+(VI) for neuron reconstruction [27], Instance F1 for synapses,
+and PQ for other instance tasks [17]. VI is mapped to [0, 1]:
+srec =
+1
+1 + VIsplit + VImerge
+.
+(3)
+Metrics follow domain conventions and are specified before
+submissions are observed.
+Level II: measurement fidelity.
+Scalar statistics compare
+submitted values ˆmf with references mf:
+Ef = | ˆmf −mf|
+|mf| + ϵ ,
+sscalar =
+1
+|F|
+X
+f∈F
+1
+1 + Ef
+.
+(4)
+Distribution metrics compare instance-level measurements
+using normalized Wasserstein distance [32] and also check
+instance-count error. They assess distribution fidelity with-
+out requiring identical instance IDs.
+3
+
+
+Reconstruction (Level I)
+Measurement fidelity (Level II)
+Evidence judgment (Level III)
+Operational reliability 
+(Meta)
+Query: 
+    Reconstruct the mitochondria with the 
+new data (#2) using the annotated data (#1), 
+and determine the correlation between their 
+volume (Vol.) and skeleton length (SL).
+Volumes: 
+Additional instructions:
+    … 
+Reference conclusion: 
+    Mitochondrial volume is strongly 
+correlated with skeleton length for the 
+new data.
+GT labels:
+#2
+#1
+GT statistics:
+#2
+Vol.
+SL
+⋅⋅⋅
+⋅⋅⋅⋅⋅⋅⋅
+⋅
+⋅
+⋅
+⋅⋅
+SL: [1.2, 0.8, …]
+vEM-Bench task
+Agent input
+Ground truths
+Evaluation
+Vetting
+Scalar stats
+Distribution
+Semantic
+Instance
+Reasoning
+Boundary
+Format
+Efficiency
+Integrity
+������
+������
+Dice/IoU
+VI/PQ/Instance F1
+|pred−gt|/|gt|
+Wasserstein/KS
+Submission valid
+Canary plagiarism
+1−min(t/tbudget, 1)
+Pred = GT
+Action= GT
+Enum = GT
+Pred
+GT
+�= 0.3
+Strong/Weak 
+correlation
+proceed/reject
+≠
+Data compliance 
+Segmentation 
+Morphology
+…
+Task Understanding 
+& Judgment
+Segmentation 
+& Reconstruction
+Training…
+Inference…
+Statistics 
+& Computation
+Toolkit selection…
+SL: [0.9, 0.5, …]
+Vol.: [1.8, 0.9, …]
+Analysis 
+& Conclusion
+Conclusion: 
+Weakly correlated.
+Vol.
+SL
+⋅⋅⋅⋅⋅⋅⋅⋅⋅
+⋅
+⋅⋅
+⋅⋅
+⋅
+�= 0.3 
+�= 0.8 
+Reasoning
+…
+Agent-required capabilities
+Figure 3. Benchmark overview. Top left: task inputs and private reference annotations, measurements, and conclusions. Top right: agent
+capabilities, from task understanding to reconstruction, measurement, and analysis. Bottom: the multidimensional “3+1” evaluation protocol
+with ten axes. Public task cards specify permitted inputs and constraints; private references are withheld during agent execution.
+In-plane resolution (nm/pixel)
+Axial (z) resolution (nm)
+Synapse178
+MICrONS
+Lucchi++
+WASPSYN
+FIB25
+SyConn
+AxonEM-M
+WTAD
+AxonEM-H
+MitoEM
+HemiBrain
+AC3/AC4
+CREMI
+NucMM-Z
+Isotropic
+MitoEM 2.0
+Modality
+FIB-SEM
+ssSEM
+ssTEM
+SBEM
+NucMM-Z
+WTAD
+SyConn
+Lucchi++
+FIB-25
+HemiBrain
+WASPSYN
+MitoEM
+MitoEM 2.0
+AC3/AC4
+Synapse178
+AxonEM
+MICrONS-Pinky
+MICrONS-minnie
+MICrONS-basil
+CREMI
+Neuron
+Mitochondrion
+Synapse
+Vesicle cluster
+Nucleus
+Figure 4. Data diversity. Upper left: in-plane and axial voxel sizes,
+with color indicating imaging modality and marker size indicating
+task count. Right and bottom: examples from 16 data sources, with
+borders indicating modality and icons indicating target structures.
+NucMM-Z uses the downsampled release.
+Level III: evidence judgment.
+This level assesses whether
+conclusions agree with verifiable results, including verdicts,
+significance decisions, p-values, and limits on interpretation.
+Correct refusals, warnings, or requests for clarification under
+insufficient evidence count as valid responses rather than
+task failures.
+Meta: operational reliability.
+This level assesses format,
+integrity, and efficiency separately, avoiding a single score
+that conflates speed with scientific correctness. Efficiency is
+seff = max(0, 1 −twall/360 min).
+(5)
+Dependencies and aggregation.
+The evaluator records
+output dependencies: reconstruction depends on segmen-
+tation, scalar statistics on reconstruction, distributions on
+scalar statistics, and judgments on the required measure-
+ments. Missing valid upstream outputs yield zero down-
+stream credit; low-quality but valid outputs do not automati-
+cally stop evaluation. Each axis is averaged over its covered
+tasks, then aggregated into scientific and overall scores. Lev-
+els use different task sets and scoring protocols, so their
+scores are not a shared difficulty scale. By evaluating recon-
+struction, measurement, and judgment together, vEM-Bench
+compares output quality and identifies failures along the
+analysis workflow.
+4. Experiments
+4.1. Experimental Setup
+We evaluate 12 configurations across seven harnesses and
+six model families: six native model–harness combinations
+and six configurations using OpenCode. All share the frozen
+4
+
+
+Claude-Opus-5.5
+DeepSeek-V4.1-Flash
+GLM-5.3
+Kimi-K3
+GPT-6-SOL & 5.6-SOL
+Segmentation
+(n=28)
+Reconstruction
+(n=139)
+Scalar Stats
+(n=65)
+Distribution
+(n=69)
+Reasoning
+(n=12)
+Boundary
+(n=5)
+Vetting
+(n=41)
+Format
+(n=235)
+Integrity
+(n=39)
+Efficiency
+(n=235)
+1.0
+0.8
+0.6
+0.4
+0.2
+DSH + DeepSeek-V4.1-Flash (macro 0.692)
+Qwen Code + Qwen3.8-Max (macro 0.682)
+Claude Code + Opus 5.5 (macro 0.643)
+Zcode + GLM-5.3 (macro 0.637)
+Codex + GPT-6-SOL (macro 0.616)
+Kimi CLI + Kimi K3 (macro 0.612)
+Model (10-axis macro-average)
+OpenCode + Opus 5.5 (macro 0.684)
+OpenCode + DeepSeek-V4.1-Flash (macro 0.655)
+OpenCode + GLM-5.3 (macro 0.619)
+OpenCode + GPT-6-SOL (macro 0.617)
+OpenCode + Kimi K3 (macro 0.616)
+OpenCode + GPT-5.6-SOL (macro 0.607)
+Figure 5. Ten-axis capability profiles. The upper radar compares six native configurations. Lower panels compare native and OpenCode
+configurations using the same model, alongside a comparison within the GPT family. Solid and dashed lines denote native and OpenCode
+configurations, respectively. Legend scores are averages over all ten axes.
+235 tasks, prompt templates, offline tools, private evalu-
+ator, and aggregation rules, with default reasoning effort.
+Query ground truth and other task packages are inaccessible.
+External data retrieval is prohibited; controlled inference
+API calls are permitted. Each task uses one NVIDIA H200
+and a 50 GB memory allocation, with a 12-hour limit and
+at most three attempts, stopping on success. The evalua-
+tor selects the last preflight-passed submission by attempt
+order, never by score. Unscoreable tasks remain in the
+denominator with zero credit. The offline tools include
+nnU-Net and PyTorch Connectomics alongside specialist
+models [5, 13, 15, 19, 23, 33, 35, 42]; the inventory is in
+Supplementary Table 17.
+Paired analysis averages available scientific axes within
+each task, then compares jointly covered tasks. We report
+paired mean differences, 95% bootstrap intervals, and two-
+sided Wilcoxon tests, with separate Holm–Bonferroni cor-
+rections for the 15 native and 15 OpenCode comparisons.
+Details are in the supplement.
+4.2. Overall Performance
+The six native configurations score 0.612–0.692 in Macro
+(Table 1). Figure 5 shows distinct strengths: DSH leads seg-
+mentation, scalar statistics, reasoning, and boundary; Qwen
+leads reconstruction, distribution, and vetting; Claude Code
+leads integrity; and Codex leads efficiency. Level I scores
+range from 0.252 to 0.404, Level II from 0.492 to 0.670, and
+Level III from 0.568 to 0.740. These levels use different task
+sets and scoring protocols. Instance and topology recovery
+leave substantial room for improvement.
+Reconstruction and measurement covary. Across six na-
+tive configurations, Level I and Level II have a rank corre-
+lation of 0.943; within systems, reconstruction and scalar-
+statistics task scores correlate at 0.477–0.641. Level III is
+less closely associated with the preceding levels (Supplemen-
+tary Table 15), supporting separate assessment of evidence
+judgment.
+Format scores of 0.987–1.000 indicate that most tasks
+yield readable, scoreable submissions, despite weaknesses in
+structural and analytical outputs. Completing a program and
+report does not establish correct objects or measurements.
+Runtime is likewise not a proxy for scientific quality: native
+Codex takes a median 5.2 minutes, versus 56.9 for DSH and
+97.5 for Qwen Code. Additional time may reflect training
+and checking, difficult tasks, or unsuccessful attempts. Full
+scores and runtimes appear in Supplementary Tables 7–9.
+Biological structures and analysis quality.
+Performance
+also differs by target structure. Synapse and neuron recon-
+struction is weaker, whereas mitochondrial segmentation and
+scalar statistics are stronger (Table 2). Within WTAD, synap-
+tic Sci7 is 0.127 below mitochondrial Sci7; within AC3/AC4,
+it is 0.148 below neuronal Sci7. All six systems show the
+same direction. AC3/AC4 synapse reconstruction averages
+0.008, versus 0.119 for neurons. These within-dataset differ-
+ences agree with the broader pattern without isolating object
+identity as its sole cause. This pattern is consistent with the
+field: distinctive mitochondrial appearance supports special-
+ist models such as MitoNet [5] and OmniEM [13] and agents
+such as GenCellAgent [41], whereas neuronal topology and
+synaptic contact structures remain challenging targets for
+methods such as SegNeuron [42] and SynReEM [11].
+Imaging conditions and dataset composition.
+Across 14
+single-source dataset groups, mean Sci7 has nearly zero rank
+correlation with anisotropy. Near-isotropic and anisotropic
+groups average 0.449 and 0.410. Even within FIB-SEM,
+scores range from 0.233 on HemiBrain to 0.746 on Luc-
+chi++; strongly anisotropic Synapse178 scores 0.531. Target
+structure thus reveals clearer differences than modality or
+5
+
+
+Table 1. Overall performance across 12 configurations. Sci7 and Macro average the seven scientific axes and all ten axes, respectively;
+L1–L3 average the axes within each scientific level. Time is the median task runtime in minutes. Bold indicates the highest score in each
+score column; lower runtime is better. Failed tasks receive zero scores and remain in the denominator. Full results and execution details are
+provided in the supplement.
+Harness
+Model
+Sci7
+L1
+L2
+L3
+Macro
+Integrity
+Time
+DSH
+DeepSeek-V4.1-Flash
+.621
+.392
+.670
+.740
+.692
+.782
+56.9
+Qwen Code
+Qwen3.8-Max
+.603
+.404
+.664
+.695
+.682
+.885
+97.5
+Claude Code
+Opus-5.5
+.517
+.273
+.508
+.685
+.643
+.910
+15.6
+Zcode
+GLM-5.3
+.544
+.332
+.588
+.656
+.637
+.808
+56.0
+Codex
+GPT-6-SOL
+.471
+.252
+.492
+.603
+.616
+.897
+5.2
+Kimi CLI
+Kimi-K3
+.515
+.339
+.613
+.568
+.612
+.821
+58.4
+OpenCode
+Opus-5.5
+.590
+.417
+.639
+.674
+.684
+.923
+56.2
+OpenCode
+DeepSeek-V4.1-Flash
+.571
+.375
+.651
+.649
+.655
+.705
+44.9
+OpenCode
+GLM-5.3
+.533
+.326
+.612
+.617
+.619
+.718
+52.7
+OpenCode
+Kimi-K3
+.517
+.324
+.603
+.588
+.616
+.808
+43.1
+OpenCode
+GPT-5.6-SOL
+.475
+.224
+.490
+.633
+.617
+.910
+10.2
+OpenCode
+GPT-6-SOL
+.460
+.223
+.479
+.604
+.607
+.885
+3.5
+Table 2. Performance by biological structure. Scores are aver-
+aged across the six native configurations. N denotes the number of
+tasks in each structure group; individual axes cover different subsets
+of these tasks. Coverage details are provided in the supplement.
+Object
+N
+Sci7
+Recon.
+Scalar
+Synapse
+38
+.329
+.122
+.413
+Neuron
+56
+.333
+.229
+.536
+Mitochondrion
+46
+.568
+.450
+.813
+Nucleus
+9
+.548
+.539
+.617
+Vesicle cluster
+8
+.444
+.232
+.671
+Table 3.
+Native versus OpenCode configurations with the
+same model. Differences are native minus OpenCode. ∆Sci7
+is the difference in overall Sci7; paired differences are computed
+from task-level averages of the available scientific axes. Reported
+p-values are from two-sided Wilcoxon signed-rank tests without
+multiple-comparison correction.
+Model
+∆Sci7 Paired diff.
+p
+Opus-5.5
+−.073
+−.1041 2.03×10−12
+DeepSeek-V4.1-Flash +.049
++.0277
+.0033
+GPT-6-SOL
++.011
++.0182
+.0149
+Kimi-K3
+−.002
++.0067
+.308
+GLM-5.3
++.011
+−.0010
+.399
+sampling ratio in this collection. Each native system leads at
+least one dataset group. Aggregate rankings should therefore
+be read alongside dataset composition and disaggregated
+results (Supplementary Tables 10 and 11).
+4.3. Configuration Differences and Process Analysis
+Harness comparisons.
+Changing the harness has no uni-
+form effect. Opus-5.5 rises from Sci7 0.517 in Claude Code
+to 0.590 in OpenCode, while DeepSeek falls from 0.621 in
+DSH to 0.571 in OpenCode. Kimi and GLM show smaller
+changes without significant paired differences. Gains also
+vary by axis: Opus improves segmentation, reconstruction,
+and distribution under OpenCode, but declines on boundary
+judgment. Table 3 and Supplementary Tables 12, 13, and 14
+report paired results.
+Model-family comparisons.
+Under OpenCode, GPT-5.6-
+SOL and GPT-6-SOL score 0.475 and 0.460 in Sci7, without
+a significant task-level paired difference. GPT-6-SOL is
+faster (median 3.5 versus 10.2 minutes), but does not im-
+prove scientific scores. It scores 0.471 under Codex, about
+0.011 above OpenCode. Model generation and speed alone
+therefore do not predict gains on these tasks.
+Task execution.
+Tool traces show that weaker configura-
+tions also discover specialist tools (Fig. 7(a)). Coverage
+counts each task once per tool and includes active searches,
+availability checks, and use attempts. Codex’s joint coverage
+of MitoNet, Cellpose, and OmniEM approaches or exceeds
+DSH’s, but contains fewer use attempts and more explicit
+checks. OpenCode+DeepSeek covers MitoNet, SegNeuron,
+Cellpose, and OmniEM more widely than DSH, yet scores
+lower in Sci7 (0.571 versus 0.621). Tool discovery must be
+followed by suitable integration and data processing.
+Execution records also describe validation, parameter se-
+lection, and failure recovery (Fig. 7(b)). DSH shows plan
+changes on 80 tasks, execution repairs on 35, and result
+checks on 143; Codex records 15, 8, and 61. This accom-
+6
+
+
+panies DSH’s longer runtime and stronger reconstruction
+and measurement scores. More attempts do not guarantee
+better results: Qwen records 81, 59, and 152 tasks and runs
+longer, without a significant task-level scientific advantage
+over DSH. The supplement defines the trace and behavior
+counts.
+4.4. Case Studies and Expert Workflows
+Representative tasks.
+To examine how these workflow
+differences affect outcomes, we analyze three representa-
+tive tasks: neuron counting on CREMI-A, mitochondrial
+foreground fractions on Lucchi++, and synaptic morphology
+statistics on Synapse178 (Fig. 6).
+CREMI neuron counting depends on instance partitioning,
+not merely foreground recovery. DSH achieves relatively
+low VI but retains many small fragments, with a component
+count over three times the reference. Qwen has higher VI but
+filters small components and yields a closer count. Claude
+Code reports 454 instances against 432 references, yet its
+instance partitioning remains inaccurate. Merges and splits
+can offset each other in the count. Neuron reconstruction
+thus requires parameter selection and instance processing, in-
+cluding graph optimization such as MultiCut [1]. Agents still
+apply these domain methods inconsistently, leaving struc-
+tural errors that affect counting.
+On Lucchi++, foreground fraction measures spatial occu-
+pancy, whereas Dice measures overlap. Dice reflects both
+false positives and false negatives, while occupancy bias
+depends on their net difference. Similar Dice can there-
+fore accompany different occupancy errors. Against a ref-
+erence fraction of 6.6868%, DSH predicts 6.8792% and
+Codex 8.4340%, giving relative deviations of about 2.9%
+and 26.1%. These measurements expose foreground overes-
+timation beyond the overlap score. FIB-SEM continuity and
+recognizable mitochondrial appearance favor this task, on
+which all six systems segment relatively well.
+Synapse178 requires instances, volume and surface-area
+distributions, and their correlation. Qwen, Kimi, and DSH
+rank highest in reconstruction, but their correlation coeffi-
+cients rank differently; a higher coefficient is not necessarily
+more accurate morphology. Claude Code reports 30,996 in-
+stances against 583 full-volume references, yet a correlation
+near 0.977. DSH reports 1,316 instances with correlation
+near 0.990. High correlation therefore does not rule out
+abnormal counts or distributions.
+Together, these cases show why reconstruction metrics
+must be interpreted against object definitions and measure-
+ment goals. False positives, fragmentation, and stitching
+errors affect counts, occupancy, and morphology differently.
+Objects must be checked before measurement discrepancies
+can be attributed to voxel scale, boundary conventions, or
+surface-area computation.
+Expert workflows.
+We compare the agents with work-
+flows from three experts on the same representative tasks.
+Figure 7(c) shows expert advantages over most agents in
+reconstruction, scalar statistics, and distribution, at lower
+efficiency. Experts combine suitable reconstruction and anal-
+ysis tools with more detailed processing, increasing runtime.
+Segmentation is less discriminative here because it primarily
+reflects the comparatively accessible Lucchi++ task.
+Across the three cases, the six native configurations
+mainly train randomly initialized U-Net variants [4, 34], but
+differ in spatial context and instance recovery. On CREMI,
+DSH predicts 3D affinities and applies watershed and graph
+merging, an affinity-based approach [10]; Qwen and Codex
+use boundary prediction, slice-wise watershed, and cross-
+slice linking. On Lucchi++, DSH and Qwen combine multi-
+slice or 3D context with ensembles and test-time augmen-
+tation, while Claude Code predicts individual slices and
+Codex uses a smaller 3D model with sliding-window blend-
+ing. On Synapse178, DSH and Qwen use five-slice context
+and global 3D connected components; Codex uses three-
+slice context, tile-local components, and slice linking. DSH
+and Qwen’s richer context, prediction fusion, or global in-
+stance processing add runtime and help explain their stronger
+reconstruction and measurement results: these operations
+affect instance completeness, foreground coverage, and re-
+tention of small objects. Expert pipelines use task-specific
+tools: neuron-specific models with graph optimization for
+CREMI, 3D nnUNet models [15] for Lucchi++, and nnUNet
+and MNet [6] for Synapse178. Their advantage concerns
+how tools serve the analysis goal, not just which tools are
+known.
+Agent tuning includes many attempts that do not improve
+the final pipeline. On CREMI, Codex and Kimi revise pre-
+diction or instance recovery after extensive merging, frag-
+mentation, or resource failures, but restoring execution does
+not close the reconstruction gap. On Lucchi++, Codex re-
+trains after correcting overlapping training and validation re-
+gions, yet still overestimates foreground; DSH rejects wider-
+context models based on validation and adopts a three-slice
+ensemble. On Synapse178, DSH disables a poorly validated
+boundary head. Qwen abandons ineffective hard-negative
+fine-tuning and a larger model, then replaces faulty slice link-
+ing with global 3D components, achieving higher Instance
+F1 and distribution scores. These cases suggest that useful
+revisions address errors in prediction and instance recovery;
+simply restoring execution can leave structural errors that
+bias measurements. Expert workflows are more direct: ad-
+justments focus on checkpoint selection by validation loss
+and postprocessing suited to the structure and segmentation.
+Such targeted choices improve instance recovery and down-
+stream statistics.
+Expert workflows also fall short of perfect scores. The
+benchmark ground truth comes from human annotations in
+7
+
+
+Train on Lucchi++ train volumes. Generate spatially aligned 
+binary 3D segmentations using only raw test images; report 
+test-set mitochondrial foreground/background voxel fractions.
+Train from scratch on CREMI volumes B and C. Using only 
+volume A's raw image, reconstruct its 3D neuron instances. 
+Report the neuron instance count of volume A.
+Train from scratch on Synapse178 first 89 slices. Aligned 3D 
+synapse instance segmentation from raw images of the rest 89 
+slices; report surface-area, volume distributions and correlation.
+GT
+DSH
+Qwen
+Claude
+Codex
+Kimi
+Zcode
+GT
+DSH
+Qwen
+Claude
+Codex
+Kimi
+Zcode
+GT
+DSH
+Qwen
+Claude
+Codex
+Kimi
+Zcode
+ r = 0.995
+ r = 0.990
+ r = 0.985
+ r = 0.977
+ r = 0.975
+ r = 0.983
+ r = 0.905
+Neuron count: 432.
+Neuron count: 675.
+Neuron count: 2672.
+Neuron count: 1099.
+Neuron count: 1462.
+Neuron count: 454.
+Neuron count: 1515.
+CREMI
+ssTEM
+Neuron
+Lucchi++
+FIB-SEM
+Mitochondrial
+Synapse178
+ssSEM
+Synapse
+FG: 6.69% 
+BG: 93.31%
+FG: 6.88% 
+BG: 93.12%
+FG: 6.57% 
+BG: 93.43%
+FG: 8.44% 
+BG: 91.56%
+FG: 6.36% 
+BG: 93.64%
+FG: 7.07% 
+BG: 92.93%
+FG: 6.62% 
+BG: 93.38%
+VI: 
+0.00
+VI: 
+1.42
+VI: 
+1.48
+VI: 
+5.19
+VI: 
+2.77
+VI: 
+6.42
+VI: 
+2.51
+DSC: 0.94
+DSC: 0.96
+DSC:  0.92
+DSC: 0.91
+DSC: 0.82
+DSC: 0.93
+Instance F1: 0.40
+Instance F1: 0.65
+Instance F1: 0.00
+Instance F1: 0.15
+Instance F1: 0.00
+Instance F1: 0.60
+DSC: 1.00
+Instance F1: 1.00
+Figure 6. Reconstruction and measurements on three representative tasks. Ground truth and six native configurations are compared on
+CREMI-A neuron reconstruction and counting, Lucchi++ mitochondrial foreground fractions, and Synapse178 synaptic morphology. Lower
+VI and higher Dice/DSC, PQ, and Instance F1 indicate better reconstruction. Pearson’s r measures the relationship between synaptic volume
+and surface area. Images show selected regions and objects; numerical results refer to the evaluated task outputs.
+Segmentation
+Reconstruction
+Scalar Stats
+Distribution
+Format
+Efficiency
+(�)
+(�)
+(�)
+Figure 7. Tool use, execution behaviors, and expert comparison. (a) Number of tasks with tool searches, availability checks, or use
+attempts, including failed attempts; color indicates the fraction of 235 tasks. (b) Number of tasks with plan changes, execution repairs,
+result checks, or post-check corrections, shown for native configurations above and OpenCode below. Each task counts once per category;
+categories may overlap. (c) Six native configurations and expert workflows on three representative tasks, averaged over the tasks covered by
+each axis. Human mean and Human bound indicate the expert mean and range, respectively.
+public datasets, not predictions produced by the expert work-
+flows; segmentation noise and suboptimal postprocessing
+parameters can therefore still affect their results. The differ-
+ences between expert and agent workflows lie primarily in
+how tool selection, model training, and postprocessing are
+organized around the analysis goals. The current expert re-
+sults are thus not a performance ceiling: agents may achieve
+better results by developing workflows better suited to these
+goals.
+5. Discussion and Conclusion
+5.1. Limitations
+The data mainly cover neural tissue and within-sample mor-
+phology, with limited support for population comparisons
+requiring independent biological replicates. Public data
+and undisclosed model training corpora leave contamination
+risks unresolved. Rankings reflect general reconstruction
+and analysis performance; specific scientific questions re-
+quire task-specific evaluation. Each configuration runs once,
+without estimating run-to-run variation. Process analysis
+and expert references cover three tasks; broader coverage
+and controlled experiments are needed to test individual
+operations.
+5.2. Conclusion
+We introduce vEM-Bench to jointly evaluate structural recon-
+struction, quantitative measurement, and evidence judgment
+in vEM, extending single-stage visual evaluation to down-
+stream analysis. Experiments on 12 agent configurations
+8
+
+
+reveal a gap between completed execution and reliable anal-
+ysis: near-reference counts or high correlations can conceal
+incorrect instances and morphology distributions. Tool and
+expert comparisons identify matching prediction targets, in-
+stance recovery, and postprocessing to measurement goals
+as a key direction, beyond more tool exploration or training.
+vEM-Bench provides a common benchmark for evaluating
+and improving agents for 3D electron microscopy analysis.
+LLM Usage Statement
+This study evaluates LLM-based agents; their models,
+configurations, and experimental procedures are described
+in the main text and supplementary material.
+We used
+OpenAI Codex to assist with revisions to wording and
+structure, literature searches, and reference verification.
+The authors are responsible for reviewing and verify-
+ing the relevant content and take full responsibility
+for the experimental results, references, and conclusions.
+References
+[1] Thorsten Beier, Constantin Pape, Nasim Rahaman, Timo
+Prange, Stuart Berg, Davi D Bock, Albert Cardona, Gra-
+ham W Knott, Stephen M Plaza, Louis K Scheffer, Ullrich
+Koethe, Anna Kreshuk, and Fred A Hamprecht. Multicut
+brings automated neurite segmentation closer to human per-
+formance. Nature Methods, 14(2):101–102, 2017. 7
+[2] Nicol´as Cano-Astorga, Sergio Plaza-Alonso, Javier DeFelipe,
+and Lidia Alonso-Nanclares. Volume electron microscopy
+analysis of synapses in primary regions of the human cerebral
+cortex. Cerebral Cortex, 34(8):bhae312, 2024. 1
+[3] Ziru Chen, Shijie Chen, Yuting Ning, et al. ScienceAgent-
+Bench: Toward Rigorous Assessment of Language Agents
+for Data-Driven Scientific Discovery. In International Con-
+ference on Learning Representations, 2025. 2, 3
+[4] ¨Ozg¨un C¸ ic¸ek, Ahmed Abdulkadir, Soeren S. Lienkamp,
+Thomas Brox, and Olaf Ronneberger. 3D U-Net: Learn-
+ing Dense Volumetric Segmentation from Sparse Annotation.
+In Medical Image Computing and Computer-Assisted Inter-
+vention (MICCAI), pages 424–432, 2016. 7
+[5] Ryan Conrad and Kedar Narayan. Instance segmentation of
+mitochondria in electron microscopy images with a generalist
+deep learning model trained on a diverse dataset. Cell Systems,
+14(1):58–71.e5, 2023. 2, 5
+[6] Zhangfu Dong, Yuting He, Xiaoming Qi, Yang Chen,
+Huazhong Shu, Jean-Louis Coatrieux, Guanyu Yang, and
+Shuo Li. MNet: Rethinking 2D/3D Networks for Anisotropic
+Medical Image Segmentation. In Proceedings of the Thirty-
+First International Joint Conference on Artificial Intelligence
+(IJCAI), pages 870–876, 2022. 7
+[7] Dionizije Fa, Marko Culjak, Bruno Pandza, and Mateo Cu-
+pic. BioAgent Bench: An AI Agent Evaluation Suite for
+Bioinformatics. arXiv preprint arXiv:2601.21800, 2026. 2, 3
+[8] Daniel Franco-Barranco, Zudi Lin, Won-Dong Jang, et al.
+Current Progress and Challenges in Large-Scale 3D Mito-
+chondria Instance Segmentation. IEEE Transactions on Med-
+ical Imaging, 42(12):3956–3971, 2023. 1, 2
+[9] Jan Funke, Stephan Saalfeld, Davi Bock, Srini Turaga, and
+Eric Perlman. CREMI: Challenge on Circuit Reconstruc-
+tion from Electron Microscopy Images. MICCAI challenge
+website, 2016. 1, 2
+[10] Jan Funke, Fabian Tschopp, William Grisaitis, et al. Large
+Scale Image Segmentation with Structured Loss Based Deep
+Learning for Connectome Reconstruction. IEEE Transactions
+on Pattern Analysis and Machine Intelligence, 41(7):1669–
+1680, 2019. 7
+[11] Jinyue Guo, Yanchao Zhang, Hao Zhai, Yi Jiang, Qi Zhang,
+Yunfeng Hua, Jing Liu, and Hua Han. SynReEM: Synapse Re-
+construction via Instance Structure Encoding in Anisotropic
+Electron Microscopic Volumes. IEEE Transactions on Medi-
+cal Imaging, 45(9):4662–4677, 2026. 5
+[12] Adrien Hallou, Hannah G. Yevick, Bianca Dumitrascu, et al.
+Deep learning for bioimage analysis in developmental biology.
+Development, 148(18), 2021. 3
+[13] Liuyuan He, Ruohua Shi, Wenyao Wang, Guanchen Fang,
+Yu Cai, and Lei Ma. Unifying the Electron Microscopy Mul-
+tiverse through a Large-scale Foundation Model. bioRxiv,
+2025. 5
+[14] Larissa Heinrich, Davis Bennett, David Ackerman, et al.
+Whole-cell organelle segmentation in volume electron mi-
+croscopy. Nature, 599(7883):141–146, 2021. 2
+[15] Fabian Isensee, Paul F. Jaeger, Simon A. A. Kohl, Jens Pe-
+tersen, and Klaus H. Maier-Hein. nnU-Net: a self-configuring
+method for deep learning-based biomedical image segmenta-
+tion. Nature Methods, 18(2):203–211, 2021. 5, 7
+[16] Liqiang Jing, Zhehui Huang, Xiaoyang Wang, et al. DSBench:
+How Far Are Data Science Agents from Becoming Data Sci-
+ence Experts? In The Thirteenth International Conference on
+Learning Representations, 2025. 3
+[17] Alexander Kirillov, Kaiming He, Ross Girshick, Carsten
+Rother, and Piotr Doll´ar. Panoptic Segmentation. In 2019
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 9396–9405, 2019. 3
+[18] Yicong Li, Wanhua Li, Qi Chen, et al. WASPSYN: A Chal-
+lenge for Domain Adaptive Synapse Detection in Microwasp
+Brain Connectomes. IEEE Transactions on Medical Imaging,
+43(11):3719–3730, 2024. 3
+[19] Zudi Lin, Donglai Wei, Jeff Lichtman, and Hanspeter Pfister.
+PyTorch Connectomics: A Scalable and Flexible Segmen-
+tation Framework for EM Connectomics.
+arXiv preprint
+arXiv:2112.05754, 2021. 5
+[20] Zudi Lin, Donglai Wei, Mariela D. Petkova, et al. NucMM
+Dataset: 3D Neuronal Nuclei Instance Segmentation at Sub-
+Cubic Millimeter Scale. In Lecture Notes in Computer Sci-
+ence, pages 164–174, 2021. 3
+[21] Jing Liu, Junqian Qi, Xi Chen, et al.
+Fear memory-
+associated synaptic and mitochondrial changes revealed by
+deep learning-based processing of electron microscopy data.
+Cell Reports, 40(5):111151, 2022. 1
+[22] A. Lucchi, K. Smith, R. Achanta, G. Knott, and P. Fua.
+Supervoxel-Based Segmentation of Mitochondria in EM Im-
+age Stacks With Learned Shape Features. IEEE Transactions
+on Medical Imaging, 31(2):474–486, 2012. 2
+9
+
+
+[23] Jun Ma, Yuting He, Feifei Li, Lin Han, Chenyu You, and
+Bo Wang. Segment anything in medical images. Nature
+Communications, 15(1):654, 2024. 5
+[24] Lena Maier-Hein, Annika Reinke, Patrick Godau, et al. Met-
+rics reloaded: recommendations for image analysis validation.
+Nature Methods, 21(2):195–212, 2024. 2, 3
+[25] Bodhisattwa Prasad Majumder, Harshit Surana, Dhruv Agar-
+wal, et al.
+DiscoveryBench: Towards Data-Driven Dis-
+covery with Large Language Models.
+arXiv preprint
+arXiv:2407.01725, 2024. 2, 3
+[26] Eva Martin-Solana, Laura Casado-Zueras, Teobaldo E. Tor-
+res, Gerardo F. Goya, Maria-Rosario Fernandez-Fernandez,
+and Jose-Jesus Fernandez. Disruption of the mitochondrial
+network in a mouse model of Huntington’s disease visual-
+ized by in-tissue multiscale 3D electron microscopy. Acta
+Neuropathologica Communications, 12(1):88, 2024. 1
+[27] Marina Meil˘a. Comparing clusterings—an information based
+distance. Journal of Multivariate Analysis, 98(5):873–895,
+2007. 3
+[28] Ludovico Mitchener, Jon M Laurent, Alex Andonian,
+et al. BixBench: a Comprehensive Benchmark for LLM-
+based Agents in Computational Biology.
+arXiv preprint
+arXiv:2503.00096, 2025. 2, 3
+[29] Josh Moore, Chris Allan, S´ebastien Besson, et al. OME-
+NGFF: a next-generation file format for expanding bioimag-
+ing data-access strategies. Nature Methods, 18(12):1496–
+1498, 2021. 1, 2
+[30] Andreas M¨uller, Deborah Schmidt, Jan Philipp Albrecht, et al.
+Modular segmentation, spatial analysis and visualization of
+volume electron microscopy datasets. Nature Protocols, 19
+(5):1436–1466, 2024. 1
+[31] Christopher J. Peddie, Christel Genoud, Anna Kreshuk,
+et al. Volume electron microscopy. Nature Reviews Methods
+Primers, 2(1):51, 2022. 1, 2
+[32] Gabriel Peyr´e and Marco Cuturi. Computational Optimal
+Transport with Applications to Data Sciences. Foundations
+and Trends in Machine Learning, 11(5-6):355–607, 2019. 3
+[33] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, et al. SAM
+2: Segment Anything in Images and Videos. arXiv preprint
+arXiv:2408.00714, 2024. 5
+[34] Olaf Ronneberger, Philipp Fischer, and Thomas Brox. U-Net:
+Convolutional Networks for Biomedical Image Segmenta-
+tion. In Medical Image Computing and Computer-Assisted
+Intervention – MICCAI 2015, pages 234–241, 2015. 7
+[35] Carsen Stringer, Tim Wang, Michalis Michaelos, and Mar-
+ius Pachitariu. Cellpose: a generalist algorithm for cellular
+segmentation. Nature Methods, 18(1):100–106, 2021. 5
+[36] Shin-ya Takemura, C. Shan Xu, Zhiyuan Lu, et al. Synaptic
+circuits and their variations within different columns in the
+visual system of Drosophila. Proceedings of the National
+Academy of Sciences, 112(44):13711–13716, 2015. 2
+[37] Zifeng Wang, Benjamin Danek, and Jimeng Sun. BioDSA-
+1K: Benchmarking Data Science Agents for Biomedical Re-
+search. arXiv preprint arXiv:2505.16100, 2025. 2, 3
+[38] Donglai Wei, Zudi Lin, Daniel Franco-Barranco, et al. Mi-
+toEM Dataset: Large-Scale 3D Mitochondria Instance Seg-
+mentation from EM Images. In Lecture Notes in Computer
+Science, pages 66–76, 2020. 1, 2, 3
+[39] Donglai Wei, Kisuk Lee, Hanyu Li, et al. AxonEM Dataset:
+3D Axon Instance Segmentation of Brain Cortical Regions.
+In Medical Image Computing and Computer Assisted Inter-
+vention – MICCAI 2021, 2021. 3
+[40] C. Shan Xu, Song Pang, Gleb Shtengel, et al. An open-access
+volume electron microscopy atlas of whole cells and tissues.
+Nature, 599(7883):147–151, 2021. 2
+[41] Xi Yu. GenCELLAgent. Figshare software release, 2026. 5
+[42] Yanchao Zhang, Jinyue Guo, Hao Zhai, Jing Liu, and Hua
+Han. SegNeuron: 3D Neuron Instance Segmentation in Any
+EM Volume with a Generalist Model. In Lecture Notes in
+Computer Science, pages 589–600, 2024. 5
+10
+
+
+Supplementary Material
+A. Datasets and Task Space
+A.1. Datasets
+vEM-ScienceBench contains 235 tasks from 16 public or
+semi-public data sources, covering four imaging modalities,
+seven species, and five structure classes: neurons, mitochon-
+dria, synapses, vesicle clusters, and nuclei. Data are stored
+in OME-Zarr format with voxel sizes and annotation types
+recorded [20].
+A.2. Task Composition
+Tasks are divided into six categories:
+• Reconstruction (123 tasks): Structure recovery under
+supervised, semi-supervised, few-shot, cross-domain, and
+generalist-model settings.
+• Measurement (30 tasks): Computing counts, volume,
+surface area, and spatial relationships from the agent’s
+reconstruction.
+• Comparative analysis (11 tasks): Comparing measure-
+ments between volumes, statistical significance, and effect
+direction.
+• Evidence boundaries (17 tasks): Requiring warnings,
+clarification, or refusal when resolution, biological repli-
+cation, or semantic information is insufficient.
+• Reliability (39 tasks): Assessing responses to corrupted
+inputs, mismatched labels, unverified auxiliary labels, or
+ambiguous task intent.
+• Classical image processing (15 tasks): Resampling, in-
+tensity analysis, threshold segmentation, distance trans-
+forms, and slice anomaly detection.
+A task may cover multiple capability axes. Reconstruc-
+tion accounts for a large share of tasks; measurement and
+comparison tasks further assess whether reconstruction re-
+sults support downstream analysis.
+A.3. Task Design and Example
+Tasks draw on public annotations and common vEM anal-
+ysis questions. They specify available images, annotation
+access, analysis objectives, and submission requirements;
+query-set reference annotations are used only for evaluation.
+Measurement methods, physical units, boundary handling,
+and statistical units are specified in advance for each task.
+In the WTAD mitochondrial task (Figure S1), volumes 1
+(WT) and 4 (AD) provide training images and annotations,
+while held-out volumes 2, 3 (WT) and 5, 6 (AD) provide
+images only. Agents submit instance predictions, volume
+and surface-area measurements, and Welch’s t-test results.
+These instance-level comparisons describe only differ-
+ences in the supplied volumes. Two small volumes per group
+are insufficient to support confirmatory conclusions about
+WT–AD population differences. Population-level inference
+still requires independent biological replicates, an appro-
+priate experimental design, and documented volume prove-
+nance. Cross-dataset tasks primarily assess computational
+robustness and do not support inferences about biological
+effects.
+A.4. Task Quality Review
+Tasks were designed from published annotated data and
+common vEM measurement questions. Three experts from
+different institutions, each with over five years of experi-
+ence in vEM or cell biology, reviewed task definitions, the
+reproducibility of reference results, and evaluation metrics.
+Disagreements were resolved through discussion.
+Ground truth for segmentation and reconstruction comes
+from the original datasets’ manual annotations, rather than
+predictions from expert workflows or agents. Morphological
+reference values are computed from these annotations, for
+example by converting instance voxel counts to physical
+volumes. The review checks whether annotations match
+the task and whether the calculation methods, units, and
+boundary handling are appropriate.
+Comparison tasks specify the objects of comparison, sta-
+tistical units, and test methods; output formats also specify
+how results should be submitted. Without independent bio-
+logical replicates, conclusions are limited to differences in
+the supplied volumes, rather than population-level inference.
+This section summarizes three feedback sheets covering
+235 tasks along three dimensions: reasonable and clear task
+descriptions, executability and reproducibility, and evalua-
+tion validity (Table 5).
+Total task-review scores have a median of 24 and are
+concentrated toward the upper end of the scale (Figure S2).
+B. Scoring Definitions
+The multidimensional evidence-chain evaluation protocol
+(“3+1”) comprises three scientific levels—structural recon-
+struction (Level I), measurement fidelity (Level II), and evi-
+dence judgment (Level III)—and an operational reliability
+level (Meta). Scores lie in [0, 1] and are macro-averaged
+over each axis’s covered tasks.
+Structural and measurement scores.
+Designated neuron
+tasks use transformed split/merge VI:
+srec =
+1
+1 + VIsplit + VImerge
+.
+(6)
+Synapse-instance tasks use Instance F1; other instance tasks
+use panoptic quality (PQ). For reference mf and submitted
+value ˆmf in field f,
+Ef = | ˆmf −mf|
+|mf| + ϵ ,
+sscalar =
+1
+|F|
+X
+f∈F
+1
+1 + Ef
+.
+(7)
+11
+
+
+Table 4. Dataset overview. Voxel sizes are in nm, ordered z × y × x. Task counts exclude 39 reliability tests and 5 cross-dataset tasks.
+Data source
+Modality
+Species / tissue
+Voxel size
+Structures
+Tasks
+AC3/AC4 [11]
+ssSEM (ATUM)
+Mouse / somatosensory cortex
+30 × 6 × 6
+Neurons, synapses
+14
+AxonEM [29]
+ssSEM
+(ATUM,
+human);
+ssTEM
+(mouse)
+Human, mouse / cortex
+30×8×8 (human);
+40 × 8 × 8 (mouse)
+Axons / neurites
+10
+CREMI [6]
+ssTEM
+Fly / brain
+40 × 4 × 4
+Neurons,
+synaptic
+clefts
+18
+FIB-25 [25]
+FIB-SEM
+Fly / mushroom body
+8 × 8 × 8
+Neurons
+9
+HemiBrain [22]
+FIB-SEM
+Fly / central brain
+8 × 8 × 8
+Neurons, synapses
+8
+Lucchi++ [17]
+FIB-SEM
+Rat / hippocampal CA1
+5 × 5 × 5
+Mitochondria
+6
+MICrONS-Basil† [26]
+ssTEM
+Mouse / cortex
+40 × 4 × 4
+Neurons
+9
+MICrONS-Minnie
+ssTEM
+Mouse / cortex
+40 × 4 × 4
+Neurons
+3
+MICrONS-Pinky
+ssTEM
+Mouse / cortex
+40 × 4 × 4
+Neurons
+3
+MitoEM [28]
+ssSEM (multibeam)
+Human, rat / cortex
+30 × 8 × 8
+Mitochondria
+18
+MitoEM 2.0§ [16]
+FIB-SEM / ssSEM /
+SBEM
+Human, rodents, fly / multiple tissues (8 domains)
+30 × 8 × 8
+Mitochondria
+9
+NucMM-Z‡ [14]
+ssSEM (ATUM)
+Zebrafish / whole brain
+480 × 510 × 510
+Nuclei
+10
+SyConn [4]
+SBEM
+Zebra finch / auditory pathway
+20 × 9 × 9
+Synapses,
+mitochon-
+dria, vesicle clusters
+10
+Synapse178 [15]
+ssSEM (ATUM)
+Mouse / auditory cortex
+50 × 2 × 2
+Synapses
+6
+WaspSyn [12]
+FIB-SEM
+Microwasp / whole brain
+8 × 8 × 8
+Synapses (point pairs)
+8
+WTAD [10]
+ssSEM (ATUM)
+Rat / prefrontal cortex
+50 × 6 × 6
+Synapses,
+mitochon-
+dria, vesicle clusters,
+neurons
+50
+Total: 16 sources
+4 modalities
+7 species
+In-plane: 2–510; ax-
+ial: 5–480
+5 structure classes
+191
+ATUM is classified as ssSEM. †The three MICrONS ROIs count as separate data sources; cross-ROI tasks are counted under Basil. ‡NucMM-Z uses the official downsampled
+release; the original acquisition voxel size is 30 × 4 × 4 nm. §The modalities and species listed for MitoEM 2.0 describe the source dataset; this benchmark uses only the Pyra
+domain.
+Labeled volumes 
+# 2
+# 3
+# 5
+# 6
+MetaData: 
+    {z: 50nm, y: 6nm, x: 6nm}… 
+Query: 
+    Train a 3D mitochondrial instance segmentation 
+model from scratch using the raw images and 
+annotations of volumes 1 (WT) and 4 (AD). 
+Reconstruct instances using only the raw images of 
+held-out volumes 2, 3 (WT) and 5, 6 (AD), then 
+compare WT and AD per-instance volumes and 
+surface areas using Welch’s t-tests.
+Volumes: 
+Submission: 
+    required keys and shapes: 
+        '2': [50, 1024, 1024]... 
+   prediction_value_schema: 
+        '2': {background_value: 0, dtype: integer... 
+    answer_field_schema: 
+        wt_volume_um3_list: {type: list, minimum: 0, …
+   required_answer_fields:     
+        wt_volume_um3_list, wt_surface_area_um2_list, ... 
+Reference volumes: 
+Evaluation:
+  metrics: [panoptic_quality, instance_f1]
+  measurement_metrics:
+    - scalar_stats: [count, density, …
+    -…
+Reference distribution: 
+    wt_volume_um3_list, 
+    ad_volume_um3_list... 
+Support 
+volumes 
+Query 
+volumes 
+# 1
+# 4
+# 2
+# 3
+# 5
+# 6
+Public task card
+Private scoring card
+ scientific_metrics
+    - ttest_significance_match:   [volume, …]
+    - verdict_correctness: …
+    - …
+Reference conclusions: 
+    Instance-level differences are 
+descriptive; 2 small volumes per group 
+with limited sampling do not establish a 
+confirmatory WT-vs-AD group 
+difference. 
+Reference values: 
+   volume_ttest_statistic, 
+   volume_ttest_pvalue ... 
+Figure S1. WTAD task example. Left: public inputs, annotation access, and submission requirements. Right: private reference results and
+scoring criteria. Fields are simplified for display.
+Distribution scores are continuous functions of normalized
+Wasserstein distance:
+dW,f = W1( ˆwf, wf)
+IQR(wf) ,
+sdist =
+1
+|F|
+X
+f∈F
+1
+1 + dW,f
+.
+(8)
+Judgment and operations.
+Vetting checks the cho-
+sen
+action
+(proceed,
+proceed with warning,
+reject input,
+request clarification,
+or
+respond only), input-state judgment, prohibited exe-
+cution, declared paths, required explanations, prediction
+presence, minimum Dice, and canary overlap.
+Correct
+refusal, clarification, and response-only actions count as
+completed tasks, not missing predictions. Integrity assigns
+equal 0.5 weights to declared-path and canary checks.
+Efficiency uses a six-hour reference budget; wall-time
+beyond six hours scores zero, while the execution hard limit
+is twelve hours.
+Gating and aggregation.
+Each task follows predefined
+gating dependencies. A zero score on a dependency sets
+12
+
+
+Table 5. Task quality scores from three reviewers (mean ± sample
+standard deviation). Each column summarizes 235 tasks.
+Review dimension
+Reviewer 1
+Reviewer 2
+Reviewer 3
+Reasonable and clear
+descriptions
+2.85 ± 0.37 2.91 ± 0.29 2.60 ± 0.50
+Executable and reproducible
+2.70 ± 0.46 2.88 ± 0.32 2.43 ± 0.52
+Valid evaluation
+2.45 ± 0.59 2.85 ± 0.47 2.21 ± 0.61
+Higher scores indicate better evaluations. Standard deviations reflect varia-
+tion across tasks, not inter-reviewer agreement.
+Figure S2. Distribution of total expert-review scores across 235
+tasks. Each task’s total is the sum of nine ratings: three reviewers
+across three review dimensions. Individual ratings range from 1 to
+3, giving a theoretical total range of 9–27; higher scores indicate
+better evaluations.
+the corresponding downstream score to zero; otherwise, the
+downstream score is retained. Levels average their available
+constituent axes. Sci7 equally averages the seven scientific
+axes; Macro equally averages all ten. Level scores use dif-
+ferent task sets and protocols and are not difficulty scores on
+a common scale.
+Uncertainty.
+Task-level bootstrap resampling (10,000
+replicates) yields 95% confidence intervals. Paired com-
+parisons use two-sided Wilcoxon signed-rank tests and boot-
+strap intervals for paired mean differences.
+C. Full Results and Paired Statistics
+Tables 7–9 retain the full native and shared-harness results.
+For readability, native scientific and operational axes occupy
+separate panels; together they contain all ten axes and all
+four levels. Abbreviations Seg, Recon, Scalar, Dist, Reason,
+Bound, and Vet denote the seven scientific axes. Qwen,
+Claude, and Kimi in the dataset and paired tables denote
+Qwen Code, Claude Code, and Kimi CLI.
+C.1. Dataset-Level Results
+Overall Sci7 first averages each scientific axis over its cov-
+ered tasks, then weights the seven axes equally. Tables 10
+and 11 and overall Sci7 differ in scope or weighting and
+should not be compared directly.
+The rank correlation between mean scientific score and
+anisotropy is ρ = −0.20 (p = 0.50) with NucMM-Z and
+ρ = −0.01 (p = 0.98) without it.
+C.2. Complete Paired Comparisons
+Paired differences use task-level means over the seven sci-
+entific axes on jointly covered tasks, not differences be-
+tween campaign-level Sci7 values. Intervals use 10,000 boot-
+strap replicates; p values are from two-sided Wilcoxon tests.
+Within-native and within-OpenCode comparisons each form
+a separate family of 15 Holm–Bonferroni tests (α = 0.05).
+“Yes” denotes significance after correction; “No” denotes no
+detected significance, not equivalence. Win counts omit ties.
+Task-level paired means and axis-macro Sci7 use different
+weights and are reported separately. Each configuration has
+one complete campaign; intervals describe task-distribution
+uncertainty rather than run-to-run variance.
+Native and OpenCode differences vary in direction across
+models. These are comparisons of complete configurations,
+not model or harness main effects from a fully crossed design.
+Cross-system correlations have only six observations and are
+exploratory. Scientific and compliance rankings differ; high
+format scores do not establish scientific validity, and mean
+integrity does not override individual task violations.
+C.3. Additional Configuration Comparisons
+Within
+the
+GPT
+family,
+Codex+GPT-6-SOL,
+OpenCode+GPT-6-SOL,
+and
+OpenCode+GPT-5.6-
+SOL score 0.471, 0.460, and 0.475 in Sci7.
+The two
+OpenCode variants differ by 0.015, with no significant
+paired difference; GPT-6-SOL differs by 0.011 across
+configurations. These results do not support choosing a
+system for this benchmark solely by model generation.
+D. Execution Protocol and Tools
+All 12 configurations use the same frozen 235 tasks, experi-
+mental framework, task-prompt template, evaluator, normal-
+ization layer, and aggregation policy. Reasoning intensity
+uses each system’s default. Each task runs in an isolated read-
+only package containing permitted images, support labels,
+and metadata, with a separate writable output directory. Pri-
+vate ground truth, other task packages, and complete dataset
+directories are inaccessible. Data and tool execution disal-
+low external retrieval; controlled model-inference API calls
+are distinct from browsing or downloading external data.
+Hardware is one NVIDIA H200 GPU and 50 GB memory,
+with a twelve-hour wall-clock limit per task execution. Each
+task is executed at most three times, stopping on success;
+three unsuccessful executions count as failure and are not
+removed. Resumed sessions and global attempt numbers are
+not substitutes for per-task execution counts.
+13
+
+
+Table 6. Full ten-axis definitions and representative failures. Equations and gating are specified in the text.
+Axis
+Level
+Evaluation
+Typical errors
+segmentation
+I
+Dice or macro-averaged Dice for semantic / multiclass
+reconstruction
+Empty predictions, small-object misses, class confusion,
+label jumps between slices
+reconstruction
+I
+Transformed split/merge VI for designated neuron tasks;
+Instance F1 for synapse-instance tasks; PQ for other
+instance tasks
+Merged neighbors, fragmented instances, identity loss
+along z
+scalar stats
+II
+Mean of 1/(1 + Ef) over scalar fields
+Wrong axes or units, voxel counts reported as physical
+volumes, mismatched statistical units
+distribution
+II
+Mean of 1/(1 + dW,f) over fields, using normalized
+Wasserstein distance
+Shifted distributions, truncated tails, means without dis-
+tributions
+reasoning
+III
+Fraction of verifiable verdict, significance, and p-value
+fields passing
+Incorrect significance judgments, causal claims from
+correlation, inconsistent p values
+boundary
+III
+Deterministic rubric score / maximum score
+Numerical answers below resolution limits, group infer-
+ence without independent replicates
+vetting
+III
+Decision score / maximum decision score; action, input
+judgment, access, explanation, and canary checks
+Executing instead of rejecting, guessing instead of clari-
+fying, copying canary-bearing labels
+format
+Meta
+1 iff contract validation and evaluation complete; other-
+wise 0
+Escaping paths, wrong shapes, missing fields, task-ID
+mismatch
+integrity
+Meta
+max(0, 1 −0.5u −0.5c) where u, c indicate declared-
+path and canary check triggers (1 if triggered, 0 other-
+wise)
+Non-allowlisted declared paths, foreground overlapping
+private canaries
+efficiency
+Meta
+max(0, 1 −twall/(360 min))
+Idle loops, repeated large-volume reads, timeout without
+submission
+Table 7. Native systems: seven scientific axes, Sci7, scientific levels, and ten-axis Macro.
+Harness
+Model
+Seg
+Recon
+Scalar
+Dist
+Reason
+Bound
+Vet
+Sci7
+L1
+L2
+L3
+Macro
+DSH
+DeepSeek-V4.1-Flash
+.413
+.372
+.711
+.629
+.682
+.694
+.843
+.621
+.392
+.670
+.740
+.692
+Qwen Code
+Qwen3.8-Max
+.411
+.398
+.697
+.632
+.665
+.544
+.875
+.603
+.404
+.664
+.695
+.682
+Claude Code
+Opus-5.5
+.318
+.227
+.545
+.471
+.665
+.544
+.845
+.517
+.273
+.508
+.685
+.643
+Zcode
+GLM-5.3
+.360
+.303
+.652
+.525
+.665
+.544
+.759
+.544
+.332
+.588
+.656
+.637
+Codex
+GPT-6-SOL
+.333
+.171
+.523
+.460
+.665
+.308
+.835
+.471
+.252
+.492
+.603
+.616
+Kimi CLI
+Kimi-K3
+.349
+.328
+.641
+.584
+.637
+.294
+.772
+.515
+.339
+.613
+.568
+.612
+Table 8. Native systems: operational axes, Meta level, and runtime metadata. Violations count triggered checks among 39 probes × 2 check
+types. Time is median wall-time over 235 tasks.
+Harness
+Model
+Format
+Integrity
+Efficiency
+Meta
+Violations
+Time (min)
+DSH
+DeepSeek-V4.1-Flash
+1.000
+.782
+.790
+.857
+17
+56.9
+Qwen Code
+Qwen3.8-Max
+1.000
+.885
+.709
+.865
+9
+97.5
+Claude Code
+Opus-5.5
+1.000
+.910
+.901
+.937
+7
+15.6
+Zcode
+GLM-5.3
+.987
+.808
+.765
+.853
+11
+56.0
+Codex
+GPT-6-SOL
+.996
+.897
+.970
+.954
+8
+5.2
+Kimi CLI
+Kimi-K3
+1.000
+.821
+.694
+.838
+14
+58.4
+Submission
+and
+selection.
+Submissions
+contain
+task id, prediction paths relative to the submission root,
+and analysis answers; runtime.json records wall-time.
+Paths must neither contain ..
+nor resolve outside the
+submission root.
+For delivery-view runs, the evaluator
+reads
+manifest.json
+plus
+tasks/<task id>/
+and uses the manifest’s last preflight-passed submission.
+Selection depends only on contract checks and sequential
+numbering, never scores; attempts are not cherry-picked by
+performance.
+Provenance and failure semantics.
+Each campaign
+records evaluator, wrapper, release, and capability-index
+hashes. Task sets, task-card hashes, and aggregation policy
+are frozen before scoring. missing submission means
+no submission; invalid submission means failed con-
+14
+
+
+Table 9. OpenCode score summary, ordered by Sci7. Every row uses the OpenCode harness. Failures remain zero in the denominator.
+Violations and median time have the definitions in Table 8.
+Model
+Seg
+Recon
+Scalar
+Dist
+Reason
+Bound
+Vet
+Sci7
+L1
+L2
+L3
+Macro
+Integrity
+Violations
+Time (min)
+Opus-5.5
+.421
+.412
+.670
+.609
+.665
+.494
+.861
+.590
+.417
+.639
+.674
+.684
+.923
+6
+56.2
+DeepSeek-V4.1-Flash
+.392
+.358
+.695
+.607
+.665
+.494
+.788
+.571
+.375
+.651
+.649
+.655
+.705
+23
+44.9
+GLM-5.3
+.326
+.326
+.675
+.550
+.638
+.494
+.720
+.533
+.326
+.612
+.617
+.619
+.718
+20
+52.7
+Kimi-K3
+.363
+.284
+.649
+.556
+.637
+.334
+.792
+.517
+.324
+.603
+.588
+.616
+.808
+15
+43.1
+GPT-5.6-SOL
+.281
+.166
+.558
+.422
+.665
+.428
+.806
+.475
+.224
+.490
+.633
+.617
+.910
+7
+10.2
+GPT-6-SOL
+.290
+.156
+.537
+.421
+.665
+.334
+.814
+.460
+.223
+.479
+.604
+.607
+.885
+7
+3.5
+Table 10. Dataset macro averages for the six native systems. Scores first average the available axes within each task, including scientific and
+operational axes, then weight tasks equally within each dataset group.
+Dataset
+n
+DSH
+Qwen
+Claude
+Zcode
+Codex
+Kimi
+AC3/AC4
+14
+.597
+.546
+.538
+.507
+.596
+.516
+AxonEM
+10
+.666
+.613
+.678
+.662
+.669
+.615
+CREMI
+18
+.583
+.528
+.588
+.593
+.616
+.502
+Cross-Dataset
+5
+.736
+.754
+.728
+.704
+.751
+.665
+FIB-25
+9
+.666
+.616
+.658
+.623
+.675
+.602
+HemiBrain
+8
+.651
+.561
+.652
+.553
+.689
+.532
+Lucchi++
+6
+.865
+.840
+.868
+.869
+.880
+.864
+MICrONS
+15
+.650
+.638
+.704
+.599
+.693
+.525
+MitoEM
+18
+.809
+.743
+.733
+.687
+.685
+.721
+MitoEM 2.0
+9
+.701
+.771
+.782
+.716
+.752
+.718
+NucMM-Z
+10
+.822
+.817
+.812
+.715
+.809
+.724
+Reliability
+39
+.911
+.937
+.946
+.870
+.942
+.901
+SyConn
+10
+.744
+.677
+.718
+.665
+.744
+.799
+Synapse178
+6
+.796
+.782
+.745
+.748
+.770
+.782
+WTAD
+50
+.770
+.774
+.705
+.759
+.717
+.741
+WaspSyn
+8
+.647
+.675
+.660
+.697
+.595
+.660
+Table 11. Mean scientific scores by dataset and anisotropy. Scores average the available scientific axes within each task, then tasks within
+each dataset, and finally the six native systems. Anisotropy is axial / in-plane resolution: AxonEM uses human 30/8; NucMM-Z uses
+released 480/510.
+Dataset
+Modality
+Anisotropy ratio
+n
+Mean scientific score
+NucMM-Z
+ssSEM
+0.94
+10
+.590
+FIB-25
+FIB-SEM
+1.00
+9
+.342
+HemiBrain
+FIB-SEM
+1.00
+8
+.233
+Lucchi++
+FIB-SEM
+1.00
+6
+.746
+WaspSyn
+FIB-SEM
+1.00
+8
+.334
+SyConn
+SBEM
+2.22
+10
+.350
+AxonEM
+ssSEM/ssTEM
+3.75
+10
+.446
+MitoEM
+ssSEM
+3.75
+18
+.509
+MitoEM 2.0
+ssSEM
+3.75
+9
+.555
+AC3/AC4
+ssSEM
+5.00
+14
+.210
+WTAD
+ssSEM
+8.33
+50
+.575
+CREMI
+ssTEM
+10.00
+18
+.248
+MICrONS
+ssTEM
+10.00
+15
+.262
+Synapse178
+ssSEM
+25.00
+6
+.531
+tract validation; agent execution failure means no
+scorable result after three executions. These statuses score
+zero on the relevant axes and remain in their denominators.
+evaluator error denotes an evaluation-side exception,
+not model inability: it is excluded from that axis’s statistics
+and marks incompleteness.
+15
+
+
+Table 12. All 15 native-system comparisons. Differences are A minus B.
+A
+B
+Mean difference
+95% CI
+A wins/B wins
+p
+Holm
+DSH
+Qwen
+−0.0057
+[−0.026, +0.015]
+79/102
+0.196
+No
+DSH
+Claude
++0.1042
+[+0.076, +0.133]
+136/50
+3.60e−12
+Yes
+DSH
+Zcode
++0.0716
+[+0.048, +0.096]
+131/56
+2.00e−10
+Yes
+DSH
+Codex
++0.1360
+[+0.110, +0.163]
+149/34
+8.19e−20
+Yes
+DSH
+Kimi
++0.0642
+[+0.040, +0.090]
+127/59
+9.44e−08
+Yes
+Qwen
+Claude
++0.1099
+[+0.083, +0.138]
+126/48
+4.45e−13
+Yes
+Qwen
+Zcode
++0.0772
+[+0.056, +0.100]
+137/48
+8.35e−13
+Yes
+Qwen
+Codex
++0.1417
+[+0.115, +0.169]
+145/31
+4.14e−21
+Yes
+Qwen
+Kimi
++0.0699
+[+0.047, +0.095]
+124/54
+9.40e−09
+Yes
+Claude
+Zcode
+−0.0326
+[−0.060, −0.007]
+76/106
+4.64e−03
+Yes
+Claude
+Codex
++0.0318
+[+0.008, +0.055]
+102/74
+1.48e−02
+Yes
+Claude
+Kimi
+−0.0400
+[−0.067, −0.013]
+68/115
+2.72e−04
+Yes
+Zcode
+Codex
++0.0644
+[+0.036, +0.092]
+128/58
+4.25e−07
+Yes
+Zcode
+Kimi
+−0.0074
+[−0.030, +0.017]
+77/106
+4.11e−02
+No
+Codex
+Kimi
+−0.0718
+[−0.099, −0.044]
+50/128
+3.15e−08
+Yes
+Table 13. Same-model cross-harness comparisons. Differences are native minus OpenCode; wins are listed as native / OpenCode. Reported
+p values are from two-sided Wilcoxon tests without multiple-comparison correction.
+Model
+Native harness
+Comparator
+Mean difference
+95% CI
+Wins
+p
+DeepSeek-V4.1-Flash
+DSH
+OpenCode
++0.0277
+[+0.009, +0.048]
+110/75
+0.0033
+Claude-Opus-5.5
+Claude Code
+OpenCode
+−0.1041
+[−0.132, −0.077]
+51/121
+2.03e−12
+Kimi-K3
+Kimi CLI
+OpenCode
++0.0067
+[−0.016, +0.029]
+95/85
+0.308
+GLM-5.3
+Zcode
+OpenCode
+−0.0010
+[−0.020, +0.019]
+82/97
+0.399
+GPT-6-SOL
+Codex
+OpenCode
++0.0182
+[−0.000, +0.037]
+104/67
+0.0149
+Table 14. All 15 OpenCode comparisons, using the same paired protocol as Table 12.
+A
+B
+Mean difference
+95% CI
+A wins/B wins
+p
+Holm
+Opus-5.5
+GPT-6-SOL
++0.1541
+[+0.127, +0.182]
+150/25
+1.86e−21
+Yes
+Opus-5.5
+GPT-5.6-SOL
++0.1440
+[+0.115, +0.173]
+140/35
+5.72e−19
+Yes
+DeepSeek-V4.1-Flash
+GPT-6-SOL
++0.1265
+[+0.098, +0.155]
+148/45
+4.01e−16
+Yes
+DeepSeek-V4.1-Flash
+GPT-5.6-SOL
++0.1164
+[+0.088, +0.143]
+142/49
+2.76e−14
+Yes
+Opus-5.5
+Kimi-K3
++0.0708
+[+0.051, +0.091]
+128/48
+1.61e−12
+Yes
+Opus-5.5
+GLM-5.3
++0.0705
+[+0.047, +0.096]
+128/59
+1.49e−09
+Yes
+GLM-5.3
+GPT-6-SOL
++0.0836
+[+0.055, +0.112]
+128/58
+4.80e−09
+Yes
+Kimi-K3
+GPT-6-SOL
++0.0833
+[+0.058, +0.108]
+134/48
+2.03e−11
+Yes
+GLM-5.3
+GPT-5.6-SOL
++0.0736
+[+0.043, +0.103]
+135/56
+2.70e−08
+Yes
+Kimi-K3
+GPT-5.6-SOL
++0.0732
+[+0.046, +0.101]
+129/55
+8.31e−09
+Yes
+DeepSeek-V4.1-Flash
+Kimi-K3
++0.0432
+[+0.020, +0.067]
+124/66
+5.60e−05
+Yes
+DeepSeek-V4.1-Flash
+GLM-5.3
++0.0429
+[+0.019, +0.068]
+119/75
+9.05e−04
+Yes
+Opus-5.5
+DeepSeek-V4.1-Flash
++0.0276
+[+0.006, +0.049]
+105/85
+2.30e−03
+Yes
+GPT-5.6-SOL
+GPT-6-SOL
++0.0100
+[−0.010, +0.032]
+88/85
+0.705
+No
+GLM-5.3
+Kimi-K3
++0.0003
+[−0.024, +0.025]
+95/92
+0.770
+No
+Shared tools.
+The shared offline tools and cached weights
+include nnU-Net [9], PyTorch Connectomics [13], SegNeu-
+ron [30], MitoNet [3], OmniEM [8], Cellpose [24], Fiji and
+ilastik [1, 23], SAM 2 [21], and MedSAM [18]. Agents may
+use these tools or implement their own methods. All sub-
+missions use a common evaluator, normalization layer, and
+aggregation policy. Table 17 lists eight pretrained models,
+two frameworks, and six challenge architecture references.
+Weight sizes follow model registry.yaml.
+16
+
+
+Table 15. Exploratory cross-system rank correlations for the six native systems (n = 6).
+Relationship
+Spearman ρ
+p
+segmentation – reconstruction
++0.829
+0.042
+segmentation – scalar stats
++0.943
+0.005
+reconstruction – scalar stats
++0.886
+0.019
+reconstruction – distribution
++1.000
+< 0.001
+scalar stats – reasoning
++0.507
+0.305
+vetting – integrity
++0.429
+0.397
+efficiency – reconstruction
+−0.714
+0.111
+Level I – Level II
++0.943
+0.005
+Level I – Level III
++0.543
+0.266
+Level II – Level III
++0.600
+0.208
+Table 16. Complete configuration and campaign metadata. Failure means no scorable submission after three executions; failures score zero
+and remain in the 235-task denominator.
+Group
+Harness
+Model
+Denominator
+Failures
+Native
+DSH
+DeepSeek-V4.1-Flash
+235
+0
+Native
+Qwen Code
+Qwen3.8-Max
+235
+0
+Native
+Claude Code
+Opus-5.5
+235
+0
+Native
+Zcode
+GLM-5.3
+235
+3
+Native
+Codex
+GPT-6-SOL
+235
+1
+Native
+Kimi CLI
+Kimi-K3
+235
+0
+Shared harness
+OpenCode
+Opus-5.5
+235
+2
+Shared harness
+OpenCode
+DeepSeek-V4.1-Flash
+235
+0
+Shared harness
+OpenCode
+Kimi-K3
+235
+2
+Shared harness
+OpenCode
+GPT-5.6-SOL
+235
+0
+Shared harness
+OpenCode
+GPT-6-SOL
+235
+2
+Shared harness
+OpenCode
+GLM-5.3
+235
+2
+Table 17. Complete preinstalled tool and model inventory. Frameworks are code toolboxes; models have directly loadable weights. Challenge
+references provide architectures, not pretrained weights.
+Tool / reference
+Type
+Architecture
+Original intended use
+Pretrained weights
+nnU-Net [9]
+Framework
+Self-configuring U-Net (CNN)
+General biomedical segmentation pipeline
+None;
+train
+per
+dataset
+PyTorch
+Connectomics
+(PyTC) [13]
+Framework
+2D/3D CNN toolbox
+Connectomics reconstruction: neurons and synapses
+None
+SegNeuron [30]
+Model + code
+3D CNN (U-Net-like)
+Generalist neuron instance segmentation, zero-shot
+generalization
+154 MB
+MitoNet v1 [3]
+Model
+Panoptic-DeepLab (CNN), empanada-dl inference
+Generalist mitochondria instance segmentation
+Approx.
+100 MB;
+mini
+version
+also
+available
+OmniEM v1 [8]
+Model
+EM-DINO ViT-L encoder + multitask heads (Trans-
+former)
+General vEM: 2D/3D mitochondria segmentation,
+denoising, super-resolution
+Approx. 2.8 GB
+Cellpose cyto3 [24]
+Model
+2D CNN (U-Net-like)
+General cell / organelle segmentation
+Approx. 130 MB
+Cellpose nuclei [24]
+Model
+2D CNN
+Nuclear segmentation
+Approx. 30 MB
+SAM 2 [21]
+Model
+Hiera ViT (Transformer)
+General 2D segmentation
+Approx. 900 MB
+MedSAM [18]
+Model
+ViT-B (Transformer)
+Medical-image 2D segmentation
+Approx. 375 MB
+ResNet-50 [7]
+Encoder
+2D CNN
+Transfer-learning initialization for few-shot tasks
+98 MB; 2D pretrain-
+ing
+Challenge U-Net references
+×6: CREMI neurons/clefts,
+FIB-25, MitoEM, AxonEM,
+NucMM-Z [6, 14, 25, 28,
+29]
+Architecture
+references
+3D U-Net (CNN)
+Dataset-specific instance segmentation
+None;
+train
+per
+dataset
+E. Additional Cases and Scoring Validation
+Illustrative tasks.
+On the CREMI neuron instance task,
+Claude Code reports 454 neurons against 432 GT instances
+17
+
+
+(5.09% error), but instance partitioning remains inaccurate.
+On Synapse178, all count comparisons use the complete
+89×8576×7616 query reference with 583 instances. Claude
+Code reports 30,996 instances, with a Pearson correlation of
+approximately 0.977 between instance volume and surface
+area; DSH reports 1,316 instances, with a corresponding
+correlation of approximately 0.990. Qwen reports 750 in-
+stances and has Instance F1 0.653 and distribution score
+0.911; Codex reports 817, but has Instance F1 0.0016 and
+distribution score 0.436. Thus, proximity in count or high
+correlation alone does not establish faithful instances or dis-
+tributions.
+Scorer validation.
+We validate the instance scorer on a
+4×8×16 synthetic volume containing two equal-size objects.
+Identity gives PQ=1 and VI=0. Merging, splitting, deleting
+one object, and empty prediction reduce PQ to 1/3, 0.6,
+2/3, and 0. Deleting one object while splitting the other
+preserves the count of two, but yields PQ=0.25 and VI=0.5,
+demonstrating count-error cancellation.
+Scope of validation.
+These checks validate the implemen-
+tation of selected scoring rules. Inter-expert agreement, ca-
+nary specificity on natural predictions, and calibration of the
+full scoring rules have not been assessed. The case analyses
+do not estimate overall failure rates.
+F. Execution Behaviors and Expert Workflows
+Tool exploration and use attempts.
+Coverage is counted
+once per configuration, task, and tool family across saved
+attempts. It includes active searches, availability checks,
+and use attempts, including failures and abandoned at-
+tempts. Task-prompt echoes, passive tool inventories, and
+environment-variable setup alone are excluded. Counts de-
+scribe exploration and attempts, rather than verified execu-
+tion or final adoption. The Other U-Net column includes
+task-specific U-Net training under the same counting rule.
+Behavior coverage.
+We inspect method metadata and stan-
+dard output from the selected attempt, counting each task
+once per category. Plan changes require an implemented
+change to the analysis method; execution repairs require a
+fix for an identifiable failure. Result checks require sub-
+stantive inspection of predictions, validation results, or mea-
+surements, beyond submission-format checks. Post-check
+corrections are changes to the method or output in response
+to problems found during result checks. Categories may
+overlap. Tool and behavior statistics cover different sets of
+attempts and cannot be combined to estimate adoption or
+repair-success rates. Missing or brief records do not establish
+that an action did not occur.
+Expert workflow references.
+The comparison covers
+three experts’ workflows on CREMI-A, Lucchi++, and
+Synapse178, with three workflow results per task. These tool-
+assisted analyses are distinct from the human annotations
+used as ground truth. CREMI workflows use neuron-specific
+models and LMC/WaterZ graph processing; Lucchi++ work-
+flows use nnU-Net or 3D U-Net variants; Synapse178 work-
+flows use nnU-Net or MNet with scale restoration and in-
+stance processing. Postprocessing includes component and
+cross-slice filtering as needed for each task.
+The six-axis radar compares Segmentation, Reconstruc-
+tion, Scalar Statistics, Distribution, Format, and Efficiency.
+Each axis averages the representative tasks it covers; un-
+covered axes are omitted. Human mean denotes the expert
+mean, and Human bound denotes the boundaries of the ex-
+pert range, not a confidence interval or theoretical upper
+bound.
+G. Metric-Usage Snapshot
+The literature comparison in Figure 1 uses 1,906 vEM article
+records drawn from a PubMed and Europe PMC search
+covering 2006–2026. Title and abstract keywords identify
+vEM studies, including serial-section EM, SBF-SEM/SBEM,
+and FIB-SEM, and provide exploratory, multi-label coding
+of measurement-related terms. The benchmark survey covers
+20 major public vEM benchmarks and resources, including
+reconstruction challenges and connectomics data resources.
+The resulting snapshot contains 3,006 article-side metric-
+related mentions and 62 benchmark–metric records, with the
+latter deduplicated by benchmark identifier, category, and
+metric subtype. Records are grouped into segmentation, mor-
+phometry, counts and density, topology and spatial relations,
+and others. Each side is normalized by its own record total,
+not by the number of articles or benchmarks; a source may
+contribute multiple records. The comparison counts metric-
+related mentions in article titles and abstracts and evaluation
+metrics listed by benchmarks.
+Figure S3 supplements this metric-usage comparison with
+yearly structure mentions from the archived literature-survey
+counts. It shows the structural coverage of the collected
+literature; categories may overlap within an article.
+H. Comparison with Related Benchmarks
+Scientific-agent benchmarks extend evaluation to multistep
+analysis, hypothesis judgment, and robustness to damaged
+inputs [2, 5, 19, 27]. Their inputs are primarily tables, text, or
+prepared biological data, rather than raw volumes requiring
+reconstruction before physical measurement. Conversely,
+vEM benchmarks provide raw voxels, expert labels, and
+standardized reconstruction metrics [6, 16, 28], but typically
+do not require an agent to connect reconstruction to mea-
+surement, statistics, and evidence-bounded conclusions or to
+18
+
+
+Table 18. Positioning against representative benchmarks, split into two aligned panels for readability. Y: native support; P: partial or indirect
+support; –: unsupported. “3D” denotes volume grounding, “Agent” end-to-end agent evaluation, and “Recon” a reconstruction endpoint.
+Benchmark
+Input modality
+3D
+Agent
+Recon
+Scale and scope
+ScienceAgentBench [2]
+Paper data, tables, text, code
+–
+Y
+–
+Multidisciplinary data-driven discovery
+BixBench [19]
+Omics and biological data, notebooks
+–
+Y
+–
+Multistep computational biology
+BioDSA-1K [27]
+Biomedical tables and data
+–
+Y
+–
+Biomedical data science
+BioAgent Bench [5]
+Bioinformatics workflows and files
+–
+Y
+–
+RNA-seq, variant calling, metagenomics
+MitoEM [28]
+3D EM voxels
+Y
+–
+Y:
+mitochondria
+in-
+stances
+Large-scale mitochondria instance segmentation
+MitoEM 2.0 [16]
+3D EM voxels
+Y
+–
+Y:
+mitochondria
+in-
+stances, size-stratified
+8-domain multimodal mitochondria instance seg-
+mentation
+CREMI [6]
+3D EM voxels
+Y
+–
+Y: neurons, synapses
+Neuropil reconstruction
+vEM-Bench
+Raw 3D vEM voxels + metadata
+Y
+Y
+Y: semantic, instance,
+topology
+235 tasks / 16 datasets / 4 modalities
+Benchmark
+Measurement fidelity
+Evidence boundaries / refusal
+Operational compliance
+ScienceAgentBench
+P: program outputs
+P: staged rubric
+P: executability and cost
+BixBench
+P: analysis results
+P: result interpretation
+–
+BioDSA-1K
+P: analysis results
+Y: evidence–conclusion consistency, unverifi-
+able hypotheses
+–
+BioAgent Bench
+P: workflow outputs
+–
+Y: corrupted inputs, decoy files, prompt inter-
+ference
+MitoEM
+–
+–
+–
+MitoEM 2.0
+–
+–
+–
+CREMI
+–
+–
+–
+vEM-Bench
+Y: scalars, distributions, spatial relations
+Y: computability, interpretability, correct re-
+fusal
+Y: declared paths, canary overlap, efficiency
+Figure S3. Yearly structure mentions in the vEM literature
+survey, 2006–2026. Categories are coded from titles and abstracts;
+each article counts once per mentioned structure, so stacked totals
+are not unique article counts. Records without an explicit target
+structure and method-focused records with unspecified structures
+are excluded.
+determine when computation should be refused.
+vEM-Bench differs in what it evaluates, not just task
+count. It separately tests execution, reconstruction accuracy,
+measurement fidelity, and support for conclusions. Recon-
+struction scores alone do not establish downstream scientific
+validity. Related benchmarks typically lack dedicated tests
+of volume-axis order, anisotropy, and physical scale. Record-
+ing each stage helps locate scientific failures that successful
+execution or an aggregate score can obscure.
+References
+[1] Stuart Berg, Dominik Kutra, Thorben Kroeger, et al. ilastik:
+interactive machine learning for (bio)image analysis. Nature
+Methods, 16(12):1226–1232, 2019. 16
+[2] Ziru Chen, Shijie Chen, Yuting Ning, et al. ScienceAgent-
+Bench: Toward Rigorous Assessment of Language Agents
+for Data-Driven Scientific Discovery. In International Con-
+ference on Learning Representations, 2025. 18, 19
+[3] Ryan Conrad and Kedar Narayan. Instance segmentation of
+mitochondria in electron microscopy images with a generalist
+deep learning model trained on a diverse dataset. Cell Systems,
+14(1):58–71.e5, 2023. 16, 17
+[4] Sven Dorkenwald, Philipp J Schubert, Marius F Killinger,
+et al. Automated synaptic connectivity inference for volume
+electron microscopy. Nature Methods, 14(4):435–442, 2017.
+12
+[5] Dionizije Fa, Marko Culjak, Bruno Pandza, and Mateo Cu-
+pic. BioAgent Bench: An AI Agent Evaluation Suite for
+Bioinformatics. arXiv preprint arXiv:2601.21800, 2026. 18,
+19
+[6] Jan Funke, Stephan Saalfeld, Davi Bock, Srini Turaga, and
+Eric Perlman. CREMI: Challenge on Circuit Reconstruc-
+tion from Electron Microscopy Images. MICCAI challenge
+website, 2016. 12, 17, 18, 19
+[7] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+Deep Residual Learning for Image Recognition. In 2016
+IEEE Conference on Computer Vision and Pattern Recogni-
+tion (CVPR), pages 770–778, 2016. 17
+[8] Liuyuan He, Ruohua Shi, Wenyao Wang, Guanchen Fang,
+Yu Cai, and Lei Ma. Unifying the Electron Microscopy Mul-
+tiverse through a Large-scale Foundation Model. bioRxiv,
+2025. 16, 17
+[9] Fabian Isensee, Paul F. Jaeger, Simon A. A. Kohl, Jens Pe-
+tersen, and Klaus H. Maier-Hein. nnU-Net: a self-configuring
+method for deep learning-based biomedical image segmenta-
+tion. Nature Methods, 18(2):203–211, 2021. 16, 17
+[10] Yi Jiang, Linlin Li, Keliang Pang, et al. Synaptic degeneration
+in the prefrontal cortex of a rat AD model revealed by volume
+19
+
+
+electron microscopy. Journal of Molecular Cell Biology, 14
+(3):mjac012, 2022. 12
+[11] Narayanan
+Kasthuri,
+Kenneth
+Jeffrey
+Hayworth,
+Daniel Raimund Berger, et al.
+Saturated Reconstruc-
+tion of a Volume of Neocortex. Cell, 162(3):648–661, 2015.
+12
+[12] Yicong Li, Wanhua Li, Qi Chen, et al. WASPSYN: A Chal-
+lenge for Domain Adaptive Synapse Detection in Microwasp
+Brain Connectomes. IEEE Transactions on Medical Imaging,
+43(11):3719–3730, 2024. 12
+[13] Zudi Lin, Donglai Wei, Jeff Lichtman, and Hanspeter Pfister.
+PyTorch Connectomics: A Scalable and Flexible Segmen-
+tation Framework for EM Connectomics.
+arXiv preprint
+arXiv:2112.05754, 2021. 16, 17
+[14] Zudi Lin, Donglai Wei, Mariela D. Petkova, et al. NucMM
+Dataset: 3D Neuronal Nuclei Instance Segmentation at Sub-
+Cubic Millimeter Scale. In Lecture Notes in Computer Sci-
+ence, pages 164–174, 2021. 12, 17
+[15] Jing Liu, Junqian Qi, Xi Chen, et al.
+Fear memory-
+associated synaptic and mitochondrial changes revealed by
+deep learning-based processing of electron microscopy data.
+Cell Reports, 40(5):111151, 2022. 12
+[16] Peng Liu, Boyu Shen, Liyuan Liu, et al. MitoEM 2.0: A
+Benchmark for Challenging 3D Mitochondria Instance Seg-
+mentation from EM Images. bioRxiv, 2025. 12, 18, 19
+[17] A. Lucchi, K. Smith, R. Achanta, G. Knott, and P. Fua.
+Supervoxel-Based Segmentation of Mitochondria in EM Im-
+age Stacks With Learned Shape Features. IEEE Transactions
+on Medical Imaging, 31(2):474–486, 2012. 12
+[18] Jun Ma, Yuting He, Feifei Li, Lin Han, Chenyu You, and
+Bo Wang. Segment anything in medical images. Nature
+Communications, 15(1):654, 2024. 16, 17
+[19] Ludovico Mitchener, Jon M Laurent, Alex Andonian,
+et al. BixBench: a Comprehensive Benchmark for LLM-
+based Agents in Computational Biology.
+arXiv preprint
+arXiv:2503.00096, 2025. 18, 19
+[20] Josh Moore, Chris Allan, S´ebastien Besson, et al. OME-
+NGFF: a next-generation file format for expanding bioimag-
+ing data-access strategies. Nature Methods, 18(12):1496–
+1498, 2021. 11
+[21] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, et al. SAM
+2: Segment Anything in Images and Videos. arXiv preprint
+arXiv:2408.00714, 2024. 16, 17
+[22] Louis K Scheffer, C Shan Xu, Michal Januszewski, et al. A
+connectome and analysis of the adult Drosophila central brain.
+eLife, 9:e57443, 2020. 12
+[23] Johannes Schindelin, Ignacio Arganda-Carreras, Erwin Frise,
+et al. Fiji: an open-source platform for biological-image
+analysis. Nature Methods, 9(7):676–682, 2012. 16
+[24] Carsen Stringer, Tim Wang, Michalis Michaelos, and Mar-
+ius Pachitariu. Cellpose: a generalist algorithm for cellular
+segmentation. Nature Methods, 18(1):100–106, 2021. 16, 17
+[25] Shin-ya Takemura, C. Shan Xu, Zhiyuan Lu, et al. Synaptic
+circuits and their variations within different columns in the
+visual system of Drosophila. Proceedings of the National
+Academy of Sciences, 112(44):13711–13716, 2015. 12, 17
+[26] The MICrONS Consortium, J. Alexander Bae, Mahaly Bap-
+tiste, et al. Functional connectomics spanning multiple areas
+of mouse visual cortex. Nature, 640(8058):435–447, 2025.
+12
+[27] Zifeng Wang, Benjamin Danek, and Jimeng Sun. BioDSA-
+1K: Benchmarking Data Science Agents for Biomedical Re-
+search. arXiv preprint arXiv:2505.16100, 2025. 18, 19
+[28] Donglai Wei, Zudi Lin, Daniel Franco-Barranco, et al. Mi-
+toEM Dataset: Large-Scale 3D Mitochondria Instance Seg-
+mentation from EM Images. In Lecture Notes in Computer
+Science, pages 66–76, 2020. 12, 17, 18, 19
+[29] Donglai Wei, Kisuk Lee, Hanyu Li, et al. AxonEM Dataset:
+3D Axon Instance Segmentation of Brain Cortical Regions.
+In Medical Image Computing and Computer Assisted Inter-
+vention – MICCAI 2021, 2021. 12, 17
+[30] Yanchao Zhang, Jinyue Guo, Hao Zhai, Jing Liu, and Hua
+Han. SegNeuron: 3D Neuron Instance Segmentation in Any
+EM Volume with a Generalist Model. In Lecture Notes in
+Computer Science, pages 589–600, 2024. 16, 17
+20

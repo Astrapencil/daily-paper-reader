@@ -1,0 +1,949 @@
+Title: Generator Disagreement Acquisition for Sample-Efficient Molecular Discovery
+
+URL Source: https://arxiv.org/pdf/2612.10352v1
+
+Published Time: Tue, 08 Dec 2026 04:55:59 GMT
+
+Number of Pages: 27
+
+Markdown Content:
+# GENERATOR DISAGREEMENT ACQUISITION FOR 
+
+# SAMPLE -E FFICIENT MOLECULAR DISCOVERY 
+
+Zakaria Shams Siam 1, Syed Arsalaan Nadim 2, Vijil Chenthamarakshan 3,Jian Kang 2, Raul Astudillo 2, Chong Liu 11University at Albany, State University of New York 
+
+> 2
+
+Mohamed bin Zayed University of Artificial Intelligence 
+
+> 3
+
+IBM Research 
+
+# ABSTRACT 
+
+Goal-directed molecular design often emphasizes the best molecule found, whereas practical discovery campaigns require multiple promising candidates un-der a limited budget of expensive oracle evaluations. In parent-conditioned search, however, a parent’s observed reward need not reflect its ability to generate valu-able offspring. This motivates selecting parents using predicted offspring reward distributions rather than their own scores alone. We introduce Generator Disagree-ment Acquisition (GDA), a closed-loop framework that allocates oracle queries at the parent level. GDA samples offspring from each candidate parent and com-bines the mean and dispersion of their surrogate-predicted rewards to select which parents supply candidates for oracle evaluation. This dispersion, termed genera-tor disagreement, measures variation in predicted rewards across offspring rather than disagreement among predictors for a fixed molecule. Oracle feedback up-dates both the surrogate and the parent pool. We evaluate GDA on six tasks across DOCKSTRING and GEAM. All methods start from the same 512 labeled molecules and receive 800 additional oracle evaluations. With random-forest en-sembles, GDA reaches 100 top-1% hits in all five seeds on all six tasks, with lower mean oracle burden than each tested external baseline that reaches this count. Among the compared discovery methods, GDA achieves the highest mean final top-1% hit yield on two DOCKSTRING tasks (F2 and PPAR) and one GEAM task (FA7). Holding the other GDA components fixed, the disagreement bonus adds more than 100 hits on average on each of these three tasks, with gains in ev-ery seed. These results support parent-level acquisition from predicted offspring distributions as a sample-efficient strategy for identifying multiple high-scoring candidates for downstream evaluation. 
+
+# 1 INTRODUCTION 
+
+Molecular discovery requires deciding which candidates should undergo an expensive evaluation. Generative methods can extend the search beyond a fixed library but their usefulness depends on what they find within the available oracle budget (Garc´ ıa-Orteg´ on et al., 2022; Gao et al., 2022). Campaigns also need several promising candidates, since properties not included in the objective can rule out an otherwise high-scoring molecule. Hit yield and oracle burden capture this need by measuring how many distinct candidates meet a reward threshold and how many evaluations are needed to find them (Guo et al., 2026). In ligand discovery, candidate quality depends on bind-ing affinity, selectivity, and molecular properties relevant to further development. We study these considerations through docking-based objectives and synthetic-accessibility (SA) filtering (Garc´ ıa-Orteg´ on et al., 2022; Ertl & Schuffenhauer, 2009). The observed reward of a parent molecule does not necessarily reflect its usefulness for generating new candidates. Parents with similar observed rewards may produce different offspring reward dis-tributions under the same operator. Even when their offspring have comparable average rewards, one parent may offer a better chance of producing a high-reward child. Predictions across sam-pled offspring could therefore help assess parents before committing oracle calls. Reward feedback 1arXiv:2612.10352v1 [cs.LG] 7 Dec 2026 Table 1: GDA selects parents through predicted offspring reward distributions. The compar-ison describes core search decisions in representative methods. SGPO focuses on protein fitness optimization, while TTT-Discover addresses a broader range of scientific search problems. Rows do not imply an empirical ranking.             
+
+> Method Decision guided Main reward signal
+> Graph GA (Jensen, 2019) Parents and population Evaluated molecular fitness. RGA (Fu et al., 2022) Parents and genetic actions Learned target–ligand policies, updated using fitness improvements. GEAM (Lee et al., 2024b) Fragment vocabulary, assembly, and genetic search Goal-aware fragment scores and reward-trained assembly policies. f-RAG (Lee et al., 2024a) Retrieved fragments and genetic population Property-ranked fragment vocabularies and evaluated molecules. Genetic GFN (Kim et al., 2024) Generative policy and genetic population Reward-ranked replay and GFlowNet learning from genetic search. Augmented Memory / Saturn (Guo & Schwaller, 2024; Guo et al., 2026) Generative policy and replay buffer Evaluated rewards reused through replay and SMILES augmentation. SGPO (Yang et al., 2025) Guided sequence generation Fitness predictors; ensemble-based adaptive guidance. BOPRO (Agarwal et al., 2025) Latent region and generation context Bayesian acquisition in latent space; nearby evaluated solutions form the prompt. TTT-Discover (Yuksekgonul et al., 2026) Archived starting states Best observed child reward, reward-rank prior, and visit counts.
+> GDA (ours) Parents supplying oracle queries Mean and dispersion of predicted rewards across each parent’s offspring.
+
+already guides context or parent selection in methods such as RGA, BOPRO, and TTT-Discover (Ta-ble 1). We investigate whether the predicted reward distribution of a parent’s unevaluated offspring provides a useful signal for this decision. We introduce Generator Disagreement Acquisition (GDA), a family of parent-level acquisition methods that uses this distribution. At each round, offspring from every parent in memory are generated, screened, and scored by a surrogate. GDA combines the mean and dispersion of their predicted rewards to select parents. We call the dispersion generator disagreement : it measures variation across offspring of one parent-conditioned operator, which is distinct from ensemble un-certainty about a fixed molecule. Predicted reward, ensemble spread, and novelty then guide child selection. Oracle feedback updates the surrogate and parent memory (Figure 1). The same ac-quisition rule accommodates different parent-conditioned operators and surrogates. We evaluate GDA across proposal operators based on Graph GA and fragment recombination, and examine how its performance varies between random-forest and graph-neural-network surrogates. GDA requires samples from the operator, without needing its gradients or likelihood. Our contributions are: • Acquisition from predicted offspring distributions. We introduce generator disagreement for parent selection and use a standard sub-Gaussian bound on the expected best predicted offspring reward to motivate the √2 log K exploration scaling. The empirical acquisition score is distin-guished from this population bound. • A family of closed-loop discovery methods in molecular graph space. We connect acquisi-tion from screened offspring distributions to child selection, structural coverage, and descendant-informed memory updates. The resulting search supports different parent-conditioned proposal operators under a shared acquisition rule, without requiring continuous latent-space optimization. • An empirical analysis of parent-level acquisition. We compare GDA with pooled candidate selection and alternative parent-selection rules across DOCKSTRING and GEAM. GDA improves mean top-1% hit yield over pooled selection on all three DOCKSTRING tasks with both surrogate families, with larger relative gains for graph neural network ensembles than for random forest ensembles. On all three GEAM tasks, GDA with random forest ensembles improves mean top-
+
+1% and top-5% hit yields over GA+screen. 2Propose children Select parents Select children Query oracle          
+
+> sx1
+> x2
+> x3
+> For every parent: screen and predict
+> ¯μ(s) + κσ g(s)
+> Predicted mean + offspring dispersion
+> Balance acquisition with structural coverage
+> x1x2x3
+> One child per selected parent
+> Predicted reward + ensemble spread + novelty
+> x7−→ y(x)
+> Obtain oracle rewards
+> Deduplicate first At most Bqueries
+> New labels: refit surrogate and update parent memory
+
+Figure 1: One round of Generator Disagreement Acquisition. For each parent, GDA screens the proposed offspring and uses the surrogate to score the survivors. Parent acquisition combines the mean and dispersion of predicted offspring rewards, with κ weighting the dispersion term in equation 4; structural coverage also guides parent selection. One child per selected parent is chosen using predicted reward, ensemble spread, and novelty. The selected child is shown in solid green. After deduplication and truncation to the remaining budget, at most B molecules receive oracle evaluations. The new labels update the surrogate and parent memory for the next round. 
+
+# 2 RELATED WORK 
+
+Evolutionary and fragment-based search. Graph GA remains a competitive molecular optimizer (Jensen, 2019; Tripp & Hern´ andez-Lobato, 2023). Subsequent methods learn how to guide the search: RGA learns policies for choosing parents and genetic actions (Fu et al., 2022), whereas Genetic GFN trains a generative policy on molecules produced by genetic search (Kim et al., 2024). GEAM and f-RAG adapt fragment vocabularies and generation (Lee et al., 2024b;a). Our frag-ment operator uses the rules of Breaking of Retrosynthetically Interesting Chemical Substructures (BRICS) (Degen et al., 2008). GDA compares parents through their predicted offspring rewards. 
+
+Generation with limited feedback. REINVENT adapts a molecular language model using reward feedback (Olivecrona et al., 2017). Augmented Memory uses experience replay and randomized SMILES to learn repeatedly from previously evaluated molecules (Guo & Schwaller, 2024). Saturn combines this training strategy with a Mamba-based molecular generator (Guo et al., 2026). Saturn also studies an optional GA on its replay buffer. SGPO examines adaptive guidance for protein generation (Yang et al., 2025), and SEIKO uses reward and uncertainty estimates to fine-tune dif-fusion models (Uehara et al., 2024). GDA guides search through parent selection without requiring generator-weight updates. 
+
+Acquisition and generation context. Bayesian acquisition uses predicted value and uncertainty to guide evaluations (Srinivas et al., 2010). BOPRO applies acquisition in latent space to select generation contexts (Agarwal et al., 2025). TTT-Discover selects starting states using observed child rewards and visit counts (Yuksekgonul et al., 2026). GDA evaluates parents using predicted reward variation across unqueried offspring, which differs from uncertainty about one candidate or evidence from past expansions. 
+
+Selection from predicted offspring. PopVar predicts progeny performance through simulation and genomic prediction (Mohammadi et al., 2015), while Osthushenrich et al. (2017) use expected progeny means and variances to select crossing partners. GDA connects this distributional view of parental value to molecular search by coordinating acquisition from screened offspring, individual oracle queries, and adaptive parent memory. Its empirical value is tested against maximum and top-k
+
+parent scores. 
+
+Feasibility and evaluation. We use the synthetic accessibility (SA) score (Ertl & Schuffenhauer, 2009) as an inexpensive filter based on molecular structure before oracle evaluation. Retrosynthetic optimization (Guo & Schwaller, 2025) and pathway generation with PrexSyn (Luo & Coley, 2026) provide complementary approaches that assess feasibility through explicit synthesis routes. PMO emphasizes sample efficiency under limited oracle budgets (Gao et al., 2022), while Saturn uses hit 3Algorithm 1 Generator Disagreement Acquisition  
+
+> 1:
+
+Input: D0, operator O, online budget L, batch limit B, rollouts K, memory size J 
+
+> 2:
+
+Fit F0 on D0; initialize M0 using observed rewards and equation 5; set t = 1  
+
+> 3:
+
+while Pt−1 
+
+> u=1
+
+|B u| < L do  
+
+> 4:
+
+for each s ∈ M t−1 do  
+
+> 5:
+
+Propose up to K valid children within the attempt limit; screen to obtain Rt(s) 
+
+> 6:
+
+If survivors remain, predict rewards and compute At(s) using equation 3–equation 4  
+
+> 7:
+
+Select up to B eligible parents greedily using equation 5  
+
+> 8:
+
+Choose one child per selected parent using equation 6; remove duplicate finalists  
+
+> 9:
+
+Truncate to the remaining budget, query Bt, and append its labels to Dt−1 
+
+> 10:
+
+Refit Ft on Dt; rebuild Mt using equation 7–equation 8; increment t 
+
+> 11:
+
+Return: the evaluated molecules and their oracle rewards yield and oracle burden to assess discovery performance (Guo et al., 2026). Molecular generation can produce candidates outside the corpus, extending the search beyond screening a fixed library (Thomas et al., 2026). Top-1% hit status is determined by reward, while corpus novelty indicates whether a molecule is absent from the corpus. 
+
+# 3 METHOD 
+
+Our proposed Generator Disagreement Acquisition (GDA) method selects parent molecules accord-ing to the predicted rewards of their offspring. Algorithm 1 summarizes the procedure. Starting from an initially labelled set, we fit a surrogate and initialize a parent pool. At each round, we generate and screen offspring from every parent in the pool, then use the mean and dispersion of their predicted rewards to guide parent selection. We select one offspring from each chosen parent and evaluate the resulting batch after removing duplicates and accounting for the remaining oracle budget. The new labels update both the surrogate and the parent pool. We repeat this process until the oracle budget is exhausted. The following subsections formulate the problem and describe each component. 3.1 PROBLEM FORMULATION 
+
+Let G denote the set of connected, neutral molecular graphs over a fixed atom and bond vocabulary, and let y : G → R be an expensive oracle reward, with larger values preferred. For example, y
+
+is the negative of the task’s docking-based objective for DOCKSTRING. Every method starts with the same labelled set D0 of size n0 and receives an online budget of L additional evaluations. At round t, it queries a batch Bt of at most B previously unqueried molecules and updates Dt =
+
+Dt−1 ∪ { (x, y (x)) : x ∈ B t}. Xt represents the molecular identities in Dt. The campaign stops when P 
+
+> t
+
+|B t| = L.We evaluate discovery using hit yield and oracle burden, following Guo et al. (2026), with corpus quantiles as reward thresholds. Let τq denote the q-quantile of rewards over the task corpus. Hit yield counts distinct newly evaluated molecules whose rewards meet or exceed this threshold: 
+
+HY q (t) = |{ x ∈ X t \ X 0 : y(x) ≥ τq }| , q ∈ { 0.99 , 0.95 }. (1) The highest-scoring 1% of each task’s corpus is withheld from the initially visible partitions, so top-
+
+1% hits measure discovery beyond the visible reward ceiling. A hit may be a rediscovered held-out molecule or a molecule absent from the corpus. This split does not make every top-5% molecule unavailable initially. For a requested number of hits n, oracle burden is the cumulative evaluation count at the first completed batch reaching that milestone, where ct = n0 + Ptu=1 |B u|:
+
+OB q @n = min {ct : HY q (t) ≥ n}. (2) We set this quantity to +∞ if the requested number of hits is not reached. We additionally report best-so-far reward and top-10 and top-20 mean rewards. Appendix E defines these measures and the structural diversity and synthetic accessibility metrics. 43.2 GENERATING AND SCREENING OFFSPRING 
+
+GDA maintains a memory Mt−1 ⊆ X t−1 containing at most J parents and a surrogate fitted using 
+
+Dt−1. A parent-conditioned proposal operator Ot(· | s) generates candidates from s ∈ M t−1.The index t in Ot indicates that the proposal distribution may depend on the current memory and generation history. Our main operator uses Graph GA crossover and mutation (Jensen, 2019; Tripp & Hern´ andez-Lobato, 2023). A BRICS fragment-recombination operator (Degen et al., 2008) pro-vides an alternative implementation. GDA requires this sampling interface, rather than a specific operator architecture. Operator details and parent context are given in Appendix C. For each parent, we attempt to collect K distinct, structurally valid proposals. We then exclude previously queried molecules and apply the SA filter (Ertl & Schuffenhauer, 2009). The surviving set is Rt(s) ⊆ C \ X t−1, where C = {x ∈ G : SA( x) ≤ τSA }. Let nt(s) = |R t(s)| ≤ K. Screening can reduce nt(s) even when the operator returns K valid proposals. Parents with no survivors are not eligible. All parents are sampled before parent selection. 3.3 GENERATOR DISAGREEMENT ACQUISITION 
+
+For each surviving child x, the ensemble Ft−1 = {ft−1,j }mj=1 returns the predictive mean 
+
+μt−1(x) = m−1 P 
+
+> j
+
+ft−1,j (x) and the sample standard deviation σr,t −1(x) across members. This ensemble spread is an uncertainty proxy at one molecule. In contrast, generator disagree-ment measures variation in predicted mean rewards across different offspring of one parent. For 
+
+Rt(s) = {xs, 1, . . . , x s,n }, with n = nt(s) > 0, we define 
+
+¯μt−1(s) = 1
+
+n
+
+> n
+
+X
+
+> k=1
+
+μt−1(xs,k ), σg,t −1(s) = 
+
+"
+
+1
+
+n − 1
+
+> n
+
+X
+
+> k=1
+
+ μt−1(xs,k ) − ¯μt−1(s)2
+
+#1/2
+
+. (3) We set σg,t −1(s) = 0 when n = 1 . GDA assigns the parent acquisition score 
+
+At(s) = ¯ μt−1(s) + κ σ g,t −1(s), κ = cp2 log K. (4) The mean favors parents whose offspring are predicted to have high rewards. The spread favors par-ents whose offspring include a wider range of predicted rewards. Both quantities rely on the parent, the operator, and the current surrogate. Generator disagreement is therefore different from disagree-ment between generators, from the parent’s own reward, and from σr at a fixed child. Throughout the paper, log denotes the natural logarithm. 
+
+Motivation for the dispersion bonus. Since each selected parent supplies at most one oracle query, high reward offspring can be useful even when their parent also produces weaker candidates. The following standard maximal inequality motivates a mean plus dispersion score. 
+
+Proposition 1 (Expected maximum of predicted offspring rewards) . Condition on the search history and a fixed surrogate. Let K ≥ 1 be an integer and vs ≥ 0. Suppose V1, . . . , V K have common mean 
+
+ms and satisfy E[eλ(Vk −ms)] ≤ eλ2v2  
+
+> s/2
+
+for all λ ∈ R. Then E[max k≤K Vk] ≤ ms + vs
+
+√2 log K.
+
+The proof and its scope are given in Appendix A. The population tail parameter vs does not need to equal the standard deviation, and its empirical replacement in equation 4 is not a certified upper bound. We use the inequality to motivate the dependence on K. The coefficient uses the configured 
+
+K even when fewer children survive screening. At c = 0 , the score is the mean predicted offspring reward. It does not reduce to the parent’s observed fitness. GDA summarizes predicted offspring rewards but does not directly optimize hit yield or guarantee improvement in oracle rewards. 3.4 PARENT AND CHILD SELECTION 
+
+Parent batch. To combine acquisition value with representation of the memory, we define 
+
+ΦU (S; v) = ζ X
+
+> s∈S
+
+v(s) + (1 − ζ) X
+
+> u∈U
+
+max  
+
+> s∈S
+
+sim( u, s ), max  
+
+> s∈∅
+
+sim( u, s ) := 0 , (5) where sim is Tanimoto similarity between Morgan fingerprints and ζ ∈ [0 , 1] . Starting from the empty set, we repeatedly add the eligible parent with largest marginal gain in ΦMt−1 (S; At), until 5B parents are selected or none remain. This gives St. The coverage term has diminishing returns when several selected parents represent the same part of the memory. The objective is submodular: the usual greedy (1 − 1/e ) guarantee applies when its quality scores are nonnegative (Nemhauser et al., 1978). Signed scores and the precise greedy rule are discussed in Appendix B. 
+
+Child selection. For each s ∈ S t, we select the child in Rt(s) maximizing 
+
+at(x) = μt−1(x) + βtσr,t −1(x) + γtnov t(x),βt = p2 log max {Nt, 1}, Nt = X
+
+> s∈M t−1
+
+nt(s), (6) where nov t(x) = 1 −max x′∈X t−1 sim( x, x ′) rewards distance from previously evaluated molecules. We set γt = ˜ γ med( σr )/ med(nov t), with medians taken over the surviving offspring of the se-lected parents. The ratio scales the novelty bonus relative to ensemble spread, while ˜γ controls its strength. To avoid division by a near-zero value, we set γt = 0 when the novelty median is at most a numerical tolerance εnov . We use ensemble spread as an uncertainty proxy for child selection in equation 6. The score ranks candidates but is not interpreted as a calibrated confidence bound. Duplicate finalists are removed without adding replacement candidates before querying the batch. Thus, σg guides which parents supply queries, while σr and novelty help choose their children. 3.5 UPDATING THE MEMORY AND SURROGATE 
+
+After evaluating Bt, we refit the surrogate using Dt and construct memory candidates Kt = Mt−1 ∪Bt. Let Lt(s) contain all labelled molecules directly generated from s by round t. A molecule generated from several parents contributes to each parent’s record. We define 
+
+qt(s) = max  {y(s)} ∪ { y(x) : x ∈ L t(s)}, (7) so a parent retains its own reward even before it produces a labelled child. Using the same marginal-gain rule and the same ζ as for the parent batch, we set 
+
+Mt = Greedy min {J, |K t|} 
+
+ ΦKt (·; qt). (8) Initialization applies this rule to X0 with q0(s) = y(s). Memory quality is based on observed rewards, whereas parent acquisition uses predicted offspring rewards. Each round scores at most 
+
+JK surviving offspring and selects at most B molecules for oracle evaluation. 
+
+# 4 EXPERIMENTS 
+
+We design our experiments around the following three research questions (RQs): • RQ1 : Does GDA find more high value molecules within a fixed oracle budget than alternative parent selection rules and pooled candidate selection? • RQ2 : How much does the disagreement bonus contribute when the other components of GDA are held fixed? • RQ3 : How does the benefit change with the surrogate family? 4.1 SETUP 
+
+Benchmarks. We retain the published objectives of DOCKSTRING (Garc´ ıa-Orteg´ on et al., 2022) and GEAM (Lee et al., 2024b). DOCKSTRING adds a quantitative estimate of drug-likeness (QED) penalty to AutoDock Vina scores for F2 affinity, joint affinity across three PPAR subtypes, and JAK2/LCK selectivity. GEAM combines QuickVina2 docking scores, QED, and SA multiplicatively for PARP1, BRAF, and FA7. 
+
+Data and splitting. We use structurally filtered, deduplicated DOCKSTRING and ZINC250k (GEAM) corpora. Both follow the hidden-top-1% protocol, with a shared initial labelled set D0
+
+drawn from an initialization pool. GEAM initialization and online labels come from QuickVina2 docking. Hit thresholds use task-corpus reward quantiles for DOCKSTRING and ZINC250k ref-erence reward quantiles for GEAM, solely for evaluation. Full objectives, docking settings, corpus sizes, and partition details appear in Appendix D. 6600 800 1000 1200          
+
+> cumulative oracle calls
+> 0100 200 300 400
+> distinct top-1% hits  PPAR
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0200 400 600
+> distinct top-5% hits
+> 600 800 1000 1200
+> cumulative oracle calls
+> 789
+> top-10 mean reward
+> 600 800 1000 1200
+> cumulative oracle calls
+> 789
+> top-20 mean reward
+> GDA (RF) Pooled children (RF) GA+screen (RF) Sequential restart Saturn GEAM GenMol Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 2: PPAR: hit yield at two thresholds and running top-10 and top-20 mean reward. The horizontal axis starts at 512 cumulative oracle calls, including the shared initialization followed by online evaluations. Hit counts include only online queries, whereas top-10 and top-20 mean rewards include both the initial molecules and subsequent evaluations. Shading shows standard errors across five seeds. 
+
+Protocol. We compare using a cap of 1,312 cumulative evaluations: 512 shared initial labels and up to 800 additional queries, in batches of at most eight. All methods share initialization, feasibility screening and evaluation thresholds. Results are means ± standard errors over five matched seeds. 
+
+Baselines. Pooled children selects the top batch from all deduplicated surviving offspring without parent acquisition. GA+screen samples parents by mean predicted offspring reward, omitting gen-erator disagreement, then applies GDA’s child-acquisition rule. Both share GDA’s proposal operator and surrogate but use quality-only memory updates. These comparisons evaluate complete search policies. External baselines are Graph GA (Jensen, 2019; Brown et al., 2019), REINVENT (Olive-crona et al., 2017), Augmented Memory (Guo & Schwaller, 2024), Saturn (Guo et al., 2026), GEAM (Lee et al., 2024b), and GenMol (Lee et al., 2025). Sequential restart resets the screened-GA parent memory every 12 rounds while retaining labels and the surrogate. Random samples the visible pre-training partition. Implementation adaptations and restart details appear in Appendix D. Surrogates are random-forest (RF) ensembles except in RQ3. 4.2 RQ1: D ISCOVERY UNDER A FIXED BUDGET 
+
+Oracle burden. GDA reaches 100 distinct top-1% hits in every seed on all six tasks. Its mean oracle burden is lower than that of each external baseline that reaches this count (Table 2). Saturn achieves higher final mean hit yield on JAK2, BRAF, and PARP1, but GDA reaches 100 hits sooner on each. The full burden tables include smaller hit counts (Appendix J), and the recorded budget profiles are discussed in Appendix F. 
+
+Final yield. Among the discovery methods compared in Figure 2 and Appendix F, GDA has the highest mean final top-1% hit yield on F2, PPAR, and FA7. On PPAR, it finds 404 ± 32 hits versus 
+
+234 ± 19 for Pooled children, a paired gain of 169 .8 ± 33 .6 with improvements in every seed. GDA exceeds GA+screen on all six tasks and sequential restart on every task. These whole-policy comparisons complement the controlled parent-score tests in Section 4.3. 7Table 2: Cumulative oracle calls to reach 100 distinct top-1% hits (lower is better), including initial-ization. Means use successful seeds. Superscripts give the number of successful seeds when fewer than five do. A dash means none succeed. Random never reaches this count and is omitted. Bold identifies GDA. Full burdens are in Appendix J.                                                                    
+
+> DOCKSTRING GEAM Method F2 JAK2 PPAR FA7 BRAF PARP1
+> GDA 810 1050 807 751 721 806
+> Pooled children 826 1063 991 824 754 925 GA+screen 973 1173 3857 853 802 863 Sequential restart –––1069 909 1179 Saturn 1014 1072 942 861 814 875 Augmented Memory 1118 1194 4987 902 824 928 REINVENT ––1280 11272 11192 11228 2
+> Graph GA 1172 21304 21054 1182 960 1090 GEAM method ––––––GenMol ––1256 2–1240 3–
+
+Table 3: Scaffold-level hit yield: distinct Bemis–Murcko scaffolds among each run’s top-1% hits, mean ± standard error over five matched seeds. Counts are comparable within a row only, since each task uses its own corpus threshold. This differs from the top-100 scaffold count in Table 14, which is taken over a fixed-size set.                                                          
+
+> Task GDA (ours) Saturn Augmented Memory F2 171 .4±62 .0175 .4±4.8149 .4±20 .1
+> JAK2 54 .0±11 .5110 .8±7.977 .8±5.6
+> PPAR 257 .6±43 .0195 .0±20 .3184 .4±34 .1
+> FA7 281 .0±108 .7144 .0±12 .593 .4±9.9
+> BRAF 116 .2±26 .0235 .0±11 .9181 .8±9.8
+> PARP1 117 .2±29 .3196 .8±12 .1201 .0±20 .0
+
+Structural breadth. Table 3 counts distinct scaffolds among the hits. GDA has higher mean scaffold-level hit yield than Saturn and Augmented Memory on PPAR and FA7. Its F2 mean is close to Saturn’s, with substantial seed variation. The two baselines provide greater scaffold breadth on JAK2, BRAF, and PARP1. Thus, accumulating hits efficiently does not necessarily yield the broadest structural coverage. Per-seed counts and internal diversity appear in Appendix I. 4.3 RQ2: W HAT THE DISAGREEMENT TERM CONTRIBUTES 
+
+To isolate the disagreement bonus, we set c = 0 while retaining GDA’s generation, screening, coverage, child selection, and memory-update rule. We also replace only the parent score with the largest predicted offspring reward (Offspring max) or the mean of the four largest predictions (Top-4
+
+mean), using all survivors if fewer than four remain (Figure 3). Retaining disagreement increases mean top-1% hit yield by 127 .8 ± 31 .7 on F2, 119 .6 ± 40 .3 on PPAR, and 106 .0±34 .5 on FA7, with gains in all five seeds on each task. Paired gains are 22 .4±37 .6
+
+on JAK2, 0.2 ± 24 .3 on BRAF, and 2.6 ± 66 .9 on PARP1, favoring GDA in three, two, and three seeds, respectively. These controlled comparisons establish the contribution of disagreement within GDA. Pooled children also changes the memory rule, so its comparison does not isolate acquisition alone. Among GDA, Offspring max, and Top-4 mean, GDA has the highest mean final yield on F2, PPAR, and FA7. Offspring max leads on JAK2 and BRAF, and Top-4 mean leads on PARP1. On PPAR, GDA’s paired gain over Top-4 mean is 78 .4 ± 24 .4 hits, positive in every seed. The expected-maximum bound motivates the exploration scaling but does not establish superiority over these empirical scores. Paired comparisons and the position of selected children within their parents’ predicted reward distributions appear in Appendix G. 8600 800 1000 1200 
+
+cumulative oracle calls 
+
+> 0100 200 300 400
+> distinct top-1% hits
+
+F2    
+
+> 600 800 1000 1200
+
+cumulative oracle calls 
+
+> 0100 200
+
+JAK2    
+
+> 600 800 1000 1200
+
+cumulative oracle calls 
+
+> 0100 200 300 400
+
+PPAR    
+
+> GDA, c = 1 c = 0 (no disagreement) Offspring max Offspring top-4 mean 600 800 1000 1200
+
+cumulative oracle calls    
+
+> 0200 400
+> distinct top-1% hits
+> 600 800 1000 1200
+
+cumulative oracle calls    
+
+> 0200 400 600 800 1000 1200
+
+cumulative oracle calls 
+
+> 0200 400
+> GDA, c = 1 c = 0 (no disagreement) Offspring max Offspring top-4 mean
+
+FA7 BRAF PARP1 Figure 3: Parent-score controls on DOCKSTRING (top) and GEAM (bottom): GDA, mean-only acquisition ( c = 0 ), the maximum predicted offspring reward, and the top-4 mean. All retain GDA’s generation, screening, coverage, child-selection, and memory-update rules. Curves show distinct online top-1% hits against cumulative oracle calls. Shading shows standard errors over five seeds. GA+screen Pooled GDA 0100 200 300 400 
+
+> distinct top-1% hits
+
+PPAR    
+
+> GA+screen Pooled GDA 8.6 8.8 9.0 9.2 9.4 9.6
+> best reward found
+> GNN surrogate RF surrogate
+
+Figure 4: Acquisition comparisons with GNN and RF ensembles on PPAR. The best reward panel uses a truncated y-axis to make differences among methods visible. 4.4 RQ3: D EPENDENCE ON THE SURROGATE 
+
+Generator disagreement relies on the surrogate’s predicted rewards. We compare GDA, Pooled children and GA+screen with two surrogate families: ensembles of random forests over Morgan fingerprints and ensembles of graph neural networks (GNN) (Figure 4; the other tasks are in Ap-pendix F). 9GDA has the highest mean hit yield in five of the six task–surrogate combinations. On PPAR with the GNN surrogate, GA+screen has a numerically slightly higher mean hit yield, although the standard-error bars overlap. GDA exceeds Pooled children in all six combinations. RF ensembles yield more hits than GNN ensembles for every matched task and acquisition rule. Limited labels may favor RF’s fixed Morgan representation, whereas the tested GNN must also learn its representa-tion. Prediction errors affect both candidate rankings and offspring statistics. The two surrogates visit different molecules, so their observed offspring dispersion cannot directly compare predictive accuracy. Testing errors on a common molecule set would help assess this explanation. 4.5 ABLATIONS 
+
+Proposal operator. Replacing Graph GA with BRICS fragment recombination leaves GDA’s ac-quisition rule unchanged while changing the offspring distribution. On F2 and JAK2, the fragment operator increases internal diversity and scaffold count and reduces the mean SA score by 0.97 and 
+
+0.59 , respectively, while producing fewer hits (Appendix M). 
+
+Feasibility filtering. Proposals that fail the SA cutoff are rejected before oracle evaluation. On F2, tightening the cutoff lowers the SA scores of queried molecules but also reduces hit yield and increases the calls needed for 100 hits (Appendix N). This quantifies the cost of stricter filtering under the tested settings. 
+
+Sensitivity. Appendix H reports sweeps of c and ζ and distinguishes tested settings from formula-defined coefficients and fixed computational choices. 
+
+# 5 CONCLUSION 
+
+We introduced GDA, a parent-level acquisition method that uses the mean and dispersion of pre-dicted offspring rewards to guide molecular discovery. Across six tasks, GDA reaches 100 top-1% 
+
+hits with lower mean oracle burden than each tested external baseline that reaches this count. Con-trolled ablations show that disagreement improves discovery on several tasks, while maximum and top-k scores remain competitive alternatives. Surrogate, proposal, and feasibility choices affect the observed gains. Together, these findings support predicted offspring distributions as a useful basis for parent selection under limited oracle budgets. Efficient hit accumulation can accompany struc-tural concentration, and GDA does not consistently provide the broadest scaffold coverage. The experiments use a fixed initialization size and computational rewards, and do not establish sensitiv-ity to every setting or experimental activity of the generated molecules. Future work could extend GDA to learned parent-conditioned generators and experimentally evaluate promising candidates identified by the search. 
+
+# ACKNOWLEDGMENT 
+
+Z.S.S. and C.L. were partially supported by the SUNY-UAlbany CEAIS Seed Grant (1201104-1-102522) and the SUNY AI Platform Research Award (2026). 
+
+# REFERENCES 
+
+Dhruv Agarwal, Manoj Ghuhan Arivazhagan, Rajarshi Das, Sandesh Swamy, Sopan Khosla, and Rashmi Gangadharaiah. Searching for optimal solutions with LLMs via bayesian optimization. In International Conference on Learning Representations , 2025. Nathan Brown, Marco Fiscato, Marwin H. S. Segler, and Alain C. Vaucher. GuacaMol: Benchmark-ing models for de novo molecular design. Journal of Chemical Information and Modeling , 59(3): 1096–1108, 2019. doi: 10.1021/acs.jcim.8b00839. J¨ org Degen, Christof Wegscheid-Gerlach, Andrea Zaliani, and Matthias Rarey. On the art of com-piling and using ‘drug-like’ chemical fragment spaces. ChemMedChem , 3(10):1503–1507, 2008. doi: 10.1002/cmdc.200800178. 10 Peter Ertl and Ansgar Schuffenhauer. Estimation of synthetic accessibility score of drug-like molecules based on molecular complexity and fragment contributions. Journal of Cheminfor-matics , 1:8, 2009. doi: 10.1186/1758-2946-1-8. Tianfan Fu, Wenhao Gao, Connor W. Coley, and Jimeng Sun. Reinforced genetic algorithm for structure-based drug design. In Advances in Neural Information Processing Systems , volume 35, 2022. doi: 10.52202/068431-0895. Wenhao Gao, Tianfan Fu, Jimeng Sun, and Connor W. Coley. Sample efficiency matters: A bench-mark for practical molecular optimization. In Advances in Neural Information Processing Sys-tems , volume 35, 2022. doi: 10.52202/068431-1551. Miguel Garc´ ıa-Orteg´ on, Gregor N. C. Simm, Austin J. Tripp, Jos´ e Miguel Hern´ andez-Lobato, An-dreas Bender, and Sergio Bacallado. DOCKSTRING: Easy molecular docking yields better benchmarks for ligand design. Journal of Chemical Information and Modeling , 62(15):3486– 3502, 2022. doi: 10.1021/acs.jcim.1c01334. Jeff Guo and Philippe Schwaller. Augmented memory: Sample-efficient generative molecular de-sign with reinforcement learning. JACS Au , 4(6):2160–2172, 2024. doi: 10.1021/jacsau.4c00066. Jeff Guo and Philippe Schwaller. Directly optimizing for synthesizability in generative molecu-lar design using retrosynthesis models. Chemical Science , 16:6943–6956, 2025. doi: 10.1039/ d5sc01476j. Jeff Guo, Junwu Chen, Anthony GX-Chen, and Philippe Schwaller. Sample-efficient generative molecular design using memory manipulation. Nature Machine Intelligence , 8(3):449–460, 2026. doi: 10.1038/s42256-026-01200-4. Jan H. Jensen. A graph-based genetic algorithm and generative model/Monte Carlo tree search for the exploration of chemical space. Chemical Science , 10:3567–3572, 2019. doi: 10.1039/ c8sc05372c. Hyeonah Kim, Minsu Kim, Sanghyeok Choi, and Jinkyoo Park. Genetic-guided GFlowNets for sample efficient molecular optimization. In Advances in Neural Information Processing Systems ,volume 37, pp. 42618–42648, 2024. doi: 10.52202/079017-1350. Seul Lee, Karsten Kreis, Srimukh Prasad Veccham, Meng Liu, Danny Reidenbach, Saee Pali-wal, Arash Vahdat, and Weili Nie. Molecule generation with fragment retrieval augmen-tation. In Advances in Neural Information Processing Systems , volume 37, 2024a. doi: 10.52202/079017-4211. Seul Lee, Seanie Lee, Kenji Kawaguchi, and Sung Ju Hwang. Drug discovery with dynamic goal-aware fragments. In Proceedings of the 41st International Conference on Machine Learning ,volume 235 of Proceedings of Machine Learning Research , pp. 26731–26751, 2024b. Seul Lee, Karsten Kreis, Srimukh Prasad Veccham, Meng Liu, Danny Reidenbach, Yuxing Peng, Saee Gopal Paliwal, Weili Nie, and Arash Vahdat. GenMol: A drug discovery generalist with discrete diffusion. In Proceedings of the 42nd International Conference on Machine Learning ,volume 267 of Proceedings of Machine Learning Research , pp. 33205–33226. PMLR, 2025. Shitong Luo and Connor W. Coley. Efficient and programmable exploration of synthesizable chem-ical space. Transactions on Machine Learning Research , 2026. Mohsen Mohammadi, Tyler Tiede, and Kevin P. Smith. PopVar: A genome-wide procedure for predicting genetic variance and correlated response in biparental breeding populations. Crop Science , 55(5):2068–2077, 2015. doi: 10.2135/cropsci2015.01.0030. George L. Nemhauser, Laurence A. Wolsey, and Marshall L. Fisher. An analysis of approximations for maximizing submodular set functions—I. Mathematical Programming , 14:265–294, 1978. doi: 10.1007/BF01588971. Marcus Olivecrona, Thomas Blaschke, Ola Engkvist, and Hongming Chen. Molecular de-novo design through deep reinforcement learning. Journal of Cheminformatics , 9:48, 2017. doi: 10. 1186/s13321-017-0235-x. 11 Tanja Osthushenrich, Matthias Frisch, and Eva Herzog. Genomic selection of crossing partners on basis of the expected mean and variance of their derived lines. PLOS ONE , 12(12):e0188839, 2017. doi: 10.1371/journal.pone.0188839. Niranjan Srinivas, Andreas Krause, Sham M. Kakade, and Matthias Seeger. Gaussian process op-timization in the bandit setting: No regret and experimental design. In Proceedings of the 27th International Conference on Machine Learning , pp. 1015–1022, 2010. Morgan Thomas, Raul Astudillo, Yasir S. Raouf, Carles Navarro, Gianni De Fabritiis, and Andreas Bender. Generative virtual screening: from search to generate and back. Digital Discovery , 2026. doi: 10.1039/d6dd00025h. Austin Tripp and Jos´ e Miguel Hern´ andez-Lobato. Genetic algorithms are strong baselines for molecule generation. arXiv preprint arXiv:2310.09267 , 2023. Masatoshi Uehara, Yulai Zhao, Kevin Black, Ehsan Hajiramezanali, Gabriele Scalia, Nathaniel Lee Diamant, Alex M. Tseng, Sergey Levine, and Tommaso Biancalani. Feedback efficient online fine-tuning of diffusion models. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 48892–48918, 2024. Jason Yang, Wenda Chu, Daniel Khalil, Raul Astudillo, Bruce J. Wittmann, Frances H. Arnold, and Yisong Yue. Steering generative models with experimental data for protein fitness op-timization. In Advances in Neural Information Processing Systems , volume 38, 2025. doi: 10.52202/085713-4866. Mert Yuksekgonul, Daniel Koceja, Xinhao Li, Federico Bianchi, Jed McCaleb, Xiaolong Wang, Jan Kautz, Yejin Choi, James Zou, Carlos Guestrin, and Yu Sun. Learning to discover at test time. In 
+
+International Conference on Machine Learning , 2026. 12 A EXPECTED MAXIMUM AND THE EMPIRICAL ACQUISITION SCORE 
+
+Proof of Proposition 1. Fix the search history, surrogate and parent. Let K ≥ 1 be an integer and 
+
+vs ≥ 0. The variables Vk are predicted offspring rewards with common conditional mean ms and the moment generating function bound in the proposition. For any λ > 0, Jensen’s inequality gives 
+
+exp 
+
+
+
+λ
+
+
+
+E max  
+
+> k≤K
+
+Vk − ms
+
+ 
+
+≤ E exp 
+
+
+
+λ max  
+
+> k≤K
+
+(Vk − ms)
+
+
+
+≤
+
+> K
+
+X
+
+> k=1
+
+Eeλ(Vk −ms) ≤ Ke λ2v2 
+
+> s/2
+
+.
+
+Taking natural logarithms and dividing by λ yields 
+
+E max  
+
+> k≤K
+
+Vk ≤ ms + log Kλ + λv 2
+
+> s
+
+2 .
+
+For K > 1 and vs > 0, choosing λ = √2 log K/v s proves the claim. For K = 1 , the expectation is 
+
+ms. For vs = 0 , letting λ → ∞ gives the result. The bound does not require independence among 
+
+V1, . . . , V K . □
+
+Scope. This inequality concerns the expected maximum of random predictions, conditional on a fixed surrogate. It neither bounds oracle rewards nor establishes a confidence interval. The coeffi-cient follows from optimizing the exponential moment upper bound above. We do not claim that it is the smallest valid coefficient for every finite K or every offspring distribution. The implementation uses the sample mean and sample standard deviation of the surviving predic-tions in equation 3–equation 4. These are not known population parameters: the sub-Gaussian scale 
+
+vs can exceed the population standard deviation, and sample estimates have sampling error. Screen-ing and deduplication also affect the offspring distribution. The population assumptions must hold for the variables to which the proposition is applied. GDA does not estimate or certify such a scale. The bound motivates the √2 log K dependence, while the empirical score remains an acquisition rule with multiplier c. Its coefficient uses the configured K and its sample statistics use the actual survivor count nt(s), with zero dispersion for a single survivor. The empirical acquisition score can also be lower than the highest predicted reward among the sampled offspring. For K = n = 16 , fifteen predictions equal to zero and one prediction equal to one have mean 1/16 and sample standard deviation 1/4. At c = 1 , their acquisition score is about 
+
+0.651 , below the sampled maximum of one. Dispersion can also reflect low predicted rewards, so a larger bonus alone does not establish a better parent. 
+
+# B GREEDY SELECTION AND ITS SCOPE 
+
+The selection rule. For a finite reference set U , eligible set E, scores v, and requested size h ≤|E|, initialize S0 = ∅ and d0(u) = 0 . At step ℓ = 1 , . . . , h , choose 
+
+sℓ ∈ arg max 
+
+> s∈E\Sℓ−1
+
+(
+
+ζv (s) + (1 − ζ) X
+
+> u∈U
+
+max {sim( u, s ) − dℓ−1(u), 0}
+
+)
+
+, (9) then set Sℓ = Sℓ−1 ∪{ sℓ} and dℓ(u) = max {dℓ−1(u), sim( u, s ℓ)}. A fixed candidate order resolves ties. Parent selection uses U = Mt−1, E = {s ∈ U : nt(s) > 0}, v = At, and h = min {B, |E|} .Memory selection uses U = E = Kt, v = qt, and h = min {J, |K t|} . If h = 0 , the result is empty. 
+
+The classical guarantee. With sim ∈ [0 , 1] and ζ ∈ [0 , 1] , the coverage marginal in equation 9 decreases as S grows. The quality term is modular, so ΦU is submodular even when some quality scores are negative. If all scores are nonnegative, ΦU is also normalized and monotone. Greedy then has the standard cardinality-constrained guarantee (Nemhauser et al., 1978): 
+
+ΦU (Sh; v) ≥
+
+"
+
+1 −
+
+
+
+1 − 1
+
+h
+
+h#
+
+max   
+
+> S⊆E, |S|≤ h
+
+ΦU (S; v) ≥ (1 −1/e ) max   
+
+> S⊆E, |S|≤ h
+
+ΦU (S; v), h ≥ 1.
+
+Indeed, submodularity and monotonicity imply that the best remaining marginal gain is at least 
+
+[Φ U (S∗; v) − ΦU (Sℓ; v)] /h for an optimal feasible set S∗. Applying this inequality for h greedy 13 steps proves the bound. It is a guarantee for this fixed set objective, not for discovery yield or the adaptive search as a whole. For signed scores, the implementation still fills the requested size, even if remaining marginal gains are negative. The monotone guarantee above may not apply. Adding a common constant to make every score nonnegative preserves the greedy order and the optimum among sets of size h, but changes the objective by a term proportional to |S|. A guarantee for that shifted objective is not the same multiplicative guarantee for the original scores. No such guarantee is claimed for signed scores. The implementation uses the summed coverage term. Its balance with quality therefore depends on both reward scale and |U |.
+
+Child selection. The ensemble spread σr,t −1(x) in equation 6 measures disagreement among model predictions. We use it as an uncertainty proxy for ranking offspring, without assuming that it bounds the prediction error. The choice βt = p2 log max {Nt, 1} therefore specifies a ranking rule, not a simultaneous confidence guarantee. The medians for γt use the concatenated survivor lists of selected parents, retaining repeated entries when an offspring has several proposing parents. When 
+
+med(nov t) > ε nov , the median novelty bonus equals ˜γ med( σr ). This scales novelty relative to the unweighted ensemble spread σr , while βt separately weights the ensemble spread term. Duplicate finalists are removed after child selection without adding replacements. 
+
+# C PROPOSAL OPERATORS AND PARENT CONTEXT 
+
+Graph GA. Crossover pairs the focal parent with another memory molecule sampled with weights proportional to exp( qt−1(u)/ς ), followed by mutation (Jensen, 2019; Tripp & Hern´ andez-Lobato, 2023). The temperature is derived from the spread of partner quality scores, with a positive nu-merical floor. The parent itself is used if no alternative partner exists. The operator rejects invalid products and duplicates within each parent’s proposal list before the shared screening step. Thus even an operator without trainable weights changes its proposal distribution as the memory changes. 
+
+Fragment recombination. BRICS rules (Degen et al., 2008) decompose the parent and a support set of its labelled direct children. The support set contains at most r children ranked by predicted mean plus an ensemble spread bonus, using the previous round’s candidate count to set that bonus. Additional source molecules are sampled from memory when needed. The operator deduplicates and caps the fragment pool, then recombines compatible fragments. Rebuilding can add further memory sources. Products do not need to retain a particular parent scaffold. The same structural, SA and previously queried screens apply. Both operators supply parent-conditioned proposals, but their proposal distributions differ. 
+
+# D EXPERIMENTAL DETAILS 
+
+DOCKSTRING Objectives. Let s(x, t ) be the AutoDock Vina score of molecule x against target 
+
+t. With QED denoting the quantitative estimate of drug-likeness, the DOCKSTRING objectives are 
+
+fF2 (x) = s(x, F2) + 10 (1 − QED( x)) , (10) 
+
+fPPAR (x) = max  
+
+> t∈{ PPARA ,PPARD ,PPARG }
+
+s(x, t ) + 10 (1 − QED( x)) , (11) 
+
+fJAK2 (x) = s(x, JAK2) − min {s(x, LCK) + 8 .1, 0} + 10 (1 − QED( x)) . (12) We maximize y = −f without reward normalization. Lower docking scores indicate stronger predicted binding. The F2 objective favors binding to F2, while the PPAR objective improves the least favorable docking score across the three PPAR receptors. The JAK2 objective favors binding to JAK2 while penalizing strong predicted binding to LCK, specifically when the LCK docking score is below −8.1. All three objectives include the same QED-based drug-likeness penalty and follow the DOCKSTRING reference implementation. 
+
+GEAM Objectives. For target t, let dt(x) denote the QuickVina2 docking score, QED( x) the quan-titative estimate of drug-likeness, and SA( x) the synthetic-accessibility score. GEAM maximizes 14 the multiplicative reward 
+
+Rt(x) = clip 
+
+
+
+− dt(x)20 ; 0 , 1
+
+
+
+clip(QED( x); 0 , 1) clip 
+
+ 10 − SA( x)9 ; 0 , 1
+
+
+
+. (13) Thus, high reward requires favorable docking, high QED, and low SA simultaneously. QuickVina2 scores are used for all GEAM oracle labels. The source docking and property columns are not used as oracle labels. 
+
+Corpora and partitions. We retain molecules scored on every required target that pass structural screening: a connected, neutral graph with no radical electrons, elements C, N, O, F, P, S, Cl, Br or I, and at most 64 heavy atoms. Bond orders are 1–3 after Kekulization. The resulting corpora contain 
+
+244 ,544 , 244 ,542 and 244 ,541 molecules for F2, JAK2 and PPAR. For each task, we withhold the 
+
+2,446 highest reward molecules (top 1% ). Using the fixed split seed 20260101 , we randomly assign the remaining molecules to pretraining, initialization, and reference partitions that contain approximately 60% , 5% , and 34% of the complete filtered corpus, respectively. The GEAM search corpus uses molecular identities from the official ZINC250k file. Structural filtering and identity deduplication leave 168 ,129 molecules per target. Using the fixed split seed 
+
+20260101 , the GEAM corpus is divided into hidden ( 1,682 molecules), pretraining ( 100 ,877 ), initialization ( 8,406 ), and reference ( 57 ,164 ) partitions. The shared D0 contains 512 molecules sampled without replacement from the initialization partition. The pretraining and initialization partitions define the visible corpus. The hidden partition is reserved for post-hoc evaluation. Source docking and property columns are not used as oracle labels. 
+
+Budget and replication. All methods use the same 512 initial labels within a task and seeds 
+
+7, 11 , 13 , 17 , 19 . Results use completed batches at 1,312 cumulative evaluations. One charged eval-uation returns one molecule’s task objective, whether supplied by the corpus table, a cache, or live docking. Failed evaluations also consume budget but do not count as hits. Oracle burden means include only runs that attain the requested hit count, as indicated in the tables. 
+
+Feasibility settings. Online proposals pass the shared structural screens and SA ≤ 4. GEAM tasks additionally require QED > 0.7 before docking. These task-specific gates apply to all compared methods. 
+
+Acquisition settings. GDA uses batch limit B = 8 , rollouts K = 16 , memory size J = 64 ,
+
+ζ = 0 .7, c = 1 , ˜γ = 1 and εnov = 10 −12 on all the tasks. Thus κ = √2 log K ≈ 2.355 , while βt =p2 log max {Nt, 1} changes with the screened candidate count. Novelty scaling follows equation 6. It matches the median novelty bonus to the unweighted ensemble spread. GA+screen and Pooled children use ζ = 1 for memory selection. The c = 0 (Figure 3) ablation retains ζ = 0 .7 and changes only the disagreement multiplier. We sweep c and ζ in Appendix H. The count-dependent 
+
+βt and median-based γt follow the stated formulas. Their definitions do not make the fixed novelty multiplier a tested choice. Rollout count K, memory size J, batch limit B, and ˜γ remain fixed and are not independently swept. 
+
+Surrogates. Each ensemble has five members and is refit after every nonempty round. RF members contain 300 trees trained on bootstrap samples of 80% of the labelled set, using 2048 -bit Morgan fin-gerprints with radius 2. GNN members have four message-passing layers of width 192 and dropout 
+
+0.1. They use bootstrap training samples, AdamW with learning rate 10 −3 and weight decay 10 −5,batch size 64 , and at most 30 epochs with validation-based early stopping (patience five). Predictions are returned in the original reward units. 
+
+Reinforcement-learning baselines. Our REINVENT and Augmented Memory implementations use three-layer GRU priors with hidden size 512 , pretrained on pretraining partition SMILES for 40 epochs and selected by validation likelihood. DOCKSTRING uses task-specific priors, while the GEAM tasks share a ZINC250k-derived prior. Both agents are initialized from this prior and adapted to D0 for five epochs before online search. Policy updates use the augmented-likelihood objective with σ = 120 , Adam with learning rate 5 × 10 −4, and the transformed score 
+
+S(x) = clip(( y(x) − 4.25) /5.75 , 0, 1) on DOCKSTRING. For GEAM, S(x) = Rt(x), which is already in [0 , 1] . Evaluation metrics use the original rewards. Augmented Memory addition-ally maintains a buffer of the 100 highest-scoring molecules and performs ten replay updates with randomized SMILES after each oracle batch, without additional oracle evaluations. Our implemen-tation of Saturn uses a 12 -layer Mamba generator pretrained on pretraining-partition SMILES, with 15 model width 256 and state size 16 . It uses σ = 128 , learning rate 10 −4, five initialization-adaptation epochs, a 100 -molecule buffer, ten randomized-SMILES replay updates, and ten experience-replay samples per update. A Bemis–Murcko filter uses a scaffold bucket size of ten. Selective memory purging removes buffer entries with a saturated scaffold before replay. Learning-score transforma-tions follow the benchmark-specific definitions above. For the GEAM and GenMol methods, we use their released implementations through the task oracle interface. GEAM fits its fragment scorer to the initialization labels and constructs its initial fragment vocabulary from those molecules. Its orig-inal setup uses ZINC250k to train this scorer and extract fragments (Lee et al., 2024b). The reduced task-specific training set may contribute to its lower yield here. GenMol retains its pretrained gen-erator, builds the initial fragment vocabulary from the initialization molecules, and uses 80 warmup evaluations within the 800 -evaluation online cap. These comparisons concern the adaptations to our limited-label protocol. The sequential restart control uses screened-GA selection and resets parent memory every 12 rounds. It retains accumulated labels and the surrogate and excludes previously queried molecules. Reseeding excludes the outgoing memory and current batch and preferentially uses unused initialization molecules. It therefore tests repeated memory restarts within one cam-paign, without obtaining a new initialization set. Per-seed yields appear in Table 10. 
+
+Evaluation cost. For DOCKSTRING , a live objective evaluation requires one target docking for F2, two for JAK2 and three for PPAR. Corpus lookups and cached scores require no new docking. We used a fixed docking seed throughout. Mean recorded online runtime for the three RF-based selec-tion policies ranges from 4.3 to 14 .3 hours across tasks. Initialization, pretraining and checkpoint writing are not included in this timing measure. For GEAM, each live objective evaluation requires one docking calculation against the task’s target. Failed docking attempts still consume budget. 
+
+# E EVALUATION METRICS 
+
+Hit yield counts successful online queries with distinct InChIKeys, falling back to canonical SMILES when needed. Hit yield and oracle burden are defined in Section 3. We also report the following measures. 
+
+Best and top-k rewards. Best-so-far reward is the largest observed reward. Top-k mean reward averages the k largest rewards available at a given point, including D0 and subsequent evaluations. We use k = 10 and k = 20 . Together, these measure the strongest individual result and the quality of a small candidate set. Each reward curve starts at the value computed from the shared initialization. 
+
+Structural diversity. We measure structural diversity among the 100 highest-reward molecules from successful online queries in each run. IntDiv1 equals one minus the average Tanimoto similar-ity over all pairs of distinct molecules, using Morgan fingerprints with radius 2 and counting each pair once. We also report the number of distinct Bemis–Murcko scaffolds in the same set. Results for these metrics are reported in the proposal-operator comparison in Appendix M. 
+
+Scaffold-level hit yield. We count distinct Bemis–Murcko scaffolds among all successful, distinct online top-1% hits in a run (Table 3). This reward-threshold set differs from the fixed-size top-100 
+
+set used in the proposal-operator comparison. Appendix I reports per-seed scaffold counts and the evaluated subsets for its internal-diversity comparisons. 
+
+Synthetic accessibility. We report the mean fragment-based SA score (Ertl & Schuffenhauer, 2009) over the same top 100 queries in the proposal-operator comparison (Appendix M). Lower SA scores indicate lower estimated synthesis difficulty. Appendix N investigates how stricter SA cutoffs affect discovery performance and the median SA score of successful online queries. 
+
+# F PER -TASK RESULTS 
+
+Figures 5 and 6 report hit yield and top-k reward for F2 and JAK2. Among the compared methods, GDA has the highest mean final top-1% yield on F2, while Saturn has the higher mean on JAK2. Reward-based rankings can differ from hit-yield rankings. The surrogate comparisons in Figures 11 and 12 show higher mean hit yield for RF than GNN ensembles and gains for GDA over pooled selection with either surrogate. Figure 10 reports best-so-far reward, which complements the hit counts and top-k averages. 16 Table 4: Final distinct GEAM top-5% hit yields after 800 online oracle calls. Values are mean ±
+
+standard error over five paired seeds. 
+
+Method PARP1 BRAF FA7 
+
+GDA (RF) (ours) 608 .2 ± 25 .9 676 .4 ± 11 .9 659 .0 ± 21 .9
+
+GA+screen (RF) 543 .2 ± 26 .7 606 .6 ± 16 .0 563 .4 ± 33 .8
+
+Pooled (RF) 509 .2 ± 31 .6 618 .6 ± 15 .4 578 .2 ± 15 .9
+
+Sequential restart 329 .4 ± 7.6 430 .8 ± 19 .6 341 .4 ± 10 .4
+
+Graph GA 365 .0 ± 10 .1 416 .0 ± 28 .7 296 .0 ± 19 .0
+
+REINVENT 253 .0 ± 35 .2 189 .6 ± 36 .4 264 .2 ± 15 .6
+
+Augmented Memory 578 .2 ± 11 .1 662 .8 ± 7.2 601 .2 ± 15 .1
+
+Saturn 642 .6 ± 12 .0 665 .8 ± 11 .6 625 .6 ± 12 .1
+
+GenMol 177 .0 ± 10 .6 207 .0 ± 10 .3 135 .0 ± 8.7
+
+GEAM 26 .2 ± 3.0 38 .4 ± 3.7 13 .4 ± 2.4
+
+Random 105 .8 ± 3.1 105 .8 ± 4.7 106 .6 ± 1.3
+
+For GEAM, Figures 7, 8, and 9 show hit yields and running top-10 and top-20 mean rewards for FA7, PARP1, and BRAF. Table 4 reports final top-5% yields. 
+
+Budget profiles. We examine the last completed batch within 200 , 400 , 600 , and 800 online eval-uations in the recorded runs, with initialization fixed at 512 . These checkpoints correspond to cu-mulative caps of 712 , 912 , 1,112 , and 1,312 . Curves are shown in Figure 2 and the per-task figures in this appendix. At 200 online calls, GDA yields 55 .6, 23 .6, and 58 .0 hits on F2, JAK2, and PPAR, versus Saturn’s 14 .6, 13 .4, and 23 .2. On FA7, BRAF, and PARP1, the respective means are 79 .0,
+
+94 .4, and 64 .4 for GDA versus 42 .8, 51 .8, and 34 .2 for Saturn. Saturn later achieves higher final yield on JAK2, BRAF, and PARP1. These profiles measure progress within the recorded searches. They do not vary initialization size or retune the methods for each budget. 600 800 1000 1200 
+
+> cumulative oracle calls
+> 0100 200 300 400
+> distinct top-1% hits
+
+F2          
+
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0200 400
+> distinct top-5% hits
+> 600 800 1000 1200
+> cumulative oracle calls
+> 7.5 8.0 8.5 9.0 9.5
+> top-10 mean reward
+> 600 800 1000 1200
+> cumulative oracle calls
+> 789
+> top-20 mean reward
+> GDA (RF) Pooled children (RF) GA+screen (RF) Sequential restart Saturn GEAM GenMol Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 5: F2 DOCKSTRING: hit yield and top-k mean reward. Shading shows standard errors over five seeds. 17 600 800 1000 1200 
+
+> cumulative oracle calls
+> 0100 200
+> distinct top-1% hits
+
+JAK2          
+
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0200 400
+> distinct top-5% hits
+> 600 800 1000 1200
+> cumulative oracle calls
+> 7.5 8.0 8.5 9.0
+> top-10 mean reward
+> 600 800 1000 1200
+> cumulative oracle calls
+> 7.5 8.0 8.5
+> top-20 mean reward
+> GDA (RF) Pooled children (RF) GA+screen (RF) Sequential restart Saturn GEAM GenMol Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 6: JAK2 DOCKSTRING: hit yield and top-k mean reward. Shading shows standard errors over five seeds. 
+
+# G CONTROLLED PARENT -SCORE COMPARISONS 
+
+The maximum and top-4 rules change only the parent score, retaining generation, screening, cover-age, child selection, and the memory-update rule. Figure 3 shows their yield trajectories. Table 5 reports paired endpoint differences using the same five seeds, rather than subtracting independently estimated standard errors. Table 5: Paired differences in final top-1% hit yield, GDA minus each control, as mean ± standard error. The adjacent + column counts seeds favoring GDA. 
+
+Task GDA minus c = 0 + GDA minus max + GDA minus top-4 +
+
+F2 +127 .8 ± 31 .7 5/5 +75 .4 ± 68 .3 4/5 +62 .6 ± 34 .0 4/5 JAK2 +22 .4 ± 37 .6 3/5 −17 .6 ± 50 .6 2/5 +3 .4 ± 51 .9 2/5 PPAR +119 .6 ± 40 .3 5/5 +27 .0 ± 42 .8 3/5 +78 .4 ± 24 .4 5/5 FA7 +106 .0 ± 34 .5 5/5 +61 .0 ± 32 .7 4/5 +24 .6 ± 36 .6 3/5 BRAF +0 .2 ± 24 .3 2/5 −34 .6 ± 45 .4 2/5 −5.8 ± 51 .5 2/5 PARP1 +2 .6 ± 66 .9 3/5 −9.6 ± 60 .4 2/5 −50 .2 ± 74 .2 3/5 
+
+Position of the selected child. For a queried child x proposed by parent s, define z = [ μt−1(x) −
+
+¯μt−1(s)] /σ g,t −1(s) when σg,t −1(s) > 0. We examine successful, distinct online queries within the evaluation cap and average within each run before averaging over seeds. The fraction with z > 0
+
+is 98 .4% on F2, 91 .3% on JAK2, and 97 .6% on PPAR. Mean z is 1.45 , 1.35 , and 1.36 , respec-tively. Thus child selection generally chooses the upper part of the sampled predictions. Ensemble spread and novelty can lead it to choose a child other than the one with the largest predicted mean. These observations do not establish that higher parent dispersion guarantees a better oracle-reward distribution. 18 600 800 1000 1200          
+
+> cumulative oracle calls
+> 0200 400
+> distinct top-1% hits
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0200 400 600
+> distinct top-5% hits
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0.30 0.32 0.34 0.36
+> top-10 mean reward
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0.30 0.32 0.34
+> top-20 mean reward
+
+FA7 
+
+> GDA (RF) Pooled children (RF) GA+screen (RF) Sequential restart Saturn GEAM GenMol Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 7: FA7: top-1% and top-5% hit yields (top row) and running top-10 and top-20 mean GEAM rewards (bottom row). Oracle call and molecule counting conventions follow Figure 2. Shading shows standard errors across five seeds. 
+
+# H SENSITIVITY TO ACQUISITION SETTINGS 
+
+We vary the disagreement multiplier c on F2 and JAK2 and the shared quality–coverage weight ζ
+
+on F2, retaining the other settings. Tables 6 and 7 report distinct top-1% hits over five seeds. The submitted defaults are unchanged. Table 6: Disagreement-weight sensitivity, mean ± standard error. The default is c = 1 .
+
+Task c = 0 c = 0 .5 c = 1 c = 2 
+
+F2 251 .2 ± 31 .9 320 .8 ± 40 .9 379 .0 ± 18 .6 374 .8 ± 36 .3
+
+JAK2 164 .2 ± 10 .5 215 .6 ± 26 .0 186 .6 ± 28 .9 214 .0 ± 34 .5
+
+Table 7: F2 coverage-weight sensitivity, mean ± standard error. The same ζ changes parent selection and memory coverage together. The default is ζ = 0 .7.
+
+Setting ζ = 0 .5 ζ = 0 .7 ζ = 1 
+
+Top-1% hits 304 .6 ± 26 .1 379 .0 ± 18 .6 369 .0 ± 34 .5
+
+Every tested positive c gives a higher mean yield than c = 0 on both tasks. F2 has similar means at 
+
+c = 1 and c = 2 , whereas JAK2 has its highest observed mean at c = 0 .5. Setting ζ = 1 removes coverage from both selection and memory, giving 369 .0 ± 34 .5 F2 hits versus 379 .0 ± 18 .6 at the default. This does not isolate memory coverage alone. The c sweep changes the strength of the √2 log K bonus at a fixed rollout count. It does not test changing the number or composition of sampled offspring. The child coefficient βt is computed 19 600 800 1000 1200          
+
+> cumulative oracle calls
+> 0200 400
+> distinct top-1% hits
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0200 400 600
+> distinct top-5% hits
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0.36 0.38 0.40 0.42
+> top-10 mean reward
+> 600 800 1000 1200
+> cumulative oracle calls
+> 0.36 0.38 0.40 0.42
+> top-20 mean reward
+
+PARP1 
+
+> GDA (RF) Pooled children (RF) GA+screen (RF) Sequential restart Saturn GEAM GenMol Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 8: PARP1 GEAM: hit yield and top-k mean reward. Shading shows standard errors over five seeds. from the surviving candidate count, and γt rescales novelty using the current medians. The default 
+
+˜γ = 1 matches novelty to unweighted ensemble spread, while βt separately weights that spread. These are prescribed ranking and scale conventions, not calibrated confidence guarantees. We do not independently vary K, J, B, or ˜γ. The ζ sweep does not test memory capacity. The SA-cutoff comparison is shown in Appendix N, including its increased proposal allowances at stricter cutoffs. 
+
+# I STRUCTURAL BREADTH AND PER -SEED RESULTS 
+
+Table 8 gives the per-seed scaffold counts underlying Table 3. Table 9 reports complementary internal-diversity comparisons, with the evaluated subsets stated explicitly. These results distin-guish molecule-level yield from structural breadth. Table 10 supplies the individual restart outcomes underlying the mean curves. GDA has higher mean hit yield than this restart control on all six tasks. The comparison tests the specified 12 -round reset schedule and does not establish that every restart strategy is inferior. 
+
+# J ORACLE BURDEN AT THE TOP -1% THRESHOLD 
+
+Tables 11 and 12 extend the main-paper OB@100 comparison to 10 and 50 hits. GDA reaches 
+
+100 hits in every seed on all six tasks and has lower mean burden than each external baseline that reaches this count. Success counts are reported because means over successful seeds alone can conceal failures. Random’s zero top-1% yield on DOCKSTRING follows from sampling only the visible pretraining partition. 20 Table 8: Distinct Bemis–Murcko scaffolds among top-1% hits in each seed, underlying the main-paper scaffold table. 
+
+Task Method 7 11 13 17 19 F2 GDA 402 79 49 167 160 F2 Saturn 167 178 192 175 165 F2 Augmented Memory 224 123 142 107 151 JAK2 GDA 20 61 35 73 81 JAK2 Saturn 90 98 131 109 126 JAK2 Augmented Memory 95 80 78 76 60 PPAR GDA 290 157 372 158 311 PPAR Saturn 185 145 224 164 257 PPAR Augmented Memory 167 184 191 297 83 FA7 GDA 8 504 374 486 33 FA7 Saturn 190 140 142 134 114 FA7 Augmented Memory 60 110 90 90 117 BRAF GDA 57 93 201 81 149 BRAF Saturn 216 241 217 279 222 BRAF Augmented Memory 182 155 209 166 197 PARP1 GDA 68 85 186 57 190 PARP1 Saturn 211 173 172 236 192 PARP1 Augmented Memory 261 192 147 176 229 
+
+Table 9: Internal diversity (IntDiv1), mean ± standard error. DOCKSTRING uses the top 100 
+
+successful online queries by reward. GEAM uses all distinct online top-1% hits. Subsets differ between benchmarks, so comparisons are within each task. 
+
+Task GDA Saturn Augmented Memory F2 0.536 ± 0.027 0.686 ± 0.024 0.711 ± 0.037 
+
+JAK2 0.558 ± 0.028 0.732 ± 0.021 0.737 ± 0.025 
+
+PPAR 0.491 ± 0.014 0.730 ± 0.020 0.648 ± 0.040 
+
+FA7 0.554 ± 0.025 0.776 ± 0.003 0.731 ± 0.007 
+
+BRAF 0.574 ± 0.011 0.730 ± 0.010 0.717 ± 0.008 
+
+PARP1 0.497 ± 0.017 0.755 ± 0.008 0.718 ± 0.014 
+
+Table 10: Sequential-restart top-1% hit yield by seed. The reset policy is specified in Appendix D. 
+
+Task 7 11 13 17 19 F2 33 49 55 34 64 JAK2 37 24 51 45 36 PPAR 98 63 71 64 83 FA7 142 164 138 135 132 BRAF 192 230 269 159 273 PARP1 109 124 106 116 147 
+
+21 600 800 1000 1200 
+
+cumulative oracle calls    
+
+> 0200 400
+> distinct top-1% hits
+> 600 800 1000 1200
+
+cumulative oracle calls    
+
+> 0200 400 600
+> distinct top-5% hits
+> 600 800 1000 1200
+
+cumulative oracle calls    
+
+> 0.375 0.400 0.425 0.450
+> top-10 mean reward
+> 600 800 1000 1200
+
+cumulative oracle calls 
+
+> 0.350 0.375 0.400 0.425 0.450
+> top-20 mean reward
+
+BRAF 
+
+> GDA (RF) Pooled children (RF) GA+screen (RF) Sequential restart Saturn GEAM GenMol Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 9: BRAF GEAM: hit yield and top-k mean reward. Shading shows standard errors over five seeds. 600 800 1000 1200 
+
+cumulative oracle calls 
+
+> 89
+> best reward found
+
+F2    
+
+> 600 800 1000 1200
+
+cumulative oracle calls 
+
+> 8.0 8.5 9.0
+
+JAK2    
+
+> 600 800 1000 1200
+
+cumulative oracle calls 
+
+> 89
+
+PPAR 
+
+> GDA (RF) Pooled children (RF) GA+screen (RF) Sequential restart Saturn GEAM GenMol Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 10: Best-so-far reward on all three DOCKSTRING tasks, with standard errors over five seeds. 
+
+# K ORACLE BURDEN AT THE TOP -5% THRESHOLD 
+
+Table 13 reports DOCKSTRING oracle burdens at the top-5% threshold. Every non-random method reaches all three counts in all five seeds except the GEAM method at 100 hits on JAK2, which succeeds in four. Random reaches 10 hits but never 50 or 100 . Among the methods shown, GDA has the lowest mean burden for 100 hits on F2 and PPAR. On JAK2, Saturn requires 798 calls versus 806 for GDA and Pooled children after rounding. Rankings also vary at smaller requested hit counts. 22 GA+screen Pooled GDA 0100 200 300 400 
+
+> distinct top-1% hits
+
+F2   
+
+> GA+screen Pooled GDA 8.6 8.8 9.0 9.2 9.4 9.6 9.8
+> best reward found
+
+GNN surrogate RF surrogate Figure 11: F2: acquisition rules with two surrogate families. The best reward axis is truncated. GA+screen Pooled GDA 050 100 150 200 
+
+> distinct top-1% hits
+
+JAK2   
+
+> GA+screen Pooled GDA 8.4 8.6 8.8 9.0
+> best reward found
+
+GNN surrogate RF surrogate 
+
+Figure 12: JAK2: acquisition rules with two surrogate families. The best reward axis is truncated. 23 Table 11: Cumulative oracle calls to reach 10 , 50 and 100 distinct top-1% hits (lower is better) for DOCKSTRING. Means include only seeds that reach the requested count. Superscripts show the number of successful seeds when fewer than five do. A dash indicates no successful seeds. Random is omitted because it reaches none of these counts on any task within the budget. Bold identifies GDA, not column minima.                                                                                                      
+
+> F2 JAK2 PPAR Method @10 @50 @100 @10 @50 @100 @10 @50 @100
+> GDA (ours) 582 705 810 634 854 1050 590 699 807
+> Pooled children 589 722 826 632 871 1063 645 822 991 GA+screen 647 802 973 662 993 1173 3582 716 857 Sequential restart 759 1105 2–728 1308 1–582 1028 –Saturn 686 886 1014 680 914 1072 642 822 942 GEAM 891 1252 4–907 1284 2–939 1203 3–GenMol 731 1152 4–752 1192 3–650 1032 1256 2
+> Augmented Memory 720 963 1118 742 1051 1194 4688 870 987 REINVENT 786 1112 2–899 ––830 1166 41280 1
+> Graph GA 674 1030 1172 2787 1109 1304 2630 853 1054
+
+Table 12: Cumulative oracle calls required to reach 10 , 50 , and 100 distinct top-1% hits for GEAM. Lower is better. Means are computed over seeds that reach the requested count. Superscripts show the number of successful seeds when fewer than five do. A dash means no seed reaches the count within the budget. Counts include initialization and are measured at batch completion. Bold identi-fies GDA.                                                                                                               
+
+> FA7 BRAF PARP1 Method @10 @50 @100 @10 @50 @100 @10 @50 @100
+> GDA (ours) 559 665 751 548 632 721 561 680 806
+> Pooled children 549 708 824 546 647 754 583 770 925 GA+screen 584 725 853 561 679 802 579 724 863 Sequential restart 581 791 1069 568 732 909 590 828 1179 Saturn 586 731 861 582 714 814 606 771 875 Augmented Memory 602 781 902 595 726 824 618 805 928 REINVENT 770 1146 1272 1806 968 11192 1755 1086 41228 2
+> Graph GA 606 880 1182 576 768 960 637 872 1090 GEAM –––1248 1––1296 1––GenMol 774 1188 2–637 1002 1240 3704 1125 –Random 797 ––788 ––837 ––
+
+# L WALL -CLOCK COST 
+
+Figure 13 compares the best reward found against recorded online runtime. For the RF-based selec-tion policies, the oracle stage accounts for approximately 78 –93% of mean per-run time fractions across tasks. Runtime coefficients of variation across seeds range from approximately 5 to 11% for these policies. On JAK2, GDA averages 6.6 hours, compared with 7.2 for Pooled children and 7.7
+
+for GA+screen, while achieving higher mean hit yield. These measurements include generation, selection and model updates, but exclude setup and checkpoint writing. They describe the recorded runs on shared hardware. The experiments were conducted on a Slurm cluster of NVIDIA A100-SXM4 (80 GB) nodes, with each run allocated 8 CPU cores, 80 GB of memory and at most one GPU. 
+
+# M PROPOSAL OPERATOR ABLATION 
+
+Figure 14 compares Graph GA with BRICS fragment recombination under the same GDA acquisi-tion rule. Table 14 summarizes the changes between operators, pairing runs with the same seed. 24 Table 13: Cumulative oracle calls to reach 10 , 50 and 100 distinct top-5% hits on DOCKSTRING where lower is better. Means include only seeds that reach the requested count. A superscript gives the number of successful seeds when fewer than five do. A dash means no seed reaches that count within the 1,312 -call budget. Bold identifies GDA, not column minima. 
+
+F2 JAK2 PPAR Method @10 @50 @100 @10 @50 @100 @10 @50 @100 
+
+GDA (ours) 560 644 721 563 697 806 558 636 718 
+
+Pooled children 554 655 739 556 681 806 555 684 820 GA+screen 571 689 788 557 691 852 550 648 734 Sequential restart 571 777 1022 557 759 1027 550 701 917 Saturn 574 696 803 568 693 798 558 670 765 GEAM 774 986 1150 773 1005 1198 4 795 1013 1190 GenMol 606 792 986 598 808 1037 566 734 938 Augmented Memory 582 750 869 590 774 901 598 742 834 REINVENT 595 787 992 616 910 1125 611 797 974 Graph GA 576 786 955 589 829 1019 566 702 843 Random 771 – – 754 – – 734 – –0 2 4
+
+> recorded online time (h)
+> 89
+> best reward found
+
+F2    
+
+> 0246
+> recorded online time (h)
+> 8.0 8.5 9.0
+
+JAK2   
+
+> 0510
+> recorded online time (h)
+> 89
+
+PPAR 
+
+> GDA (RF) Pooled children (RF) GA+screen (RF) Augmented Memory REINVENT Graph GA (pure) Random
+
+Figure 13: Best reward against recorded online time. Each method’s curve ends at the shortest recorded duration among its five seeds. Shading shows standard errors. F2 JAK2 0100 200 300 400    
+
+> distinct top-1% hits
+> F2 JAK2 0.0 0.2 0.4 0.6
+> IntDiv1 of the top 100
+> F2 JAK2 0123
+> mean SA of the top 100
+> O_GA (crossover) O_frag (BRICS)
+
+Figure 14: Graph GA and BRICS fragment recombination with the same GDA acquisition rule. Bars show means over five seeds. Error bars show standard errors of the means. 25 Table 14: Changes from Graph GA to BRICS fragment recombination under GDA. Entries are mean paired differences (BRICS minus Graph GA) ± the standard error of the mean over five seeds. The top 100 are the highest-reward successful online queries in each run.                               
+
+> Metric F2 JAK2 Distinct top-1% hits −289 .8±26 .0−114 .4±25 .5
+> IntDiv1 of the top 100 +0 .148 ±0.026 +0 .167 ±0.036
+> Scaffolds in the top 100 +37 .2±15 .5+30 .8±6.8
+> Mean SA of the top 100 −0.97 ±0.19 −0.59 ±0.07
+
+BRICS recombination yields fewer top-1% hits on both tasks, but its top-100 set has higher internal diversity, more distinct scaffolds, and a lower mean SA score (Table 14). These results show that the proposal operator affects the trade-off between hit yield, structural diversity, and estimated synthetic accessibility, even when the GDA acquisition rule is unchanged. 
+
+# N FEASIBILITY FILTERING 
+
+The SA gate rejects proposals before oracle evaluation. Table 15 reports the F2 results as the cutoff is tightened from 4.0 to 3.5 and 3.0.Table 15: SA cutoff comparison for GDA on F2. Hit yields and best rewards are means ± standard errors over five seeds. Oracle burdens are mean cumulative calls to 100 top-1% hits, including the 
+
+512 initialization calls. SA medians pool successful online queries across all five seeds.                               
+
+> τSA 4.03.53.0
+> Distinct top-1% hits 379 .0±18 .6278 .2±44 .1185 .8±15 .9
+> Best reward 9.67 ±0.19 9.33 ±0.12 8.92 ±0.10
+> Mean calls to 100 hits 810 921 1013
+> Median SA of online queries 3.76 3.26 2.71
+
+All five seeds reach 100 top-1% hits at each cutoff. Stricter filtering lowers the median SA score while reducing yield and increasing oracle burden. To compensate for screening losses, the configu-rations with τSA = 3 .5 and 3.0 request 6K and 15 K valid proposals per parent, respectively. After screening, we retain at most K survivors for surrogate scoring. The actual survivor count may be smaller: we set σg = 0 for a single survivor and exclude parents with none. Thus, this comparison changes both the SA cutoff and the proposal-generation allowance while keeping the oracle budget fixed. 
+
+# O STRUCTURES OF THE DISCOVERED MOLECULES 
+
+Figures 15–17 show the ten highest reward distinct canonical SMILES found by GDA on DOCK-STRING F2, JAK2, and PPAR, pooled across the five seeds. Each molecule is annotated with its reward, SA score and maximum Tanimoto similarity to another molecule in the same task’s dis-played set. The sets contain 10 , 6 and 7 distinct Bemis–Murcko scaffolds for F2, JAK2 and PPAR, respectively, with mean pairwise similarities of 0.27 , 0.27 and 0.34 . F2 has a different scaffold for each dis-played molecule although some pairs remain similar by fingerprint. PPAR includes several close analogues alongside less similar structures. The structures illustrate variation among the highest scoring candidates. Distinct scaffold counts alone do not imply that the molecules are structurally unrelated. 26 Figure 15: F2: the ten highest reward distinct molecules found by GDA. 
+
+Figure 16: JAK2: the ten highest reward distinct molecules found by GDA. 
+
+Figure 17: PPAR: the ten highest reward distinct molecules found by GDA. 27

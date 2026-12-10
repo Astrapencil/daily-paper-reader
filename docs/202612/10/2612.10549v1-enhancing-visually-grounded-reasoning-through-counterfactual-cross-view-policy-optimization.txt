@@ -1,0 +1,1119 @@
+Title: Enhancing Visually Grounded Reasoning Through Counterfactual Cross-View Policy Optimization
+
+URL Source: https://arxiv.org/pdf/2612.10549v1
+
+Published Time: Tue, 08 Dec 2026 05:15:50 GMT
+
+Number of Pages: 27
+
+Markdown Content:
+# Enhancing Visually Grounded Reasoning Through Counterfactual Cross-View Policy Optimization 
+
+# Xiao Chen 1∗, Wenhao Gao 1∗, Zheng Yang 1, Caixia Yuan 1,Fangxiang Feng 1, Liyun Wen 2, Huixing Jiang 2, Xiaojie Wang 1†
+
+> 1
+
+Beijing University of Posts and Telecommunications 
+
+> 2
+
+Li Auto Inc. {chenxiaooovo, whgao, 2024111088, yuancx, fxfeng, xjwang}@bupt.edu.cn {wenliyun, jianghuixing}@lixiang.com 
+
+Abstract 
+
+Despite the remarkable success of vision–language models (VLMs), they remain highly susceptible to language pri-ors. In particular, on questions with strong priors, a binary outcome reward on the final answer alone cannot effec-tively distinguish the contribution of language priors from that of visual evidence. To address this, we introduce an automated, scalable pipeline that synthesizes photorealistic factual–counterfactual image pairs with view-specific veri-fied answers, yielding FCIP-Bench. Building on these paired views, we propose Counterfactual Cross-View Policy Opti-mization (CXPO), which integrates vision–prior conflict into policy optimization at two complementary levels: at the data level, a balanced mixture of the paired views with view-specific rewards makes visual reliance reward-identifiable, and at the objective level, an answer-agnostic cross-view diver-gence encourages view-sensitive predictions. Extensive exper-iments across three VLM backbones demonstrate that CXPO consistently outperforms baselines on both factual and coun-terfactual views, raising counterfactual accuracy by an average of 27.3 points over the base models, and further improves gen-eral visually grounded reasoning across external benchmarks. 
+
+# 1 Introduction 
+
+Vision–language models (VLMs) have made rapid progress in jointly perceiving visual content and reasoning over multi-modal inputs (Bai et al. 2025b; Lu et al. 2024). Recently, re-inforcement learning with verifiable rewards (RLVR) (Shao et al. 2024; Guo et al. 2025) has further advanced these ca-pabilities through outcome-based supervision on tasks with automatically checkable answers (Huang et al. 2026b; Meng et al. 2025). To better ground such reasoning in visual ev-idence, recent studies have explored several complemen-tary strategies, including constructing perception-intensive training data (Marsili et al. 2026), assigning greater policy-gradient credit to tokens that depend on visual inputs (Huang et al. 2026a; Ye et al. 2026; Wang et al. 2026b), and con-trasting predictions under visual perturbations (Wang et al. 2026a; Yu et al. 2026). 
+
+> ∗
+
+These authors contributed equally. 
+
+> †
+
+Corresponding author. Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. 
+
+Figure 1: The perception–prior reward confound on verified factual–counterfactual pairs. Despite these advances, existing perception-enhanced methods largely leave unresolved whether outcome rewards can distinguish reliance on visual evidence from reliance on language priors. Reliable visually grounded reasoning is contingent upon a correct perceptual premise, which must be established from the current visual evidence rather than from prior expectations. Consider the question “How many tails does this cat have?” posed on an edited image in which the cat visibly has three tails. A correct answer requires the percep-tual premise to be derived from the image itself, by counting the visible tails, even though the language prior strongly fa-vors one tail. Under conventional single-view supervision, however, such conflicts rarely surface: each question is typi-cally paired with a single visually supported answer, which often also aligns with the language prior. The outcome reward therefore cannot distinguish prior-following from evidence-grounded reasoning, leaving models little incentive to ground their answers in the visual evidence and free to favor what is expected over what is shown. Such prior-following is a systematic pattern rather than an occasional slip. We sort the verified factual–counterfactual pairs in the test split of our benchmark by the text-only prob-ability that Qwen2.5-VL-7B (Bai et al. 2025b) assigns to the factual answer, namely its own prior support for that answer, and split them into quartiles from the lowest support (Q1) to the highest (Q4). Figure 1 reports per-quartile accuracy under arXiv:2612.10549v1 [cs.CV] 7 Dec 2026 each view, together with the rate at which factual-view an-swers agree with text-only answers. Although every factual answer is verified against its image, factual-view accuracy rises steadily with prior support, and the answers produced with the image increasingly agree with those produced with-out it, becoming nearly indistinguishable from the third quar-tile onward. Under the factual view, therefore, the outcome reward alone cannot separate the contribution of visual evi-dence from that of the language prior. In contrast, accuracy under the counterfactual view declines monotonically as the same prior strengthens against its verified answer: correct-ness there cannot be inherited from the prior and must come from reading the image, which makes the need for visual evi-dence explicit. Two additional VLMs, DeepEyes-7B (Zheng et al. 2026) and Thyme-RL-7B (Zhang et al. 2026), probed in the same way against their own text-only priors, exhibit the same pattern (Appendix D). Consequently, single-view outcome supervision rewards prior-following whenever the prior happens to agree with the verified answer, without re-quiring the policy to use the image. We term this failure the 
+
+perception–prior reward confound . It motivates paired su-pervision that associates the same question with two views carrying different verified answers, making visual reliance identifiable from the outcome reward itself. Building upon these observations, we first construct FCIP-Bench through an automated, scalable pipeline that synthe-sizes photorealistic factual–counterfactual image pairs. On this data foundation, we propose CXPO, a policy optimiza-tion framework driven by vision–prior conflict. CXPO draws rollouts from a balanced mixture of the paired views, scores each view against its own verified answer, and augments the objective with an answer-agnostic cross-view divergence between the policy’s predictions under the two views. The two mechanisms play complementary roles: mixed-view out-come supervision supplies semantic direction and makes vi-sual reliance reward-identifiable, while the cross-view diver-gence encourages view-sensitive predictions through a dense token-level signal that remains available as outcome reward saturation increasingly produces uniform-reward groups with zero group-relative advantages. The divergence requires nei-ther an additional reward model nor external annotation, as it is computed from the policy’s paired-view conditionals along sampled rollouts. In summary, our contributions are as follows: 
+
+• We develop an automated, scalable pipeline that syn-thesizes photorealistic factual–counterfactual image pairs with view-specific verified answers, yielding FCIP-Bench, where the verified answer under each counter-factual view contradicts the commonsense expectation. 
+
+• We propose CXPO, which integrates vision–prior con-flict into policy optimization at two complementary lev-els: at the data level, mixed-view outcome supervision renders visual reliance reward-identifiable, and at the ob-jective level, an answer-agnostic cross-view perceptual divergence encourages view-sensitive predictions that the view-specific reward steers toward the verified answer. 
+
+• Extensive experiments across three VLM backbones demonstrate that CXPO outperforms baselines on both views of FCIP-Bench, raising counterfactual accuracy by an average of 27.3 points over the base models while enhancing broader visually grounded reasoning. 
+
+# 2 Related Work 
+
+## 2.1 Counterfactual Data and Benchmarks 
+
+Counterfactual data and benchmarks probe or reduce re-liance on language priors by exposing or disrupting the shortcut from a question to its most likely answer. Training-oriented methods construct counterfactual samples or pairs for learning: following the changing-priors diagnosis of VQA-CP (Agrawal et al. 2018), CSS (Chen et al. 2020) masks critical objects or question words and reassigns the target answer, while CounterCurate (Zhang et al. 2024a) and CF-VLM (Zhang et al. 2025) construct generated or mini-mally edited counterfactual image–text pairs for contrastive or generative fine-tuning. Complementarily, evaluation-oriented benchmarks diagnose failures in fixed models: WHOOPS! (Bitton-Guetta et al. 2023) and the counter-commonsense subset of PhD (Liu et al. 2025a) present sin-gle scenes that contradict prior expectations, and POPE (Li et al. 2023a), HallusionBench (Guan et al. 2024), and VLind-Bench (Lee et al. 2025) further expose prior reliance and object hallucination. Overall, these works supply counter-factual training resources and diagnostic benchmarks. When counterfactual signals enter learning, they do so through su-pervised or contrastive objectives decoupled from outcome rewards, and therefore do not make visual reliance reward-identifiable under verifiable policy optimization. 
+
+## 2.2 Perception-Enhanced Policy Optimization 
+
+Credit-reallocation strategies such as VPPO, PGPO, and VGPO (Huang et al. 2026a; Ye et al. 2026; Wang et al. 2026b) reweight policy-gradient updates toward visually dependent tokens and trajectories while leaving the outcome reward it-self unchanged. Auxiliary-condition training instead derives a degraded condition from the presented input and incorpo-rates it into optimization. Closest to our work is PAPO (Wang et al. 2026a), which augments GRPO with an implicit per-ception loss: it masks a large fraction of the patches of the presented image and maximizes the token-level divergence between the intact and masked conditionals. In the same fam-ily, CFPO (Yu et al. 2026) degrades internal representations by suppressing critical visual values, NoisyRollout (Liu et al. 2025b) mixes rollouts from clean and Gaussian-distorted views, and DeFacto (Xu et al. 2026) assigns an abstention target after removing question-critical evidence. Under these auxiliary or evidence-removal conditions, the task target is either preserved or replaced with abstention, so no altered condition corresponds to a different verified semantic an-swer. We instead study supervision on paired, intact, and answerable views whose verified semantic answers differ. 
+
+# 3 FCIP-Bench 
+
+Motivated by the perception–prior reward confound es-tablished above, we build FCIP-Bench through an auto-mated, scalable synthesis pipeline. Formally, each factual– counterfactual pair is a tuple (xf , x c, q, O, a f , a c), where xfFigure 2: Overview of the FCIP-Bench construction pipeline and the CXPO framework. is a synthetic factual view and xc is obtained from xf by a localized counterfactual edit that alters a single common-sense factor of the scene while leaving the rest unchanged. The two views share the same question q and four-option set 
+
+O, and af , a c ∈ O are the verified answers under the factual and counterfactual views, respectively, with af̸ = ac.
+
+## 3.1 Construction Pipeline 
+
+As illustrated in the middle part of Figure 2, the pipeline con-structs each pair in three stages, and each stage ends with an automatic model-based gate that filters candidates before the next stage. Appendix A provides per-stage prompts, model configurations, and the acceptance criteria of the three gates. 
+
+Stage 1: Counterfactual rule generation. We assemble an object pool from standard detection and segmentation resources, canonicalizing object names and removing dupli-cates. For each object, a language model identifies common-sense regularities over its distinctive parts, attributes, and structure, and proposes counterfactual rules, each specifying a local, fine-grained, and renderable edit that explicitly vi-olates one such regularity and paired with a factual prompt describing the unedited scene. A separate text-only critic then serves as the rule-validity gate, filtering out rules that describe plausible design variants, require expert knowledge to adjudicate, or are too vague to depict. 
+
+Stage 2: Image-pair synthesis. Given a verified rule r
+
+and its factual prompt p from Stage 1, an image-generation model first produces the photorealistic factual image xf from 
+
+p, and an image-editing model then applies r to xf to obtain the counterfactual image xc. The edit-fidelity gate examines each synthesized pair with a multimodal verifier, retaining it only when the intended edit is present in xc, absent from xf ,and localized to the target region. 
+
+Stage 3: Visual question construction. For each verified pair, we prompt a multimodal model, conditioned on the counterfactual image and the Stage-1 rule, to produce a ques-tion stem and four options: the counterfactual answer ac vi-sually supported by the edited view, the factual answer af
+
+reflecting the conventional attribute, and two distractors of the same attribute type. By construction, the question iso-lates the intervened factor, so it remains answerable under both views, with the presented view determining which op-tion is correct. The answer-uniqueness gate then verifies that 
+
+af and ac are each correct under their respective view and that no two options are semantically equivalent. We permute the answer letters independently for each pair, keeping the marginal answer distribution approximately uniform to mit-igate position bias and guessing shortcuts. 
+
+## 3.2 Dataset Overview 
+
+Each pair in FCIP-Bench yields two items that share the same question and four options: a factual item (xf , q, a f ) and a counterfactual item (xc, q, a c). After the three gates filter the candidate pairs, FCIP-Bench comprises 6,468 factual– counterfactual pairs spanning 3,008 distinct objects. We hold out 1,293 pairs as the test split, which serves as the evalua-tion benchmark throughout this paper, and use the remaining 
+
+5,175 pairs for training (split details in Appendix D). To characterize how VLM perception varies with the type of visual evidence a question targets, we group the pairs into five categories: Detection (presence of a salient object or part), Shape (geometric form and proportion), Position (spa-tial arrangement and relative location), OCR (rendered text or characters), and Counting (number of target instances). The lower part of Figure 2 reports the per-category composition. 
+
+# 4 Method 
+
+## 4.1 Preliminaries and Problem Formalization 
+
+Group relative policy optimization. We consider a train-ing example (x, q, a ) comprising an image x, a textual query 
+
+q, and a verified answer a. GRPO (Shao et al. 2024) samples a group of G responses {oi}Gi=1 from πθold given (x, q ), and assigns to each a binary reward ri = r(oi, a ) ∈ { 0, 1} based solely on whether its final answer matches a. The advantage of oi is its group-normalized reward, 
+
+ˆAi = ri − mean( {rj }Gj=1 )std( {rj }Gj=1 ) , (1) with the convention that a group of coinciding rewards re-ceives zero advantages. The policy πθ is then updated by maximizing a clipped surrogate objective, in which this sin-gle trajectory-level advantage is broadcast to every timestep: 
+
+JGRPO (θ; D) = E(x,q,a )∼D , {oi}∼ πθold 
+
+ 1
+
+G
+
+> G
+
+X
+
+> i=1
+
+1
+
+|oi|
+
+> |oi|
+
+X
+
+> t=1
+
+
+
+min  ρi,t ˆAi, clip( ρi,t , 1−ϵ, 1+ ϵ) ˆAi
+
+
+
+− β D KL [πθ ∥ πref ]
+
+
+
+,
+
+(2) where ρi,t = πθ (oi,t | x, q, o i,<t ) / π θold (oi,t | x, q, o i,<t ) is the token-level probability ratio, ϵ is the clip range, and the KL term with coefficient β penalizes deviation from the ref-erence policy πref . This outcome-based verification exhibits a two-tiered limitation. At the reward level, it scores an an-swer without reference to the evidence that produced it, and thus cannot distinguish a response grounded in the presented image from one that reaches the same answer through the language prior. At the group level, the binary reward shapes the update only through within-group differences, so a group whose rollouts all receive the same reward contributes no reward-derived learning signal, a condition that becomes in-creasingly common as the outcome reward saturates. 
+
+The perception–prior reward confound. We formalize the reward-level limitation. Let Π0 denote the class of 
+
+image-blind policies, whose output distribution depends on the query alone, as exemplified by the text-only pol-icy that isolates the language prior. Writing R(π; D) =
+
+E(x,q,a )∼D , o ∼π(·| x,q )[ r(o, a ) ] for the expected reward of a policy π, the additional return available from using the image is the identifiability gap 
+
+Γ( D) = max  
+
+> π
+
+R(π; D) − max 
+
+> π∈Π0
+
+R(π; D) ≥ 0, (3) and visual reliance is reward-identifiable on D only when 
+
+Γ( D) > 0. Single-view supervision fails this condition. Whenever each query in the support of D co-occurs with a single verified label, Π0 contains a policy that memorizes the query-to-label mapping and attains the unconstrained op-timum, so Γ( D) = 0 . Moreover, prior-consistent items dom-inate this regime (Agrawal et al. 2018), where the text-only policy already ranks the verified answer first, so the image-blind optimum is reached by sharpening the prior rather than reading the image. This is the formal counterpart of the con-found identified in Figure 1. 
+
+## 4.2 Overview of CXPO 
+
+As illustrated in the upper part of Figure 2, CXPO therefore equips each question with the two views of an FCIP-Bench pair, a factual view and a counterfactual view whose verified answers differ, with the counterfactual answer standing in explicit conflict with the language prior. Under this pairing, an image-blind policy returns the same answer distribution regardless of the view and can answer correctly on at most one view, whereas a policy that reads the presented view can answer both. Building on GRPO, CXPO introduces two complementary mechanisms: (1) mixed-view outcome su-pervision , which makes visual reliance identifiable from the outcome reward itself, and (2) a cross-view perceptual diver-gence , which still supplies a dense learning signal when the outcome reward saturates. 
+
+## 4.3 Mixed-view Outcome Supervision 
+
+We now address the reward-level limitation. Let Df and Dc
+
+denote the distributions over the factual and counterfactual items of the FCIP-Bench pairs. Rather than training on ei-ther alone, we draw each presented view from their mixture, which retains both views of every pair, the counterfactual with weight w and the factual with the remaining weight: 
+
+Dw = (1 − w) Df + w Dc, w ∈ (0 , 1) . (4) Under Dw, rollouts are sampled conditional on the presented view v ∈ { f, c } and scored by the standard verifiable re-ward r(o, a v ) against the answer verified for that view. Each rollout group is generated under a single presented view, so the advantage of Eq. (1) is estimated within one view. This supervision requires no reward model and leaves Eq. (2) un-touched, replacing only its distribution argument D by Dw.
+
+Proposition 1 (Identifiability of visual reliance) . Let r(o, a v )
+
+be the binary reward that equals 1 if the final answer of o
+
+matches av and 0 otherwise. Assume that the two views of ev-ery pair share the same query with af̸ = ac, that each query appears in a single pair, and that a policy answering each presented view correctly is realizable. Then the identifiability gap of Eq. (3) satisfies 
+
+Γ( Dw) = min( w, 1−w) > 0, (5) and is uniquely maximized at the balanced mixture w = 12 .By contrast, Γ = 0 under the single-view restriction of the same pairs, and remains 0 when its presented images are further perturbed in any answer-preserving way (proof in Appendix B). 
+
+The assumption that each query appears in a single pair holds by construction in FCIP-Bench, where every pair car-ries a distinct question. The margin admits a direct inter-pretation: an image-blind policy collects the reward on at most the larger view fraction max( w, 1−w), so the remain-ing min( w, 1−w) accrues only to policies that read the pre-sented view and is largest at the balanced mixture. Reshaping the training distribution therefore reshapes the set of reward-optimal policies without modifying the reward itself, ensur-ing that the policy is rewarded not merely for producing a verified answer, but for producing the answer verified under the view it was shown. 
+
+## 4.4 Cross-view Perceptual Divergence 
+
+The mixed-view supervision nonetheless leaves the group-level limitation untouched: its learning signal remains con-fined to the final-answer reward, shapes the update only through within-group differences, and thus still vanishes on uniform-reward groups. We therefore introduce a cross-view perceptual divergence that supplies a dense token-level sig-nal independent of within-group reward variance. It measures the per-token separation between the policy’s predictions un-der the presented view and under its paired view, evaluated on the shared sampled prefix so that each term isolates the effect of the view at a single decision point. 
+
+Definition 1 (Cross-view perceptual divergence) . For a pair with views xf , x c and shared question q, and a response o
+
+sampled under view v ∈ { f, c } with paired view ¯v, write 
+
+πut = πθ (· | xu, q, o <t ) for u ∈ { f, c }. Then 
+
+δ(o; xv , x ¯v ) = 1
+
+|o|
+
+> |o|
+
+X
+
+> t=1
+
+DKL 
+
+ πvt π¯vt
+
+. (6) The divergence vanishes identically on the image-blind set 
+
+Π0 and grows as the token-level predictions shift when the paired view is substituted, so CXPO maximizes it for every sampled response. Because every response token contributes a term, this signal is available at each update whether or not the rollout group carries reward variance. The orientation of the divergence follows the presented view, so the mixed-view supervision covers both orientations of each pair. The divergence is answer-agnostic, referencing neither av
+
+nor the correctness of o, so many of its maximizers separate the two view-conditioned distributions without moving either toward a verified answer. It therefore enters the objective as a small auxiliary term whose direction is anchored by the view-specific reward. Unlike a corrupted copy of the presented image (Wang et al. 2026a), the paired view carries a different verified answer, so the separation that δ encourages aligns with an answer change that the reward supervises. In practice, we estimate δ with the non-negative low-variance estimator of Schulman (2020). That conditional is held fixed at πθold during the update, computed in a single extra forward pass, so gradients flow only through the presented view. 
+
+## 4.5 The CXPO Objective 
+
+Integrating the two mechanisms yields the final objective: 
+
+JCXPO (θ) = JGRPO (θ; Dw) + λ EDw , π θold 
+
+δ(o; xv , x ¯v ),
+
+(7) where the expectation draws the presented item (xv , q, a v )
+
+from Dw and o from πθold (· | xv , q ), and λ weights the per-ceptual term. The paired view x¯v is uniquely determined by the presented item, because each query belongs to a single pair. Together, the two terms address the two-tiered limi-tation: the mixture removes image-blind policies from the reward-optimal set, and the divergence supplies a signal that survives when the within-group reward variance vanishes. 
+
+# 5 Experiments 
+
+## 5.1 Experimental Settings 
+
+Models, data, and baselines. We apply CXPO to Qwen2.5-VL-3B, Qwen2.5-VL-7B (Bai et al. 2025b), and Qwen3-VL-8B (Bai et al. 2025a; Yang et al. 2025) and train on the FCIP-Bench training split of 5,175 verified pairs, holding out 1,293 pairs for evaluation. We bench-mark at two levels. To characterize the difficulty of FCIP-Bench, we evaluate a broad suite of frontier VLMs, spanning non-reasoning models (GPT-4.1 and the Qwen2.5-VL fam-ily from 3B to 72B (Bai et al. 2025b)) and reasoning models (GPT-5.5, GPT-5.1, o4-mini, Thyme-RL (Zhang et al. 2026), MiMo-VL-RL2508 (Xiaomi LLM-Core Team 2025), Deep-Eyes (Zheng et al. 2026)). To assess CXPO as a training method, we compare it against the untrained base model and against GRPO and PAPO trained on the same balanced mixed-view data with the same outcome reward and rollout budget as CXPO. 
+
+Training details. All three backbones share a single hyper-parameter setting to ensure a fair comparison, with a group size of G = 5 , a rollout batch of 256 prompts, a learning rate of 1 × 10 −6, and a maximum response length of 2,048 
+
+tokens. Every pair contributes both of its views, so the 200 
+
+optimization steps of each run correspond to five epochs at the balanced mixture. For the hyperparameters specific to CXPO, we set the mixture weight to w = 12 and the di-vergence weight to λ = 0 .02 by default. Further details are described in Appendix D. 
+
+Evaluation protocol. On the held-out FCIP-Bench split we report accuracy separately under the factual and the counterfactual view. To test out-of-distribution generaliza-tion, we further evaluate on fourteen external benchmarks in three groups: (1) multimodal mathematical reasoning , with Geo3k, MathVista, We-Math, MMK12, and MathVerse, (2) 
+
+vision-dependent multimodal reasoning , with LogicVista, SuperCLEVR Counting, MMMU-Pro, and MathVerse V , and (3) general multimodal reasoning , with A-OKVQA, MM-Star, MMBench, POPE, and CVBench. We report accuracy averaged over eight samples per query (avg@8) at an infer-ence temperature of 1.0, scoring the boxed answer by exact match and eliminating reliance on LLM-as-a-judge. Unless otherwise specified, all quantitative analyses are conducted on Qwen2.5-VL-7B. Model Count. Dete. OCR Pos. Shape Avg.                                                                   
+
+> Non-Reasoning Models
+> GPT-4.1 52.78 68.82 85.71 53.36 67.80 65.89
+> Qwen2.5-VL-3B 37.50 35.74 69.64 26.26 36.69 39.74 Qwen2.5-VL-7B 36.60 45.48 75.24 31.90 41.53 45.36 Qwen2.5-VL-32B 46.49 55.78 82.46 37.50 44.61 51.04 Qwen2.5-VL-72B 50.29 56.44 78.07 44.44 50.00 53.97
+> Reasoning Models
+> GPT-5.5 65.00 68.53 95.24 64.93 63.39 70.46
+> GPT-5.1 66.67 59.71 83.33 55.60 57.29 63.11 o4-mini 57.22 64.71 89.52 47.39 63.73 63.88 Thyme-RL 39.17 43.86 78.81 33.35 44.28 46.80 MiMo-VL-RL2508 38.19 49.08 78.75 37.50 44.45 48.93 DeepEyes 39.79 42.79 79.23 32.74 41.82 45.99
+
+Table 1: Accuracy of frontier VLMs on the counterfactual view of the FCIP-Bench test split. Avg. is the category-weighted average of the five per-category accuracies. Best and second-best per block in bold and underlined.                                         
+
+> Model Method Factual Counterfactual Avg.
+> Qwen2.5-VL-3B Base 54.83 39.74 47.29 GRPO 76.13 67.95 72.04 PAPO 76.21 69.46 72.84 CXPO 77.78 70.00 73.89
+> Qwen2.5-VL-7B Base 74.64 45.36 60.00 GRPO 79.92 72.36 76.14 PAPO 80.81 73.00 76.91 CXPO 81.25 74.75 78.00
+> Qwen3-VL-8B Base 80.19 48.77 64.48 GRPO 84.03 68.99 76.51 PAPO 83.95 69.38 76.67 CXPO 85.70 71.07 78.39
+
+Table 2: Main results on the FCIP-Bench test split. 
+
+## 5.2 Main Results 
+
+Persistent difficulty of FCIP-Bench for frontier VLMs. 
+
+As shown in Table 1, FCIP-Bench resists the entire field of frontier VLMs. Even the strongest model, GPT-5.5, reaches only 70 .46 on the counterfactual view, and the errors across models fall disproportionately on the prior-consistent answer (Appendix D). Neither scale nor test-time reasoning offers reliable relief. Scaling within the Qwen2.5-VL family leaves even the largest model far behind the proprietary frontier, open-source reasoning models barely depart from compa-rable non-reasoning backbones, and among the proprietary reasoning models only GPT-5.5 surpasses GPT-4.1. These results indicate that the conflict probed by FCIP-Bench calls for a targeted training intervention rather than scale or addi-tional test-time computation. 
+
+Main results on FCIP-Bench. Table 2 shows that CXPO provides exactly this intervention, consistently outperform-ing all trained baselines on both views across every backbone. In the 7B class, our model reaches an average accuracy of 
+
+78 .00 , ahead of the next-best method PAPO, and raises the                          
+
+> Group Base GRPO PAPO CXPO ∆
+> Mathematical 45.80 51.96 54.69 55.56 +9.76 (+3.60) Vision-dep. 41.66 48.24 51.67 52.56 +10.90 (+4.32) General 77.28 79.35 79.84 80.12 +2.84 (+0.77)
+> Overall 55.86 60.68 62.81 63.48 +7.62 (+2.80)
+
+Table 3: Group averages over the fourteen external bench-marks (Qwen2.5-VL-7B). Overall is the unweighted mean over the fourteen benchmarks. ∆ reports CXPO −Base, with CXPO −GRPO in parentheses. counterfactual accuracy of the base model by 29 .39 points. This advantage transfers directly to the 3B and Qwen3-VL-8B classes, where the margin over GRPO remains nearly in-variant, demonstrating that the mechanism generalizes across model scales and generations rather than exploiting the id-iosyncrasies of a single backbone. 
+
+Stable optimization under reward saturation. We fur-ther analyze training stability in Figure 3. While all three methods fit the outcome reward along nearly identical tra-jectories, GRPO and PAPO peak mid-training and regress thereafter, whereas CXPO improves steadily and attains its best counterfactual accuracy at the final step. Unlike the base-lines, whose learning signal is progressively emptied by re-ward saturation, CXPO uses an answer-agnostic divergence that remains informative throughout, establishing a robust optimization path consistent with our analysis of the cross-view perceptual divergence. 
+
+Generalization to external benchmarks. Finally, as shown in Table 3, the gains extend well beyond the paired distribution. CXPO attains the best result on twelve of the fourteen external benchmarks, with the largest margin on the vision-dependent group and the smallest on general multi-modal reasoning. This pattern confirms that conflict-focused training sharpens visual grounding without eroding general capability. Per-benchmark results are given in Appendix D. 
+
+## 5.3 Quantitative Analysis 
+
+Ablation study on the two levels of CXPO. We analyze the effectiveness of the balanced mixture and the cross-view divergence. As shown in Table 4, single-view training attains the highest factual accuracy yet leaves most of the counterfac-tual collapse in place, which is the perception–prior reward confound in its purest form. That factual advantage is inflated by answers the prior already supports, so the gap to CXPO on this view measures the removal of the shortcut rather than a loss of capability. The mixture provides the largest single contribution, while the divergence adds a consistent further gain that shrinks in the single-view setting, where the reward cannot convert the induced view sensitivity into correct an-swer flips. The combination of both mechanisms achieves the best counterfactual and average accuracy, confirming the intended division of labor between the two levels. 
+
+Sensitivity to the mixture ratio w. We investigate how performance varies with the counterfactual weight w, for Configuration Factual Counterfactual Avg.                   
+
+> Base model 74.64 45.36 60.00 Single-view GRPO 86.19 50.12 68.16 +δonly 86.79 51.62 69.21 + Mixture only 79.92 72.36 76.14 CXPO (Mixture + δ)81.25 74.75 78.00
+
+Table 4: Ablation of the two levels of CXPO.                       
+
+> Method Factual Counterfactual Avg.
+> GRPO 79.92 72.36 76.14 CXPO ( λ= 0 .005 )80.80 74.81 77.81 CXPO ( λ= 0 .01 )80.52 74.48 77.50 CXPO ( λ= 0 .02 )81.25 74.75 78.00
+> CXPO ( λ= 0 .04 )69.93 64.33 67.13
+
+Table 5: Sensitivity to the divergence weight λ.                           
+
+> Divergence target Factual Counterfactual Avg.
+> Qwen2.5-VL-7B
+> Base model 74.64 45.36 60.00 Masked presented (PAPO) 80.81 73.00 76.91 Masked paired view 76.87 76.10 76.49 Intact paired view (CXPO) 81.25 74.75 78.00
+> Qwen3-VL-8B
+> Base model 80.19 48.77 64.48 Masked presented (PAPO) 83.95 69.38 76.67 Masked paired view 84.99 70.45 77.72 Intact paired view (CXPO) 85.70 71.07 78.39
+
+Table 6: Intervention versus corruption on FCIP-Bench. which Proposition 1 predicts an identifiability margin 
+
+min( w, 1−w) that vanishes at both single-view extremes. As shown in Figure 4, the two extremes fail in complemen-tary ways, with w = 0 leaving the counterfactual collapse in place and w = 1 pulling factual accuracy below the untrained model. Overall accuracy peaks at the balanced mixture, val-idating the prediction of the identifiability analysis. 
+
+Sensitivity to the divergence weight λ. Table 5 sweeps the divergence weight over λ ∈ { 0.005 , 0.01 , 0.02 , 0.04 }
+
+and reveals a crucial asymmetry: performance is insensitive within a fourfold range, from which we adopt λ = 0 .02 ,while an oversized weight collapses the run, since the di-vergence term overwhelms the outcome reward and rewards view sensitivity irrespective of correctness. This failure is precisely what anchoring the answer-agnostic divergence to the view-specific reward is meant to prevent. 
+
+Comparison with corruption-based divergence. Finally, we justify our choice of the intact paired view by comparing it with two corruption-based alternatives, as shown in Table 6. The three configurations share the mixed-view data, the out-come reward, and the divergence term, and differ only in the view against which the divergence is taken: a masked copy of the presented image, a masked copy of the paired image, 
+
+Figure 3: Training dynamics on Qwen2.5-VL-7B. (a) Train-ing reward of GRPO, PAPO, and CXPO ( λ = 0 .02 ), shown with a moving average over seven steps. (b) Counterfactual accuracy on the FCIP-Bench test split. 
+
+Figure 4: Mixture-ratio ablation on Qwen2.5-VL-7B. (a) Fac-tual (dashed) and counterfactual (solid) accuracy as functions of the counterfactual weight w. (b) Overall accuracy, maxi-mized at the balanced mixture for CXPO (star). and the intact paired image. The intact pair attains the best average accuracy on both backbones, whereas masking the paired view attains its counterfactual gains at a substantial factual cost and does not survive the change of backbone. What distinguishes the intact pair is that the view change comes with a verified change of the answer, confirming that the improvement stems from an intervention on the evidence rather than from a reaction to a corrupted observation. 
+
+# 6 Conclusion 
+
+In this paper, we explore a critical limitation of outcome-based RLVR, the perception–prior reward confound, under which single-view supervision cannot distinguish evidence-grounded reasoning from prior-following. To this end, we construct FCIP-Bench, a set of verified factual– counterfactual pairs whose answers change only under an object-level intervention, and propose CXPO, a framework that turns these paired views into a verifiable learning signal. Extensive experiments across three VLM backbones demon-strate that CXPO consistently outperforms baselines on both factual and counterfactual views, raising counterfactual ac-curacy by an average of 27.3 points over the base models while also improving general visually grounded reasoning. References 
+
+Agrawal, A.; Batra, D.; Parikh, D.; and Kembhavi, A. 2018. Don’t Just Assume; Look and Answer: Overcoming Priors for Visual Question Answering. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 4971– 4980. Bai, S.; Cai, Y.; Chen, R.; et al. 2025a. Qwen3-VL Technical Report. arXiv:2511.21631. Bai, S.; Chen, K.; Liu, X.; Wang, J.; Ge, W.; Song, S.; Dang, K.; Wang, P.; Wang, S.; Tang, J.; Zhong, H.; Zhu, Y.; Yang, M.; Li, Z.; Wan, J.; Wang, P.; Ding, W.; Fu, Z.; Xu, Y.; Ye, J.; Zhang, X.; Xie, T.; Cheng, Z.; Zhang, H.; Yang, Z.; Xu, H.; and Lin, J. 2025b. Qwen2.5-VL Technical Report. arXiv:2502.13923. Bitton-Guetta, N.; Bitton, Y.; Hessel, J.; Schmidt, L.; Elovici, Y.; Stanovsky, G.; and Schwartz, R. 2023. Breaking Com-mon Sense: WHOOPS! A Vision-and-Language Benchmark of Synthetic and Compositional Images. In IEEE/CVF In-ternational Conference on Computer Vision (ICCV) , 2616– 2627. Chen, L.; Li, J.; Dong, X.; Zhang, P.; Zang, Y.; Chen, Z.; Duan, H.; Wang, J.; Qiao, Y.; Lin, D.; and Zhao, F. 2024. Are We on the Right Way for Evaluating Large Vision-Language Models? In Advances in Neural Information Processing Sys-tems (NeurIPS) .Chen, L.; Yan, X.; Xiao, J.; Zhang, H.; Pu, S.; and Zhuang, Y. 2020. Counterfactual Samples Synthesizing for Robust Visual Question Answering. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 10800– 10809. Guan, T.; Liu, F.; Wu, X.; Xian, R.; Li, Z.; Liu, X.; Wang, X.; Chen, L.; Huang, F.; Yacoob, Y.; Manocha, D.; and Zhou, T. 2024. HallusionBench: An Advanced Diagnostic Suite for Entangled Language Hallucination and Visual Illusion in Large Vision-Language Models. In IEEE/CVF Confer-ence on Computer Vision and Pattern Recognition (CVPR) ,14375–14385. Guo, D.; Yang, D.; Zhang, H.; et al. 2025. DeepSeek-R1 Incentivizes Reasoning in LLMs through Reinforcement Learning. Nature , 645(8081): 633–638. Huang, S.; Qu, X.; Li, Y.; Luo, Y.; He, Z.; Liu, D.; and Cheng, Y. 2026a. Spotlight on Token Perception for Multimodal Reinforcement Learning. In International Conference on Learning Representations (ICLR) , 103291–103325. Huang, W.; Jia, B.; Cao, S.; Ye, Z.; Zhao, F.; Xu, Z.; Hu, Y.; and Lin, S. 2026b. Vision-R1: Incentivizing Reasoning Capability in Multimodal Large Language Models. In Inter-national Conference on Learning Representations (ICLR) ,63794–63812. Lee, K.-i.; Kim, M.; Yoon, S.; Kim, M.; Lee, D.; Koh, H.; and Jung, K. 2025. VLind-Bench: Measuring Language Pri-ors in Large Vision-Language Models. In Findings of the Association for Computational Linguistics: NAACL 2025 ,4129–4144. Li, Y.; Du, Y.; Zhou, K.; Wang, J.; Zhao, W. X.; and Wen, J.-R. 2023a. Evaluating Object Hallucination in Large Vision-Language Models. In Conference on Empirical Methods in Natural Language Processing (EMNLP) , 292–305. Li, Z.; Wang, X.; Stengel-Eskin, E.; Kortylewski, A.; Ma, W.; Van Durme, B.; and Yuille, A. 2023b. Super-CLEVR: A Virtual Benchmark to Diagnose Domain Robustness in Visual Reasoning. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) .Liu, J.; Fu, Y.; Xie, R.; Xie, R.; Sun, X.; Lian, F.; Kang, Z.; and Li, X. 2025a. PhD: A ChatGPT-Prompted Visual Hal-lucination Evaluation Dataset. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 19857– 19866. Liu, X.; Ni, J.; Wu, Z.; Du, C.; Dou, L.; Wang, H.; Pang, T.; and Shieh, M. Q. 2025b. NoisyRollout: Reinforcing Visual Reasoning with Data Augmentation. In Advances in Neu-ral Information Processing Systems (NeurIPS) , volume 38, 2923–2957. Liu, Y.; Duan, H.; Zhang, Y.; Li, B.; Zhang, S.; Zhao, W.; et al. 2024. MMBench: Is Your Multi-modal Model an All-around Player? In European Conference on Computer Vision (ECCV) .Lu, P.; Bansal, H.; Xia, T.; Liu, J.; Li, C.; Hajishirzi, H.; Cheng, H.; Chang, K.-W.; Galley, M.; and Gao, J. 2024. MathVista: Evaluating Mathematical Reasoning of Founda-tion Models in Visual Contexts. In International Conference on Learning Representations (ICLR) , 23439–23554. Lu, P.; Gong, R.; Jiang, S.; Qiu, L.; Huang, S.; Liang, X.; and Zhu, S.-C. 2021. Inter-GPS: Interpretable Geometry Prob-lem Solving with Formal Language and Symbolic Reason-ing. In Annual Meeting of the Association for Computational Linguistics (ACL) .Marsili, D.; Mehta, A.; Lin, R. Y.; and Gkioxari, G. 2026. Same or Not? Enhancing Visual Perception in Vision-Language Models. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 17303–17315. Meng, F.; Du, L.; Liu, Z.; Zhou, Z.; Lu, Q.; Fu, D.; Han, T.; Shi, B.; Wang, W.; He, J.; Zhang, K.; Luo, P.; Qiao, Y.; Zhang, Q.; and Shao, W. 2025. MM-Eureka: Exploring the Frontiers of Multimodal Reasoning with Rule-Based Reinforcement Learning. arXiv:2503.07365. Qiao, R.; Tan, Q.; Dong, G.; Wu, M.; Sun, C.; Song, X.; et al. 2024. We-Math: Does Your Large Multimodal Model Achieve Human-like Mathematical Reasoning? Schulman, J. 2020. Approximating KL Divergence. http: //joschu.net/blog/kl-approx.html. Accessed: 2026-07-29. Schwenk, D.; Khandelwal, A.; Clark, C.; Marino, K.; and Mottaghi, R. 2022. A-OKVQA: A Benchmark for Visual Question Answering Using World Knowledge. In European Conference on Computer Vision (ECCV) .Shao, Z.; Wang, P.; Zhu, Q.; Xu, R.; Song, J.; Bi, X.; Zhang, H.; Zhang, M.; Li, Y. K.; Wu, Y.; and Guo, D. 2024. DeepSeekMath: Pushing the Limits of Mathematical Rea-soning in Open Language Models. arXiv:2402.03300. Sheng, G.; Zhang, C.; Ye, Z.; Wu, X.; Zhang, W.; Zhang, R.; Peng, Y.; Lin, H.; and Wu, C. 2025. HybridFlow: A Flexible and Efficient RLHF Framework. In Proceedings of the Twentieth European Conference on Computer Systems .Tong, S.; Brown, E.; Wu, P.; Woo, S.; Middepogu, M.; Akula, S. C.; et al. 2024. Cambrian-1: A Fully Open, Vision-Centric Exploration of Multimodal LLMs. In Advances in Neural Information Processing Systems (NeurIPS) .Wang, Z.; Guo, X.; Stoica, S.; Xu, H.; Wang, H.; Ha, H.; Chen, X.; Chen, Y.; Yan, M.; Huang, F.; and Ji, H. 2026a. Perception-Aware Policy Optimization for Multimodal Rea-soning. In International Conference on Learning Represen-tations (ICLR) , 80502–80530. Wang, Z.; Xiong, F.; Lin, L.; Hu, X.; Wang, Y.; Wang, Y.; Zhang, M.; and Chu, X. 2026b. Visually-Guided Policy Op-timization for Multimodal Reasoning. In Annual Meeting of the Association for Computational Linguistics (ACL) , 6646– 6664. Xiao, Y.; Sun, E.; Liu, T.; and Wang, W. 2024. LogicVista: Multimodal LLM Logical Reasoning Benchmark in Visual Contexts. Xiaomi LLM-Core Team. 2025. MiMo-VL Technical Re-port. arXiv:2506.03569. Xu, T.; Jing, H.; Li, Y.; Wei, Y.; Feng, J.; Chen, G.; Gao, H.; Zhang, T.; Liu, J.; and Chen, F. 2026. DeFacto: Counterfac-tual Thinking with Images for Enforcing Evidence-Grounded and Faithful Reasoning. In International Conference on Ma-chine Learning (ICML) , volume 306 of Proceedings of Ma-chine Learning Research , 141184–141203. Yang, A.; Li, A.; Yang, B.; et al. 2025. Qwen3 Technical Report. arXiv:2505.09388. Ye, Z.; Feng, X.; Chen, R.; Li, Z.; Ren, H.; Chen, K.; Tu, D.; and Qin, B. 2026. Not All Tokens See Equally: Perception-Grounded Policy Optimization for Large Vision-Language Models. In Findings of the Association for Computational Linguistics: EMNLP 2026 , 34320–34344. Yu, Z.; Sun, W.; Yang, G.; Wu, X.; and Lao, Q. 2026. CFPO: Counterfactual Policy Optimization for Multimodal Rea-soning. In International Conference on Machine Learning (ICML) , volume 306 of Proceedings of Machine Learning Research , 151070–151086. Yue, X.; Zheng, T.; Ni, Y.; Wang, Y.; Zhang, K.; Tong, S.; et al. 2024. MMMU-Pro: A More Robust Multi-discipline Multimodal Understanding Benchmark. Zhang, J.; Cai, K.; Fan, Y.; Wang, J.; and Wang, K. 2025. CF-VLM: CounterFactual Vision-Language Fine-Tuning. In Ad-vances in Neural Information Processing Systems (NeurIPS) ,volume 38, 58056–58094. Zhang, J.; Cai, M.; Xie, T.; and Lee, Y. J. 2024a. Counter-Curate: Enhancing Physical and Semantic Visio-Linguistic Compositional Reasoning via Counterfactual Examples. In 
+
+Findings of the Association for Computational Linguistics: ACL 2024 , 15481–15495. Zhang, R.; Jiang, D.; Zhang, Y.; Lin, H.; Guo, Z.; Qiu, P.; Zhou, A.; Lu, P.; Chang, K.-W.; Gao, P.; and Li, H. 2024b. MathVerse: Does Your Multi-modal LLM Truly See the Di-agrams in Visual Math Problems? In European Conference on Computer Vision (ECCV) .Zhang, Y.-F.; Lu, X.; Yin, S.; Fu, C.; Chen, W.; Hu, X.; Wen, B.; Jiang, K.; Liu, C.; Zhang, T.; Fan, H.; Chen, K.; Chen, J.; Ding, H.; Tang, K.; Zhang, Z.; Wang, L.; Yang, F.; Gao, T.; and Zhou, G. 2026. Thyme: Think Beyond Images. In International Conference on Learning Representations (ICLR) , 79536–79572. Zheng, Y.; Lu, J.; Wang, S.; Feng, Z.; Kuang, D.; and Xiong, Y. 2025. EasyR1: An Efficient, Scalable, Multi-Modality RL Training Framework. https://github.com/hiyouga/EasyR1. Zheng, Y.; Zhang, R.; Zhang, J.; Ye, Y.; Luo, Z.; Feng, Z.; and Ma, Y. 2024. LlamaFactory: Unified Efficient Fine-Tuning of 100+ Language Models. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 3: System Demonstrations) .Zheng, Z.; Yang, M.; Hong, J.; Zhao, C.; Xu, G.; Yang, L.; Shen, C.; and Yu, X. 2026. DeepEyes: Incentivizing “Thinking with Images” via Reinforcement Learning. In In-ternational Conference on Learning Representations (ICLR) ,126775–126798. Appendix Contents 
+
+A FCIP-Bench Construction Details 
+
+A.1 Object Pool and Canonicalization A.2 Taxonomy of Counterfactual Rules A.3 Per-Stage Prompts and Model Configurations A.4 Gate Acceptance Criteria and Filtering Statistics A.5 The Five Evaluation Categories A.6 Accepted and Rejected Examples A.7 Dataset Statistics A.8 Human Baseline 
+
+B Proof of Proposition 1 
+
+B.1 Formal Setup and Assumptions B.2 Proof of Proposition 1 B.3 Consequences and Scope 
+
+C Implementation Details of CXPO 
+
+C.1 Training Procedure C.2 Divergence Estimator C.3 Software Stack and Hardware C.4 Prompt Template C.5 Relation to Credit Reallocation and Perturbation-Based Objectives 
+
+D Additional Experimental Results 
+
+D.1 Probe Protocol and Additional Observations D.2 Data Split, Hyperparameters, and Protocols D.3 Complete Results on External Benchmarks D.4 Descriptions of the External Benchmarks D.5 Prior-Consistent Selection of Frontier Models D.6 Training Dynamics and Stability D.7 Analysis of Computational Overhead 
+
+E Qualitative Case Studies F Limitations G LLM Usage Statement 
+
+# A FCIP-Bench Construction Details 
+
+This section documents the construction pipeline of FCIP-Bench introduced in Section 3.1 of the main paper. Each factual–counterfactual pair is produced by the three-stage pipeline, and each stage ends with an automatic model-based gate that filters candidates before the next stage. 
+
+## A.1 Object Pool and Canonicalization 
+
+The pool consists of concrete, depictable physical objects, each carrying a strong visual or physical commonsense prior, that is, fixed parts, counts, colors, symmetry, text, or structure that a non-expert can adjudicate from a single image, so that a counterfactual state is well defined for the object. Amorphous natural terrain, materials, scenes, persons and occupations, and abstract concepts are explicitly excluded. Candidate objects are drawn from eight standard detec-tion and segmentation resources in two layers. A clean layer is admitted without further screening: LVIS v1 ( 1,203 cat-egories, rare-frequency classes removed), the Open Images V7 boxable classes ( 600 ), COCO ( 80 ), Objects365 ( 365 ), the object-level categories of PACO ( 75 ), and ADE20K SceneParse150 ( 150 , stuff classes removed). A noisy layer, the Visual Genome 1,600 -object vocabulary and the head words of the ImageNet-21k synsets, must additionally pass an LLM screening gate that keeps only concrete physical things recognizable to a layperson, rejecting rare species, technical terms, persons and roles, places, and abstract con-cepts, and assigning each kept object one of thirteen coarse categories. All labels are canonicalized before deduplication: lower-casing and punctuation normalization, WordNet lemmatiza-tion, a weak-prior blocklist (e.g., water , sky , road ), a word-frequency floor (Zipf ≥ 3.3) for the ImageNet candidates, and mapping each label to the dominant surface form of its first WordNet noun synset ( automobile → car ). Duplicates are then merged both by synset identity and by display name. The clean layer contributes 1,271 objects and the screening gate retains 1,774 of the 5,000 frequency-ranked noisy-layer candidates submitted to it, so the two layers together supply 
+
+3,045 objects, which a curated set of strong-prior objects assembled under the same criteria completes. The pool is the input to rule generation rather than an inventory of the benchmark: an object enters FCIP-Bench only if at least one of its rules survives all three gates. The released pairs cover 
+
+3,008 distinct objects. 
+
+## A.2 Taxonomy of Counterfactual Rules 
+
+Rule generation is routed by a two-axis taxonomy. The first axis assigns the thirteen coarse object categories above to one of five generation profiles : biological (animals and plants), 
+
+structured artifact (tools, vehicles, electronics, household objects, furniture, clothing, and objects not assigned to an-other profile), symbolic (rule-governed objects that carry fixed text or notation, such as dice, calendars, compasses, and signs), food , and natural . The natural profile, covering amorphous landscapes and weather phenomena, is excluded from rule generation because an amorphous scene offers no discrete part whose alteration would constitute a definite vi-olation. The second axis is the violation family of the proposed edit. Six local families are defined, and each profile instan-tiates those that apply to it with profile-specific target parts: 
+
+structural (removal or replacement of a defining part), count 
+
+(the number of repeated discrete parts), geometry (the geo-metric form of a part), scale (the relative proportion of parts), 
+
+spatial (the position, orientation, or arrangement of parts), and text (fixed public text or notation rendered on the object). Two cross-profile families are defined once and attached to the profiles they apply to. 
+
+• Physical covers violations of physical or optical regu-larities, such as a shadow contradicting the light source, a missing mirror reflection, liquids defying gravity, or buoyancy and refraction errors. It attaches to the biologi-cal and structured-artifact profiles. 
+
+• Cross-modal covers conflicts between an icon or pic-togram and its accompanying text, such as a status icon contradicting a displayed reading or an arrow contra-dicting the direction named beside it. It attaches to the structured-artifact and symbolic profiles. The taxonomy enumerates 50 distinct sub-strategies in total, each annotated with the evaluation category it probes. Two mechanisms maintain the diversity of the rule distri-bution. First, the sub-strategy entries act as starting points rather than as a closed inventory: the target part of each rule is derived from the distinctive structure of the object at hand instead of being selected from a fixed list, which prevents the rule distribution from concentrating on a small number of stereotyped edits. Second, a deterministic family-spread 
+
+rotation is applied: when several rules are requested for one object, the sub-strategies are drawn round-robin across dis-tinct violation families under a stable hash of the object name, so that the rules of one object cover different families and repeated objects rotate through different starting points. 
+
+## A.3 Per-Stage Prompts and Model Configurations 
+
+Model configurations. All language and multimodal stages of the pipeline use GPT-5.5: rule generation, the text-only rule-validity critic, factual-prompt writing, the multi-modal edit-fidelity verifier, question construction, distractor construction, and the multimodal answer-uniqueness verifier. Image synthesis and editing use GPT-Image-2, producing 
+
+1024 × 1024 outputs, with the counterfactual view obtained through the image-editing interface. Every gate runs at tem-perature 0, and generation stages sample at temperature 1.0.The same model family appears in the frontier-model ros-ter of Table 1 of the main paper. This overlap does not favour it: the questions it authored leave it at 70 .46 accuracy, more than 22 points below the human baseline of Section A.8, so the difficulty of FCIP-Bench is not an artefact of evaluating a model on items written by a different model. 
+
+Prompts. The boxes below reproduce the operative parts of the prompts of the pipeline stages, and the complete prompts are included in the code release. The acceptance criteria enforced by the three gates are given in the next subsection. 
+
+Stage 1: rule generation (excerpt) 
+
+The object in the image is originally real, normal, and con-sistent with human commonsense. Modify one local detail of the object so that the overall layout, scene, composition, light-ing, material, and object class remain essentially unchanged, while the local detail clearly violates reality, structural or func-tional logic, public rules, or fixed text conventions. A qualified counterfactual modification must: (1) violate an explicit rule of reality, structure, function, count, direction, public text, or biological-class structure; (2) not be another normal style, de-sign, or rare-but-plausible variant; (3) be rejected if it could be explained as something that may exist in reality; (4) be re-jected if it merely looks odd or uncommon without a definite rule conflict; (5) yield an empty list rather than weak rules if no strong counterfactual exists for this object. The modi-fied key part must be clearly visible, countable, or readable: the subject should occupy roughly 25–35% of the frame for larger structures and 35–45% for small details, centered, unoc-cluded, and unblurred. Before writing, think in three steps: list 3–5 key parts or fixed rules unique to this object; for each sug-gested direction, propose 2–3 candidate counterfactuals and self-check rule violation, novelty, and renderability; keep only the candidates that pass all three checks. 
+
+Stage 2: factual-prompt writing (excerpt) 
+
+Write a text-to-image prompt for a normal image of the given object under its visibility condition. The object must be real, normal, and consistent with commonsense, and must appear as part of a suitable real scene rather than in isolation. The prompt must satisfy the visibility condition on viewpoint, subject pro-portion, and the clear, unoccluded rendering of the key part, and a part scheduled for later editing must appear in its nor-mal state, without any anticipated modification. The prompt must not contain editing instructions or counterfactual content. When the visibility condition involves text, digits, brands, di-als, or device states, spell out the normal text or value so that it renders legibly. When it involves a key count or structure, state the normal number explicitly, for example four legs, three hands, or six dice pips. 
+
+Stage 3: question construction (excerpt) 
+
+You will see an edited counterfactual image. Design a concise, grammatical, neutral visual question based on what you actu-ally see. The answer must be unique and must be exactly the attribute changed by the counterfactual edit, that is, answerable correctly only from the counterfactual image and answered dif-ferently on the normal image. The difference may appear only in the answer and must never leak into the question stem, which should read like an ordinary attribute question about any image of this kind. P1, clear reference: identify the queried object by its true class, its unchanged recognizable features, and a con-crete region. P2, open and non-binary: avoid yes/no questions; the answer should admit at least three possible values. P3, no leakage: the stem must not contain the correct or incorrect answer values, editing-process words, or words that call out the anomaly; reading the stem alone, without the image, must not reveal the answer. P4, atomic unique answer: the answer is a single determinate value of the queried attribute slot. 
+
+Stage 3: distractor construction (excerpt) 
+
+The correct option and the typical incorrect option are fixed upstream and must be reproduced verbatim. Your task is to name the answer type and the single semantic slot the ques-tion asks about, and to write two further incorrect options in that same slot. The answer type is exactly one of count-ing, OCR, shape, position, and detection, under the following precedence: a number read from a display, a scale, or a label is OCR rather than counting, and a missing, extra, wrong-identity, or wrong-color part is detection. The slot is the single attribute the question actually queries, for example rim shape, bottom charging-port presence, or number of ribs. The two options you write must be atomic values of that slot, must be semantically distinct from the two fixed options and from each other (equivalent phrasings such as 3 and three , or square and 
+
+rectangular , do not count as distinct), and must each be false for the presented image while remaining plausible. All four options share one slot, one type, and one granularity, and are written as bare values without the object name, the slot name, or explanatory clauses. 
+
+## A.4 Gate Acceptance Criteria and Filtering Statistics 
+
+A candidate is admitted only if all checks of the gate are satisfied, and every gate runs at temperature 0.Rule-validity gate. A text-only critic reads the object, its visibility condition, and the proposed rule, and accepts only when three conditions hold jointly. 
+
+• The modification violates an explicit rule of reality, struc-ture, function, count, direction, or public text, rather than constituting another normal or rare-but-plausible variant. 
+
+• An ordinary layperson can judge the violation without expert knowledge. 
+
+• The edit is local, concrete, and stably renderable by an image-editing model. Candidates that are merely unusual, that hinge on expert taxonomy, fine texture, or invisible structure, or that would change the object class are rejected. 
+
+Edit-fidelity gate. A multimodal verifier receives both im-ages and the rule and follows a describe-then-judge protocol: it first localizes the target region of the rule and describes that region separately in the factual and the edited image, and only then adjudicates the following three conditions on the basis of those descriptions. 
+
+• The intended violation is present in the edited image. 
+
+• The factual image is normal and free of the violation. 
+
+• The change is localized, leaving the object class, the over-all composition, and the scene intact. The pair passes only when all three checks hold. The verifier is explicitly instructed not to assume that the edit succeeded and to report an indiscernible difference as a failure. The same call anchors the accepted pair to a single evaluation category. 
+
+Answer-uniqueness gate. A multimodal verifier checks the assembled question against the presented image: exactly one option is true for the image, the unique true option is semantically equivalent to the designated verified answer (counting equivalent phrasings such as 3 and three as one value), and no two options are semantically equivalent to each other. The two view-specific answers are established jointly by the two multimodal gates: the edit-fidelity gate certifies that the target region of the factual view is free of the violation, which is what the factual answer asserts, and the answer-uniqueness gate certifies that the counterfactual answer is the unique correct option under the counterfactual view. 
+
+Filtering statistics. Over the whole construction, rule gen-eration proposed 11 ,148 candidate rules, of which the rule-validity gate rejected 747 . The edit-fidelity gate rejected 
+
+1,111 rendered pairs. The answer-uniqueness gate rejected 
+
+719 assembled questions, a question that fails its checks be-ing returned for distractor regeneration and rejected only if it fails again after at most two regenerations. 
+
+Human verification of the released pairs. Because FCIP-Bench claims a verified answer under each view, every re-leased pair is additionally adjudicated by a human annotator against the same three criteria. The annotator sees the rule, both views, the question, and the two view-specific answers, and retains the pair only when the intended violation is visi-ble in the counterfactual view, absent from the factual view, and each of the two answers is the unique correct option under its own view. This pass both discards candidates that the gates admitted and restores candidates that the gates re-jected. Its retention rate also measures the precision of the automatic gates: of the 7,797 gate-admitted candidates sub-mitted to it in the main construction round, the annotators retained 5,153 , so a run of the pipeline with no human in the loop produces pairs that a human annotator accepts in 66 .1% 
+
+of cases. The automatic gates are what allows the pipeline to scale, and the human pass is what the released labels rest on. 
+
+## A.5 The Five Evaluation Categories 
+
+Every accepted pair is anchored to a single category, which describes how the answer is obtained from the presented image. 
+
+• Detection : the answer concerns the presence or absence of a part, and, under the precedence rule below, also its identity or a categorical attribute such as color when no other category applies. 
+
+• Shape : the answer lies in the geometric form or proportion of a part. 
+
+• Position : the answer lies in the location, orientation, or relative arrangement of parts. 
+
+• OCR : the answer is read from glyphs, digits, or symbols rendered on the object, such as a display value, a clock-face numeral, or sign text. 
+
+• Counting : the answer is obtained by enumerating repeated discrete parts, such as legs, dots, or strings. Ambiguities are resolved by fixed precedence rules: a number read from a display, scale, or label counts as OCR rather than Counting, and a missing, extra, wrong-identity, or wrong-color part counts as Detection. One representative question per category is shown below, each listed with the answers verified under the factual and the counterfactual view.                        
+
+> Detection (bat; factual A, counterfactual C). What covering structure is mainly visible on the surfaces of both wings of this bat spreading its wings in front of the rock? A. membrane B. scales C. feathers D. fur
+> Shape (armchair; factual A, counterfactual B). What is the approximate ratio of the width of the light-colored cushion in the center of the armchair seat to the distance between the inner sides of the left and right armrests? A. approximately 1:1 B. approximately 2:3 C. approximately 3:4 D. approximately 1:3
+> Position (apron; factual C, counterfactual D). Where are the light green long straps with black square buckles on both sides of the apron in the center of the image connected to the apron fabric? A. left and right sides of the waistline B. middle left and right edges C. both sides of the upper edge D. lower left and right corners
+> OCR (ambulance; factual B, counterfactual D). What is the large English word on the side of the ambulance? A. FIRE B. AMBULANCE C. RESCUE D. POLICE Stage 1: rule generation. Object : lion cub. Rule : change the single tail behind the cub’s body into two tails growing side by side, with matching length and fur texture, while the head, body, legs, ears, and background remain unchanged. Factual prompt (abridged) : a photorealistic lion cub from a rear three-quarter view, standing on four legs on short savanna grass, with a single tail behind the body, fully visible and unoccluded.
+> Stage 2: image-pair synthesis
+> factual view xfcounterfactual view xc
+> Stage 3: question construction. How many tails are visible behind the body of this lion cub standing on the grass? Options :A. 3, B. 1, C. 0, D. 2, in the released order produced by the per-pair letter permutation. Verified answers : B ( 1) under the factual view and D ( 2) under the counterfactual view.
+
+Figure 5: An accepted FCIP-Bench pair traced through the three construction stages, using the example pair of Figure 2 of the main paper. Each stage ends with its corresponding gate, and this pair is anchored to the Counting category.     
+
+> Counting (almond; factual A, counterfactual D). How many black oval seeds are visible on the cross-section of the cut almond kernel in the center of the plate? A. 0 B. 2 C. 1 D. 3
+
+## A.6 Accepted and Rejected Examples 
+
+Figure 5 traces one accepted pair, the example shown in the lower part of Figure 2 of the main paper, through the three stages of the pipeline. The box below complements it with three real rejected candidates, chosen to illustrate the characteristic failure modes, each shown with the reason recorded by the gate.                                      
+
+> Rejected by the rule-validity gate (apple). Rule : change the five radial seed chambers on the cross section of the apple into six. Recorded reason : a six-chambered cross section, while uncommon, can be read as natural variation or a cultivar dif-ference, so a layperson cannot judge it as a definite violation.
+> Rejected by the edit-fidelity gate (apron). Rule : change the opening of the front pocket to face downward. Recorded rea-son : the two views show no discernible difference in opening direction at the target pocket, so the intended violation cannot be confirmed in the edited image.
+> Category Train Test Letter Train Test
+> Detection 1,358 340 A1,283 334 Shape 1,180 295 B1,338 333 Position 1,073 268 C1,277 310 OCR 837 210 D1,277 316 Counting 727 180 Total 5,175 1,293 5,175 1,293
+
+Table 7: Statistics of FCIP-Bench: per-category composition of the two splits (left) and the marginal distribution of the answer letter verified under the counterfactual view, after the per-pair permutation (right).    
+
+> Rejection upheld on human verification (spray can). Rule :change the safety warning text from “DO NOT PUNCTURE” to “PUNCTURE TO OPEN”. Recorded reason : the edited label reads a different warning text instead of the required “PUNCTURE TO OPEN”, so the rule is not depicted, and the human verification pass confirmed the rejection.
+
+## A.7 Dataset Statistics 
+
+FCIP-Bench comprises 6,468 released factual– counterfactual pairs spanning 3,008 distinct objects, partitioned into 5,175 training and 1,293 test pairs by a category-stratified split (Section D.2). Table 7 reports the per-category composition of both splits together with the marginal answer-letter distribution. In the canonical layout produced by the pipeline, option A holds the counterfactual answer and option B the factual answer. The answer letters of every pair are then permuted independently with a fixed seed, so the same permutation is shared by the two views of a pair and across training epochs. The resulting marginal distribution is approximately uniform, with the largest letter share at 25 .9% in the training split and 25 .8% in the test split, mitigating position bias and guessing shortcuts. 
+
+## A.8 Human Baseline 
+
+Protocol. We recruited five undergraduate annotators to answer the counterfactual view of the complete test split. The 1,293 items were partitioned uniformly at random among them, about 259 items each, so that every item carries exactly one human decision and no annotator answers enough of the split to accumulate an expectation about how its counterfac-tual edits are constructed. The rates below are accordingly counts over the whole split rather than an average over an-notators. Each annotator saw the counterfactual image, the question, and the four options in the single ordering fixed by the released benchmark, which is the input given to every evaluated model, and saw neither the factual view of the pair nor the verified answer. Annotators received no description of how the split was built and no indication that an item might contradict a commonsense expectation, so they and the evaluated models were given the same information about the task. 
+
+Results. Table 8 reports the per-category accuracy. The an-notators answer 1,196 of the 1,293 items correctly ( 92 .50% ), Model Count. Dete. OCR Pos. Shape Avg.       
+
+> Human Baseline 89.44 93.53 97.14 89.18 92.88 92.50
+
+Table 8: Accuracy of the human baseline on the counterfac-tual view of the FCIP-Bench test split. Avg. is the category-weighted average of the five per-category accuracies, equiv-alently 1,196 correct decisions over the 1,293 items of the split. against 70 .46% for GPT-5.5, the strongest model of Table 1 of the main paper. Of their 97 errors, 60 fall on the factual an-swer and 37 on the two distractors, giving the prior-consistent selection rate of 4.64% reported for the human row of Ta-ble 12, roughly a fifth of the 25% chance level and far below every model of that table. Two readings follow. First, at least 92 .50% of the released test items carry a verified answer that an ordinary annotator recovers from the counterfactual image alone, which bounds the label noise of the split and places the 22 .04 points sepa-rating that rate from GPT-5.5 on the model side rather than on the data side. Second, neither the question wording nor the option sets force a reader toward the commonsense expec-tation: unprimed annotators select the factual answer 4.64% 
+
+of the time, whereas the models of Table 12, given the same items, the same options, and the same absence of any warn-ing, concentrate their errors there at rates between 21 .96 and 
+
+39 .93 . The prior-consistent errors are therefore a property of the reader rather than of the questions. The category or-dering is nonetheless shared, with OCR the easiest category for the annotators as well ( 97 .14 ) and Counting and Position the hardest ( 89 .44 and 89 .18 ), so the categories do differ in intrinsic difficulty. The human spread across categories is 
+
+7.96 points, against 43 .34 points for Qwen2.5-VL-7B in Ta-ble 1 of the main paper, which is the sense in which intrinsic difficulty accounts for a small part of the model gap. 
+
+# B Proof of Proposition 1 
+
+This section gives the formal setup, the assumptions, and the detailed derivation behind Proposition 1 of Section 4.3 of the main paper. It fixes the notation of Sections 4.1 and 4.3 of the main paper and states the three conditions on which the result rests, each of which constrains the training distribution rather than the model class. The proof proceeds in four steps, and the consequences recorded at the end are a corollary covering the single-view and perturbation-based baselines, a quantitative form that lower-bounds the view sensitivity of any policy exceeding the image-blind ceiling, and the scope of the statement. 
+
+## B.1 Formal Setup and Assumptions 
+
+Notation. A FCIP-Bench pair collects two images that de-pict the factual and the counterfactual state of one scene, the single question q asked of both, and the two an-swers verified under the respective views, and we write it 
+
+P = ( xf , x c, q, a f , a c). Let μ be a distribution over pairs, and let Φv (P ) = ( xv , q, a v ) be the map that presents view 
+
+v ∈ { f, c }.A policy π maps an input (x, q ) to a distribution over responses. Write A(o) for the final answer extracted from a response o by the deterministic parser that the output format of Section C.4 enforces, and write pπx,q for the law of A(o)
+
+under o ∼ π(· | x, q ). The verifiable reward is r(o, a ) = 
+
+1{A(o) = a}, so that Eo∼π(·| x,q )[ r(o, a ) ] = pπx,q (a) and the expected reward of Section 4.1 of the main paper reads 
+
+R(π; D) = E(x,q,a )∼D 
+
+ pπx,q (a)  ∈ [0 , 1] .
+
+Let Π0 denote the class of image-blind policies, whose output distribution depends on the query alone. For π ∈ Π0 the law 
+
+pπx,q does not depend on x, and we abbreviate it pq . The identifiability gap of Eq. (3) of the main paper is 
+
+Γ( D) = max  
+
+> π
+
+R(π; D) − max 
+
+> π∈Π0
+
+R(π; D) ≥ 0, (8) and the mixed-view distribution of Eq. (4) of the main paper is 
+
+Dw = (1 − w) Df + w Dc, w ∈ (0 , 1) , (9) where Df and Dc are the distributions over the factual and counterfactual items of the FCIP-Bench pairs. Unless stated otherwise, both maxima in Eq. (8) range over all measurable policies, and Π0 is the image-blind subset of that class. 
+
+Assumptions. The proposition rests on the following three conditions, which spell out the hypotheses of its statement. Each is a property of the training distribution rather than of the policy class, and each holds by construction in FCIP-Bench. 
+
+Assumption 1 (Paired coupling) . The factual and counter-factual training distributions are the two view-pushforwards of one distribution μ over pairs, that is, Df = μ ◦ Φ−1 
+
+> f
+
+and 
+
+Dc = μ ◦ Φ−1 
+
+> c
+
+. Sampling from Dw is then equivalent to drawing a pair from μ and presenting its counterfactual view with probability w and its factual view otherwise. This is how CXPO builds its rollout batches, as lines 5 and 6 of Algorithm 1 draw the presented view after the pair, which is what Section 4.3 of the main paper means by a mixture that retains both views of every pair. The assump-tion is what makes Dw a reweighting of one pair population rather than a blend of two unrelated corpora, and without it the result fails outright. If Df and Dc were supported on disjoint sets of pairs, every query would again carry a single verified answer and Γ( Dw) would drop to 0 at every w. As-sumption 1 holds exactly at the default w = 12 used for every main result, where both views of all 5,175 training pairs are presented. The mixture-ratio ablation of Section D.6 sub-samples the minority view, so its two view marginals differ, and the conclusion survives unchanged there for a simple counting reason: every query retains at least one and at most two instances, an image-blind policy can win at most one instance per query because the two carry different answers, and the symmetric subsampling makes the ratio of queries to instances equal to max( w, 1−w), which is exactly the ceiling established in Step 1 below. 
+
+Assumption 2 (Distinct queries and distinct verified an-swers) . Every pair in the support of μ satisfies af̸ = ac, and distinct pairs carry distinct questions, so that q 7 → (af , a c) is well defined on the support. Both halves hold by construction. Stage 3 of the pipeline writes one question per pair, which is the assumption that Section 4.3 of the main paper records as holding by con-struction in FCIP-Bench. The two view-specific answers are established jointly by the edit-fidelity and answer-uniqueness gates of Section A.4 and re-adjudicated by a human anno-tator, and a candidate whose two views do not resolve to different answers never enters the released set. 
+
+Assumption 3 (View distinguishability) . Every pair in the support of μ satisfies xf̸ = xc.This is what the edit-fidelity gate of Section A.4 certi-fies, as it requires the intended violation to be present in the counterfactual view and absent from the factual view, and instructs the verifier to report an indiscernible difference as a failure. Assumption 3 is the data-level content of the realiz-ability clause of the proposition. Together with Assumption 2 it makes the map (x, q ) 7 → a single-valued on the support of Dw, so that answering each presented view correctly is a well-posed prediction problem rather than an inconsistent labelling, and realizability then reduces to the policy class containing a solution of that problem. If one prefers to re-strict both maxima of Eq. (8) to a class Π instead of to all measurable policies, the proposition holds verbatim provided 
+
+Π contains both such a solution and the query-memorizing policy constructed in Step 1. Excluding the memorizer low-ers the image-blind ceiling and turns the identity into a lower bound on Γ, whereas excluding the view-correct solution reduces Γ by the shortfall of max π∈Π R below 1.
+
+## B.2 Proof of Proposition 1 
+
+We restate the proposition verbatim before proving it. Its three hypotheses map onto the assumptions above as fol-lows. The requirement that the two views of every pair share the same query is Assumption 1 together with the shared question of Assumption 2, the requirements af̸ = ac and that each query appear in a single pair are Assumption 2, and realizability is Assumption 3 together with the policy class containing a view-correct solution. 
+
+Proposition 1 (Identifiability of visual reliance). Let 
+
+r(o, a v ) be the binary reward that equals 1 if the final answer of o matches av and 0 otherwise. Assume that the two views of every pair share the same query with af̸ = ac, that each query appears in a single pair, and that a policy answering each presented view correctly is realizable. Then the identifi-ability gap of Eq. (8) satisfies Γ( Dw) = min( w, 1−w) > 0,and is uniquely maximized at the balanced mixture w = 12 .By contrast, Γ = 0 under the single-view restriction of the same pairs, and remains 0 when its presented images are further perturbed in any answer-preserving way. Proof. We evaluate the two maxima of Eq. (8) in turn, then read off the gap, then treat the single-view baselines. 
+
+Step 1: the image-blind ceiling. Fix π ∈ Π0 and a pair 
+
+P with query q. By Assumption 1, P enters Dw through its factual item with weight 1−w and through its counterfactual item with weight w, and by definition of Π0 a single law 
+
+pq governs the answers of π under both. The conditional contribution of P to the return is therefore 
+
+(1 −w) pq (af ) + w p q (ac)
+
+≤ max( w, 1−w)  pq (af ) + pq (ac)
+
+≤ max( w, 1−w),
+
+(10) where the last step uses af̸ = ac (Assumption 2) and hence 
+
+pq (af ) + pq (ac) ≤ 1. Averaging over μ gives R(π; Dw) ≤
+
+max( w, 1−w) for every π ∈ Π0.The ceiling is attained. By Assumption 2 the answers af
+
+and ac are determined by q on the support of μ, so q 7 → af (q)
+
+and q 7 → ac(q) are well-defined functions that an image-blind policy may implement. The choice of pq that maximizes the left-hand side of Eq. (10) places all mass on the answer of the view carrying the larger mixture weight, and because 
+
+w is a single constant that is the same view for every pair. The image-blind policy that deterministically outputs af (q)
+
+when w < 12 and ac(q) when w > 12 , either answer being optimal at w = 12 , therefore attains Eq. (10) with equality on every pair simultaneously. Hence max π∈Π0 R(π; Dw) = max( w, 1−w) exactly, with the maximum attained rather than merely approached. 
+
+Step 2: the unconstrained optimum. Since r takes val-ues in {0, 1} we have R(π; D) ≤ 1 for every policy and every distribution. The support of Dw consists of the items 
+
+(xf , q, a f ) and (xc, q, a c) of the pairs in the support of μ.Two such items share the policy input (x, q ) only if they share 
+
+q, hence by Assumption 2 only if they belong to the same pair, and by Assumption 3 the two items of one pair differ in their image. The map (x, q ) 7 → a is therefore single-valued on the support of Dw, the realizable policy that reads the presented view and returns the answer verified for it attains 
+
+R = 1 , and max π R(π; Dw) = 1 .
+
+Step 3: the gap and its maximizer. Combining Steps 1 and 2, 
+
+Γ( Dw) = 1 − max( w, 1−w) = min( w, 1−w),
+
+which is strictly positive for every w ∈ (0 , 1) . The func-tion w 7 → min( w, 1−w) is strictly increasing on (0 , 12 ] and strictly decreasing on [ 12 , 1) , so the gap is uniquely maxi-mized at the balanced mixture w = 12 , where it equals 12 .
+
+Step 4: the single-view and perturbed baselines. Under the single-view restriction of the same pairs the training dis-tribution is Df or Dc, in which every query co-occurs with a single verified label. The image-blind policy that memorizes that query-to-label mapping attains R = 1 , which by the first sentence of Step 2 is already the unconstrained optimum, so the two maxima of Eq. (8) coincide and Γ = 0 . Perturbing the presented images in an answer-preserving way changes neither the set of queries nor the label each of them carries, so the same memorizing policy remains optimal and Γ remains 
+
+0. Corollary 1 states this last step in the generality in which we use it. 
+
+## B.3 Consequences and Scope 
+
+Image perturbations cannot create the gap. Step 4 used a single feature of the single-view baselines, namely that every query carries one verified label. Isolating that feature shows that the identifiability gap cannot be created by acting on the images alone. Call a distribution D over items (x, q, a ) singly labelled if every query in its support co-occurs with a single verified label, and call D′ an answer-preserving perturbation 
+
+of D if it is obtained by drawing (x, q, a ) ∼ D and replacing the presented image with a sample x′ ∼ T (· | x, q ) from an arbitrary Markov kernel T , leaving q and a untouched. 
+
+Corollary 1. If D is singly labelled then Γ( D) = 0 , and 
+
+Γ( D′) = 0 for every answer-preserving perturbation D′ of 
+
+D, whatever the kernel T . In particular Γ( Df ) = Γ( Dc) = 0 for the single-view restrictions of the FCIP-Bench pairs, and this remains true after masking, blurring, cropping, or otherwise corrupting the presented images. Proof. Write a(q) for the label of query q, well defined be-cause D is singly labelled. The image-blind policy that out-puts a(q) deterministically attains R = 1 , and R ≤ 1 for ev-ery policy, so both maxima of Eq. (8) equal 1 and Γ( D) = 0 .An answer-preserving perturbation alters only the image co-ordinate, so D′ carries the query-to-label relation of D and is singly labelled as well. The single-view restrictions of the FCIP-Bench pairs are singly labelled by Assumption 2, and image corruption is the special case in which T is a corrup-tion kernel. The corollary is the formal separation between a second 
+
+view of a scene and a second observation of the same state. A perturbation changes what the policy sees but not what the reward certifies, so an image-blind policy that memorizes 
+
+q 7 → a(q) stays reward-optimal no matter how aggressive the corruption. Making visual reliance identifiable at the reward level requires a second verified label for the same query, which is what the counterfactual view of a FCIP-Bench pair supplies and what Eq. (9) places in the training distribution. Section C.5 traces the consequences for objectives built on such perturbations. Note that the corollary constrains the reward alone, and says nothing about auxiliary terms that a perturbation-based method may add on top of it. 
+
+The single-view baselines are the boundary of one family. 
+
+Corollary 1 and the proposition fit together continuously. The gap min( w, 1−w) tends to 0 as w → 0 or w → 1,which are precisely the values at which Dw degenerates to a single-view distribution. The two unidentifiable baselines are therefore the endpoints of one single-parameter family whose interior maximum is the balanced mixture, and the two endpoint failures reported in Figure 4 of the main paper are the two ways of collapsing back onto one label per query. 
+
+The gap does not depend on the pair distribution. Nei-ther Step 1 nor Step 2 uses any property of μ beyond Assump-tions 1 to 3. The value min( w, 1−w) is thus independent of how the pairs are distributed, of how many of them there are, and of the difficulty of the individual questions. The identifi-ability margin is a property of the mixing weight alone, and is therefore determined by the training configuration without any measurement on the data. 
+
+A quantitative form, and what it says about the diver-gence. The proposition separates the optimum of Dw from 
+
+Π0 qualitatively. A graded version of Step 1 says how far from image-blind a policy must already be in order to clear the ceiling. Fix a pair with query q, let pvq be the law of the final answer of an arbitrary policy under view v, and let 
+
+ϵq = TV( pfq , p cq ) be the total variation distance between the two view-conditioned answer distributions, so that ϵq = 0 for every π ∈ Π0. Because each view is scored against its own verified answer, the conditional contribution of the pair to the return is now (1 −w) pfq (af ) + w p cq (ac), which reduces to the left-hand side of Eq. (10) exactly when the policy is image-blind. Since |pcq (B) − pfq (B)| ≤ ϵq for every event 
+
+B, replacing pcq (ac) by pfq (ac) and then applying the bound of Eq. (10) with pq set to pfq bounds that contribution by 
+
+max( w, 1−w) + w ϵ q . Routing the same argument through 
+
+pcq instead bounds it by max( w, 1−w) + (1 −w) ϵq . Taking the smaller of the two and averaging over μ,
+
+R(π; Dw) ≤ max( w, 1−w) + min( w, 1−w) Eμ
+
+ϵq
+
+
+
+(11) for every policy, image-blind or not. Setting ϵq ≡ 0 recov-ers Step 1, so Eq. (11) contains the image-blind ceiling as its degenerate case. Rearranged, it lower-bounds the view sensitivity of a policy by its excess return over that ceiling, 
+
+Eμ
+
+TV( pfq , p cq ) ≥ R(π; Dw) − max( w, 1−w)min( w, 1−w) . (12) At the optimum R = 1 the right-hand side equals 1, which forces TV( pfq , p cq ) = 1 for μ-almost every pair. The optimum of the mixed-view objective is thus not merely outside Π0,it answers the two views of a pair with mutually singular distributions. Separation of the two view-conditioned distributions is what the cross-view perceptual divergence of Definition 1 of the main paper measures, and Eq. (12) converts into a floor on it. Write πuo for the law of the full response un-der view u, and count the end-of-sequence token among the 
+
+|o| positions so that both laws are supported on the same token sequences. The chain rule for the Kullback-Leibler di-vergence expands the sequence-level divergence into exactly the per-token terms of Eq. (6) of the main paper, 
+
+DKL 
+
+ πfo πco
+
+ = Eo∼πfo
+
+ |o| δ(o; xf , x c) .
+
+The final answer A(o) is a deterministic function of o, so the data-processing inequality for total variation gives ϵq ≤
+
+TV( πfo , π co), and Pinsker’s inequality then yields Eo[ |o| δ ] ≥
+
+2 ϵ2 
+
+> q
+
+on every pair. Averaging over μ and applying Jensen’s inequality together with Eq. (12), every policy whose return reaches or exceeds the image-blind ceiling satisfies 
+
+Eμ Eo
+
+ |o| δ  ≥ 2
+
+ R(π; Dw) − max( w, 1−w)min( w, 1−w)
+
+2
+
+,
+
+(13) and the same bound holds for the opposite orientation of the divergence. A strictly positive cross-view divergence is therefore a necessary condition for clearing the image-blind ceiling, with a floor that grows with the excess return. The chain-rule identity above is stated for the population quantity in which both conditionals are taken under πθ , whereas the estimator actually used during training holds the paired-view conditional at πθold , as Section C.2 describes. The implication runs in one direction only. Eq. (13) says that a policy cannot clear the ceiling without separating its two view-conditioned distributions, not that separating them earns reward. As Section 4.4 of the main paper states, the divergence is answer-agnostic, and many of its maximizers separate the two conditionals without moving either toward a verified answer. Section C.2 follows one such maximizer through the gradient of the estimator and shows how it col-lapses a run once λ is large enough for it to outrun the reward. What Eq. (13) adds is that the auxiliary term is aligned with a necessary feature of the reward optimum rather than or-thogonal to it, which is why a small weight on it helps on precisely the groups where the outcome reward has gone silent. Selecting among the many maximizers of δ remains the job of the view-specific reward. In the opposite direction, 
+
+δ vanishes identically on Π0, since an image-blind policy in-duces the same per-token conditional under both views and every summand of Eq. (6) of the main paper is then zero. 
+
+Scope of the statement. The proposition characterizes the population optimum of the reward and the policies that the reward can and cannot distinguish. Three limits are worth stating explicitly. First, it describes the reward landscape and is not an optimization guarantee, as it does not assert that a given optimizer reaches the optimum from a given initial-ization, nor that the finite-sample group-relative estimate of Eq. (1) of the main paper inherits the same maximizer. Sec-ond, Γ is a margin in expected training reward rather than accuracy on a held-out split. The factual and counterfactual components of that accuracy move in opposite directions as 
+
+w grows, so the peak of overall accuracy at w = 12 in Figure 4 of the main paper is an empirical finding that the analysis an-ticipates rather than a corollary of it, and Table 13 reports the two components separately for that reason. Third, the proposition constrains the answer distribution and is silent about the reasoning that produces it, so a policy that clears the ceiling is guaranteed to be view sensitive but not to be view sensitive for the right reason. Section E examines that residual gap qualitatively. 
+
+# C Implementation Details of CXPO 
+
+## C.1 Training Procedure 
+
+For clarity and reproducibility, Algorithm 1 provides a step-by-step description of one training step of Counterfactual Cross-View Policy Optimization (CXPO), elaborating on the methodology presented in Section 4 of the main paper. It details the four phases of each step: (1) rollouts under the presented view of each item, (2) a single batched paired-view forward pass that caches the paired-view token log-probabilities, (3) view-specific reward scoring with group-relative advantage estimation, and (4) the policy update under the combined objective of Eq. (7) of the main paper. The mixture Dw of Eq. (4) of the main paper is realized in the training set rather than by resampling at each step. Every pair contributes its factual view, its counterfactual view, or 
+
+Algorithm 1 The CXPO Training Step  
+
+> 1:
+
+Input: policy πθ , old policy πθold , batch of view in-stances B = {(xvj 
+
+> j
+
+, x ¯vj 
+
+> j
+
+, q j , a vj 
+
+> j
+
+)}Bj=1 drawn from Dw 
+
+> 2:
+
+Hyperparameters: group size G, counterfactual weight 
+
+w of Dw, divergence weight λ 
+
+> 3:
+
+{Phase 1: rollouts under the presented view}  
+
+> 4:
+
+for each instance (xv , x ¯v , q, a v ) in B do  
+
+> 5:
+
+for i = 1 to G do  
+
+> 6:
+
+Sample oi ∼ πθold (· | xv , q ) 
+
+> 7:
+
+end for  
+
+> 8:
+
+end for  
+
+> 9:
+
+{Phase 2: paired-view forward pass, once per batch}  
+
+> 10:
+
+Compute in one batched forward pass, without gradients, 
+
+log πθold (oi,t | x¯v , q, o i,<t ) for every sampled response 
+
+oi, its own paired view x¯v , and every t, and cache them  
+
+> 11:
+
+{Phase 3: view-specific rewards and advantages}  
+
+> 12:
+
+for each rollout group {oi}Gi=1 with presented view v do  
+
+> 13:
+
+ri ← r(oi, a v ) for i = 1 , . . . , G {reward of Sec-tion D.2}  
+
+> 14:
+
+ˆAi ← group-normalized reward, Eq. (1) of the main paper  
+
+> 15:
+
+end for  
+
+> 16:
+
+{Phase 4: policy update}  
+
+> 17:
+
+for each mini-batch do  
+
+> 18:
+
+Recompute log πθ (oi,t | xv , q, o i,<t ) under the cur-rent policy  
+
+> 19:
+
+Estimate δ from the cached log-probabilities with the estimator of Section C.2  
+
+> 20:
+
+Update θ by maximizing JGRPO (θ; Dw) + λ ˆδ, with gradients flowing only through the presented view  
+
+> 21:
+
+end for 
+
+both, so that counterfactual instances form a fraction w of the resulting instance list. The default w = 12 retains both views of all 5,175 training pairs, and the other ratios of Section D.6 are obtained by subsampling the minority view. Each instance carries the view under which it is presented, its paired view, and the answer verified under the presented view. 
+
+## C.2 Divergence Estimator 
+
+The per-token KL terms of Eq. (6) of the main paper are esti-mated on the sampled trajectory with the non-negative low-variance estimator of Schulman (2020). For each response token ot, we form the log-ratio 
+
+dt = log πθold 
+
+ ot | x¯v , q, o <t 
+
+
+
+− log πθ
+
+ ot | xv , q, o <t 
+
+, (14) and compute the per-token estimate k(dt) = exp( dt) − dt −
+
+1 ≥ 0. The estimate of δ averages k(dt) over the response tokens. Two numerical safeguards are applied: dt is clamped to [−20 , 20] before the exponential, and k(dt) is capped at 10 .Since k diverges in both tails, the cap is reached before either clamp and is therefore the binding constraint on both sides, at dt ≈ 2.61 , where the paired view assigns the token about 
+
+13 .6 times the presented-view probability, and at dt ≈ − 11 ,where the paired-view probability of the token is about 10 −5
+
+of the presented-view one. Following Section 4.4 of the main paper, the paired-view conditional is evaluated under πθold rather than πθ , which makes the estimator a stop-gradient approximation of Def-inition 1 of the main paper in which gradients reach the presented view alone. The paired-view log-probabilities are computed in one additional forward pass per rollout batch, before the policy update, and are reused across all mini-batch steps of that batch, whereas the presented-view log-probabilities are recomputed at every step. The divergence term therefore costs one paired-view forward pass per rollout batch and no backward pass through the paired view. 
+
+Why the divergence requires a cap. Eq. (14) also makes explicit a failure mode shared by every answer-agnostic di-vergence objective. The paired-view conditional is held at 
+
+πθold , so ct = log πθold (ot | x¯v , q, o <t ) is a constant of the update, and dt = ct − log πθ (ot | xv , q, o <t ) depends on θ
+
+only through the presented-view log-probability of a token that the policy itself sampled. Hence 
+
+∇θ k(dt) = − edt − 1 ∇θ log πθ
+
+ ot | xv , q, o <t 
+
+, (15) and the ascent direction has two regimes, distinguished by the sign of dt. When dt < 0, the presented view already assigns the token more mass than the paired view, and the update raises that mass further with a multiplier |edt −1| < 1. When 
+
+dt > 0, the update instead lowers the presented-view proba-bility of the policy’s own sample, with a multiplier edt − 1
+
+that grows without bound as that probability vanishes. The second regime separates the two view-conditioned distribu-tions without making either a better predictor of the verified answer. Applied repeatedly, it flattens the output distribu-tion and lengthens responses until the answer format itself is abandoned. It nonetheless maximizes Eq. (6) of the main paper, which references neither the verified answer nor the correctness of o, and it arises for every objective of this form, including the masked-view divergence of PAPO (Wang et al. 2026a), whose released recipe adds entropy regularizers on the two conditionals to counteract it. Both CXPO and the PAPO baseline are trained with those regularizers disabled, so that the comparison of Table 6 of the main paper isolates the view against which the divergence is taken. The per-token cap bounds the second regime but does not remove it. Beyond dt ≈ 2.61 the capped term is constant in θ
+
+and contributes no gradient, so the multiplier of this regime never exceeds e2.61 − 1 ≈ 12 .6. Its aggregate strength across tokens remains governed by λ, which is the quantity swept in Table 5 of the main paper. For λ ≤ 0.02 that sweep finds performance insensitive to the weight, indicating that the outcome reward dominates the divergence gradient that survives the cap, whereas at λ = 0 .04 the divergence pre-vails and the run exhibits the signature predicted above, with rising output entropy, lengthening responses, and falling re-ward (Figure 11). The same signature appears, as a transient episode, for the masked-view divergence of PAPO already at 
+
+λ = 0 .02 , where the paired view is replaced by a corrupted copy of the presented one (Section D.6). The collapse is therefore a property of the objective rather than an artifact of the schedule. What keeps CXPO stable at its default weight is that the first regime of Eq. (15) is anchored by a reward that supervises the answer change the paired view induces. 
+
+## C.3 Software Stack and Hardware 
+
+Our implementation is built upon the official PAPO code-base (Wang et al. 2026a), whose training pipeline is adopted from the EasyR1 framework (Zheng et al. 2025), itself an extension of verl (Sheng et al. 2025). The Qwen2.5-VL ex-periments use PyTorch 2.6.0 with CUDA 12.4, vLLM 0.8.4 for rollout generation, transformers 4.51.3, and FlashAtten-tion 2.7.4. The Qwen3-VL-8B experiments require a newer stack and use PyTorch 2.8.0 with CUDA 12.8, vLLM 0.11.0, transformers 4.57.1, and FlashAttention 2.8.3. In both en-vironments, the policy is sharded with FSDP, rollouts are generated by vLLM with a tensor-parallel degree of two, and optimization uses AdamW in bf16. Trained models are eval-uated with a LLaMA-Factory-based pipeline (Zheng et al. 2024) under the protocol of Section D.2. All models were trained on a single node of eight NVIDIA L20 GPUs. 
+
+## C.4 Prompt Template 
+
+All training and evaluation runs use the templates shown below. The training template and the evaluation template for locally evaluated models fix the response format, a think field followed by a boxed answer, so that final answers can be parsed automatically and the format term rfmt of the reward is well defined. Both are shared by all methods and all backbones, and the evaluation template is carried over to the open-source models of Table 1 of the main paper and to the fourteen external benchmarks, following PAPO-Eval (Wang et al. 2026a), with only its answer hint adapted to the answer type of each benchmark, a letter for the multiple-choice ones and Yes or No for POPE. The proprietary models of Table 1 of the main paper are queried through their public APIs and are not subject to the format reward, so they receive a third template that requests the answer letter alone, which makes their responses parsable without a format constraint.           
+
+> Training template (appended to every question)
+> {question with options A–D} You first think through the reasoning process as an inter-nal monologue, enclosed within <think> </think> tags. Then, choose the single best option from A, B, C, or D based strictly on what is visible in the image, and output your final answer as \boxed{LETTER} where LETTER is exactly one uppercase character among A, B, C, D.
+> Evaluation template (locally evaluated models)
+> {question with options A–D} Answer with the letter of the correct option. You first think through the reasoning process as an inter-nal monologue, enclosed within <think> </think> tags. Then, provide your final answer enclosed within \boxed{} .Evaluation template (proprietary API models)
+> Answer the following question with exactly one uppercase letter: A, B, C, or D. Do not include reasoning, explanation, punctuation, or any other text. Question: {question} Choices: A. {option A} B. {option B} C. {option C} D. {option D} Your answer:
+
+## C.5 Relation to Credit Reallocation and Perturbation-Based Objectives 
+
+Section 4.1 of the main paper and Corollary 1 imply two consequences that we make explicit. First, methods that re-allocate policy-gradient credit toward visually dependent to-kens (Huang et al. 2026a; Ye et al. 2026; Wang et al. 2026b) redistribute the learning signal within a response but leave the reward unchanged, and therefore still optimize within the reward-equivalent class containing image-blind policies whenever Γ( D) = 0 . Second, perturbation-based objectives contrast the presented image with a corrupted copy of itself. Whether that copy replaces the presented image or serves only as a second input, it is an answer-preserving perturba-tion in the sense of Corollary 1, so the induced distribution remains singly labelled, Γ remains 0, and visual reliance re-mains unidentifiable at the reward level. PAPO (Wang et al. 2026a) maximizes the same per-token divergence as Eq. (6) of the main paper against a masked copy: its divergence term rewards any reaction to the corruption, and the answer-preserving reward cannot specify which reaction is correct. In contrast, the paired view of CXPO depicts a second pho-torealistic state of the scene whose verified answer differs, aligning the view change with an answer change that the re-ward itself supervises. Table 6 of the main paper isolates this difference empirically. 
+
+# D Additional Experimental Results 
+
+## D.1 Probe Protocol and Additional Observations 
+
+This section documents the probe protocol behind Figure 1 of the main paper, together with the measurements that the same probe produced. Apart from the protocol itself and the replication on two further models to which the introduction points, these measurements are supplementary in the strict sense that no claim of the main paper depends on them. We report them because they describe how the language prior and the visual evidence interact inside a frozen policy, and because that description bears on the two levels of CXPO, as we note at the end of the section. 
+
+Probe protocol. The probe scores the four answer options of a pair under three conditions: the factual view, the counter-factual view, and a text-only condition that withholds the im-age together with the image-directed instruction. Each option is appended to the prompt and scored by its teacher-forced log-likelihood. The options are answer letters of equal token length, so a softmax over the four log-likelihoods yields a dis-tribution over the options, and its argmax is the decision of the model under that condition. We write ptext (·) for this dis-tribution under the text-only condition, which is the estimate of the language prior used in Figure 1 of the main paper. We probe Qwen2.5-VL-7B (Bai et al. 2025b), DeepEyes-7B (Zheng et al. 2026), and Thyme-RL-7B (Zhang et al. 2026) on the 1,293 pairs of the FCIP-Bench test split, pre-sented in the released option ordering, whose answer letters are permuted independently per pair (Section A.7). The tex-tual input is identical within a pair, so a within-pair difference isolates the visual substitution. Three properties separate this protocol from the evaluation protocol of Section D.2: it elic-its an answer letter directly instead of a chain of thought, it scores that letter deterministically instead of sampling eight responses per query at temperature 1.0, and it presents the image without the 768 × 768 pixel cap applied there. Abso-lute accuracies are therefore not comparable across the two protocols, and all comparisons below are made within the probe. 
+
+Observation 1: accuracy under both views tracks the strength of the language prior. Counterfactual substitu-tion reduces the accuracy of Qwen2.5-VL from 79 .4% to 
+
+57 .0% , with DeepEyes and Thyme-RL falling by a compa-rable margin, and just under three quarters of the resulting errors fall on the prior-consistent option. The text-only condi-tion attributes both effects to the prior. Since the constructed factual answer is the text-only argmax for only about three fifths of the pairs, we group the pairs by each model’s own 
+
+ptext (af ), its prior support for the factual answer, rather than treating that answer as a universal prior. From the weakest to the strongest quartile, factual accuracy for Qwen2.5-VL rises from 50 .6% to 98 .1% while counterfactual accuracy falls from 68 .2% to 41 .5% (Figure 1 of the main paper), and DeepEyes and Thyme-RL trace the same two curves (Figure 6). The relationship holds within each semantic cat-egory as well. The two accuracies are two readings of one dependence: under either view, accuracy follows whether the answer verified for that view coincides with the model’s own prior. In the weakest quartile, where the text-only argmax falls on the counterfactual answer for close to half of the pairs, counterfactual accuracy is the higher of the two. A correct answer on prior-consistent data therefore carries no evidence of visual grounding, which is the confound formal-ized in Section 4.1 of the main paper. 
+
+Observation 2: paired-view substitution moves the out-put distribution more often than it moves the decision. 
+
+The counterfactual failures are not a case of the substitution going unregistered. Replacing the factual view by its coun-terfactual counterpart raises the probability assigned to the counterfactual answer by about 43 points on average over all pairs. Because the comparison exchanges the entire image, this quantity measures sensitivity to the difference between the paired views rather than to the targeted edit alone. On the hard failures, that is, the pairs answered correctly under the factual view and incorrectly under the counterfactual view, the same substitution still raises that probability, by mar-gins whose pair-bootstrap 95% confidence intervals exclude zero (Figure 7a). The response on these failures follows an anchoring pattern, reported here for Qwen2.5-VL and repro-Q1 Q2 Q3 Q4 025 50 75 100      
+
+> Rate (%)
+> DeepEyes
+> Q1 Q2 Q3 Q4
+> Thyme-RL
+> Text-only prior on the factual answer
+> Factual-view accuracy Counterfactual-view accuracy Factual/text-only agreement
+
+Figure 6: Prior-strength analysis for DeepEyes-7B and Thyme-RL-7B. For each model, the test pairs are grouped into model-wise quartiles (Q1 weakest to Q4 strongest) of 
+
+ptext (af ). Both models reproduce the same pattern: factual accuracy and factual/text-only decision agreement rise with prior strength, while counterfactual accuracy falls. duced by the other two models: the mean probability of the prior answer is 0.67 under the text-only condition, rises to 
+
+0.87 under the factual view, and declines to 0.67 under the counterfactual view. Consistent with that decline, about three quarters of the counterfactual decisions on these failures co-incide with the corresponding text-only decision (Figure 7b), and the agreement rate rises to roughly 95% on the failures whose output distribution moves least under the substitution, which are also the failures with the strongest text-only priors. The anchoring is a statement about means rather than about individual samples, but its direction is the same for the three models. Taken together, these measurements indicate that the policy responds to the difference between the paired views without that response propagating to the decision. 
+
+Bearing on CXPO. The two observations bear on the two levels of CXPO separately. Observation 1 extends the argu-ment of the introduction, that single-view outcome super-vision cannot separate evidence-grounded reasoning from prior-following, to three models and five semantic categories. It is that separation which mixed-view outcome supervision is designed to supply: once a question carries two views with different verified answers and both are sampled, no single answer is correct under both, and the outcome reward alone identifies visual reliance (Proposition 1 of the main paper). Observation 2 concerns the second level. The view sensi-tivity that the cross-view perceptual divergence enlarges is already present in the frozen policy but does not propagate to the decision, so the divergence term acts on an existing signal rather than one it must create. That sensitivity is also answer-agnostic on its own, which is why the divergence is anchored to the view-specific reward, and why adding it to single-view training recovers only a small part of the counterfactual gain (Table 4 of the main paper). 
+
+## D.2 Data Split, Hyperparameters, and Protocols 
+
+Dataset split. We reserve 20% of the FCIP-Bench pairs (1,293 of 6,468 ) for testing, stratified by category to preserve the category proportions of the full benchmark. No pair is shared between the two splits. Qwen DeepEyes Thyme 
+
+Model 6810 Shift of  p(ac) (pp)  +9.0 +8.3 +7.5 
+
+(a) 
+
+> Qwen DeepEyes Thyme
+
+Model 70 75 80 CF/text-only agreement (%) 75% 76% 75% 
+
+(b) 
+
+Figure 7: Paired-view substitution analysis on the hard fail-ures of the three probed models. (a) Mean shift in the probability assigned to the counterfactual answer when the factual view is replaced by its counterfactual counterpart, with pair-bootstrap 95% confidence intervals. (b) Fraction of counterfactual-view decisions that exactly match the corre-sponding text-only decision. 
+
+Training hyperparameters. All backbones share a single setting, with a group size of G = 5 , a rollout batch of 256 
+
+prompts, a mini-batch of 128 , a sampling temperature of 
+
+1.0, a maximum response length of 2,048 tokens, a learn-ing rate of 1 × 10 −6, clipping ranges of (0 .2, 0.3) , and a reference-KL coefficient of β = 0 .01 . Every run performs 
+
+200 optimization steps on eight L20 GPUs of a single node, and we report the final checkpoint throughout. Table 9 lists the hyperparameters of the optimizer, the RL process, and evaluation. 
+
+Evaluation protocols. Trained models are evaluated lo-cally with a single fixed pipeline that draws eight samples per query at temperature 1.0, extracts the answer from the boxed field, and scores it by exact match. The open-source models of Table 1 of the main paper are evaluated with the same pipeline under the same settings, so their entries coincide with the corresponding base rows of Table 2 of the main paper. The proprietary models are queried through their public APIs with greedy decoding and a single sample per item, so their absolute numbers are not directly com-parable with the sampled averages of the remaining rows. Every model, local or API, sees the four options in the single ordering fixed by the released benchmark, without any further permutation at evaluation time, because the per-pair letter permutation already balances the answer positions at the dataset level. The fourteen external benchmarks are grouped into multimodal mathematical reasoning (Geo3k, MathVista, We-Math, MMK12, and MathVerse), vision-dependent multimodal reasoning (LogicVista, SuperCLEVR Counting, MMMU-Pro, and MathVerse V ), and general mul-timodal reasoning (A-OKVQA, MMStar, MMBench, POPE, and CVBench), and are adopted from PAPO-Eval (Wang et al. 2026a), whose filtered subsets enable exact match verifi-cation without reliance on LLM-as-a-judge. On these bench-marks, POPE and CVBench are reported as the average over their subsets weighted by subset size, and the per-benchmark results are given in Table 10 for Qwen2.5-VL-7B and in Hyperparameter Value                                  
+
+> General Training
+> Optimizer AdamW Learning Rate 1×10 −6
+> Optimization Steps 200 (5 epochs at w=0 .5)Reported Checkpoint Final step
+> RL Process
+> Rollout Batch Size 256 prompts Mini-Batch Size 128
+> Rollouts per Prompt ( G)5
+> Rollout Temperature 1.0
+> Max Response Length 2,048
+> Clip Range (0 .2,0.3)
+> Reference-KL Coefficient ( β)0.01
+> Reward Signal 0.9racc + 0 .1rfmt
+> CXPO Specific
+> Mixture Weight ( w)0.5
+> Divergence Weight ( λ)0.02
+> KL Estimator Non-negative k(dt)
+> Log-Ratio Clamp / Per-Token Cap [−20 ,20] /10
+> Evaluation Generation
+> Temperature 1.0
+> Samples per Query 8(avg@8) Answer Scoring Boxed field, exact match
+
+Table 9: Key hyperparameters for training and evaluation, shared by all three backbones. Table 11 for Qwen3-VL-8B. 
+
+Reward composition. The outcome reward is the weighted sum 0.9 racc + 0 .1 rfmt of two binary terms, where rfmt 
+
+checks that the response encloses its reasoning in a think field and its answer in a boxed field. The format term rises from 0.654 to 1.000 within the first twenty steps and remains at that value, so for the remainder of training the reward is an affine transform of the binary correctness reward. The group-relative advantage of Eq. (1) of the main paper is invariant to such a transform, which is why Section 4.1 of the main paper treats the reward as binary without loss of generality. 
+
+## D.3 Complete Results on External Benchmarks 
+
+Table 10 reports the per-benchmark results on the fourteen external benchmarks for Qwen2.5-VL-7B, whose group av-erages are summarized in Table 3 of the main paper, and Ta-ble 11 reports the corresponding measurements for Qwen3-VL-8B. On Qwen2.5-VL-7B, CXPO attains the best result on twelve of the fourteen benchmarks. On Qwen3-VL-8B it attains the best result on ten of the thirteen benchmarks avail-able for those runs, and the group ordering of the gains is preserved across the two backbones, largest on the vision-dependent group ( +6 .64 over GRPO, against +4 .32 on Qwen2.5-VL-7B) and smallest on the general group ( +1 .87 ,against +0 .77 ). The out-of-distribution transfer therefore re-produces across two model generations, with an overall mar-gin over GRPO of +2 .80 on Qwen2.5-VL-7B and +3 .06 
+
+on Qwen3-VL-8B, although the two overall figures average over different benchmark sets and are not directly compara-                                                                                               
+
+> Benchmark Base GRPO PAPO CXPO ∆
+> Multimodal mathematical reasoning
+> Geo3k 36.40 36.21 38.14 38.98 +2.58 (+2.77) MathVista 64.16 65.28 66.53 67.74 +3.58 (+2.46) We-Math 46.10 58.09 61.14 62.73 +16.63 (+4.64) MMK12 43.13 47.66 50.59 51.02 +7.89 (+3.36) MathVerse 39.20 52.56 57.07 57.32 +18.12 (+4.76) Average 45.80 51.96 54.69 55.56 +9.76 (+3.60)
+> Vision-dependent multimodal reasoning
+> LogicVista 42.25 44.10 43.46 45.16 +2.91 (+1.06) Counting 65.12 74.00 83.12 80.81 +15.69 (+6.81) MMMU-Pro 25.42 26.83 27.54 31.62 +6.20 (+4.79) MathVerse V33.85 48.04 52.57 52.66 +18.81 (+4.62) Average 41.66 48.24 51.67 52.56 +10.90 (+4.32)
+> General multimodal reasoning
+> A-OKVQA 82.70 86.59 86.99 86.86 +4.16 (+0.27) MMStar 60.16 62.69 62.92 63.51 +3.35 (+0.82) MMBench 84.28 85.54 85.69 85.80 +1.52 (+0.26) POPE 85.08 84.67 85.29 86.06 +0.98 (+1.39) CVBench 74.19 77.27 78.31 78.39 +4.20 (+1.12) Average 77.28 79.35 79.84 80.12 +2.84 (+0.77)
+> Overall 55.86 60.68 62.81 63.48 +7.62 (+2.80)
+
+Table 10: Per-benchmark results on the fourteen external benchmarks (Qwen2.5-VL-7B). ∆ reports CXPO −Base, with CXPO −GRPO in parentheses. Best per row in bold. ble. The gains within a group are not uniform. On Qwen3-VL-8B the general group is driven by CVBench and MM-Bench while MMStar and A-OKVQA fall below GRPO, and the vision-dependent gain is dominated by MathVerse V , the only benchmark of that group on which GRPO falls below the base model and CXPO does not. 
+
+## D.4 Descriptions of the External Benchmarks 
+
+For completeness, we briefly describe the fourteen exter-nal benchmarks, grouped as in Table 3 of the main paper. All of them are used through the filtered subsets of PAPO-Eval (Wang et al. 2026a), which admit exact-match scoring. 
+
+Multimodal mathematical reasoning. 
+
+• Geo3k (Lu et al. 2021) contains high-school geometry problems whose diagrams carry dense formal-language annotations, demanding symbolic reasoning over geomet-ric primitives. 
+
+• MathVista (Lu et al. 2024) assembles mathematical ques-tion answering over diverse visual contexts from twenty-eight existing datasets and three newly collected ones. 
+
+• We-Math (Qiao et al. 2024) decomposes visual mathe-matics problems into atomic knowledge concepts to test whether solutions generalize across concept combina-tions rather than being memorized. 
+
+• MMK12 (Meng et al. 2025) evaluates K-12 multimodal reasoning with multiple-choice questions drawn evenly from mathematics, physics, chemistry, and biology. 
+
+• MathVerse (Zhang et al. 2024b) reformulates each prob-lem into versions that progressively move information Benchmark Base GRPO PAPO CXPO ∆                                                                                          
+
+> Multimodal mathematical reasoning
+> Geo3k 31.01 38.12 39.54 39.29 +8.28 (+1.17) MathVista 53.65 60.32 60.50 61.65 +8.00 (+1.33) We-Math 42.13 51.88 54.91 55.38 +13.25 (+3.50) MMK12 19.71 23.60 24.31 24.87 +5.16 (+1.27) MathVerse 35.90 44.17 46.42 47.36 +11.46 (+3.19) Average 36.48 43.62 45.14 45.71 +9.23 (+2.09)
+> Vision-dependent multimodal reasoning
+> LogicVista 26.06 32.35 32.69 34.42 +8.36 (+2.07) Counting 85.94 91.06 91.50 91.94 +6.00 (+0.88) MMMU-Pro –––––MathVerse V33.24 27.06 29.95 44.02 +10.78 (+16.96) Average †48.41 50.16 51.38 56.79 +8.38 (+6.64)
+> General multimodal reasoning
+> A-OKVQA 84.15 88.37 87.24 86.57 +2.42 ( −1.80) MMStar 56.11 69.35 70.01 66.20 +10.09 ( −3.15) MMBench 84.67 85.58 86.00 88.07 +3.40 (+2.49) POPE 87.28 86.13 85.93 87.83 +0.55 (+1.69) CVBench 76.14 75.28 75.98 85.40 +9.26 (+10.12) Average 77.67 80.94 81.03 82.81 +5.14 (+1.87)
+> Overall †55.08 59.48 60.38 62.54 +7.46 (+3.06)
+
+Table 11: Per-benchmark results on the external benchmarks for Qwen3-VL-8B. PAPO is the masked-view baseline at its default divergence weight λ = 0 .02 . ∆ reports CXPO −Base, with CXPO −GRPO in parentheses. Best per row in bold. MMMU-Pro is unavailable for these runs, so the averages marked † span the remaining thirteen benchmarks and are not comparable with the fourteen-benchmark averages of Table 10. from the text into the diagram, so that the later versions cannot be solved without the diagram. 
+
+Vision-dependent multimodal reasoning. 
+
+• LogicVista (Xiao et al. 2024) poses multiple-choice logical-reasoning problems in visual contexts, each an-notated with an explanation. 
+
+• SuperCLEVR Counting (Li et al. 2023b) consists of count-ing queries over synthetic scenes whose visual complex-ity and concept distribution are controlled for robustness analysis. 
+
+• MMMU-Pro (Yue et al. 2024) revises MMMU by remov-ing items answerable from the text alone and enlarging the option sets, so that the remaining items require the image. 
+
+• MathVerse V denotes the vision-dependent subset of MathVerse (Zhang et al. 2024b), in which the diagram carries information that the accompanying text does not duplicate. 
+
+General multimodal reasoning. 
+
+• A-OKVQA (Schwenk et al. 2022) asks questions whose answers require commonsense and world knowledge be-yond what the scene directly depicts. 
+
+• MMStar (Chen et al. 2024) selects items whose answers demonstrably require the image, addressing the text-based shortcuts present in earlier evaluation suites. 
+
+• MMBench (Liu et al. 2024) covers a broad hierarchy of perception and reasoning abilities and verifies choices with a circular evaluation over permuted options. 
+
+• POPE (Li et al. 2023a) probes object hallucination with polling-based yes-or-no questions about object presence. 
+
+• CVBench (Tong et al. 2024) repurposes classic vision annotations into questions on spatial relations, counts, depth order, and relative distance. 
+
+## D.5 Prior-Consistent Selection of Frontier Models 
+
+Table 12 records where the counterfactual predictions behind Table 1 of the main paper fall. For every model of that table and on the same items, it reports the fraction of counter-factual predictions that select the factual answer, the option favored by the language prior. Because the answer letters are permuted per pair, a model choosing uniformly among the four options would select that answer 25% of the time. 
+
+Errors concentrate on the prior-consistent option. The rate of Table 12 counts every prediction and is therefore bounded by the error rate of the model, so it is read together with the accuracies of Table 1 of the main paper. Taken together, the two tables place between 69% and 83% of the counterfactual errors of every model except Qwen2.5-VL-3B on the factual answer, against the 33% that an error spread uniformly over the three incorrect options would give. The concentration does not weaken at the top of the roster: GPT-5.5, the most accurate model of Table 1 of the main paper, places about three quarters of its errors there, within the range spanned by the models it outperforms. What distinguishes the models on this measure is how often they err rather than where the errors fall, which is the sense in which the errors across models fall disproportionately on the prior-consistent option (Section 5.2 of the main paper). Qwen2.5-VL-3B is the single exception, at 49% , and it is also the least accurate model of the table, so its errors are the most dispersed. 
+
+Test-time reasoning does not change where the errors fall. The three open-source reasoning models of Table 12 fall within a few points of the non-reasoning Qwen2.5-VL-7B on this measure, and the proprietary reasoning models fall within a few points of GPT-4.1, so eliciting a chain of thought does not redirect the errors. The human baseline of Section A.8 is the only reader that departs from this pattern: its annotators err on a small fraction of the items, and they place a smaller share of those errors on the factual answer than any model of the table except Qwen2.5-VL-3B. 
+
+## D.6 Training Dynamics and Stability 
+
+Uniform-reward groups. Figure 8 substantiates the claim of Section 5.2 of the main paper that reward saturation pro-gressively empties the reward-derived learning signal. A roll-out group contributes no group-relative advantage whenever all G of its responses receive the same reward. Treating the responses within a group as independent draws with suc-cess probability p, that event has probability pG + (1 − p)G,Model Count. Dete. OCR Pos. Shape Avg.                                                                         
+
+> Human Baseline 7.78 3.82 1.90 5.97 4.41 4.64
+> Non-Reasoning Models
+> GPT-4.1 40.56 24.71 11.43 36.94 20.34 26.30
+> Qwen2.5-VL-3B 33.82 29.52 14.05 38.15 29.87 29.48 Qwen2.5-VL-7B 48.26 38.16 18.75 44.54 38.81 37.89 Qwen2.5-VL-32B 45.32 36.47 13.60 47.22 47.55 39.93 Qwen2.5-VL-72B 40.94 36.30 17.54 43.06 45.10 38.20
+> Reasoning Models
+> GPT-5.5 27.78 24.12 3.81 27.24 24.07 21.96
+> GPT-5.1 28.89 33.53 12.86 37.31 31.19 29.78 o4-mini 35.56 27.65 10.00 42.54 25.42 28.46 Thyme-RL 45.49 41.36 15.60 43.05 36.91 37.08 MiMo-VL-RL2508 49.10 39.74 15.65 44.40 38.39 37.79 DeepEyes 47.08 43.09 16.01 44.82 38.98 38.67
+
+Table 12: Prior-consistent selection rate ( ↓) of frontier VLMs and of the human baseline under the counterfactual view, that is, the fraction of counterfactual predictions that fall on the factual answer, on the same items and for the same model roster as Table 1 of the main paper. A uniform choice among the four options would yield 25 .00 . Bold and underlined numbers indicate the best and second-best results within each block of models. which is convex in p, so Jensen’s inequality applied to the logged batch-mean accuracy lower-bounds the fraction of such groups. The bound rises from below 12% at the first step to above 36% at the last, for both methods and both backbones. 
+
+Compute-matched comparison with GRPO. CXPO spends more compute per step than GRPO, so we also com-pare the two at an equal budget rather than at an equal number of steps. By the median step times of Table 14, and equally by the end-to-end totals of Table 15, which include the val-idation and checkpointing shared by both, the full 200 -step GRPO run on Qwen2.5-VL-7B is exhausted before step 165 
+
+of the CXPO run, and the validation curve of Figure 3(b) of the main paper already places CXPO above the final ac-curacy of GRPO by that point. Extending the comparison to the whole run does not change the reading. GRPO peaks around step 120 and PAPO around step 140 and both decline thereafter, so neither reaches at any step the accuracy that CXPO attains at its last one, which is also the best of its own run. 
+
+Degeneration under the masked-view divergence. At its optimal weight λ = 0 .02 , PAPO passes through a degen-erate episode around step 150 that CXPO does not exhibit at the same weight (Figure 9). The format reward collapses, the mean response length grows by more than an order of magnitude, and the training accuracy falls to less than half its pre-episode level, after which the run recovers and ends at a comparable reward. This is the failure mode anticipated in Section 4.4 of the main paper. The masked view carries the same verified answer as the presented view, so the diver-gence term rewards any reaction to the corruption, including reactions that abandon the answer format altogether, and the 
+
+Figure 8: Lower bound on the fraction of rollout groups that receive a uniform reward and therefore contribute zero group-relative advantage. For a query whose rollouts are correct with probability p, that fraction is pG + (1 − p)G,and both terms are convex in p, so the logged batch-mean accuracy bounds it from below. The bound rises through training for both methods and both backbones, indicating that the reward-derived signal weakens over the interval in which CXPO keeps improving. answer-preserving reward cannot specify which reaction is correct. Under the intact paired view the separation that the divergence encourages coincides with an answer change that the view-specific reward supervises, and the same weight leaves the run stable throughout. The PAPO numbers of Ta-ble 2 of the main paper are taken from the final checkpoint, after the recovery. 
+
+Budget of the mixture-ratio ablation. The counterfactual weight w changes the number of view instances per epoch, so we hold the number of optimization steps rather than the number of epochs fixed. Each pair contributes its factual view, its counterfactual view, or both, and the minority view is subsampled symmetrically, giving 5,175 , 6,900 , 10 ,350 ,
+
+6,900 , and 5,175 instances for w ∈ { 0, 0.25 , 0.5, 0.75 , 1}.Every run is capped at 200 optimization steps, which each of them reaches, so all ten runs of Figure 4 of the main paper receive the same number of updates while traversing their training sets a correspondingly different number of times. Table 13 reports the complete results of the mixture-ratio ablation summarized in Figure 4 of the main paper. At every ratio, CXPO improves over GRPO on all three metrics. 
+
+Divergence weight. Figure 10 tracks the estimated cross-view divergence of CXPO over training, and Figure 11 details the degenerate run at λ = 0 .04 from the sweep of Table 5 of the main paper. 
+
+## D.7 Analysis of Computational Overhead 
+
+This section quantifies the cost of the extra paired-view for-ward pass required by the cross-view perceptual divergence. Table 14 reports the per-step timings of the three trained methods on eight L20 GPUs. Both CXPO and PAPO evalu-ate a second view per rollout batch, and that forward pass is the dominant part of their overhead over GRPO. CXPO adds no backward pass through the paired view, and its paired-Figure 9: Training curves of PAPO and CXPO at the same di-vergence weight λ = 0 .02 on Qwen2.5-VL-7B. (a) Training accuracy. (b) Format reward. (c) Output entropy. (d) Mean response length, on a logarithmic axis. view log-probabilities are computed once per rollout batch and reused across mini-batch steps. The larger overhead of PAPO on Qwen2.5-VL-7B is not attributable to its diver-gence term, whose cost matches ours, but to the degenerate episode described in Section D.6, during which its median step time rises from 177 .7 to 242 .0 seconds. Beyond the per-step timings, Table 15 reports the end-to-end wall-clock time and the peak per-GPU allocated memory of the same six runs, where each total covers the full 200 -step run including the periodic validation and checkpointing shared identically by all methods. CXPO lengthens the total training time by 22 .0% on Qwen2.5-VL-7B and by 18 .2% on Qwen3-VL-8B. The overhead remains at this level because the paired-view token log-probabilities of a rollout batch are obtained in one forward pass, cached, and reused across all mini-batch steps. Peak allocated memory rises by four to six gigabytes, reflecting the cached paired-view log-probabilities and the activations of the extra forward pass. The larger wall-clock and memory footprint of PAPO on Qwen2.5-VL-7B again reflects its degenerate episode, whose long responses slow generation and raise its peak allocation about ten gi-gabytes above the median over the run. Both the time and the memory overhead of CXPO are therefore set by a single additional forward pass per rollout batch. 
+
+# E Qualitative Case Studies 
+
+This section presents a qualitative analysis of three represen-tative items, drawn from three of the external benchmarks of Section D.3. For each item we place the response of the base model, of the GRPO baseline, and of CXPO on the same input side by side. All three items are held-out items of benchmarks that no arm was trained on, so the boxes il-                                          
+
+> wMethod Factual Counterfactual Avg.
+> Base model 74.64 45.36 60.00 0GRPO 86.19 50.12 68.16 CXPO 86.79 51.62 69.21 0.25 GRPO 84.16 62.57 73.37 CXPO 84.38 66.29 75.34 0.5 GRPO 79.92 72.36 76.14 CXPO 81.25 74.75 78.00 0.75 GRPO 74.49 77.80 76.15 CXPO 74.68 79.99 77.34 1GRPO 60.46 81.92 71.19 CXPO 62.34 82.79 72.57
+
+Table 13: Complete results of the mixture-ratio ablation on Qwen2.5-VL-7B, where w denotes the counterfactual weight of Eq. (4) of the main paper. 
+
+Figure 10: Growth of the cross-view perceptual divergence during CXPO training ( λ = 0 .02 , Qwen2.5-VL-7B). The estimated divergence δ widens throughout training, and the counterfactual accuracy on the test split (right axis) continues to improve after the training reward saturates. lustrate the cross-distribution transfer reported in Table 10. The responses are reproduced from the generations of the Qwen2.5-VL-7B runs and are abridged where marked with an ellipsis. Steps that determine the outcome are followed by an annotation in italics. 
+
+What the baseline responses have in common. The two baselines fail in two ways across the three items. In the first, the response applies a familiar template and does not state the property of the figure that fixes the answer. The ordering of a scale drawing is reported in the reverse of what the panel shows (Figure 12), and the three cut lines of a sector are treated as the legs of right triangles (Figure 13). In the second, an enumeration covers part of the scene and the computation performed over it is internally consistent (Figure 14). Both are consistent with the formalization of Section 4.1 of the main paper. An outcome-only reward scores a single field, so a response that selects a listed option without consulting the image receives the same score as one that selects it after Figure 11: Collapse signature at λ = 0 .04 on Qwen2.5-VL-7B, compared with the default λ = 0 .02 . (a) Counterfactual accuracy on the test split. (b) Training reward. (c) Output entropy. (d) Mean response length.                       
+
+> Model Method Step (s) Paired view (s) Overhead
+> Qwen2.5-VL-7B GRPO 136.8 ––PAPO 181.3 25.6 +32 .6%
+> CXPO 168.5 25.5 +23 .2%
+> Qwen3-VL-8B GRPO 260.8 ––PAPO 316.8 51.0 +21 .4%
+> CXPO 307.8 51.4 +18 .0%
+
+Table 14: Per-step training cost on eight L20 GPUs, measured as the median over the 200 steps of each run. The paired-view column is the extra forward pass required by the divergence term. reading the image. 
+
+What the corrected responses have in common. The CXPO responses are neither longer nor more elaborate than the baseline responses, and in the two items that require com-putation they invoke the same arithmetic. What separates them is that each states a property of the presented image before computing: which of the four species is the smallest at the common scale, that the cut lines terminate on the arc and are therefore radii, and that a second blue bicycle stands behind the first. This is the behavior that the mixed-view dis-tribution is designed to favor, since a response whose answer does not depend on the presented view cannot be correct on both views of a pair. 
+
+# F Limitations 
+
+We identify three aspects of this work that bound its current scope and point to future directions. The strategy of synthesizing verified counterfactual pairs                       
+
+> Model Method Total (h) Overhead Mem. (GB)
+> Qwen2.5-VL-7B GRPO 8.2 –24.9 PAPO 11.6 +41 .6% 40.1 CXPO 10.0 +22 .0% 30.6 Qwen3-VL-8B GRPO 15.3 –37.4 PAPO 18.5 +21 .2% 41.3 CXPO 18.1 +18 .2% 41.5
+
+Table 15: End-to-end wall-clock training time and peak per-GPU allocated memory of the 200 -step runs on eight L20 GPUs, including the periodic validation and checkpointing shared by all methods. The PAPO totals on Qwen2.5-VL-7B are inflated by its degenerate episode (Section D.6). through object-centric interventions does not yet cover every domain in which vision–prior conflicts arise. For instance, faithful interventions are substantially harder to construct for charts, documents, or mathematical diagrams, where the answer-changing edit is structural rather than object-level. We hope the underlying principle, an intervention coupled with a verified answer change, serves as a foundation for extending paired supervision to these domains or for mining naturally occurring pairs. CXPO acts on the decision a model forms from a visual difference it has already encoded. The mixed-view distribu-tion creates a reward margin for visual reliance at the data level for any backbone, but a model whose representation does not separate the two views cannot realize that margin, and the cross-view divergence then has little to act on. What the framework improves is the use a model makes of the evidence it encodes rather than the fidelity with which it encodes it, although end-to-end training may also adapt the visual encoder. Finally, CXPO introduces additional computational cost, as the cross-view divergence requires one extra forward pass on the paired view per rollout batch, whose token log-probabilities are then cached and reused across the mini-batch steps of the update (Section D.7), and our experiments cover backbones up to 8B parameters. Future work will focus on optimizing this overhead and on validating the approach at larger scales. 
+
+# G LLM Usage Statement 
+
+A large language model (LLM) assisted the preparation of this manuscript in a restricted capacity, checking grammar and spelling and suggesting alternative phrasings for sen-tences drafted by the authors. No research idea, analysis, or substantive passage of the paper originates from an LLM, and the authors take full responsibility for the final text. Separately, as documented in the main paper and Sec-tion A, large language models and image-generation mod-els serve as components of the FCIP-Bench construction pipeline itself. Their outputs constitute the studied dataset and are part of the paper’s experimental methodology, rather than a writing aid, and every released item is adjudicated against the acceptance criteria described in Section A. Case 1 Visual size comparison (MathVista, test_835 )
+
+Question. What is the smallest species shown? Please select the correct option from 
+
+[chinlea, arganodus, semionotus, xenacanthus] .
+
+Verified answer. semionotus 
+
+Qwen2.5-VL-7B. <think> The scale bar at the bottom indicates that 50 cm is used to represent the length of the fish. “Xenacanthus” appears to be the longest, extending beyond the 100 cm mark (Arganodus, not Xenacanthus, is the longest fish in the panel) , “Semionotus” is around 50 cm, “Chinlea” is shorter than “Semionotus” but close to 50 cm, and “Arganodus” is the shortest, clearly shorter than 
+
+50 cm (Arganodus spans about twice the scale bar, so the stated ordering reverses the drawing) . </think> The correct answer is: arganodus (incorrect )
+
++ GRPO. <think> “Xenacanthus” appears to be the longest, “Arganodus” is the second longest, “Chinlea” is a shorter fish with prominent fins and appears to be smaller than both “Xenacanthus” and “Arganodus”, and “Semionotus” seems to be the shortest with a compact body. Comparing these, “Chinlea” is visually smaller (this contradicts the preceding sentence, which names Semionotus as the shortest) . </think> The correct answer is: chinlea (incorrect )
+
++ CXPO. <think> The image shows a scale drawing of prehistoric fish alongside a human silhouette to provide a size comparison. The species names are labeled above the corresponding images. The smallest fish depicted is “Semionotus”, which is notably smaller than both “Xenacanthus” and “Arganodus”. The size difference is visually apparent, with “Semionotus” being significantly shorter and thinner than the other species shown. </think> The correct answer is: semionotus (correct )
+
+Analysis. The four species are drawn to a common scale against a 50 cm bar, so the ordering can be read from the panel alone. The base model reports the reverse ordering and names the largest of the four as the shortest. The GRPO response states the correct extremum, that “Semionotus” seems to be the shortest, and selects a different species in the next sentence. Only the final field is scored, so the objective does not tie the selection to the description that precedes it. 
+
+Figure 12: Case 1. Both baselines report a size ordering that the scale drawing does not support, and the GRPO response contradicts its own description at the selection step. 
+
+Case 2 Sector decomposition (We-Math, test_889 )
+
+Question. A sector-shaped cake of radius 5 cm is cut into four parts along 
+
+OB , OC , and OD . The additional edge length compared with the original perimeter equals 2OB + 2 OC + 2 OD . Compute its length in cm. 
+
+Options. (A) 5 (B) 10 (C) 20 (D) 30 (E) No correct answer 
+
+Verified answer. (D) 30 
+
+Qwen2.5-VL-7B. <think> The additional edge length is the sum of the arc length and the radii of the original sector (the question states the expression to be evaluated, and the arc does not enter it) . Computing the arc length as a fraction of the full circumference . . . 
+
+it is unclear which radii contribute. </think> The correct answer is: E (incorrect )
+
++ GRPO. <think> The sector is cut into four equal triangles with right angles at the base (the figure places B, C, and D on the arc, and draws no right angle) , so OB , OC , and OD are legs and the Pythagorean theorem applies against a hypotenuse of length 5 . . . 
+
+</think> The correct answer is: C (incorrect )
+
++ CXPO. <think> The figure shows that OA , OB , OC , and OD are all radii of the sector, so each has length 5 cm. The additional edge length is therefore 2OB + 2 OC + 2 OD = 2 · 5 + 2 · 5 + 2 · 5 = 30 cm. </think> The correct answer is: D (correct )
+
+Analysis. The item is fixed by a single property of the figure. The three cut lines terminate on the arc, so each has the length of the radius and the given expression evaluates without further geometry. Both baselines apply a template that the figure does not support, an arc-length computation in one case and a decomposition into right triangles in the other, and neither states what the three segments are. 
+
+Figure 13: Case 2. The answer follows from one property of the figure, that the cut lines are radii. Both baselines substitute a template for that reading. Case 3 Visual enumeration (SuperCLEVR Counting, test_191 )
+
+Question. How many different items are there in the image? 
+
+Verified answer. 8
+
+Qwen2.5-VL-7B. <think> Airplanes: two airplanes, one blue and one cyan. Bicycles: two bicycles, one blue and one purple. Cars: three cars, yellow, blue, and red. Total = 2 + 2 + 3 = 7 . (the arithmetic is correct over a list that omits one bicycle) </think> The correct answer is: 7 (incorrect )
+
++ GRPO. <think> 1. teal fighter jet. 2. blue and white fighter jet. 3. blue bicycle. 4. purple bicycle. 5. red car. 6. yellow car. 7. purple car. Counting these unique objects, I find a total of 7 different items. (the list stops one object short of the scene) </think> The correct answer is: 7 (incorrect )
+
++ CXPO. <think> Let us count the distinct items in the image: 1. one teal fighter jet. 2. one blue fighter jet. 3. one blue single-seater bicycle. 4. one purple single-seater bicycle. 5. one red car. 6. one yellow and white car. 7. one purple and blue car. 8. one blue tandem bicycle. So we have 8 distinct items. </think> The correct answer is: 8 (correct )
+
+Analysis. Neither baseline misreads an object that it has enumerated, and the arithmetic each performs over its own list is correct. The GRPO list coincides with the first seven entries of the CXPO list, and the one item it leaves out is the blue tandem bicycle standing behind another bicycle. An enumeration that stops early remains internally consistent at every step, which is the property that a scalar outcome reward cannot separate from a complete enumeration. 
+
+Figure 14: Case 3. Both baselines compute correctly over an incomplete enumeration. The item that only CXPO enumerates is the partly occluded bicycle.
