@@ -1,0 +1,1895 @@
+BC100-MultiSet: A Dataset and Multi-Task
+Framework for H&E-based Breast Cancer
+Biomarker Prediction with Nuclear Maps for
+Morphological Interpretation
+Svetlana Illarionova1,2*, Anastasiia Studenikina1,2,
+Sergey Mokhnenko1,2, Aida Akaeva3, Nadezhda Alsahanova1,2,
+Vyacheslav Grinevich4, Rifat Hamoudi2,5,6*†, Maxim Sharaev1,2,7†
+1Applied AI Institute, Moscow, Russia.
+2Biomedically Informed Artificial Intelligence Laboratory, University of
+Sharjah, Sharjah, United Arab Emirates.
+3Loginov Moscow Clinical Scientific Center, Moscow, Russia.
+4A.F. Tsyb Medical Radiological Research Center - branch of the
+National Medical Research Center of Radiology, Obninsk, Russia.
+5Research Institute of Medical and Health Sciences, Department of
+Clinical Sciences, College of Medicine, University of Sharjah, Sharjah,
+United Arab Emirates.
+6Division of Surgery and Interventional Science, University College
+London, London, UK.
+7Translational Oncology Research Center, QBRI, HBKU, Doha, Qatar.
+*Corresponding author(s). E-mail(s): s.illarionova@applied-ai.ru;
+rhamoudi@sharjah.ac.ae;
+Contributing authors: st.aa73@gmail.com; s.mohnenko@gmail.com;
+aida.akaeva89@gmail.com; n.alsahanova@applied-ai.ru;
+grinevich.vn@mail.ru; m.sharaev@applied-ai.ru;
+†These authors contributed equally to this work.
+Abstract
+Background: Estrogen receptor (ER), progesterone receptor (PR), human epi-
+dermal growth factor receptor 2 (HER2), and Ki-67 are routinely assessed in
+1
+arXiv:2612.11823v1  [q-bio.QM]  4 Dec 2026
+
+
+breast cancer diagnosis. Artificial intelligence (AI) models can predict their status
+from hematoxylin and eosin (H&E) sections, but typically return only patient-
+level scores without showing the cellular morphology of the analyzed tissue.
+Few public datasets pair detailed nuclear annotations with matched patient-level
+clinical labels, limiting models that provide cellular context.
+Methods: We assembled BC100-MultiSet, a single-center dataset of 100 patients
+that links 199,839 consensus-annotated nuclei in 1,000 H&E regions to six
+patient-level targets: ER, PR, HER2, Ki-67, nodal status, and luminal versus
+non-luminal subtype. We developed HoVer-NeXt-BCmtl, a multi-task exten-
+sion of HoVer-NeXt that uses a shared encoder for patient-level classification,
+nuclear segmentation, and nuclear typing, with a flat or a structured classification
+head. Using four-fold patient-level cross-validation, we benchmarked it against 23
+classification-only configurations, four segmentation pipelines, and three alterna-
+tive multi-task models (CellViT++ MTL and BioGuide-equipped NuLite-H and
+nnU-Net).
+Results: Multi-task models generated patient-level predictions alongside maps
+of individual nuclei and their cell types. Across all targets, the mean area under
+the curve (AUC) was 78.0 for the flat HoVer-NeXt-BCmtl, 78.9 for nnU-Net +
+BioGuide, 75.7 for NuLite-H + BioGuide, 65.8 for CellViT++ MTL and 81.3 for
+the leading classification-only configuration. Adding classification lowered binary
+panoptic quality (bPQ) in HoVer-NeXt-BCmtl (53.9% flat, 52.5% structured, vs.
+56.1% segmentation-only) and in CellViT++ MTL (51.7% vs. 60.8%), but not
+with BioGuide (NuLite-H 60.7% vs. 59.8%; nnU-Net 51.8% vs. 50.2%). Activa-
+tion maps of the flat HoVer-NeXt-BCmtl head concentrated on cells, whereas
+BioGuide maps were diffuse and not preferentially aligned with cells.
+Conclusions: On BC100-MultiSet, which pairs receptor labels with cell-level
+annotations, HoVer-NeXt-BCmtl predicted ER, PR, HER2, and subtype with
+AUC within the range of leading classification-only models while generat-
+ing H&E-based nuclear instance maps of cellular morphology. The maps give
+pathologists the cellular context of the analyzed tissue.
+Keywords: Computational pathology, H&E histopathology, Breast cancer, Biomarker
+prediction, Nucleus segmentation, Multi-task learning
+Highlights
+• Introduced BC100-MultiSet, a breast cancer dataset linking 199,839 consensus-
+annotated nuclei from 100 patients to six patient-level clinical targets.
+• Developed HoVer-NeXt-BCmtl to generate patient-level predictions and nuclear
+instance maps for cellular context in a single model. The flat variant achieved a
+mean AUC of 84.1 across ER, PR, HER2, and subtype, within the range of the five
+leading classification-only configurations (83.7–85.5).
+• Benchmarked 23 classification-only configurations, four dedicated nuclear seg-
+mentation pipelines (CellViT++, segmentation-only HoVer-NeXt, NuLite-H, and
+nnU-Net), and four alternative multi-task models.
+Graphical Abstract
+2
+
+
+1 Background
+Treatment selection in breast cancer depends on tumor morphology and biomarker sta-
+tus. Estrogen receptor (ER), progesterone receptor (PR), and human epidermal growth
+factor receptor 2 (HER2) status help define clinically relevant subgroups and guide
+systemic therapy selection [1, 2]. The expansion of treatment options for HER2-low
+breast cancer has further highlighted the importance of accurate HER2 assessment [3].
+These biomarkers are routinely assessed by immunohistochemistry (IHC), and dif-
+fer in cellular localization. ER, PR and Ki-67 are scored on nuclear immunostaining,
+whereas HER2 is a transmembrane receptor assessed by the intensity and complete-
+ness of circumferential membrane staining, with in situ hybridization for equivocal
+cases [2]. Differences in staining protocols and variation among observers can compli-
+cate interpretation [4, 5]. None of these signals is visible on hematoxylin and eosin
+(H&E) sections. Therefore, the prediction based on H&E relies on indirect morpholog-
+ical and tissue-level correlates of receptor status, not detection of the stained protein.
+For HER2, such correlates include higher-grade morphology and more frequent marked
+nuclear pleomorphism [6]. Routine H&E sections also reveal the cellular organization
+of the tumor microenvironment, including immune and stromal components of interest
+in breast cancer research [7–10].
+Deep learning has been investigated as a means of predicting breast cancer
+biomarker status from routine H&E images. Early studies using convolutional neural
+networks (CNNs) explored the feasibility of predicting hormone receptor status [11,
+12]. More recent approaches have used histopathology-specific pretrained encoders and
+foundation models, including RetCCL, Virchow2, UNI, and Prov-GigaPath [13–16].
+Vision–language models such as PLIP, CONCH, and BioMedCLIP provide another
+source of pretrained image representations [17–19].These approaches have focused on
+improving the accuracy of patient-level predictions. However, they return a patient-
+level score but do not provide any information about the cellular composition of
+3
+
+
+the regions. Therefore, pathologists cannot readily relate the prediction to the cel-
+lular composition of analyzed tissue. A model that produces nuclear instance maps
+along with the prediction could provide this context, but training it requires nuclear
+annotations paired with patient-level labels, which are rarely available.
+Nuclear instance segmentation provides a complementary view by delineating indi-
+vidual nuclei and, when combined with cell typing, mapping the cellular composition of
+the tissue. HoVer-Net uses horizontal and vertical distance maps to separate neighbor-
+ing nuclei, and HoVer-NeXt extends this approach with a ConvNeXt-V2 encoder and
+an optimized processing pipeline [20, 21]. Other approaches include transformer-based
+models such as CellViT++ and compact alternatives such as NuLite [22–24]. Varia-
+tion in nuclear morphology and staining, together with densely packed or overlapping
+nuclei, makes instance segmentation challenging.
+Evaluating biomarker prediction and nuclear segmentation together requires both
+types of annotation for the same patients. TCGA-BRCA provides H&E whole-slide
+images and patient-level molecular and clinical data [25]. Breast cancer resources
+such as BCSS and TIGER primarily provide tissue-region annotations [8, 26], while
+MoNuSeg, PanNuke, and MoNuSAC provide nuclear annotations across multiple
+organs [27–29]. NuCLS and PanopTILs provide nucleus-level annotations for breast
+cancer [30, 31]. Resources that pair detailed nuclear annotations with multiple patient-
+level biomarker and clinical labels remain limited, making it difficult to compare joint
+and dedicated models on both tasks within the same cohort.
+Multi-task learning (MTL) provides a framework for sharing representations across
+tasks [32]. The general MTL literature has shown that joint training can improve
+or degrade performance depending on which tasks are learned together [33, 34].
+This raises a question for H&E-based breast cancer analysis: how does training a
+single model to generate patient-level predictions and nuclear instance maps affect
+performance on each task compared with models trained separately?
+In this study, we hypothesized that a shared-encoder model could generate patient-
+level predictions alongside nuclear instance maps while approaching the performance
+of dedicated models on both tasks. We also examined how incorporating prespeci-
+fied relationships among selected clinical targets into the classification head affected
+classification and segmentation performance. To investigate these questions, we assem-
+bled BC100-MultiSet by extending our previously published BC-MultiSet dataset [35],
+doubling the number of patients and expanding the set of patient-level targets. We
+also developed HoVer-NeXt-BCmtl by adding a patient-level classification branch to
+HoVer-NeXt, which already performs nuclear instance segmentation and typing.
+The main contributions of this work are the following:
+• We assembled BC100-MultiSet, a breast cancer dataset that links 199,839 consensus-
+annotated nuclei from 100 patients to six patient-level targets: ER, PR, HER2, Ki-
+67, nodal status, and luminal versus non-luminal subtype. The nuclear annotations
+cover tumor cells, fibroblasts, and inflammatory cells.
+• We developed HoVer-NeXt-BCmtl, a single model that generates patient-level pre-
+dictions together with nuclear instance maps, which delineate individual nuclei and
+assign them to tumor, fibroblast or inflammatory classes in the same H&E regions.
+The maps show the cellular composition and nuclear morphology of the analyzed
+4
+
+
+tissue alongside each prediction. This morphological context may help pathologists
+interpret the model’s outputs and make informed decisions about how to use them.
+• We evaluated two patient-level classification heads: a flat head with separate outputs
+for the six targets and a structured head incorporating prespecified relationships
+among selected targets. Using four-fold cross-validation with patient-level splits, we
+compared both variants with 23 classification-only configurations and four dedi-
+cated nuclear segmentation pipelines to quantify the performance trade-offs of joint
+modeling.
+• We compared HoVer-NeXt-BCmtl with CellViT++ MTL and with BioGuide-
+equipped NuLite-H and nnU-Net. We found that BioGuide preserved segmentation
+accuracy, whereas joint training lowered it in HoVer-NeXt-BCmtl and CellViT++
+MTL, and that the activation maps of HoVer-NeXt-BCmtl were the most closely
+aligned with nuclei.
+2 Methods
+2.1 Cohort clinicopathological characteristics
+This study utilized H&E-stained WSIs acquired from 100 patients diagnosed with
+breast cancer. The tissue sections were digitized at equivalent magnification of 40×
+using a whole-slide scanner equipped with an Olympus UPLXAPO 20× objective (NA
+0.80, working distance 0.6 mm). Standard 1 × 3-inch (25 × 75 mm) microscope slides
+were used. The study was approved by the Institutional Review Board and all patients
+provided their written informed consent to use their data in research.
+The clinical reports were based on standardized IHC and FISH assays performed
+according to the guidelines of the American Society of Clinical Oncology/College of
+American Pathologists (ASCO/CAP). ER and PR status were assessed following the
+ASCO/CAP guideline for hormone receptor testing in breast cancer and and scored
+with the Allred system. The Allred score is the sum of a proportion score (0–5: 0, no
+positive nuclei; 1, <1%; 2, 1–10%; 3, 10–33%; 4, 33–66%; 5, >66% of tumor nuclei
+positive) and an intensity score (0–3: none, weak, intermediate, strong staining), giv-
+ing a total of 0 or 2–8. Tumors with a total score of ≥2 were classified as positive,
+and tumors with 0 were classified as negative. HER2 status was assigned according to
+the ASCO/CAP HER2 testing guidelines, based on the intensity and completeness of
+membranous IHC staining, using the standard 0–3+ IHC scale: 0/1+ was considered
+negative, 3+ positive, and 2+ equivocal, requiring FISH confirmation [2, 36]. Ki-67
+was evaluated according to the recommendations of the International Ki-67 in Breast
+Cancer Working Group. Regional lymph node involvement (Nod) was derived from
+the clinical stage N (N0; N1: 1–3 nodes; N2: 4–9 nodes). The classification thresh-
+olds followed established clinical criteria, including the recommendations of the St.
+Gallen International Consensus Conference on the Primary Therapy of Early Breast
+Cancer [37].
+ER, PR, and HER2 positivity was observed in 69%, 64%, and 36% of patients,
+respectively. HER2-positive cases comprised IHC 3+ tumors and IHC 2+ tumors
+with FISH-confirmed amplification. According to St. Gallen criteria, 68 tumors were
+5
+
+
+classified as luminal (12 luminal A, 41 luminal B/HER2-negative, 15 luminal B/HER2-
+positive) and 32 as non-luminal (11 triple-negative, 21 HER2-enriched). The TNM
+stage was available for 79 patients; 65 (82.3%) had stage I–II and 14 (17.7%) stage
+III–IV disease. Nod was positive in 50% of patients. Histological grades were predom-
+inantly Grade 2 (57%) and Grade 3 (35%), with Grade 1 accounting for 8%. Ki-67
+was dichotomized at 30%. This value is supported by the observation that automated
+Ki-67 values above 30% identified a high-proliferation group with higher pathological
+complete response rates [38], and recommended by the International Ki-67 Working
+Group [39, 40]. The detailed distribution of patients is presented in Table 1.
+Table 1 Summary of clinicopathological characteristics of the patient cohort (n = 100).
+Characteristic
+Category
+n=patient
+Age
+Median (IQR), years
+52.5 (44.0–62.3)
+ER status
+Positive / Negative
+69 / 31
+PR status
+Positive / Negative
+64 / 36
+HER2 status
+Positive / Negative
+36 / 64
+Nod status
+Positive / Negative
+50 / 50
+Molecular subtype
+Luminal, total
+68
+Luminal A
+12
+Luminal B, HER2-negative
+41
+Luminal B, HER2-positive
+15
+Non-luminal, total
+32
+Triple-negative
+11
+HER2-enriched
+21
+Histological grade
+I / II / III
+8 / 57 / 35
+TNM stage (n = 79 assessable)
+I–II / III–IV
+65 / 14
+Ki-67 index
+High (≥30%) / Low (< 30%)
+60 / 40
+Lymphovascular invasion (n = 89 assessable)
+Present / Absent
+8 / 81
+2.2 Region-of-interest selection and cellular annotation
+protocol
+A senior consultant pathologist selected 10 ROIs (1000 × 1000 px) per WSI – 1,000
+ROIs in total across the cohort – extracted blind to IHC receptor status, to ensure
+adequate representation of tumor tissue, stroma, and immune infiltrate. Sampling sev-
+eral limited fields of view per slide, reflects how pathologists assess tumors in routine
+practice. The ROI size was a pragmatic choice that balances tissue context (tumor
+architecture and the tumor–stroma interface together with individual cellular mor-
+phology) against the feasibility of exhaustive polygon-level annotation of every nucleus
+by two pathologists (median 5 hours per WSI). Two board-certified pathologists inde-
+pendently annotated all ROIs using the QuPath annotation tool. Each pathologist
+delineated cell boundaries as polygon outlines (GeoJSON format) and assigned each
+6
+
+
+nucleus to one of three biologically motivated categories: tumor cells; fibroblasts,
+which include cancer-associated fibroblasts and other stromal cells; and inflamma-
+tory cells, encompassing lymphocytes, plasma cells, macrophages, neutrophils, and
+eosinophils. Semi-manual annotation with the StarDist QuPath extension model-Full
+Cell Detection script with manual naming of each cell subtype was used.
+Before consensus adjudication, there was inter-rater agreement between the two
+annotators. This agreement was measured using Cohen’s κ, which was 0.81 for tumor
+cells, 0.75 for inflammatory cells, and 0.57 for fibroblasts, at an intersection-over-union
+(IoU) threshold ≥0.7. The comparatively lower agreement observed for fibroblasts is
+consistent with the well-documented difficulty of distinguishing spindle-shaped stro-
+mal cells from other mesenchymal elements on H&E morphology alone, and directly
+motivated the subsequent consensus review step in which discordant annotations were
+adjudicated jointly by both pathologists.
+The consensus annotation process yielded 199,839 annotated nuclei on the 100
+WSIs. Of these, 149,021 nuclei (74.6%) were classified as tumor cells, 28,600 (14.3%)
+as inflammatory cells, and 22,218 (11.1%) as fibroblasts. The relative proportion of
+each category varied between WSIs (mean composition per-slide: 74.0% tumor, 13.2%
+inflammatory, 12.8% fibroblast), consistent with the expected heterogeneity in the
+composition of the TME in cases and molecular subtypes. An overview of the study
+materials and the workflow is provided in Figure 1.
+Nuclear annotations were made on H&E sections only and were independent of
+IHC results (ROIs were selected blind to receptor status). Patient-level targets were
+taken from clinical IHC reports.
+Fig. 1 Workflow for breast cancer patient cohort acquisition, multi-class cell-level annotation, and
+patch dataset generation.
+7
+
+
+2.3 Dataset Preparation and Cross-Validation Strategy
+Each ROI was exported as a high-resolution image tile and subsequently partitioned
+into non-overlapping patches of 256 × 256 pixels. The resulting dataset comprised
+13,512 patches, stored in NPY format within a patient-stratified directory structure.
+A patient-level annotation table contained a unique identifier for each patient, a pre-
+assigned fold for four-fold cross-validation (26, 26, 25, and 23 patients per fold), and
+six binarized clinical targets: ER status, PR status, HER2 status, Ki-67 proliferation
+index, axillary lymph node metastasis Nod, and molecular subtype (MOLT).
+The allocation of patients into four non-overlapping folds for cross-validation was
+predetermined, thus strictly preventing the leakage of images from any patient’s
+between the training and validation sets within a fold. A standard random split under
+such a complex multi-label structure would have led to distorted target distributions.
+Therefore, iterative stratification was applied. Consequently, the proportion of ER-
+positive patients maintained high stability, ranging within a narrow corridor of 65.4%
+to 72.0% across all four folds; the proportion of HER2-positive cases was strictly main-
+tained at 34.6%–38.5%, and Nod-positive cases ranged from 40.0% to 53.8%, Table
+2. In addition to clinical diagnoses, for an objective assessment of digital pathology
+algorithms, it is important that the folds be balanced in terms of the morphological
+composition of the TME. The average number of annotated tumor cells, inflammatory
+infiltrate cells, and fibroblasts is evenly distributed across all four folds. Table 2 shows
+the equivalence of data distribution across folds, allowing for the extraction of gener-
+alizable patterns rather than adapting to the imbalances inherent in a specific sample.
+This approach was adopted to ensure a robust evaluation of deep learning models
+and to prevent metric bias caused by overfitting. The mapping between patches and
+patients was established by matching the patient identifier as a whole word (using
+regular expressions with negative lookahead/lookbehind) within the patch filenames,
+ensuring the prevention of erroneous partial matches.
+Table 2 Summary of immunohistochemical marker positivity (as a percentage) and mean
+annotated nuclei counts per patient.
+Fold
+ER+
+PR+
+HER2+
+Ki-67+
+Nod+
+Tumor
+Inflammatory
+Fibroblasts
+Fold 1
+69.2
+65.4
+38.5
+65.4
+53.8
+1490.5
+326.5
+219.8
+Fold 2
+65.4
+69.2
+34.6
+57.7
+53.8
+1491.9
+302.5
+225.9
+Fold 3
+72.0
+52.0
+36.0
+56.0
+40.0
+1473.9
+280.1
+220.2
+Fold 4
+69.6
+69.6
+34.8
+60.9
+52.2
+1505.7
+228.2
+222.8
+2.4 Image Preprocessing and Data Augmentation
+Stain normalization was applied to all patches using the Macenko method, preceded by
+luminosity standardization using the staintools library. A reference patch was selected
+based on maximum tissue coverage and minimum background proportion to reduce
+staining variability between slides while preserving nuclear morphological details.
+8
+
+
+To enhance the generalization capacity of the models, an aggressive stochastic
+augmentation pipeline was implemented using the Albumentations library. Transfor-
+mations included random horizontal and vertical flips (p = 0.5), 90-degree rotations
+(p = 0.5), color distortion (ColorJitter: brightness ±20%, contrast ±20%, saturation
+±15%, hue ±2%, p = 0.6), Hue Saturation Value color space shifts (p = 0.4), Gaussian
+blur (kernel size 3 to 7, σ ∈[0.1, 1.5], p = 0.2), and ISO noise addition (p = 0.15). To
+simulate microtomy artifacts, spatial deformations were applied using GridDistortion
+or ElasticTransform (α = 30, σ = 8) with a probability of p = 0.25.
+2.5 Multi-Task Learning Framework
+We propose HoVer-NeXt-BCmtl, a model that combines nuclear instance segmen-
+tation, nuclear typing, and patient-level classification from H&E images. We add a
+classification branch to HoVer-NeXt [21] and retain its nuclear segmentation and
+typing output. Both tasks share a ConvNeXt-V2-Tiny encoder [41] with 27.9 M param-
+eters, pretrained on ImageNet-22k. For each patch, the classification branch applies
+attention pooling [42] to the feature map from each of the four encoder stages and
+concatenates the resulting vectors into a 1,440-dimensional descriptor. A multi-output
+classification head uses this descriptor to generate patch-level probabilities, which are
+averaged across all patches from the same patient to obtain patient-level predictions.
+The classification branch adds 0.39 M parameters with the flat head or 0.97 M with
+the structured head to the 36.1 M parameters of the original HoVer-NeXt model,
+an increase of at most 2.7%. The model produces nuclear maps and patch-level
+classification output in a single forward pass per patch.
+We compare two heads on the same pooled descriptor. The flat head is the standard
+multi-output baseline: a shared two-layer MLP (256 and 64 units, batch normaliza-
+tion, dropout 0.5/0.3) followed by a single linear layer emitting all six targets as
+independent logits, trained with per-task binary cross-entropy of equal weight. The
+structured biomedical head encodes the clinical dependency graph between the tar-
+gets as the wiring of the head (Table 3). ER and PR share a hormonal projection,
+and PR also receives the detached ER logit, reflecting that PR expression is largely
+downstream of a functional ER pathway. HER2 has a dedicated, task-specific projec-
+tion, i.e., a projection layer whose weights are used only for HER2 and are not shared
+with the other targets, because it is a membrane receptor whose status is driven by
+ERBB2 amplification rather than by the hormonal pathway, its features are modu-
+lated by a sigmoid gate conditioned on the hormonal representation, reflecting the
+anti-correlation between HER2-enriched and luminal subtypes. The nodal status and
+Ki-67 have dedicated, task-specific projections. The binary molecular subtype is not a
+trained output but is computed as −(zER + zPR)/2 from the ER and PR logits. Head
+biases are initialized to the logit of the training-fold prevalence of each target, and the
+per-task losses are weighted by learned homoscedastic uncertainties [43]. Both heads
+use the same loss machinery – per-task positive-class weights and masks for missing
+labels and for patches without nuclei so that the two differ only in structure, initial-
+ization and task weighting. The HoVer-NeXt-BCmtl variants train for 20,000 steps
+(batch 16, warm-up of 1,000 steps with the encoder frozen, AdamW, mixed precision)
+on a single V100. All classification experiments use the same four patient-level folds as
+9
+
+
+the classification benchmark (26/26/25/23 patients). For segmentation we train three
+identical variants and differ only in the head: segmentation only (no classification
+branch), segmentation with the flat head, and segmentation with the structured head.
+To test whether the comparison of the two heads depended on the encoder, both
+heads were also attached to a U-Net trained from scratch (18.9 M parameters) in
+place of the ImageNet-22k-pretrained ConvNeXt-V2-Tiny, using the same patients
+and folds. This pipeline predicted five targets, and its segmentation output was evalu-
+ated as pixel-level foreground Dice, which is not comparable with the panoptic metrics
+used for the other models. The encoder ablation showed that the head comparison
+on ConvNeXt-V2-Tiny was not specific to that encoder. On the U-Net trained from
+scratch, the structured head was nominally better than the flat head over the four
+imaging-driven targets (mean AUC 79.1 vs. 76.3), whereas on HoVer-NeXt-BCmtl it
+was worse (81.6 vs. 84.1). The structured head also reduced segmentation on the U-Net
+(foreground Dice 58.6 vs. 61.3), as it did on HoVer-NeXt-BCmtl. Biomarker perfor-
+mance thus did not discriminate between the encoders, and all subsequent experiments
+were run on HoVer-NeXt-BCmtl.
+Table 3 Biological hypotheses encoded in the structured multi-task learning head.
+Hypothesis
+Architectural element
+ER and PR belong to one hormonal pathway
+shared projection; PR head receives the detached
+ER logit
+HER2 is membrane receptor biologically dis-
+tinct from the nuclear hormonal axis but
+statistically associated with receptor status
+dedicated (task-specific) projection with a sigmoid
+gate conditioned on the hormonal block
+Molecular subtype is determined by receptor
+status
+deterministic output −(zER + zPR)/2, excluded
+from the primary loss
+Nodal status is the most independent target
+fully dedicated (task-specific) projection
+A CellViT++ multi-task model (CellViT++ MTL) was adapted according to the
+design introduced in the 50- patient study [35]: lightweight binary classification heads
+were attached to the spatially averaged features of the SAM-H encoder and trained
+jointly with the segmentation losses, L = Lseg + λ P
+k CE(yk, ˆyk); in the present build
+the heads covered all six clinical targets. As an additional multi-task baseline, we eval-
+uate BioGuide [44], a plug-and-play framework that attaches a lightweight auxiliary
+head to the encoder bottleneck and trains it jointly with segmentation using structured
+clinical descriptors as auxiliary targets. We adapt it to BC100-MultiSet by replacing
+the original radiological descriptors with the six patient-level biomarkers. We used
+BioGuide on the two segmentation backbones used in this study: the 2D nnU-Net and
+NuLite-H. In both cases, the segmentation-only model and its training recipe are kept
+unchanged; the only addition is the auxiliary BioGuide head and its loss.
+10
+
+
+2.6 Single-Task Biomarker Classification
+To ensure comparability across architectures, all MIL models were trained using frozen
+feature extractors and a unified protocol with identical patient-level four-fold cross-
+validation splits, hyperparameters, and random seeds. Models were trained for up to
+50 epochs (batch size 32) using AdamW, learning rate 5 × 10−4, weight decay 10−2,
+β1 = 0.9, β2 = 0.999, linear warm-up followed by cosine annealing, gradient clipping
+(maximum norm 1.0), and early stopping (patience 7). Binary cross-entropy with label
+smoothing (ϵ = 0.05) and positive class weighting was used as the primary loss, with
+focal loss (γ = 2.0) optionally applied. Two aggregation architectures were evaluated
+independently: single-branch CLAM [45], employing attention-weighted pooling and
+an auxiliary instance-level loss (k = 8, weighting coefficient 0.3); and a three-layer
+MLP head incorporating feature projection (512 dimensions), gated attention (256-
+dimensional hidden layer), and softmax-weighted instance aggregation. Both heads
+used a dropout rate of 0.25. Classical CNNs were additionally evaluated through end-
+to-end fine-tuning without an MIL head, using tile-level binary classification and mean
+pooling of predicted probabilities for patient-level inference. In all other configurations,
+the original classification heads were discarded and the encoder weights remained
+frozen.
+2.7 Single-Task Nuclear Instance Segmentation
+Two adaptation strategies for the pretrained CellViT++ model (632 M parame-
+ters) were evaluated. In the frozen-decoder (FDec) setting, the encoder and decoder
+remained frozen, with only the final four task-specific output layers optimized. In
+the learnable-decoder (LDec) setting, the encoder was frozen and the decoder was
+fully trainable. NuLite-H was evaluated by plugging its ImageNet-pretrained FastViT
+encoder (47.9 M parameters) into the CellViT++ training pipeline: same decoder, loss
+functions, with the encoder fully fine-tuned. This set of configurations allows for a sep-
+arate assessment of the effect of a frozen/trainable decoder (FDec/LDec), the effect
+of the scale and nature of the encoder pre-training (SAM-H vs. ConvNeXt-V2-Tiny
+vs. FastViT), and the effect of adding a classification head to the segmentation model
+(seg-only vs. flat vs. structured), without conflating these three sources of difference
+in a single comparison.
+The models were trained for up to 50 epochs (batch size 32) using AdamW (learn-
+ing rate 3 × 10−4, weight decay 10−4, β1 = 0.85, β2 = 0.90), exponential decay of
+the learning rate, mixed-precision training, and early stopping (patience 10) based
+on validation PQ. Losses comprised cross-entropy and Dice loss for nuclear segmen-
+tation; MSE and mean squared gradient error for horizontal-vertical distance maps;
+and a weighted combination of cross-entropy, Dice, and multiclass focal Tversky losses
+(0.5/0.2/0.5) for nuclear classification.
+As a separate single-task segmentation baseline, we trained a 2D nnU-Net from
+scratch on the same tiles and patient-level folds. The network was a 2D U-Net planned
+by nnU-Net (seven stages, 32–512 features, 33.48 M parameters). It was trained for
+up to 100 epochs (batch 49) using AdamW (learning rate 10−3, weight decay 10−3),
+11
+
+
+cosine decay to 2 × 10−5, and nnU-Net’s default Dice + cross-entropy loss with deep
+supervision, with nnU-Net default augmentation.
+2.8 Non-imaging baseline
+To measure how much of each target’s predictability is already available without an
+image, we fit a logistic regression on variables from the structured pathology report,
+using the same 100 patients and the same four folds as the imaging models. Features
+are z-scored on training-fold statistics. To avoid circularity, the admissible feature set
+differs by target: for ER, PR, HER2, Ki-67 and molecular subtype we use age, his-
+tological grade, lymphovascular invasion and nodal status, excluding the Nottingham
+score; for nodal status we use age, grade, Nottingham score and the continuous val-
+ues of ER, PR, HER2 and Ki-67, excluding lymphovascular invasion and nodal status
+themselves because they describe the same spread process as the target. Three patients
+without a clinical record receive training-fold means.
+2.9 Evaluation Metrics and Statistical Analysis
+The primary metric for ranking the models was the Area Under the Curve (AUC)
+values attained in individual folds, reported as the mean ± standard deviation (SD).
+All results tables were ranked in descending order of the AUC point estimate. Pair-
+wise differences in model performance were evaluated utilizing three statistical tests:
+the bootstrap test for AUC differences, DeLong’s test for comparing correlated ROC
+curves, and McNemar’s test for assessing paired binary predictions following binariza-
+tion at the 0.5 threshold. For each pairwise comparison, p-values were calculated and
+adjusted appropriately for multiple comparisons. To facilitate an integrative interpre-
+tation of the results, a statistical consensus criterion was established. A performance
+difference was deemed confirmed only if statistical significance was consistent in at
+least two of the three tests applied (the bootstrap AUC difference test, DeLong’s test,
+and McNemar’s test).
+Segmentation performance was evaluated using Dice score, bPQ, mPQ, and detec-
+tion F1 score (F1det). The overall Dice score was computed on the binary nucleus
+foreground mask, whereas class-wise Dice was computed separately for each nucleus
+category. bPQ measures class-agnostic instance segmentation performance, whereas
+mPQ summarizes class-aware PQ across the nucleus categories [46]. The detection
+F1 score was computed based on centroid matching between predicted and ground-
+truth nuclei. In addition, class-wise PQ and Dice scores for tumor, inflammatory, and
+fibroblast nuclei were calculated.
+2.10 Interpretability model analysis
+To assess the spatial basis of the model predictions, Grad-CAM++ was applied
+to the best-performing models. Architecture-specific target layers were selected to
+obtain meaningful spatial representations. For convolutional encoders, Grad-CAM++
+was computed directly from the corresponding convolutional feature maps. For
+ViT-based architectures, the final-block spatial representations were reshaped into
+a two-dimensional feature grid before generating the activation maps. For frozen
+12
+
+
+encoders, gradients were enabled only during map generation by temporarily setting
+requires grad=True for the relevant input tensors; encoder parameters remained
+frozen and were not updated. The resulting activation maps were normalized to the
+[0, 1] range and overlaid on the corresponding H&E images to qualitatively assess the
+spatial regions contributing to model predictions.
+3 Results
+3.1 Biomarker classification
+Across all classification models, no single architecture family consistently outper-
+formed the others 5. For each target, the clusters of statistically indistinguishable
+top-performing models comprised both FMs and the fully fine-tuned CNNs Table 4.
+For ER, the leader group spanned AUC 82.6–86.9, the best was Virchow2 [C], but UNI2
+[C] had the lowest inter-fold variability of any model (SD = 3.2), while CONCH and
+BioMedCLIP performed worse irrespective of the aggregation head. Fully fine-tuned
+ConvNeXt led PR (84.3) and HER2 (87.3). For Ki-67, fully fine-tuned ResNet-50 led
+(85.8), the ten best models fell within 81.6–85.8, and PLIP was among the leaders for
+Ki-67, nodal status and molecular subtype alike. Nodal status was the hardest target:
+fully fine-tuned DenseNet-201 led with an AUC of 68.7, and several models approached
+chance (minimum 51.8). The molecular subtype favored FMs, Virchow2 [M] leading
+(88.8), with PLIP and fine-tuned CNNs in the leader group. Because the leader clus-
+ters were statistically indistinguishable, nominal rankings should not be interpreted
+as evidence of architectural superiority.
+The models were evaluated for all six clinical targets using patient-level four-fold
+cross-validation. The primary metric assessed was the mean of the four fold-wise
+patient-level AUCs (fold-mean AUC). The cross-target fold-mean AUC matrix for all
+models is presented in Table 5.
+3.1.1 Classification Explainability Analyses
+To characterize the spatial basis of the model predictions, Grad-CAM++ maps were
+compared with reference nuclear annotations in representative regions with varying
+cellular density (Figure 2). ResNet-50 and DenseNet-201 frequently exhibited broad,
+non-cellular activation patterns; for example, ResNet-50 showed peak HER2 activa-
+tion in stromal regions lacking tumor cells, while its Ki-67 and MOLT predictions were
+activated around rather than within the main tumor regions. ConvNeXt generated less
+broad activation patterns, but HER2 and Nod signals were predominantly stromal.
+FMs generally exhibited more localized, cellular-scale activation. GigaPath+CLAM
+and GigaPath+MLP showed a similar ER location but differed in spatial speci-
+ficity, with CLAM additionally highlighting inflammatory regions. Virchow2+CLAM
+and Virchow2+MLP produced broadly similar localized patterns for ER, PR, and
+MOLT, although both showed substantially stronger inflammatory-region activation
+for ER than UNI2 or GigaPath. Their activation patterns diverged more markedly
+for HER2 and Ki-67, with Virchow2+MLP generating extensive high-intensity regions
+that covered substantial portions of the analyzed images.
+13
+
+
+Table 4 Leading model clusters across biomarker classification tasks. Note. C, CLAM; M, MLP; FT,
+fine-tuning; FM, foundation model; VLM, vision-language model. A cluster comprises models whose
+difference from the task leader does not reach significance under the adopted consensus criterion (≥2 of
+3 tests: bootstrap AUC-difference test, DeLong test, McNemar’s test). An asterisk (*) marks models for
+which exactly one of the three tests was significant (borderline cases, included in the cluster under the
+stated rule). The reported AUC range corresponds to the point estimates of the cluster’s extreme
+members.
+Biomarker
+FMs
+CNN models
+VLMs
+AUC range
+(max–min)
+ER status
+Virchow2 [C,M];
+UNI2 [C];
+GigaPath [C*]
+ResNet-50 [FT];
+DenseNet-201 [FT];
+ConvNeXt [FT]
+—
+86.9–82.6
+PR status
+GigaPath [C,M];
+Virchow2 [C,M];
+UNI2 [C,M]
+ConvNeXt [FT,C,M];
+DenseNet-201 [FT,C];
+ResNet-50 [FT,C,M]
+—
+84.3–70.2
+HER2 status
+UNI2 [C,M];
+GigaPath [C,M];
+Virchow2 [C,M]
+ConvNeXt [FT,C,M];
+DenseNet-201 [FT,C];
+RetCCL [C];
+ResNet-50 [FT,C,M*]
+—
+87.3–75.9
+Ki-67
+UNI2 [C,M];
+GigaPath [C,M];
+Virchow2 [C,M]
+ResNet-50 [FT,C,M];
+ConvNeXt [FT,C,M*];
+DenseNet-201 [FT,C,M];
+RetCCL [M]
+PLIP
+[C]
+85.8–74.8
+Lymph node
+status
+UNI2 [C*];
+GigaPath [C,M];
+Virchow2 [C,M]
+DenseNet-201 [FT,M];
+ConvNeXt [FT,C,M];
+ResNet-50 [FT,M]
+PLIP
+[C*]
+68.7–54.8
+Molecular
+subtype
+UNI2 [C*];
+GigaPath [C,M];
+Virchow2 [C,M]
+ResNet-50 [FT];
+ConvNeXt [FT];
+DenseNet-201 [FT,C]
+PLIP
+[C]
+88.8–77.7
+Table 5 Performance of all model configurations across six breast cancer biomarker classification
+tasks. Values are AUC (%) as mean ± SD across cross-validation folds; the Mean AUC column is
+the arithmetic mean of the six task-level point estimates. Models are ordered by descending Mean
+AUC. [FT] = end-to-end fine-tuning; [C] = clustering-constrained attention multiple-instance
+learning aggregation of frozen features; [M] = trainable MLP head on frozen features
+Model
+Model type
+ER
+PR
+HER2
+Ki-67
+Nod
+MOLT
+Mean AUC
+ConvNeXt [FT]
+CNN
+82.6±11.4
+84.3±6.4
+87.3±10.8
+85.4±3.7
+64.9±11.3
+83.5±15.4
+81.3
+Virchow2 [C]
+FM
+86.9±8.0
+84.2±6.1
+82.9±8.7
+83.1±3.0
+62.4±19.7
+87.1±6.6
+81.1
+DenseNet-201 [FT]
+CNN
+83.0±16.0
+81.2±3.3
+86.6±6.8
+83.4±5.6
+68.7±9.9
+83.5±10.0
+81.1
+Virchow2 [M]
+FM
+86.9±11.0
+83.4±6.0
+82.9±9.6
+83.7±5.9
+57.3±13.6
+88.8±7.9
+80.5
+ResNet-50 [FT]
+CNN
+84.1±15.1
+80.6±7.2
+82.8±14.3
+85.8±6.0
+64.8±7.0
+82.7±14.5
+80.1
+UNI2 [C]
+FM
+85.1±3.2
+82.0±4.5
+86.7±7.8
+84.3±7.4
+54.8±4.0
+86.5±2.2
+79.9
+GigaPath [C]
+FM
+84.4±8.6
+84.2±3.9
+80.7±11.3
+82.8±4.7
+61.3±16.2
+85.6±7.0
+79.8
+GigaPath [M]
+FM
+81.8±11.5
+81.2±2.1
+77.3±17.6
+80.8±4.5
+63.4±14.4
+85.9±7.8
+78.4
+ConvNeXt [C]
+CNN
+75.2±8.9
+79.5±6.4
+80.4±12.8
+81.6±6.5
+63.9±3.7
+78.2±6.6
+76.5
+ResNet-50 [C]
+CNN
+77.0±7.5
+78.3±11.3
+85.3±3.1
+84.1±5.1
+52.2±11.7
+75.6±11.8
+75.4
+PLIP [C]
+VLM
+76.4±11.3
+71.0±6.5
+78.4±8.5
+77.9±8.2
+62.5±4.0
+84.7±6.7
+75.2
+DenseNet-201 [C]
+CNN
+77.0±9.4
+73.3±7.5
+84.7±8.5
+81.2±4.3
+56.7±8.1
+77.7±5.7
+75.1
+UNI2 [M]
+FM
+73.3±7.7
+80.0±2.7
+84.6±7.5
+79.4±2.5
+53.9±9.8
+79.4±9.4
+75.1
+ConvNeXt [M]
+CNN
+74.8±6.4
+75.4±7.4
+79.2±11.3
+74.9±2.2
+56.3±3.5
+77.1±8.9
+72.9
+ResNet-50 [M]
+CNN
+70.7±15.1
+70.2±6.0
+78.1±5.8
+81.6±4.0
+56.4±9.1
+72.2±13.4
+71.5
+DenseNet-201 [M]
+CNN
+70.6±10.3
+64.4±7.8
+79.3±3.8
+76.0±1.7
+62.1±12.8
+73.4±15.2
+71.0
+PLIP [M]
+VLM
+70.4±7.9
+69.7±4.9
+72.7±9.8
+68.7±3.0
+58.2±6.3
+77.5±11.9
+69.5
+RetCCL [C]
+FM
+72.4±13.6
+68.1±10.0
+75.9±5.7
+73.3±7.9
+60.0±9.9
+64.6±10.3
+69.0
+RetCCL [M]
+FM
+63.8±10.8
+66.8±5.5
+73.8±5.7
+74.8±7.5
+62.7±5.3
+66.4±6.5
+68.0
+CONCH [C]
+VLM
+58.2±12.7
+59.7±15.3
+70.4±8.5
+66.6±2.0
+51.8±8.7
+58.9±4.8
+60.9
+CONCH [M]
+VLM
+53.3±9.4
+63.7±5.1
+66.1±5.2
+66.9±13.1
+53.1±8.9
+58.7±11.4
+60.3
+BioMedCLIP [C]
+VLM
+56.9±11.7
+63.6±4.7
+64.9±5.9
+62.7±10.7
+55.5±11.1
+55.1±13.2
+59.8
+BioMedCLIP [M]
+VLM
+56.8±14.6
+54.9±9.6
+62.9±9.4
+60.5±9.2
+58.2±10.6
+59.7±6.7
+58.8
+MTL approach
+HoVer-NeXt-BCmtl [flat]
+MTL
+85.7±4.7
+81.6±11.5
+83.7±12.6
+78.9±4.0
+52.7±12.6
+85.5±4.8
+78.0
+HoVer-NeXt-BCmtl [struct]
+MTL
+81.5±7.4
+81.2±10.6
+81.0±14.7
+75.3±7.6
+57.6±11.3
+82.5±7.6
+76.5
+NuLite-H [BioGuide]
+MTL
+85.7 ± 10.1
+74.9 ± 12.5
+79.9 ± 12.3
+73.4 ± 6.6
+55.3 ± 6.9
+85.1 ± 10.4
+75.7
+nnU-Net [BioGuide]
+MTL
+84.0 ± 4.8
+81.4 ± 5.4
+85.6 ± 7.6
+79.9 ± 8.5
+58.5 ± 6.1
+84.1 ± 5.1
+78.9
+CellViT++
+MTL
+67.3±7.8
+67.6±12.3
+77.1±8.1
+65.3±6.1
+48.7±14.1
+68.8±8.3
+65.8
+14
+
+
+Fig. 2 Grad-CAM++ visualizations for eight classifiers on representative H&E fragments positive
+for ER, PR, HER2, Ki-67, Nod, and MOLT. Top rows: original fragment and reference nuclear seg-
+mentation (red - tumor cells; blue — inflammatory cells; green — fibroblasts). Each map is normalized
+min-max to the range [0, 1] (color scale). Fragments are selected to cover different cell densities.
+15
+
+
+3.2 Non-imaging baseline
+The pathology report alone predicts the six AUCs targets between 66.4 and 82.6
+Table 6. For ER, PR, HER2, and molecular subtype, imaging significantly adds to
+the AUC values over the report, indicating that H&E morphology carries information
+beyond the report variables. This does not mean that the models detect the biomarker
+proteins. The image models therefore predict receptor status from indirect morpho-
+logical and tissue-level correlates. For nodal status, the report (74.8) exceeds every
+imaging model (best 68.7): no architecture or the benchmark we tested extracts more
+nodal information from the primary tumor than a clinician already has.
+Table 6 Patient-level AUC of a logistic regression on the
+structured pathology report (no image), fold-mean ± SD over the
+same four folds as the imaging benchmark, against the best of the
+imaging models.
+Target
+Report only
+Best imaging
+∆
+ER
+73.9 ± 7.9
+86.9±8.0
++13.0
+PR
+66.4 ± 9.6
+84.3±6.4
++17.9
+HER2
+66.9 ± 7.3
+87.3±10.8
++20.4
+Molecular subtype
+74.9 ± 7.0
+88.8±7.9
++13.9
+Ki-67
+82.6 ± 4.5
+85.8±6.0
++3.2
+Nodal status
+74.8 ± 4.6
+68.7±9.9
+−6.1
+3.3 Nuclear instance segmentation
+Although CellViT++ (LDec) achieved the highest overall segmentation metrics, the
+performance of all evaluated models was broadly comparable, whereas nnU-Net was
+lowest (Table 7). In particular, CellViT++ (FDec) and HoVer-NeXt (seg-only) were
+indistinguishable, with differences remaining within the fold-level variability. Thus,
+the substantially larger frozen encoder did not confer a measurable segmentation
+advantage. NuLite-H and CellViT++ share the decoder, losses, training procedure,
+evaluation metrics and test-time augmentation and differ only in the encoder and its
+transfer strategy, their bPQ differed by 1.0 point, which is consistent with encoder
+scale not being the main determinant of segmentation quality.
+Class-aware detection showed larger differences (Table 8). Detection F1 by HoVer-
+NeXt (seg-only) detected inflammatory and fibroblast nuclei better than CellViT++
+(FDec). Comparable class-agnostic segmentation therefore did not imply equivalent
+nuclear-type classification. Class-specific PQ and Dice (Table 9) confirmed that no
+model was uniformly superior. CellViT++ (LDec) is the leader in PQ for all cell types,
+while NuLite H + BioGuide is the leader in Dice. The main benefit of CellViT++
+(LDec) was concentrated in inflammatory nuclei (PQ 43.5), a minority class in the
+training data, which may indicate greater sensitivity to minority-class morphology
+after decoder adaptation.
+16
+
+
+Table 7 Nuclei segmentation on BC100-MultiSet, mean ± SD across 4 folds, aggregation per
+patient.
+Model
+Dice
+bPQ
+mPQ
+F1det
+HoVer-NeXt (seg-only)
+75.3 ± 2.0
+56.1 ± 2.1
+39.2 ± 1.3
+82.1 ± 0.8
+HoVer-NeXt-BCmtl + flat
+74.2 ± 2.3
+53.9 ± 2.6
+36.5 ± 1.9
+80.5 ± 1.5
+HoVer-NeXt-BCmtl + structured
+73.8 ± 2.2
+52.5 ± 2.4
+34.9 ± 1.3
+80.0 ± 1.1
+NuLite-H
+76.9 ± 1.9
+59.8 ± 2.4
+42.0 ± 1.9
+83.6 ± 1.0
+NuLite-H + BioGuide
+77.8 ± 1.8
+60.7 ± 2.1
+42.0 ± 1.7
+80.6 ± 0.9
+nnU-Net (seg-only)
+74.8 ± 1.1
+50.2 ± 1.2
+32.7 ± 1.8
+75.9 ± 0.8
+nnU-Net + BioGuide
+76.4 ± 1.7
+51.8 ± 1.5
+34.4 ± 1.1
+76.2 ± 0.7
+CellViT++ (FDec)
+75.4 ± 2.1
+57.6 ± 2.3
+39.2 ± 1.6
+82.5 ± 1.3
+CellViT++ (LDec)
+77.3 ± 1.9
+60.8 ± 1.9
+43.4 ± 1.2
+83.9 ± 1.0
+CellViT++ MTL
+73.1 ± 2.0
+51.7 ± 2.4
+30.1 ± 2.7
+79.4 ± 1.5
+Table 8 Detection F1 by nuclear types segmentation on BC100-MultiSet, mean ± SD across 4
+folds, aggregation per patient.
+Method
+Tumor
+Inflammatory
+Fibroblast
+All
+HoVer-NeXt (seg-only)
+80.7 ± 1.0
+65.2 ± 1.9
+44.0 ± 1.0
+82.1 ± 0.8
+HoVer-NeXt-BCmtl + flat
+77.8 ± 1.6
+61.8 ± 3.1
+41.0 ± 1.9
+80.5 ± 1.5
+HoVer-NeXt-BCmtl + structured
+77.1 ± 1.4
+61.3 ± 2.8
+40.2 ± 1.6
+80.0 ± 1.1
+NuLite-H
+80.7 ± 0.8
+53.7 ± 2.5
+41.3 ± 3.2
+83.6 ± 1.0
+NuLite-H + BioGuide
+77.6 ± 0.9
+50.3 ± 3.0
+38.5 ± 3.6
+80.6 ± 0.9
+nnU-Net (seg-only)
+74.8 ± 1.1
+50.2 ± 1.2
+32.7 ± 1.8
+75.9 ± 0.8
+nnU-Net + BioGuide
+75.1 ± 0.7
+49.3 ± 1.5
+32.9 ± 1.7
+76.2 ± 0.7
+CellViT++ (FDec)
+76.4 ± 0.8
+45.2 ± 2.8
+37.2 ± 2.0
+82.5 ± 1.3
+CellViT++ (LDec)
+80.7 ± 0.6
+53.9 ± 2.2
+42.0 ± 3.4
+83.9 ± 1.0
+CellViT++ MTL
+74.3 ± 0.9
+40.1 ± 2.5
+36.7 ± 2.3
+79.4 ± 1.7
+Table 9 Class-specific nuclei segmentation on BC100-MultiSet, mean ± SD across 4 folds, aggregation per
+patient.
+Tumor
+Inflammatory
+Fibroblast
+Method
+PQ
+Dice
+PQ
+Dice
+PQ
+Dice
+HoVer-NeXt (seg-only)
+55.3 ± 2.6
+86.0 ± 1.1
+35.7 ± 1.3
+83.5 ± 0.4
+26.6 ± 1.1
+79.0 ± 1.2
+HoVer-NeXt-BCmtl + flat
+52.7 ± 2.7
+84.8 ± 1.0
+32.9 ± 2.2
+83.2 ± 1.7
+23.9 ± 1.8
+78.3 ± 1.5
+HoVer-NeXt-BCmtl + structured
+51.8 ± 2.7
+84.2 ± 1.0
+30.2 ± 0.9
+82.4 ± 1.9
+22.7 ± 1.3
+77.4 ± 1.0
+NuLite-H
+57.6 ± 2.5
+86.4 ± 1.3
+40.9 ± 1.7
+87.2 ± 0.9
+27.6 ± 2.8
+81.6 ± 1.5
+NuLite-H + BioGuide
+57.6 ± 1.6
+88.8 ± 0.9
+41.2 ± 1.7
+88.6 ± 0.6
+27.1 ± 2.1
+85.4 ± 0.3
+nnU-Net (seg-only)
+51.3 ± 1.3
+87.8 ± 0.6
+35.1 ± 2.7
+88.1 ± 0.5
+16.6 ± 1.1
+83.7 ± 0.3
+nnU-Net + BioGuide
+51.8 ± 1.3
+87.8 ± 0.6
+35.0 ± 3.0
+88.0 ± 0.6
+16.3 ± 0.8
+83.5 ± 0.5
+CellViT++ (FDec)
+53.9 ± 2.3
+85.4 ± 1.6
+37.9 ± 1.8
+85.4 ± 0.6
+25.9 ± 1.7
+80.8 ± 1.0
+CellViT++ (LDec)
+58.6 ± 2.3
+86.9 ± 1.2
+43.5 ± 0.8
+87.4 ± 0.2
+28.0 ± 1.7
+81.2 ± 1.5
+CellViT++ MTL
+51.2 ± 2.8
+83.5 ± 1.6
+27.8 ± 0.6
+82.1 ± 0.9
+25.5 ± 2.1
+76.9 ± 1.3
+17
+
+
+The effect of joint training on segmentation depended on the architecture
+(Tables 7–9). In HoVer-NeXt-BCmtl, adding the classification head reduced perfor-
+mance relative to HoVer-NeXt (seg-only): bPQ fell from 56.1 to 53.9 (flat) and 52.5
+(structured), with parallel declines in Dice (75.3 to 74.2 and 73.8), mPQ (39.2 to 36.5
+and 34.9) and detection F1 (82.1 to 80.5 and 80.0). The structured head was below
+the flat head in all four folds, and class-wise metrics followed the same pattern. This
+may probably be due to the fact that classification objectives may compete with seg-
+mentation for capacity of the shared encoder, because patient-level labels are weak
+at the patch level and may bias the encoder towards global rather than local bound-
+ary features. CellViT++ MTL showed larger declines. In contrast, BioGuide did not
+reduce Dice or PQ, NuLite-H improved from 59.8 to 60.7 bPQ and nnU-Net from
+50.2 to 51.8, although detection F1 for NuLite-H insignificant fell in all three nuclear
+classes. NuLite-H + BioGuide achieved the highest absolute performance among the
+multi-task models.
+3.4 Multi-task learning
+We proposed an approach that allows nuclear instance segmentation and six-target
+biomarker classification to be performed jointly within a single network. To evaluate
+this approach, we trained HoVer-NeXt-BCmtl variants that differ only in the classifica-
+tion head (flat vs. biomedically structured). Two BioGuide-based networks (NuLite-H
+and nnU-Net) and CellViT++ MTL served as multi-task comparators.
+Table 5 (lower rows) reports their patient-level AUCs. On the four imaging-driven
+targets (ER, PR, HER2, MOLT), the flat HoVer-NeXt-BCmtl head reached a fold-
+mean AUC of 84.1, within the range of the five best single-task configurations, and
+the structured head reached 81.6, the corresponding values were 83.8% for nnU-Net
++ BioGuide and 81.4% for NuLite-H + BioGuide. For nodal status, all multi-task
+configurations performed below the best single-task models, consistent with the weaker
+morphological signature of this target. None of the differences between multi-task and
+single-task leaders, or between HoVer-NeXt-BCmtl and the BioGuide variants, was
+statistically significant under the consensus criterion.
+All MTL delineated nuclei across all six representative images with near-identical
+predictions, Figure 3. Agreement with the reference annotations was good, with mean
+tumor-nucleus Dice scores of 72% varying across images. Agreement was highest in
+sparsely cellular HER2-positive and MOLT-positive regions and lowest in the densely
+cellular, infiltrated ER-positive region, where predicted nuclei were smaller and more
+spatially separated than the larger, contiguous reference annotations. The inflamma-
+tory infiltrate was delineated, whereas isolated lymphocytes and elongated fibroblast
+nuclei were less reliably segmented. NuLite-H and nnU-Net with BioGuide produced
+visually comparable delineations of tumor nuclei, with differences mainly in minor-
+ity classes, in line with Table 8. Nuclear-class assignments were concordant in 93% of
+pixels classified as nuclear by all models.
+Grad-CAM++ maps of the four multi-task models on the same six fragments
+(Figure 4) differed more between models than between biomarkers. The activation
+maps of the HoVer-NeXt-BCmtl structured and flat heads were broadly similar for ER
+and PR. For ER, both variants primarily localized scattered tumor cells while largely
+18
+
+
+Fig. 3 Qualitative comparison of nuclear instance segmentation by the multi-task models on rep-
+resentative H&E fragments positive for ER, PR, HER2, Ki-67, Nod, and MOLT. Top rows: original
+H&E patch with ground-truth instance masks. Subsequent rows: predictions of HoVer-NeXt-BCmtl
+(flat and structured heads), NuLite-H [BioGuide] and nnU-Net [BioGuide] overlaid on the H&E patch,
+and boundary comparison: white contours – ground truth, colored contours – model predictions,
+red = Tumor, blue = Inflammatory, green = Fibroblast.
+excluding the inflammatory infiltrate. In contrast, the flat head showed activation pat-
+terns more closely aligned with tumor-cell rich regions, with little activation in stromal
+regions, particularly for HER2 and MOLT. Because HER2 is a membrane protein
+not resolved on H&E, this alignment indicates that the model attends to tumor-cell-
+rich tissue rather than to the HER2 signal itself. For Ki-67, the strongest activation
+peaks corresponded to morphologically more malignant-appearing cells, whereas the
+structured head exhibited a more diffuse activation pattern that was less clearly asso-
+ciated with nuclear density. Notably, prominent HER2 activation peaks overlapped
+with necrotic regions, which may reflect a grade-related morphological proxy rather
+than a HER2-specific feature. The BioGuide baselines behaved differently from each
+other and from HoVer-NeXt-BCmtl. For ER, NuLite-H, despite the same AUC as the
+flat head (85.7%), concentrated activation on the inflammatory infiltrate. For PR,
+19
+
+
+it highlighted single tumor cells, as both HoVer-NeXt-BCmtl heads did. HER2 acti-
+vation was confined to a few faint tumor foci. Ki-67 activation spread over most of
+the fragment, including non-tumor nuclei, with the brightest peaks on single stromal
+nuclei. Nod activation was concentrated in the tumor region at the top of the frag-
+ment with almost no stromal activation, and MOLT showed essentially no activation.
+nnU-Net showed extensive activation for all markers. For ER it focused on the inflam-
+matory infiltrate with scattered tumor islands, and for HER2 and MOLT it strongly
+highlighted stroma and necrosis while activation over tumor cells was diffuse, without
+distinct peaks.
+Fig. 4 Grad-CAM++ visualisations for the multi-task models on the same fragments as in Fig. 3.
+Top row: original H&E fragment. Subsequent rows: HoVer-NeXt-BCmtl (flat and structured heads),
+NuLite-H [BioGuide] and nnU-Net [BioGuide]. Each map is normalized min-max to the range [0, 1]
+(color scale). Fragments are selected to cover different cell densities.
+20
+
+
+4 Discussion
+In this study, we introduced BC100-MultiSet, a breast cancer H&E dataset integrating
+pixel-wise single-nucleus annotations with patient-level clinical and molecular informa-
+tion. BC100-MultiSet is the expanded version of BC-MultiSet dataset from our earlier
+publication [35]: the initial release paired 109,180 consensus-annotated nuclei from
+50 patients with ER, PR, and HER2 labels, whereas the present version covers 100
+patients and 199,839 nuclei and adds Ki-67, and lymph node status as clinical targets.
+Existing resources are largely divided between tissue-level datasets, such as BCSS [26],
+TIGER [8], BEETLE [47], and BRCA-QuPath-Annot [48], which provide regional
+annotations without systematic nuclear delineation, and nuclear benchmarks such as
+MoNuSeg, PanNuke [28], and MoNuSAC, which span multiple organs and therefore
+do not directly characterize breast tissue. The breast-specific NuCLS dataset [30] pro-
+vides nuclear bounding boxes but is restricted to TNBC. BC100-MultiSet contains
+199,839 consensus-annotated nuclei, comparable in scale to PanNuke (189,793 nuclei
+across 19 tissue types) [28], but focused exclusively on breast tissue and annotated
+at the pixel level. A central feature of BC100-MultiSet is the linkage between cellu-
+lar annotations and six patient-level binary targets such as ER, PR, HER2, Ki-67,
+nodal status, and molecular subtype. This design enables joint investigation of nuclear
+morphology and tissue composition in relation to clinically relevant biomarkers.
+For the single-task classification benchmark, the large pathology-specific FMs,
+including Virchow2 and UNI2, did not demonstrate consistent superiority over conven-
+tional CNN architectures (ResNet-50, DenseNet-201 and ConvNeXt) when evaluated
+on task-specific biomarker prediction. Fully fine-tuned CNNs achieved the nominal
+best performance in four of six tasks (PR, HER2, Ki-67, and lymph node status) and
+belonged to the statistically indistinguishable leader cluster in two additional tasks
+(ER and molecular subtype). These findings are consistent with previous evidence that
+full fine-tuning can outperform frozen-feature transfer when training and test data
+are sampled from the same distribution [49]. Full end-to-end fine-tuning of the FMs
+was not evaluated in the present cohort because of the limited sample size relative
+to the scale of these models. The study indicates that, under the evaluated transfer-
+learning settings, substantially smaller fully fine-tuned CNNs can achieve comparable
+task-specific performance, and that ConvNeXt in particular is a strong baseline for
+breast-cancer biomarker classification.
+The central contribution of the MTL experiments lies in the potential for improved
+interpretability rather than superior predictive performance. The six-target mean AUC
+of HoVer-NeXt-BCmtl (78.0% flat, 76.5% structured) and of the BioGuide baselines
+(78.9% and 75.7%) was below that of the best single-task model (81.3%), and Cel-
+lViT++ MTL was markedly lower (65.8%). The gap was largest for Ki-67 and nodal
+status. Because none of the differences reached significance under the consensus cri-
+terion, the gap should be regarded as nominal rather than established. Joint training
+also lowered segmentation accuracy in HoVer-NeXt-BCmtl (bPQ 56.1 vs. 53.9 for the
+flat head) and in CellViT++ MTL, but not in the BioGuide baselines.
+The main value of the proposed MTL framework lies in the additional cellular con-
+text it provides for each prediction compared with the aforementioned classification
+models. This may offer a more directly verifiable representation than post hoc saliency
+21
+
+
+maps, which frequently highlighted non-cellular regions in our single-task models and
+have recognized reliability limitations [50]. Such maps can be compared with expert
+annotations and used to derive explicit cellular features, consistent with the concept-
+based interpretability paradigm [51–53]. In our approach, the segmentation task is
+designed to make the data representation more visually transparent. Since the clas-
+sifier uses the same feature maps as those employed for nuclear segmentation, each
+patient-level prediction is accompanied by a map of individual nuclei and their classes
+that a pathologist can check against the image. This advantage is particularly evident
+in images showing clusters of tumor tissue surrounded by stroma. Both BioGuide base-
+lines reached comparable AUCs (nnU-Net + BioGuide had the highest mean among
+the multi-task models) but produced activation that was diffuse, extended into stroma
+and necrosis, or nearly absent, and was no more aligned with nuclei than expected by
+chance. The flat HoVer-NeXt-BCmtl head instead concentrated activation on nuclear-
+dense tumor regions, especially in tumor-rich fragments surrounded by stroma. In
+contrast, the CNNs exhibited an exceptionally broad activation region extending into
+acellular areas, Figure 2. In the FMs, although the activation foci were spatially local-
+ized and more closely resembled individual cells, it is quite difficult to identify specific
+histoarchitectural patterns directly associated with the structural organization of the
+tumor tissue, Figure 2. Thus, the moderate reduction in discriminative performance
+relative to the best-performing conventional classifiers (mean AUC of 78.0 vs. 81.3)
+should be considered alongside the qualitative improvement in the alignment of acti-
+vation maps with cellular regions, an aspect that cannot be adequately captured by
+the AUC metric. This gain in interpretability came at the cost of a modest reduc-
+tion in segmentation performance (bPQ of 56.1 versus 53.9 for the flat head). Equal
+AUC also does not imply equal evidence. For ER, NuLite-H and the flat head had
+identical AUCs (85.7%), yet NuLite-H relied on the inflammatory infiltrate and the
+flat head on tumor cells, so discrimination metrics alone cannot reveal which tissue a
+model uses. Importantly, the introduction of biologically grounded constraints did not
+improve predictive performance. The structured head, which explicitly encodes depen-
+dencies involving hormonal pathways, HER2 modulation, and deterministic prediction
+of molecular subtypes, yielded inferior results compared with its flat counterpart.
+These findings indicate that biologically plausible relationships do not necessarily
+translate into effective architectural design choices.
+Table 10 Change in AUC for ER, PR, and HER2 status prediction when moving from 50
+to 100 patients.
+Model
+ER AUC (50→100)
+PR AUC (50→100)
+HER2 AUC (50→100)
+Virchow2
+86.3→86.9 (+0.6)
+92.3→84.2 (−8.1)
+89.1→82.9 (−6.2)
+ConvNeXt
+76.9→82.6 (+5.7)
+90.2→84.3 (−5.9)
+85.4→87.3 (+1.9)
+ResNet-50
+67.3→84.1 (+16.8)
+80.7→80.6 (−0.1)
+79.5→82.8 (+3.3)
+HoVer-NeXt
+49.7→85.7 (+36.0)
+53.0→81.6 (+28.6)
+62.6→83.7 (+21.1)
+nnU-Net + BioGuide
+72.4→83.2 (+10.8)
+70.7→82.5 (+11.8)
+75.9→82.4 (+6.5)
+CellViT++ (MTL)
+39.5→67.3 (+27.8)
+52.3→67.6 (+15.3)
+73.4→77.1 (+3.7)
+22
+
+
+The effect of cohort size further suggests that the relative advantage of FMs
+depends on the amount of task-specific training data. In the smaller 50-patient cohort,
+Virchow2 showed a substantially larger performance advantage over conventional
+CNNs for ER and HER2. With 100 patients, this gap narrowed considerably: fully
+fine-tuned ConvNeXt and DenseNet-201 reached comparable mean AUCs and became
+statistically indistinguishable from Virchow2. For ER classification, performance was
+generally maintained or improved; for example, ResNet-50 increased in AUC from
+67.3% to 84.1%. In contrast, PR classification showed a decrease in AUC for some
+of the strongest models, most notably Virchow2, from 92.3% in the 50-patient cohort
+to 84.2% in the 100-patient cohort. Rather than indicating reduced model qual-
+ity, this pattern may reflect the increased biological and pre-analytical heterogeneity
+introduced by the additional patients, and performance estimates obtained from the
+larger cohort may therefore provide a more conservative and potentially more rep-
+resentative assessment of generalization. The 100-patient cohort also highlighted the
+importance of the aggregation strategy used with foundation-model features, although
+the pattern was model-dependent. For UNI2, CLAM-based aggregation consistently
+outperformed direct MLP-based aggregation across all six targets, indicating that spa-
+tially structured multiple-instance learning can provide a more effective mechanism for
+integrating patch-level representations. For Virchow2, the two heads were comparable
+on ER and HER2, CLAM was better on PR and nodal status, and the MLP head
+was better on Ki-67 and molecular subtype (mean AUC 81.1 vs. 80.5). The manner in
+which histological features are aggregated therefore remains an important determinant
+of downstream performance, but its optimal choice appears to depend on the encoder.
+The effect of dataset size was particularly pronounced for MTL. After expansion to
+100 patients, the flat configuration reached AUCs of 85.7% for ER and 81.6% for PR
+(Table 10), the largest gains of any model family. The nnU-Net + BioGuide baseline
+exhibited the same pattern of high data sensitivity for classification: moving from 50 to
+100 patients substantially improved its AUCs for ER (72.4 →83.2), PR (70.7 →82.5),
+and HER2 (75.9 →82.4), matching the substantial gains observed in HoVer-NeXt.
+This suggests that MTL benefited from the larger amount of task-specific supervision,
+but, the available results do not establish a specific data-volume threshold.
+In the present study, the segmentation benchmarks serve an auxiliary role: they
+establish that the nuclear maps on which the interpretability of the MTL predictions
+rests are of adequate quality, and they contextualize the choice of encoder, with-
+out aiming to advance segmentation methodology per se (Tables 11, and 12, whose
+50-patient columns reproduce the values reported for the pilot dataset in [35]). In
+this supporting capacity, CellViT++ (FDec), using a frozen 632-million-parameter
+SAM-H encoder, was indistinguishable from HoVer-NeXt (seg-only), which uses a
+27.9-million-parameter fully trainable ConvNeXt-V2-Tiny encoder, across all four inte-
+gral segmentation metrics; NuLite-H was likewise indistinguishable from CellViT++
+(LDec). These results suggest that the amount and location of task-specific fine-tuning
+may be at least as important as the scale of encoder pre-training for this task. Despite
+its segmentation penalty, HoVer-NeXt-BCmtl remained clearly above nnU-Net (bPQ
+53.9 vs. 50.2; mPQ 36.5 vs. 32.7; F1det 80.5 vs. 75.9) and CellViT++ MTL (51.7,
+30.1, and 79.4), although it was below the best dedicated configuration (bPQ 60.8).
+23
+
+
+A compact, fully trainable encoder is therefore sufficient to generate nuclear maps of
+adequate quality for the MTL interpretation. Adding the BioGuide branch to nnU-
+Net changed segmentation metrics by an amount comparable to the fold-level SD or
+smaller.
+The comparatively low AUC observed for lymph node status may reflect the lim-
+ited information about nodal involvement contained in images of the primary tumor.
+Nodal status is determined by the presence of tumor cells beyond the primary lesion
+and may therefore be only indirectly associated with primary-tumor morphology. Con-
+sequently, image-based prediction may provide less information for this endpoint than
+variables already available in routine clinical assessment. Consistent with this inter-
+pretation, Dawood et al. showed that WSI-based biomarker predictors can exploit
+correlated clinical and morphological characteristics, particularly indicators of tumor
+aggressiveness, as proxy signals [54]. For lymph node status, Xu et al. reported an
+AUC of 61.3% using clinical variables alone [55], compared with 68.7% in the present
+image-based benchmark. Differences in cohorts and available feature sets preclude
+a direct quantitative comparison, but the findings nevertheless indicate that clinical
+information can provide substantial predictive signal for this endpoint.
+Table 11 Change in nuclei segmentation and detection metrics when moving from 50 to 100
+patients.
+Model
+Dice (50→100)
+bPQ (50→100)
+mPQ (50→100)
+F1det (50→100)
+HoVer-NeXt (seg-only)
+79.7→75.3 (−4.4)
+48.7→56.1 (+7.4)
+40.9→39.2 (−1.7)
+72.6→82.1 (+9.5)
+nnU-Net (seg-only)
+75.0→76.2 (+1.2)
+50.4→51.6 (+1.2)
+33.1→34.4 (+1.3)
+75.3→76.1 (+0.8)
+nnU-Net + BioGuide
+75.2→76.5 (+1.3)
+50.4→51.5 (+1.1)
+32.9→34.1 (+1.2)
+75.2→76.0 (+0.8)
+CellViT++ (FDec)
+72.4→75.4 (+3.0)
+54.3→57.6 (+3.3)
+36.1→39.2 (+3.1)
+78.3→82.5 (+4.2)
+CellViT++ (LDec)
+74.2→77.3 (+3.1)
+56.3→60.8 (+4.5)
+41.4→43.4 (+2.0)
+80.2→83.9 (+3.7)
+CellViT++ (MTL)
+73.5→73.1 (−0.4)
+54.2→51.7 (−2.5)
+33.3→30.1 (−3.2)
+79.0→79.4 (+0.4)
+Table 12 Class-specific PQ at 50 and 100 patients.
+Model
+Tumor PQ
+(50→100)
+Inflammatory PQ
+(50→100)
+Fibroblast PQ
+(50→100)
+HoVer-NeXt (seg-only)
+53.2→55.3 (+2.1)
+43.2→35.7 (−7.5)
+26.3→26.6 (+0.3)
+nnU-Net (seg-only)
+49.8→51.7 (+1.9)
+33.8→34.7 (+0.9)
+15.8→16.7 (+0.9)
+nnU-Net + BioGuide
+50.2→51.6 (+1.4)
+33.0→33.8 (+0.8)
+15.4→16.9 (+1.5)
+CellViT++ (FDec)
+48.6→53.9 (+5.3)
+34.1→37.9 (+3.8)
+25.6→25.9 (+0.3)
+CellViT++ (LDec)
+53.5→58.6 (+5.1)
+42.4→43.5 (+1.1)
+28.2→28.0 (−0.2)
+CellViT++ (MTL)
+47.0→51.2 (+4.2)
+27.7→27.8 (+0.1)
+25.3→25.5 (+0.2)
+The main limitation of this study is the single-center design. The images were
+obtained using the same equipment in one center, and all patients were recruited
+from the same institution. This limits the generalizability of the findings to other
+cohorts of patient. It is worth noting that only 10 ROIs 1,000 x 1,000 pixels were
+analyzed per WSI, so intra-tumor heterogeneity and tumor boundaries may not be
+24
+
+
+adequately represented. Nevertheless, this approach was chosen because it is similar to
+the practice of real-world pathology, where a pathologist carefully examines only a few
+fields of view. For the task of binary classification of biomarkers, FMs were evaluated
+only as frozen encoders, while CNNs were also fine-tuned, so the comparison does
+not concern the fine-tuned FMs. The hyperparameters were identical for all encoders.
+Several limitations concern the nuclear maps. They describe nuclear morphology and
+tissue composition in H&E and do not show where a biomarker is expressed. This
+matters most for HER2, a membrane protein whose assessment rests on circumferential
+membrane staining that H&E does not display. HER2 predictions from H&E must
+therefore rely on indirect morphological correlates.
+5 Conclusions
+We assembled BC100-MultiSet, a breast cancer dataset that links 199,839 consensus-
+annotated nuclei from 100 patients to six patient-level clinical targets. By pairing
+nuclear annotations with clinical labels from the same patients, the dataset supports
+joint training and evaluation of models at the nuclear and patient levels. Using a
+common patient-level cross-validation protocol, we benchmarked 23 classification-only
+configurations and four dedicated nuclear segmentation pipelines.
+We proposed HoVer-NeXt-BCmtl by adding a patient-level classification branch
+to HoVer-NeXt. The resulting model generates patient-level predictions and maps of
+individual nuclei and their predicted cell types from the same H&E regions. For ER,
+PR, HER2, and luminal versus non-luminal subtype, the flat variant achieved a mean
+AUC of 84.1, within the range of the five leading classification-only configurations
+(83.7–85.5). Across all six targets, its mean AUC was 78.0, compared to 81.3 for the
+leading classification-only configuration. The structured variant achieved a lower mean
+AUC of 81.6 across the four receptor and subtype targets. Binary panoptic quality
+(bPQ) was 53.9% for the flat variant and 52.5% for the structured variant, compared
+with 56.1% for segmentation-only HoVer-NeXt and 60.8% for the best-performing
+dedicated segmentation configuration.
+However, the main achievement of this work is that a single model delivers
+patient-level biomarker predictions together with nuclear instance maps of cellular
+morphology. It gives pathologists the cellular context of the analyzed tissue while
+reviewing the model’s output. For the membrane-localized HER2, it provides tumor-
+cell context only. This approach offers a promising way to support morphological
+interpretation and help pathologists make informed decisions about how to use AI
+predictions.
+List of abbreviations
+ASCO/CAP American Society of Clinical Oncology / College of American Patholo-
+gists
+AUC area under the curve
+BCSS Breast Cancer Semantic Segmentation dataset
+bPQ binary panoptic quality
+25
+
+
+CLAM clustering-constrained attention multiple instance learning
+CNN convolutional neural network
+CONCH contrastive learning from captions for histopathology
+ER estrogen receptor
+FDec frozen decoder
+FISH fluorescence in situ hybridization
+FM foundation model
+FT end-to-end fine-tuning
+Grad-CAM gradient-weighted class activation mapping
+H&E hematoxylin and eosin
+HER2 human epidermal growth factor receptor 2
+IHC immunohistochemistry
+IoU intersection over union
+IQR interquartile range
+LDec learnable decoder
+MIL multiple instance learning
+MLP multilayer perceptron
+MOLT molecular subtype (classification target)
+MoNuSAC Multi-Organ Nuclei Segmentation And Classification
+MoNuSeg Multi-Organ Nuclei Segmentation
+mPQ mean panoptic quality
+MSE mean squared error
+MTL multi-task learning
+Nod regional lymph node involvement (classification target)
+NuCLS nucleus classification, localization and segmentation
+PLIP Pathology Language–Image Pretraining
+PQ panoptic quality
+PR progesterone receptor
+RetCCL retrieval with clustering-guided contrastive learning
+ROC receiver operating characteristic
+ROI region of interest
+SAM Segment Anything Model
+SD standard deviation
+TCGA The Cancer Genome Atlas
+TCGA-BRCA TCGA breast invasive carcinoma cohort
+TIGER Tumor InfiltratinG lymphocytes in breast cancER
+TME tumor microenvironment
+TNBC triple-negative breast cancer
+TNM tumor node metastasis
+ViT vision transformer
+VLM vision-language model
+WSI whole-slide image
+26
+
+
+Declarations
+Ethics approval and consent to participate.
+The study was conducted in accor-
+dance with the Declaration of Helsinki and approved by the Institutional Review Board
+of the ”Skolkovo Institute of Science and Technology”, Moscow, Russia (No 22 of 16
+June 2026). All patients provided written informed consent. Patient identifiers were
+replaced by de-identified numeric codes prior to dataset release.
+Consent for publication.
+Not applicable.
+Availability of data and materials.
+The dataset of 50 patients is available
+at https://doi.org/10.5281/zenodo.20717567. The dataset of 100 patients is avail-
+able at https://doi.org/10.5281/zenodo.24074191. The code is available from the
+corresponding author upon reasonable request.
+Competing interests.
+The authors declare that they have no competing interests.
+Funding.
+The work was supported by the Russian Science Foundation grant No
+25-71-10088.
+Authors’ contributions.
+SI and MS conceived and designed the study and drafted
+the manuscript. AS and SM contributed to data preprocessing and analysis. AA and
+VG performed manual cell annotation. SI, AS, SM, AA, RH, and MS participated
+in manuscript writing and revision. AS, NA and SM conducted the deep learning
+experiments. AS prepared the figures. SI, SM, AS, and AA contributed to dataset. All
+authors read and approved the final manuscript.
+Acknowledgements.
+Not applicable.
+References
+[1] Harbeck, N., Penault-Llorca, F., Cortes, J., Gnant, M., Houssami, N., Poortmans,
+P., Ruddy, K., Tsang, J., Cardoso, F.: Breast cancer. Nature reviews. Disease
+primers 5(1), 66 (2019) https://doi.org/10.1038/s41572-019-0111-2
+[2] Wolff, A.C., Somerfield, M.R., Dowsett, M., Hammond, M.E.H., Hayes, D.F.,
+McShane, L.M., Saphner, T.J., Spears, P.A., Allison, K.H.: Human epidermal
+growth factor receptor 2 testing in breast cancer: Asco–college of american
+pathologists guideline update. Journal of Clinical Oncology 41(22), 3867–3872
+(2023)
+[3] Modi, S., Jacot, W., Yamashita, T., Sohn, J., Vidal, M., Tokunaga, E., Tsurutani,
+J., Ueno, N.T., Prat, A., Chae, Y.S., et al.: Trastuzumab deruxtecan in previ-
+ously treated her2-low advanced breast cancer. New England Journal of Medicine
+387(1), 9–20 (2022)
+[4] Viale, G.: The current state of breast cancer classification. Annals of oncology
+23, 207–210 (2012)
+27
+
+
+[5] Baez-Navarro, X., Bockstal, M.R., Nawawi, D., Broeckx, G., Colpaert, C.,
+Doebar, S.C., Hogenes, M.C., Koop, E., Lambein, K., Peeters, D.J., et al.: Inter-
+observer variation in the assessment of immunohistochemistry expression levels
+in her2-negative breast cancer: can we improve the identification of low levels of
+her2 expression by adjusting the criteria? an international interobserver study.
+Modern Pathology 36(1), 100009 (2023)
+[6] Che, Y., Ren, F., Zhang, X., Cui, L., Wu, H., Zhao, Z.: Immunohistochemical
+her2 recognition and analysis of breast cancer based on deep learning. Diagnostics
+13(2), 263 (2023)
+[7] Salgado, R., Denkert, C., Demaria, S., Sirtaine, N., Klauschen, F., Pruneri, G.,
+Wienert, S., Eynden, G., Baehner, F.L., P´enault-Llorca, F., et al.: The evaluation
+of tumor-infiltrating lymphocytes (tils) in breast cancer: recommendations by an
+international tils working group 2014. Annals of oncology 26(2), 259–271 (2015)
+[8] Rijthoven, M.v., Aswolinskiy, W., Tessier, L., Salgado, R., Laak, J., Ciompi, F.:
+Analysis of computational tumor-infiltrating lymphocytes in breast cancer from
+the results of the tiger challenge. Nature Communications (2026)
+[9] Loi, S., Michiels, S., Salgado, R., Sirtaine, N., Jose, V., Fumagalli, D.,
+Kellokumpu-Lehtinen, P.-L., Bono, P., Kataja, V., Desmedt, C., et al.: Tumor
+infiltrating lymphocytes are prognostic in triple negative breast cancer and pre-
+dictive for trastuzumab benefit in early breast cancer: results from the finher trial.
+Annals of oncology 25(8), 1544–1550 (2014)
+[10] Illarionova, S., Studenikina, A., Carreras, J., Zapevalina, M., Bernstein, A.V.,
+Hamoudi, R., Sharaev, M.: Review of computer vision algorithms in histopathol-
+ogy to decipher complex features in cancer. Discover Artificial Intelligence 6(1),
+1752 (2026)
+[11] Naik, N., Madani, A., Esteva, A., Keskar, N.S., Press, M.F., Ruderman, D., Agus,
+D.B., Socher, R.: Deep learning-enabled breast cancer hormonal receptor status
+determination from base-level h&e stains. Nature communications 11(1), 5727
+(2020)
+[12] Rawat, R.R., Ortega, I., Roy, P., Sha, F., Shibata, D., Ruderman, D., Agus, D.B.:
+Deep learned tissue “fingerprints” classify breast cancers by er/pr/her2 status
+from h&e images. Scientific reports 10(1), 7275 (2020)
+[13] Wang, X., Du, Y., Yang, S., Zhang, J., Wang, M., Zhang, J., Yang, W., Huang,
+J., Han, X.: Retccl: Clustering-guided contrastive learning for whole-slide image
+retrieval. Medical image analysis 83, 102645 (2023)
+[14] Zimmermann, E., Vorontsov, E., Viret, J., Casson, A., Zelechowski, M.,
+Shaikovski, G., Tenenholtz, N., Hall, J., Klimstra, D., Yousfi, R., et al.: Virchow2:
+Scaling self-supervised mixed magnification models in pathology. arXiv preprint
+28
+
+
+arXiv:2408.00738 (2024)
+[15] Chen, R.J., Ding, T., Lu, M.Y., Williamson, D.F., Jaume, G., Song, A.H., Chen,
+B., Zhang, A., Shao, D., Shaban, M., et al.: Towards a general-purpose foundation
+model for computational pathology. Nature medicine 30(3), 850–862 (2024)
+[16] Xu, H., Usuyama, N., Bagga, J., Zhang, S., Rao, R., Naumann, T., Wong, C.,
+Gero, Z., Gonz´alez, J., Gu, Y., et al.: A whole-slide foundation model for digital
+pathology from real-world data. Nature 630(8015), 181–188 (2024)
+[17] Huang, Z., Bianchi, F., Yuksekgonul, M., Montine, T.J., Zou, J.: A visual–
+language foundation model for pathology image analysis using medical twitter.
+Nature medicine 29(9), 2307–2316 (2023)
+[18] Lu, M.Y., Chen, B., Williamson, D.F., Chen, R.J., Liang, I., Ding, T., Jaume,
+G., Odintsov, I., Le, L.P., Gerber, G., et al.: A visual-language foundation model
+for computational pathology. Nature medicine 30(3), 863–874 (2024)
+[19] Zhang, S., Xu, Y., Usuyama, N., Xu, H., Bagga, J., Tinn, R., Preston, S., Rao,
+R., Wei, M., Valluri, N., et al.: Biomedclip: a multimodal biomedical foundation
+model pretrained from fifteen million scientific image-text pairs. arXiv preprint
+arXiv:2303.00915 (2023)
+[20] Graham, S., Vu, Q.D., Raza, S.E.A., Azam, A., Tsang, Y.W., Kwak, J.T.,
+Rajpoot, N.: Hover-net: Simultaneous segmentation and classification of nuclei in
+multi-tissue histology images. Medical image analysis 58, 101563 (2019)
+[21] Baumann, E., Dislich, B., Rumberger, J.L., Nagtegaal, I.D., Martinez, M.R.,
+Zlobec, I.: Hover-next: A fast nuclei segmentation and classification pipeline for
+next generation histopathology. Proceedings of machine learning research 250,
+61–86 (2024)
+[22] H¨orst, F., Rempe, M., Heine, L., Seibold, C., Keyl, J., Baldini, G., Ugurel, S.,
+Siveke, J., Gr¨unwald, B., Egger, J., et al.: Cellvit: Vision transformers for precise
+cell segmentation and classification. Medical image analysis 94, 103143 (2024)
+[23] H¨orst, F., Rempe, M., Becker, H., Heine, L., Keyl, J., Kleesiek, J.: Cel-
+lvit++: Energy-efficient and adaptive cell segmentation and classification using
+foundation models. Computer Methods and Programs in Biomedicine, 109206
+(2026)
+[24] Tommasino, C., Russo, C., Rinaldi, A.M.: Nulite-lightweight and fast model for
+nuclei instance segmentation and classification. Biomedical Signal Processing and
+Control 114, 109333 (2026)
+[25] Zhao, W., Guo, Z., Fan, Y., Jiang, Y., Yeung, M.C., Yu, L.: Aligning knowledge
+concepts to whole slide images for precise histopathology image analysis. npj
+29
+
+
+Digital Medicine 7(1), 383 (2024)
+[26] Amgad, M., Elfandy, H., Hussein, H., Atteya, L.A., Elsebaie, M.A., Abo Elnasr,
+L.S., Sakr, R.A., Salem, H.S., Ismail, A.F., Saad, A.M., et al.: Structured crowd-
+sourcing enables convolutional segmentation of histology images. Bioinformatics
+35(18), 3461–3467 (2019)
+[27] Kumar, N., Verma, R., Anand, D., Zhou, Y., Onder, O.F., Tsougenis, E., Chen,
+H., Heng, P.-A., Li, J., Hu, Z., et al.: A multi-organ nucleus segmentation
+challenge. IEEE transactions on medical imaging 39(5), 1380–1391 (2019)
+[28] Gamper, J., Alemi Koohbanani, N., Benet, K., Khuram, A., Rajpoot, N.: Pan-
+nuke: an open pan-cancer histology dataset for nuclei instance segmentation and
+classification. In: European Congress on Digital Pathology, pp. 11–19 (2019).
+Springer
+[29] Verma, R., Kumar, N., Patil, A., Kurian, N.C., Rane, S., Graham, S., Vu, Q.D.,
+Zwager, M., Raza, S.E.A., Rajpoot, N., et al.: Monusac2020: A multi-organ nuclei
+segmentation and classification challenge. IEEE Transactions on Medical Imaging
+40(12), 3413–3423 (2021)
+[30] Amgad, M., Atteya, L.A., Hussein, H., Mohammed, K.H., Hafiz, E., Elsebaie,
+M.A., Alhusseiny, A.M., AlMoslemany, M.A., Elmatboly, A.M., Pappalardo,
+P.A., et al.: Nucls: A scalable crowdsourcing approach and dataset for nucleus
+classification and segmentation in breast cancer. GigaScience 11, 037 (2022)
+[31] Liu, S., Amgad, M., More, D., Rathore, M.A., Salgado, R., Cooper, L.A.: A
+panoptic segmentation dataset and deep-learning approach for explainable scoring
+of tumor-infiltrating lymphocytes. NPJ breast cancer (1), 52 (2024)
+[32] Zhang, Y., Yang, Q.: A survey on multi-task learning. IEEE transactions on
+knowledge and data engineering 34(12), 5586–5609 (2021)
+[33] Vandenhende, S., Georgoulis, S., Van Gansbeke, W., Proesmans, M., Dai, D.,
+Van Gool, L.: Multi-task learning for dense prediction tasks: A survey. IEEE
+transactions on pattern analysis and machine intelligence 44(7), 3614–3633
+(2021)
+[34] Standley, T., Zamir, A., Chen, D., Guibas, L., Malik, J., Savarese, S.: Which tasks
+should be learned together in multi-task learning? In: International Conference
+on Machine Learning, pp. 9120–9132 (2020). PMLR
+[35] Illarionova, S., Studenikina, A., Mohnenko, S., Akaeva, A., Akbaba, E., Boyko,
+M., Ekenel, H.K., Grinevich, V., Hamoudi, R., Sharaev, M.: Bc-multiset: A multi-
+target dataset and benchmark for clinical tasks in breast cancer. In: Medical
+Image Computing and Computer Assisted Intervention – MICCAI 2026, vol.
+LNCS 16895. Springer, ??? (2026)
+30
+
+
+[36] Allison, K.H., Hammond, M.E.H., Dowsett, M., McKernin, S.E., Carey, L.A.,
+Fitzgibbons, P.L., Hayes, D.F., Lakhani, S.R., Chavez-MacGregor, M., Perl-
+mutter, J., et al.: Estrogen and progesterone receptor testing in breast cancer:
+Asco/cap guideline update. Journal of Clinical Oncology 38(12), 1346–1366
+(2020)
+[37] Curigliano, G., Burstein, H., Gnant, M., Loibl, S., Cameron, D., Regan, M.,
+Denkert, C., Poortmans, P., Weber, W., Th¨urlimann, B., et al.: Understanding
+breast cancer complexity to improve patient outcomes: the st gallen international
+consensus conference for the primary therapy of individuals with early breast
+cancer 2023. Annals of Oncology 34(11), 970–986 (2023)
+[38] Klauschen, F., Wienert, S., Schmitt, W.D., Loibl, S., Gerber, B., Blohmer, J.-
+U., Huober, J., R¨udiger, T., Erbst¨oßer, E., Mehta, K., et al.: Standardized ki67
+diagnostics using automated scoring—clinical validation in the gepartrio breast
+cancer study. Clinical Cancer Research 21(16), 3651–3657 (2015)
+[39] Nielsen, T.O., Leung, S.C.Y., Rimm, D.L., Dodson, A., Acs, B., Badve, S.,
+Denkert, C., Ellis, M.J., Fineberg, S., Flowers, M., et al.: Assessment of ki67 in
+breast cancer: updated recommendations from the international ki67 in breast
+cancer working group. JNCI: Journal of the National Cancer Institute 113(7),
+808–819 (2021)
+[40] Rewcastle, E., Skaland, I., Gudlaugsson, E., Fykse, S.K., Baak, J.P., Janssen,
+E.A.: The ki67 dilemma: investigating prognostic cut-offs and reproducibility for
+automated ki67 scoring in breast cancer. Breast Cancer Research and Treatment
+207(1), 1–12 (2024)
+[41] Woo, S., Debnath, S., Hu, R., Chen, X., Liu, Z., Kweon, I.S., Xie, S.: Con-
+vnext v2: Co-designing and scaling convnets with masked autoencoders. In: 2023
+IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR),
+pp. 16133–16142 (2023). Ieee
+[42] Ilse, M., Tomczak, J., Welling, M.: Attention-based deep multiple instance learn-
+ing. In: International Conference on Machine Learning, pp. 2127–2136 (2018).
+Pmlr
+[43] Kendall, A., Gal, Y., Cipolla, R.: Multi-task learning using uncertainty to weigh
+losses for scene geometry and semantics. In: Proceedings of the IEEE Conference
+on Computer Vision and Pattern Recognition, pp. 7482–7491 (2018)
+[44] Alsahanova, N., Statsenko, Y., Bernstein, A., Hamoudi, R., Sharaev, M.: Biogu-
+ide: Biomedically-guided segmentation for medical tasks. In: International Con-
+ference on Medical Image Computing and Computer-Assisted Intervention, pp.
+69–78 (2026). Springer
+[45] Lu, M.Y., Williamson, D.F., Chen, T.Y., Chen, R.J., Barbieri, M., Mahmood,
+31
+
+
+F.: Data-efficient and weakly supervised computational pathology on whole-slide
+images. Nature biomedical engineering 5(6), 555–570 (2021)
+[46] Foucart, A., Debeir, O., Decaestecker, C.: Panoptic quality should be avoided as a
+metric for assessing cell nuclei segmentation and classification in digital pathology.
+Scientific reports 13(1), 8614 (2023)
+[47] Lems, C., Tessier, L., Bokhorst, J.-M., Rijthoven, M., Aswolinskiy, W., Pozzi, M.,
+Klubickova, N., Dintzis, S., Campora, M., Balkenhol, M., et al.: A multicentric
+dataset for training and benchmarking breast cancer segmentation in h&e slides.
+arXiv preprint arXiv:2510.02037 (2025)
+[48] Shahraki, Z.A., Jokelainen, O., Valkonen, M., Auvinen, P., Mannermaa, A.,
+Behravan, H.: Malignant vs. non-malignant annotations on tcga breast cancer
+whole slide images for ai analysis. Scientific Data (2026)
+[49] Kumar, A., Raghunathan, A., Jones, R., Ma, T., Liang, P.: Fine-tuning can
+distort pretrained features and underperform out-of-distribution. arXiv preprint
+arXiv:2202.10054 (2022)
+[50] Ghassemi, M., Oakden-Rayner, L., Beam, A.L.: The false hope of current
+approaches to explainable artificial intelligence in health care. The lancet digital
+health 3(11), 745–750 (2021)
+[51] Koh, P.W., Nguyen, T., Tang, Y.S., Mussmann, S., Pierson, E., Kim, B., Liang, P.:
+Concept bottleneck models. In: International Conference on Machine Learning,
+pp. 5338–5348 (2020). Pmlr
+[52] Rudin, C.: Stop explaining black box machine learning models for high stakes
+decisions and use interpretable models instead. Nature machine intelligence 1(5),
+206–215 (2019)
+[53] Diao, J.A., Wang, J.K., Chui, W.F., Mountain, V., Gullapally, S.C., Srinivasan,
+R., Mitchell, R.N., Glass, B., Hoffman, S., Rao, S.K., et al.: Human-interpretable
+image features derived from densely mapped cancer pathology slides predict
+diverse molecular phenotypes. Nature communications 12(1), 1613 (2021)
+[54] Dawood, M., Branson, K., Tejpar, S., Rajpoot, N., Minhas, F.u.A.A.: Con-
+founding factors and biases abound when predicting molecular biomarkers from
+histological images. Nature biomedical engineering, 1–15 (2026)
+[55] Xu, F., Zhu, C., Tang, W., Wang, Y., Zhang, Y., Li, J., Jiang, H., Shi, Z., Liu, J.,
+Jin, M.: Predicting axillary lymph node metastasis in early breast cancer using
+deep learning on primary tumor biopsy slides. Frontiers in oncology 11, 759007
+(2021)
+32

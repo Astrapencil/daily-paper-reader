@@ -1,0 +1,2807 @@
+Title: Robust Experimental Design Should Target Actions, Not Uncertainty
+
+URL Source: https://arxiv.org/pdf/2612.11038v1
+
+Published Time: Tue, 08 Dec 2026 06:08:00 GMT
+
+Number of Pages: 43
+
+Markdown Content:
+# Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+Gavin Kerrigan Zhuoyue Huang Tom Rainforth 
+
+University of Oxford University of Oxford University of Oxford 
+
+## Abstract 
+
+Model-based experimental design provides a principled foundation for adaptive data acqui-sition, but when the assumed model is mis-specified, the resulting designs can be poor or even actively misleading. To address this, we take a decision-theoretic approach to learning robust design policies. Rather than target-ing reductions in uncertainty, which can lose their meaning when the model is wrong, we optimise data-acquisition and action policies against an adversary that selects from a set of candidate models, so that the policies simul-taneously perform well under every candidate model. Regularising the corresponding mini-max criterion allows us to solve the inner max-imisation problem in closed-form, yielding a practical methodology we call ARED (Action Robust Experimental Design). Our approach is agnostic to the adversary class, and we pro-pose RKHS-based adversaries to model real-istic forms of misspecification. Across several challenging benchmarks, our approach con-sistently produces significantly more robust designs than existing robust methods. 
+
+## 1 INTRODUCTION 
+
+Optimal experimental design (OED) [16, 42, 62, 83, 88] is a principled framework for reasoning about how to optimally and adaptively gather data. In domains where data is slow or expensive to obtain, ranging from genomics [50, 64] and drug design [65, 102] to quantum physics [107] and climate science [84], experimental design can offer significant gains in efficiency. However, applying OED requires a domain expert to specify a probabilistic model capturing the relationship between experimental outcomes, designs, and the un-derlying quantities of interest. In many applications, the true relationship between these is complex or poorly  
+
+> Correspondence to: kerrigan@stats.ox.ac.uk
+
+understood, and the model is at best a simplified ap-proximation of reality. While we can try to improve models and reduce this misspecification, assuming our best model is well-specified is typically not reasonable. Under such misspecification, traditional OED methods, including Bayesian experimental design (BED) [42, 83], can produce designs that are uninformative, or worse, that fail to expose the misspecification [30]. While misspecification is a long-standing concern in statistics and machine learning [39, 53, 54, 101], it is especially damaging in OED, where the model also decides which data to collect; OED steers designs away from regions where it is confident about the outcomes, and so rarely gathers the data that would expose its own errors. Recent work has looked to address this by develop-ing robust BED approaches that aim to still produce good performance and/or guarantees when the model is misspecified [1, 5, 30, 37, 76, 77, 96, 100]. Often this is done by trying to minimise uncertainties not in the standard posterior, but in a generalised, robust posterior instead [5, 9, 56, 77], or relatedly, replacing the standard information-based objectives with gen-eralised variants based on the worst-case uncertainty reduction [1]. However, the empirical success of such uncertainty-based robust methods has to date been relatively limited, with our own experimental results showing that they typically offer little improvement over standard BED approaches in practice. Our key insight is that using uncertainty as the basis for evaluating the utility of data has fundamental lim-itations when trying to construct robust approaches. Specifically, we show such methods can be seen as ad-versarial min-max-min games, in which a final decision maker acts after the adversary has selected a worst-case model and with full knowledge of this choice. That is, it implicitly assumes that we will suddenly have access to the true model for final decisions, even though it is only the data itself that we will observe in reality. This has two particularly problematic consequences. First, designs are chosen so that downstream actions perform well under the worst-case model alone, but might yield arbitrarily bad performance under the true data generating process (DGP), even when it lies in the arXiv:2612.11038v1 [stat.ML] 7 Dec 2026 Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+class of models considered. Second, as the downstream decision maker has been tacitly assumed to know which model it is acting under, there is no incentive to gather data that discriminates between candidate models. Yet crucially, this is precisely what robust data should do: it should allow the experimenter to identify, or at least better approximate, the true DGP. To address these problems, we propose a framework for robust experimental design which is directly based on decision-theoretic foundations and holistically considers the full decision-making process, building on recent progress in loss-driven BED [43, 46, 72, 86]. Specifically, avoiding uncertainties, we instead measure the utility of data through the negative loss achieved by a downstream decision maker who is given the data but not made aware of which process generated it. We then propose to jointly learn amortised experi-mental design and downstream action policies [86] by setting up a min-min-max game, wherein our policies minimise the expected downstream loss when an adver-sary who is aware of our choice of policies subsequently chooses the corresponding worst-case DGP. As both 
+
+policies are fixed before the adversary chooses a distri-bution, they must perform well across all possible DGPs within the chosen set of admissible adversaries. Crit-ically, this then directly encourages our design policy to seek out data that can discriminate between models, as identifying the best possible model from the data is crucial to the success of the downstream action policy. The choice of admissible adversaries determines which kinds of misspecifications we guard against. When the true DGP lies in this set, the expected loss our policies achieve under the true DGP is guaranteed to at most our objective, thereby providing the key robustness certification that existing robust BED methods lack. We parametrise both policies with neural networks. A naive implementation would repeatedly solve the inner maximisation over the adversary, which is expensive and prone to poor local optima [18, 49, 61, 66]. We avoid this by placing a reference distribution over like-lihoods and penalising the adversary’s deviation from it in KL divergence. This gives the inner maximisa-tion a closed form [22, 24, 58], which we estimate as a log-sum-exp over samples from the reference distribu-tion. We further propose a flexible class of adversaries based on reproducing kernel Hilbert spaces (RKHSs), which allows for perturbations to the functional form of the model. Across several benchmarks, our approach consistently learns policies that are significantly more robust than existing robust approaches. Interestingly, we find that existing robust BED approaches rarely pro-vide noticeable benefit compared with standard BED, presumably due to our highlighted pitfalls of targeting uncertainties with misspecified models. 
+
+## 2 BACKGROUND AND NOTATION 
+
+We begin by briefly reviewing BED in the well-specified setting. We use θ ∈ Θ to represent an unknown quan-tity of interest, x ∈ X a design, and y ∈ Y an observa-tion. We write P(A) for the space of probability distri-butions over a set A and P(B | A) = {p : A → P (B)}
+
+to denote the space of conditional distributions (Markov kernels) over a set B indexed by the set A.
+
+Policy-Based BED. Bayesian experimental design (BED) is a model-based framework for designing ex-periments that are maximally informative about θ.We require a prior p(θ) and a likelihood p(y | θ, x ), which together encode our beliefs about the true DGP. We refer to this choice as the nominal model. We conduct a sequence of T experiments, where at each step t ∈ { 1, . . . , T } we select a design xt ∈ X and observe data yt ∈ Y . The history up to step t is 
+
+ht = {(xs, y s)}ts=1 , with h0 := ∅. Designs are selected by a (possibly stochastic) policy πX ∈ ΠX ⊆ P (X | H ), where H denotes the space of histories, so that the trajectory likelihood is p(hT | θ, π X ) := QTt=1 p(yt |
+
+θ, x t)πX (xt | ht−1). For simplicity, we assume all likeli-hoods are memoryless, i.e., p(y | θ, x, h t) = p(y | θ, x ). While traditional approaches used implicit policies, estimating a posterior at each step, many modern ap-proaches [10, 12, 31, 41, 45, 47, 90, 91] instead amortise this process by learning the design policy πX up-front, parametrised by a neural network. Once trained, the policy produces each design near-instantaneously with a single forward pass of the network, often outperform-ing traditional methods by allowing for non-myopic planning and side-stepping explicit inference [31, 91]. 
+
+Expected Uncertainty Reduction. BED selects designs to maximise the expected reduction in uncer-tainty about θ from prior to posterior [7, 16, 21, 42, 62, 83]. Given an uncertainty measure U : P(Θ) → R, the expected uncertainty reduction (EUR) of πX is EUR U (πX ) = U [p(θ)] − Ep(hT |πX ) [U [p(θ | hT )]] . (1) Taking U to be the Shannon entropy U[q] =
+
+Eq [− log q(θ)] recovers the total expected information gain (EIG), the mutual information between θ and hT
+
+[62], which is by far the most common choice in prac-tice. Other choices of U include the posterior variance and, more generally, the decision-theoretic entropies discussed below [20, 21, 72, 95]. Except in special cases, Equation (1) is doubly intractable, as U is a nonlin-ear functional of an intractable posterior nested inside an outer expectation over histories [82, 83]. A large literature addresses this for the EIG, often through vari-ational bounds that replace the posterior or marginal with approximations [4, 32, 33, 47, 55]. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+Loss-driven BED. Bayesian decision theory offers a second perspective, where the value of an experi-ment is measured by the quality of the decisions it enables [19, 21, 63]. After observing hT , a decision maker selects an action a ∈ A and incurs a loss ℓ(a, θ ). Under the nominal model, the Bayes-optimal action is a∗(hT ) ∈ argmin a∈A Ep(θ|hT ) [ℓ(a, θ )]. Assuming the decision maker takes this action, a Bayes-optimal design policy minimises the expected future loss [43, 63, 86] EFL ℓ(πX ) = Ep(hT |πX )
+
+
+
+inf  
+
+> a∈A
+
+Ep(θ|hT ) [ℓ(a, θ )] 
+
+
+
+. (2) These loss-based and uncertainty-based perspectives coincide. For any loss ℓ, the generalised entropy 
+
+Hℓ [q] = inf  
+
+> a∈A
+
+Eq(θ) [ℓ(a, θ )] (3) is the smallest expected loss achievable when acting under the belief q(θ). The second term of Equation (1) with U = Hℓ is Equation (2), and the first does not depend on πX , so maximising EUR Hℓ is equivalent to minimising EFL ℓ. Conversely, every concave uncer-tainty measure can be understood as an EFL under a proper scoring rule [20, 36, 86], where A = P(Θ) and the Bayes-optimal action is the posterior. In particular, all BED objectives share the same nested structure: the action is chosen separately for each his-tory against the nominal posterior p(θ | hT ). Whether phrased as an uncertainty or a loss, BED therefore assumes that once the data is collected, the decision maker acts Bayes-optimally with respect to the nomi-nal model. We show in Section 4 that this assumption is at odds with robustness to misspecification. 
+
+## 3 RELATED WORK 
+
+Several recent works on robust experimental design have proposed the use of robust notions of uncertainty reduction [1, 5, 14], leading to generalisations of the EIG. Abdulsamad et al. [1] propose selecting a stochas-tic design policy πX by optimising the expected Sibson’s 
+
+α-mutual information [26, 85, 93, 97] 
+
+ISα (x) = αα − 1 log Ep(y|x)
+
+"
+
+Ep(θ)
+
+ p(y | θ, x )
+
+p(y | x)
+
+α1/α #
+
+(4) where α ∈ (0 , 1) is a hyperparameter controlling the degree of robustness. This approach is closely related to Go and Isaac [37], who only study prior misspecification. Both approaches are limited to non-adaptive designs. A second line of work [5, 77] replaces the posterior with a Gibbs (or generalised Bayes) posterior [9, 35, 48, 56]. Barlas et al. [5] propose to optimise the Gibbs EIG, 
+
+IGφ (x) = 
+
+Z
+
+pφ(y | x)KL [pφ(θ | y, x ) || p(θ)] d y (5) where φ(θ, y, x ) is an inferential loss that determines how beliefs are updated (and is distinct from the de-cision loss ℓ), replacing both the posterior and the marginal in the EIG with their Gibbs counterparts. The pseudo-marginal pφ(y | x) is generally unnor-malised and fixed by the loss, so robustness enters only through the update. Overstall et al. [77] instead evaluate a Gibbs-posterior utility under a user-specified distribution over responses. We discuss in Section 4.1 how both ISα and IGφ can be seen as min-max-min games, where the decision maker takes Bayes-optimal actions under a worst-case model selected by nature. In our approach, we will instead choose the design and action policies before 
+
+nature acts, so that our actions are robust against all considered models, not just the worst case model. To our knowledge, ours is the first robust policy-based approach to experimental design. 
+
+Additional Related Work. Tang et al. [96] propose heuristic re-weightings of the EIG to reduce distribution shifts between the designs and test-time inputs. Other approaches rely on a second user-specified approxima-tion to the true DGP for the outer expectation on ob-servations [15, 76, 77]. Similarly, others [11, 28, 30, 75] target EIG in a more general class of models. Gr¨ unwald and Dawid [40] study a duality between generalised entropy and minimax games and Watson and Holmes [103] study minimax robust Bayesian decision making, but neither consider the setting where the decision maker has control over the observation process. 
+
+## 4 MINIMAX ROBUST EXPERIMENTAL DESIGN 
+
+4.1 On the Order of Play 
+
+Due to the correspondence between uncertainty mea-sures and Bayes actions (Section 2), any experimental design method based on a worst-case uncertainty mea-sure [1, 5, 14] implicitly corresponds to a two-player game. In this game, a decision maker chooses designs and actions to minimise their expected loss against an adversary who chooses the model. Formally, the adversary selects a model q(θ, h T | πX )from an ambiguity set Q [58, 80, 104] of alternative models. As we now consider multiple models, the loss ℓ(a, θ, q ) can itself possibly depend on q. Robust experimental design methods which target a worst-case uncertainty measure then select a design policy against the worst-case model in Q, i.e., the design policy is Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+obtained by solving the minimax problem 
+
+π∗X = argmin  
+
+> πX∈ΠX
+
+sup 
+
+> q∈Q
+
+Eq(hT |πX ) [Hℓ [q(θ | hT )]] (6) = argmin  
+
+> πX∈ΠX
+
+sup 
+
+> q∈Q
+
+Eq(hT |πX )
+
+
+
+inf  
+
+> a∈A
+
+Eq(θ|hT ) [ℓ(a, θ, q )] 
+
+
+
+.
+
+Several existing robust methods have explicitly tar-geted uncertainties, and can be seen as special cases of Equation (6), where A = P(Θ) and actions are scored via the log loss relative to the nominal prior, 
+
+ℓ(a, θ, q ) = log p(θ) − log a(θ). 1 Abdulsamad et al. [1] take Q to be a KL ball of joint laws around the nominal model [58]. The Bayes-optimal action is then nature’s posterior q(θ | y, x ), which allows the inner supremum to be solved in closed form, giving Sibson’s α-mutual in-formation [25, 26, 85, 93, 97] in Equation (4). Similarly, although not originally posed in this way, the Gibbs EIG [5] arises for a different ambiguity set, defined over unnormalised models (see Proposition 10). The second equality in Equation (6) reveals that any uncertainty-based robust BED method is implicitly a min–max–min game , in which the action is chosen after 
+
+nature selects the model q. Crucially, the inner infimum over actions is taken against a single worst-case model’s posterior, and consequently the decision maker acts using full knowledge of which model generated the data. This has critical implications for the resulting design policy: nothing in Equation (6) rewards data that learns about the true data generating process. This yields data that does not attempt to distinguish be-tween candidate models, as a design is scored only by how well it performs under a single worst-case model. Further, data which is informative under this worst-case model need not be informative under the true data generating process, as the worst-case model may bear little resemblance to the DGP we wish to act under. Robust experimental design instead requires us to gather data that allows us to act under any q ∈ Q,not just the worst-case model. To do so, downstream actions must depend on the model only through the observed data. This requires us to commit to an action policy before nature adversarially selects a model. That is, we must change the order of play. However, directly working with uncertainty measures precludes this, as uncertainty measures are implicitly fixing the order of play and thus hide this dependency on actions.     
+
+> 1Because nature controls the marginal q(θ|x), the reference term log p(θ) does not drop out, and so this loss does not formally give an EUR in the sense of Equation (1). This issue is secondary to the order of play.
+
+4.2 Robust Experimental Design through a Min-Min-Max Game 
+
+In Equation (6), the action is chosen inside the ex-pectation and separately for each history, so there is nothing to reorder. ActionBED [86] provides the miss-ing step towards changing the order of play: under mild conditions (Lemma 16), the pointwise Bayes-optimal action can be lifted to an optimisation over (possibly stochastic) action policies πA ∈ ΠA, so for any q ∈ Q
+
+Eq(hT |πX )
+
+
+
+inf  
+
+> a∈A
+
+Eq(θ|hT ) [ℓ(a, θ, q )] 
+
+
+
+= inf 
+
+> πA∈ΠA
+
+L(q, π X , π A)(7) where L(q, π X , π A) = Eq(θ,h T |πX )πA(a|hT ) [ℓ(a, θ, q )] is the expected loss of the policies when ( θ, h T ) is gen-erated by the model q under the design policy πX .Substituting Equation (7) into Equation (6) makes the order of play explicit: existing methods solve inf πX sup q∈Q inf πA L(q, π X , π A), in which a separate action policy is chosen for each model q.In turn, it is now clear that we should not allow the action policy (implicit) access to the true model if we want to be robust. We therefore switch the order of play by instead solving the min–min–max game 
+
+π⋆ 
+
+> X
+
+, π ⋆ 
+
+> A
+
+= argmin   
+
+> πX∈ΠX, π A∈ΠA
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A). (8) The policies are now fixed before nature selects a model, and the action policy can depend on the model only through the observed data. Crucially, we are there-fore no longer taking Bayes actions under a worst-case model, as a single action policy must perform well un-der every model in Q. In turn, the design policy is rewarded for gathering data that lets it do so, either by discriminating between models when this changes the best action, or by being informative in the same way under every model; we make this precise in Section 4.3. Further, Equation (8) robustifies the action policy as well as the design policy, and the learned π⋆ 
+
+> A
+
+is itself a robust decision rule that can be deployed directly. 
+
+Choosing a Loss. In standard Bayesian decision the-ory, the loss is a consequence of the decision maker’s underlying preferences [6, 89, 99]. However, there is generally not a unique choice of loss which is com-patible with this system of preferences. In particular, under a single fixed model, adding any function of θ
+
+alone leaves the Bayes-optimal actions and designs un-changed. Moreover, any dependence of the loss on the model can simply be treated as part of the definition of a loss ℓ(a, θ ) that does not depend on the model. In contrast, neither of these properties holds in the min-imax setting, as our policies must act without knowing Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+which model generated the data. In general, the loss 
+
+ℓ(a, θ, q ) may now depend on which model we are act-ing under, e.g., a predictive loss where test data is drawn from q. Further, as noted in the classical mini-max literature [69, 89], offsets that vary across models can change minimax solutions; replacing ℓ(a, θ, q ) by 
+
+ℓ(a, θ, q ) − b(q) leaves Equation (8) unchanged if b is constant, but generally changes its solution otherwise. Note that offsets b(θ, q ) enter L(q, π X , π A) only through its expectation over θ under q, so it suffices to consider offsets b(q) only depending on q.The choice of loss, including its offset across models, is therefore part of specifying the desired behaviour of the policies. Typically, we want a loss that acts like a regret, measuring how far an action falls short of what is achievable under q. Otherwise, our policies may focus on models that are irreducibly hard, rather than on models where better data can make the most difference. Such a loss can be specified directly, or by centering a preferred loss (like squared error) with a baseline b(q) that measures the hardness of q, e.g., the expected loss of an oracle that knows θ. As the offset b(q) can be included in the definition of ℓ(a, θ, q ), minimax regret is a special case of Equation (8), and all of our results apply to it unchanged. Whether to train with a loss or a regret depends on the guarantee we want, since our objective certifies per-formance under the loss used in training (Section 4.3). The notions of loss and regret are also complementary, as a policy pair trained under one can be certified under the other (Proposition 1) after training. See Appendix A.6 for further discussion. 
+
+4.3 Theory and Analysis 
+
+We now make the comparison between the two games precise. In particular, we show the min-min-max ob-jective provides guarantees on the downstream loss, whereas the min-max-min objective does not. We fur-ther characterise the difference between these two ob-jectives in terms of a generalised mutual information between the data and the unknown model. 
+
+Guarantees. We first compare the values 
+
+L⋆ := inf  
+
+> πX,π A
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A) (9) 
+
+J⋆ := inf 
+
+> πX
+
+sup 
+
+> q∈Q
+
+inf 
+
+> πA
+
+L(q, π X , π A), (10) which differ only in whether the action policy is chosen before or after nature. Our min-min-max value directly 
+
+L⋆ certifies performance under the true data-generating process, provided it lies in Q. In fact, the worst-case loss 
+
+L′(πX , π A) := sup q∈Q L(q, π X , π A) provides an upper bound on the loss under the true model for any policy pair, regardless of how they were fit. 
+
+Proposition 1. Let (πX , π A) ∈ ΠX × ΠA be any policy pair, and suppose that the true data-generating process is a model q† ∈ Q. Then, 
+
+L(q†, π X , π A) ≤ L′(πX , π A). (11) As L∗ is the greatest lower bound of L′, any minimax policies attaining the optimal L∗ provide the tightest version of this bound. However, as Proposition 1 does not depend on how the policies were obtained, certi-fying a trained policy pair only requires evaluating L′,i.e., a maximisation over Q with the policies held fixed. Note this requires an explicit action policy. Here q†
+
+is a model of the full joint law of ( θ, h T ). When na-ture selects only the likelihood, as in our experiments, Equation (11) bounds the expected loss when θ ∼ p(θ)and the data are generated by the true likelihood. On the other hand, by the max–min inequality, sup q inf πA L(q, π X , π A) ≤ inf πA sup q L(q, π X , π A) for every πX , so J⋆ ≤ L⋆: the min–max–min value is always at least as optimistic as ours, and can be strictly more so. This optimism cannot be realised, however. The inner infimum in J⋆ selects a separate action policy for each likelihood, so J⋆ describes a decision maker who is told which likelihood generated the data, whereas in practice they observe only the data and are not somehow separately told about the true model. Since the true likelihood is unknown, a value certifies a policy pair only if it upper bounds the expected loss under every likelihood in Q, as L⋆ does (Proposition 1). The following shows that J⋆ fails to do so whenever the order of play matters, i.e., unless the games coin-cide, there exists a model which does worse than J⋆.Consequently, approaches based on the min-max-min formulation fail to target performance guarantees, even when perfectly optimised. 
+
+Proposition 2. Suppose J⋆ < L⋆. Then for every policy pair (πX , π A) ∈ ΠX × ΠA, there exists q ∈ Q
+
+with 
+
+J⋆ < L(q, π X , π A). (12) 
+
+Characterisation as Generalised Entropy. To gain further insight, we now translate both games from losses into uncertainties, using the generalised entropy of Equation (3) as in Section 2. We now allow nature to randomise over models, i.e., we average L over q ∼ r drawn from a meta-distribution 
+
+r ∈ P (Q). However, when nature acts last, it gains nothing by randomising (Proposition 8). This step is nonetheless key to our results though, as it convexifies 
+
+the adversary set, as P(Q) is always convex. This allows us to handle non-convex Q, which is crucial for Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+realistic notions of misspecification. Each r ∈ P (Q)induces a hierarchical model, in which the likelihood itself is an unknown latent variable, with joint law 
+
+μr (q, θ, h T | πX ) := r(q)p(θ)q(hT | θ, π X ). The following theorem reinterprets the two games in terms of generalised entropies [40]. As the loss ℓ(a, θ, q )may in general depend on q, we extend the generalised entropy (Equation (3)) to beliefs ν over both the model and the parameter, Hℓ[ν] := inf a∈A Eν(q,θ )[ℓ(a, θ, q )], which reduces to the standard case when ℓ does not depend on q. If there is no uncertainty over q, i.e., 
+
+ν = δq ⊗ ν′ for some q ∈ Q and ν′ ∈ P (Θ), then 
+
+Hℓ[ν] = inf a∈A Eν′(θ)[ℓ(a, θ, q )], which coincides with the generalised entropy when q is fixed but the loss depends on the model q.
+
+Theorem 3 (Informal) . Under regularity assumptions, for every πX ∈ ΠX , the min-max game is equivalent to 
+
+inf 
+
+> πA∈ΠA
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A) (13) = sup 
+
+> r∈P (Q)
+
+Eμr (hT |πX )
+
+h
+
+Hℓ
+
+μr (q, θ | hT , π X )i
+
+.
+
+On the other hand, the max-min game is equivalent to 
+
+sup 
+
+> q∈Q
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A) (14) = sup 
+
+> r∈P (Q)
+
+Eμr (q,h T |πX )
+
+h
+
+Hℓ
+
+δq ⊗ μr (θ | hT , q, π X )i
+
+.
+
+Theorem 3 shows that both games score a design policy by a worst-case expected generalised posterior entropy, where nature selects a distribution r over models in response to πX , and the likelihood is treated as an unknown latent variable in the resulting hierarchical model μr . The games differ only in which posterior the entropy is evaluated on. In our min–min–max game (Equation (13)), 
+
+μr (q, θ | hT , π X ), captures the uncertainty in both the identity of the true model and its parameters, so the decision maker must act without knowing which model is in play. In the min–max–min game (Equation (14)) 
+
+μr(θ | hT , q, π X ) instead conditions on q: choosing the action after nature is equivalent to drawing q ∼ r
+
+and then revealing it to the decision maker. Since the latter objective is linear in r, nature gains nothing from mixing, and the design is in effect scored under a single worst-case likelihood, as discussed in Section 4.1. By expanding the definition of the generalised entropy, Theorem 3 further shows us that 
+
+L⋆ = inf 
+
+> πX
+
+sup 
+
+> r∈P (Q)
+
+Eq∼r
+
+ inf 
+
+> πA
+
+L(q, π X , π A)+Irℓ (πX ) (15) 
+
+J⋆ = inf 
+
+> πX
+
+sup 
+
+> r∈P (Q)
+
+Eq∼r
+
+ inf 
+
+> πA
+
+L(q, π X , π A), (16) where Irℓ (πX ) ≥ 0 is the generalised conditional mutual information between θ and the likelihood q ∼ r given the data, i.e., the expected reduction in loss from being told which likelihood generated the data (see Equa-tion (69) and Appendix A). Both criteria thus score 
+
+πX by its optimal risk when q is known (averaged over 
+
+q ∼ r), but ours additionally includes Irℓ .Hence, the min-min-max game rewards design policies that make Irℓ small, which can happen in two ways. First, if the data already reveal which likelihood gener-ated them, being told it adds nothing. Second, if the optimal downstream action is roughly the same under every likelihood that remains plausible given the data, knowing which one is correct does not change what the decision maker does. Our design policy is therefore re-warded for gathering data that either help identify the correct model, or for which the optimal downstream action is insensitive to which model is correct. 
+
+4.4 ARED: A Practical Robust Objective 
+
+We now discuss how we approximate the minimax problem in Equation (8) in practice. In our result-ing method, ARED (Action Robust Experimental 
+
+Design), we parametrise πX , π A using neural networks, trained end-to-end with stochastic gradient methods. The main practical challenge is the inner supremum over Q, which is typically non-convex, may be infinite-dimensional, and must in principle be re-solved after ev-ery policy update. While alternating gradient updates between the policy and adversary seems attractive at first glance, we found this to be ineffective in practice, and this scheme is not guaranteed to converge even in simple settings [18, 49, 61, 66]. Our approach is to instead regularise the adversary, so that the inner problem may be solved in closed-form. Let r0 ∈ P (Q) be a reference distribution over likelihoods, for which the only requirement is that we may easily sample from it. For a scalar β > 0 we define the regularised worst-case loss functional 
+
+Lβ (πX , π A) := sup 
+
+> r∈P (Q)
+
+n
+
+Eq∼r [L(q, π X , π A)] − 1
+
+β KL [r || r0]
+
+o
+
+.
+
+(17) As in Section 4.3, Lβ allows the adversary to randomise over likelihoods, but also penalises deviations from the reference r0. We emphasise that, while our penalty is a KL divergence, Q itself is not restricted to being a KL ball, unlike previous methods [1, 5, 37]. The key benefit of this regularisation is that it allows the inner maximisation problem to be solved in closed form [22], enabling a practical training methodology. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+Proposition 4 (Informal) . Under regularity condi-tions, for any πX ∈ ΠX and πA ∈ ΠA,
+
+Lβ (πX , π A) = 1
+
+β log Eq∼r0
+
+h
+
+exp  βL(q, π X , π A)i
+
+,
+
+(18) 
+
+and the supremum in Equation (17) is attained by 
+
+r⋆(q) ∝ exp  βL(q, π X , π A) r0(q).
+
+The adversary thus reweights the reference r0 towards models where current policies perform poorly. The scalar β > 0 plays the role of an inverse temperature, interpolating between a purely sampling-based objec-tive with r = r0 (β → 0) and the true hard-maximum objective in Equation (8) when r0 has full support in Q
+
+(β → ∞ ). See Appendix A.2. In ARED , we fix β > 0as a hyperparameter. Equation (13) and Equation (15) immediately carry over to Lβ , with an additional KL penalty, so the regularised objective still rewards de-signs that resolve the model. 
+
+Estimation. In Equation (18), both the expectation over q ∼ r0 and the loss functional L(q, π X , π A) must be estimated. We draw q1, . . . , q K ∼ r0 and, for each 
+
+k, simulate M rollouts ( θk,m , h T,k,m , a k,m ) ∼ qk(hT , θ |
+
+πX )πA(a | hT ). We then form the inner estimates bLk := 
+
+M −1 PMm=1 ℓ(ak,m , θ k,m , q k) and obtain an estimator of Equation (18) via 
+
+bLβ := 1
+
+β log 1
+
+K
+
+> K
+
+X
+
+> k=1
+
+exp 
+
+
+
+βbLk
+
+!
+
+. (19) This gives us a nested Monte Carlo estimator [81, 82] for the regularised minimax objective, which allows us to readily compute gradients of the policies when the likelihoods in Q are reparametrisable. Otherwise, we use a REINFORCE-style estimator; see Appendix B. When Q = {q1, . . . , q K } is finite and r0 is uniform, the outer average can be computed exactly. Since Equa-tion (19) is then convex in the unbiased inner estimates, Jensen’s inequality gives E[bLβ ] ≥ Lβ , hence the upper bound max k L(qk, π X , π A) ≤ E[bLβ ] + β−1 log K.
+
+## 5 EXPERIMENTS 
+
+We now demonstrate empirically that ARED yields robust policies across a range of experimental design tasks. For non-robust baselines, we compare against ActionBED [86], the closest non-robust analogue of our method, and a Random baseline that trains an action policy on randomly selected designs. As robust baselines, we compare against the Gibbs EIG [5], which yields adaptive but not policy-based de-signs, and Sibson’s mutual information [1], which yields 10 −2               
+
+> 10 −1
+> 10 0
+> Predictive MSE  d= 1
+> 10 −2
+> 10 −1
+> 10 0
+> 10 1
+> 10 2
+> d= 8
+> −1−0.500.51
+> s
+> 10 −1
+> 10 0
+> 10 1
+> 10 2
+> Predictive MSE  d= 16
+> −1−0.500.51
+> s
+> 10 0
+> 10 1
+> 10 2
+> 10 3
+> d= 32
+> Sibson MI Gibbs EIG (Power Like.) ARED (ours) ActionBED Random
+
+Figure 1: Predictive loss (mean ± s.e.) on linear re-gression under the likelihood qs, as a function of the misspecification s. The shaded region shows the am-biguity set |s| ≤ 0.5 with s = 0 the nominal model. Standard errors are shown but negligible. The Sib-son and Gibbs curves overlap with ActionBED for 
+
+d ∈ { 1, 8}, and show a similar trend for d ∈ { 16 , 32 }.Only ARED outperforms Random across s.static designs. As neither directly outputs actions, we take the Bayes-optimal action under each experiment’s loss with respect to the final robust posterior of each method, i.e. the Gibbs and tempered posteriors respec-tively. We use α = 0 .8 for Sibson, and η = 0 .8 for Gibbs, except on temporal discounting where Gibbs uses η = 0 .2. See Appendix C. We report the mean loss ( ± one standard error) over 1 024 rollouts with θ drawn from the prior and observa-tions drawn from the true DGP, or 256 for the Gibbs EIG, which is substantially more expensive as it op-timises each design sequentially. We test all methods against an adversary which only modifies the likelihood component of the model. Although stochastic policies can in principle lead to improvements [3, 52, 79, 100], we found they gave little to no benefit in our experiments (Appendix D). This may reflect our particular parametrisation though, and we leave further investigation to future work. 
+
+5.1 Linear Regression 
+
+We first consider the misspecified linear regression prob-lem of Forster et al. [30]. The goal is to fit a linear model in d dimensions that predicts well under a test-time input distribution p∗(x∗) [94], whose coordinates are Beta(5 , 2) rescaled to [ −1, 1]. We select T = 15 designs xt ∈ [−1, 1] d, and we write ext = [1 , x 1 
+
+> t
+
+, . . . , x dt ]T.Robust Experimental Design Should Target Actions, Not Uncertainty 0.25 1 2 3 4 5 6 
+
+> Exponent s
+> 0.00.20.40.60.81.01.2
+> MSE
+> ARED (ours) ActionBED Random Sibson MI Gibbs (Laplante) Gibbs (Exp. Decay)
+
+Figure 2: Loss (mean ± s.e.) on location finding as a function of the decay exponent s. The dotted line shows the nominal model s = 2, and the shaded region the ambiguity set 1 ≤ s ≤ 3. ARED is slightly worse than ActionBED near s = 2 but far more robust elsewhere. See Appendix D where we also consider a regret-based setup, using the minimal achievable loss as a baseline. The nominal model has a Gaussian prior and likelihood 
+
+p(y | θ, x ) = N (y | θT ex, σ 2), and, following Forster et al. [30], misspecification enters through a quadratic term, qs(y | θ, x ) = N (y | θT ex + s(∥x∥2 − 1) , σ 2). We take Q = {qs : s ∈ [−0.5, 0.5] } and r0 uniform over s
+
+in ARED . The loss is a predictive squared error on inputs x∗ ∼ p∗(x∗), with test outcomes drawn from qs,so that the loss depends on the model (Appendix A.6). For the Gibbs EIG, we use the power likelihood, as Barlas et al. [5] found all variants to perform similarly on linear regression. Figure 1 shows ActionBED, Sibson MI and the Gibbs EIG perform similarly. All outperform Random under the nominal model ( s = 0), but their losses rise sharply with |s|. Random is far less sensitive to s. ARED 
+
+is similarly flat, but outperforms Random for every s,and remains robust beyond the ambiguity set. The failure of the baselines is clearest for d = 1. All three place designs on the boundary x = ±1 (Appendix C.1), where the misspecification term s(x2 − 1) vanishes, so the data carry no information about s. ARED instead places designs in the interior (Figure 7), where the curvature can be detected, as predicted by Section 4.3. 
+
+5.2 Source Location Finding 
+
+Our second experiment is a misspecified variant of source location finding [92], a standard BED benchmark [5, 10, 31, 44, 78, 86]. The goal is to locate two sources 
+
+θ = ( θ1, θ 2), θk ∈ R2, from measurements of the total signal intensity at T = 15 locations xt ∈ R2. Under the likelihood qs, observations are log-normal, log y ∼0 0.05 0.1 0.15 0.2    
+
+> ρ0
+> −13
+> −12
+> −11
+> −10
+> −9
+> −8
+> Worst-case CMSE on  k Sibson MI Gibbs EIG (Power Like.) ARED (ours) ActionBED Random
+
+Figure 3: Loss (mean ± s.e.) on temporal discounting under the worst-case warp in the ambiguity set, as a function of the pointwise radius ρ0. Standard errors are shown but negligible. Gibbs overlaps with ActionBED. 
+
+ARED is worse than ActionBED under the nominal model ( ρ0 = 0) but degrades far more slowly with ρ0.
+
+N (log μs(θ, x ), σ 2), with mean intensity 
+
+μs(θ, x ) = b +
+
+> 2
+
+X
+
+> k=1
+
+am + ∥x − θk∥s , (20) where a, b, m, σ 2 > 0 are known and the prior is a stan-dard Gaussian. The exponent s > 0 controls the signal decay rate, and the nominal model in the literature is an inverse-square law ( s = 2). We treat the decay rate as uncertain, taking Q = {qs : s ∈ [1 , 3] } with r0
+
+uniform over s, A = Θ, and a permutation-invariant squared-error loss [86, Appendix F]. Figure 2 shows ActionBED achieves the lowest loss at the nominal model, but its loss rises sharply away from it. ARED is slightly worse at s = 2, but much better elsewhere, including outside the ambiguity set. Sibson performs only slightly better than Random, and its loss is no flatter in s. This is partly because its designs are static, which shows the importance of adaptivity under misspecification. For the Gibbs EIG, we use the two variants that Barlas et al. [5] report performing best on location finding, Laplante [60] and Exponential Decay . Their loss is typically worse than Random, as the Gibbs posteriors can fail to concentrate; their robust losses reduce the influence of each observation, which is further down-weighted by α.
+
+5.3 Temporal Discounting 
+
+Finally, we study temporal discounting, the decrease in the subjective value of a reward with the delay before it is received. Estimating an individual’s discount rate is important in fields like psychology and economics [2, 34, 59]. Each design is a binary-choice question, “would you prefer £R now or £100 in D days?”, so Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+x = ( R, D ) and y ∈ { 0, 1} indicates the response. We design T = 10 questions. The standard model assumes hyperbolic discounting [67, 98], under which a reward of £100 delayed by D days has value 100∆, with dis-count factor ∆ := 1 /(1 + kD ) and decay rate k > 0. The participant’s response depends on the difference between this value and R, corrupted by response noise (see Appendix C.3). We take A = R>0 and use the CMSE loss on k [86], which is a sum of the squared error on k and the log-squared error. There is substantial disagreement in the literature about the form of the value function [23, 38, 67]. We therefore introduce misspecification by replacing the value 100∆ with 100 g(∆) for an unknown warp 
+
+g = id+ f , where f lies in a ball in a reproducing kernel Hilbert space (RKHS) with a squared-exponential ker-nel. Further, we construct this RKHS such that f sat-isfies f (0) = f (1) = 0, so that immediate rewards keep their value and infinitely delayed rewards are worthless. The RKHS radius translates directly into a bound on the pointwise deviation |g(∆) − ∆| ≤ ρ0, making this a highly interpretable choice. We train with ρ0 = 0 .1, i.e. the delayed reward is misvalued by at most £10 at any point. The reference distribution r0 is sampled from by drawing coefficients in a truncated eigenba-sis of the kernel [68, 70], estimated using Nystr¨ om’s method [74]. Results for a parametric alternative, the Green–Myerson family [38], are in Appendix C.3. We evaluate each method under the worst-case warp of radius ρ0, found by optimising over the basis coefficients at evaluation time. Figure 3 shows that ARED incurs a higher loss than ActionBED under the nominal model, but a lower loss as misspecification grows. The Gibbs EIG closely tracks ActionBED, except for small ρ0
+
+where it lags. While the Sibson MI provides some gains at large ρ0, its loss is generally higher than ARED ’s. The designs in Figure 4 illustrate why. ARED spreads its designs out, whereas the baselines do not. Designs are most informative near the participant’s indifference curve, the set of designs ( R, D ) at which the two options have equal value, so that the participant is equally likely to choose either. Under the nominal model, the indifference delay D∗ at a fixed immediate reward R0 satisfies 100 /(1 + kD ∗) = 
+
+R0, so locating it determines k. ActionBED, Sibson and the Gibbs EIG exploit this, as all fix R ≈ 50 and vary only the delay. Under a warped model, however, indifference requires 100 g(1 /(1 + kD ∗)) = R0, so the indifference delay at a single R0 confounds the decay rate with the shape of the value function. ARED 
+
+instead spreads its designs out over a wide range of immediate rewards, tracing out the indifference curve at many points. As discussed in Section 4, this kind 050 100         
+
+> R
+> ARED (ours) ActionBED
+> 10 110 210 3
+> D
+> 050 100
+> R
+> Sibson MI
+> 10 110 210 3
+> D
+> Gibbs EIG (Power Like.)
+> t= 1 t= 10 Indifference curve
+
+Figure 4: Designs ( R, D ) selected by each method on temporal discounting, under worst-case warps in the RKHS ambiguity set. The other methods fix R ≈ 50 and vary only the delay, whereas ARED spreads its designs across a range of immediate rewards. of model-discriminating data is exactly what the min– min–max game rewards, allowing the action policy to account for the warp. 
+
+## 6 CONCLUSION 
+
+We introduce a framework for robust experimental de-sign under model misspecification, which jointly learns design and action policies that simultaneously perform well across every likelihood in an ambiguity set. Viewed through uncertainty reduction, existing robust meth-ods appear to differ only in how they robustify the uncertainty measure. Recasting them in loss-driven terms reveals that the decision maker acts after nature selects the likelihood, which is equivalent to revealing the likelihood to them, so designs are never rewarded for discriminating between likelihoods. By lifting the downstream action to a policy, we instead let the decision maker commit first. The resulting objective differs from existing ones by the value of knowing the likelihood, rewarding data that identify it when this matters for the downstream action. Across several misspecified tasks, our practical KL-regularised method, ARED , yields robust designs and decisions, whereas existing robust methods often improve little on non-robust ones. 
+
+Acknowledgements 
+
+GK and TR are supported by the UK EPSRC grant EP/Y037200/1. ZH is supported by the EPSRC CDT in Statistics and Machine Learning (EP/Y034813/1). Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+References 
+
+[1] Abdulsamad, H., Iqbal, S., Naesseth, C. A., Mat-subara, T., and Corenflos, A. (2026). Maximin ro-bust Bayesian experimental design. arXiv preprint arXiv:2603.14094 .[2] Ainslie, G. (1975). Specious reward: A behavioral theory of impulsiveness and impulse control. Psy-chological Bulletin , 82(4):463. [3] Banerjee, A. V., Chassang, S., Montero, S., and Snowberg, E. (2020). A theory of experimenters: Robustness, randomization, and balance. American Economic Review , 110(4):1206–1230. [4] Barber, D. and Agakov, F. (2003). Information maximization in noisy channels: A variational ap-proach. Advances in Neural Information Processing Systems , 16. [5] Barlas, Y. Z., Sloman, S. J., and Kaski, S. (2025). Robust experimental design via generalised Bayesian inference. arXiv preprint arXiv:2511.07671 .[6] Berger, J. O. (1985). Statistical Decision Theory and Bayesian Analysis . Springer-Verlag, New York, 2 edition. [7] Bernardo, J. M. (1979). Expected information as expected utility. The Annals of Statistics , pages 686–690. [8] Bertsekas, D. P. and Shreve, S. E. (1978). Stochastic Optimal Control: The Discrete Time Case . Academic Press. [9] Bissiri, P. G., Holmes, C. C., and Walker, S. G. (2016). A general framework for updating belief distributions. Journal of the Royal Statistical Society Series B: Statistical Methodology , 78(5):1103–1130. [10] Blau, T., Bonilla, E. V., Chades, I., and Dezfouli, A. (2022). Optimizing sequential experimental design with deep reinforcement learning. In International conference on machine learning , pages 2107–2128. PMLR. [11] Borth, D. M. (1975). A total entropy criterion for the dual problem of model discrimination and pa-rameter estimation. Journal of the Royal Statistical Society: Series B (Methodological) , 37(1):77–87. [12] Bracher, N., K¨ uhmichel, L., Ivanova, D. R., Intes, X., B¨ urkner, P.-C., and Radev, S. T. (2025). JADAI: Jointly amortizing adaptive design and Bayesian inference. arXiv preprint arXiv:2512.22999 .[13] Brezis, H. (2011). Functional Analysis, Sobolev spaces and Partial Differential Equations , volume 2. Springer. [14] Callahan, J. and Catanach, T. (2026). On the mis-information in a statistical experiment. In The 29th International Conference on Artificial Intelligence and Statistics .[15] Catanach, T. A. and Das, N. (2023). Metrics for Bayesian optimal experiment design under model misspecification. In 62nd IEEE Conference on Deci-sion and Control (CDC) , pages 7707–7714. IEEE. [16] Chaloner, K. and Verdinelli, I. (1995). Bayesian experimental design: A review. Statistical Science ,pages 273–304. [17] Chopin, N. (2002). A sequential particle filter method for static models. Biometrika , 89(3):539– 552. [18] Daskalakis, C., Ilyas, A., Syrgkanis, V., and Zeng, H. (2017). Training GANs with optimism. arXiv preprint arXiv:1711.00141 .[19] Dawid, A. P. (1998). Coherent measures of discrep-ancy, uncertainty and dependence, with applications to Bayesian predictive experimental design. arXiv preprint arXiv:2607.26077 .[20] Dawid, A. P. (2007). The geometry of proper scoring rules. Annals of the Institute of Statistical Mathematics , 59(1):77–93. [21] DeGroot, M. H. (1962). Uncertainty, information, and sequential experiments. The Annals of Mathe-matical Statistics , 33(2):404–419. [22] Donsker, M. D. and Varadhan, S. S. (1975). Asymptotic evaluation of certain Markov process expectations for large time, i. Communications on Pure and Applied Mathematics , 28(1):1–47. [23] Doyle, J. R. (2013). Survey of time preference, delay discounting models. Judgment and Decision making , 8(2):116–135. [24] Dupuis, P. and Ellis, R. S. (1997). A Weak Con-vergence Approach to the Theory of Large Deviations .John Wiley & Sons. [25] Esposito, A. R., Gastpar, M., and Issa, I. (2025). Sibson α-mutual information and its variational rep-resentations. IEEE Transactions on Information Theory , 72(7):4434–4467. [26] Esposito, A. R., Vandenbroucque, A., and Gastpar, M. (2022). On Sibson’s α-mutual information. In 
+
+2022 IEEE International Symposium on Information Theory (ISIT) , pages 2904–2909. IEEE. [27] Fan, K. (1953). Minimax theorems. Proceedings of the National Academy of Sciences , 39(1):42–47. [28] Feng, C. et al. (2015). Optimal Bayesian experi-mental design in the presence of model error . PhD thesis, Massachusetts Institute of Technology. [29] Foerster, J., Farquhar, G., Al-Shedivat, M., Rockt¨ aschel, T., Xing, E., and Whiteson, S. (2018). Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+DiCE: The infinitely differentiable Monte Carlo es-timator. In International Conference on Machine Learning , pages 1529–1538. PMLR. [30] Forster, A., Ivanova, D. R., and Rainforth, T. (2025). Improving robustness to model misspeci-fication in Bayesian experimental design. In 7th Symposium on Advances in Approximate Bayesian Inference – Workshop Track .[31] Foster, A., Ivanova, D. R., Malik, I., and Rain-forth, T. (2021). Deep adaptive design: Amortizing sequential Bayesian experimental design. In Inter-national Conference on Machine Learning , pages 3384–3395. PMLR. [32] Foster, A., Jankowiak, M., Bingham, E., Horsfall, P., Teh, Y. W., Rainforth, T., and Goodman, N. (2019). Variational Bayesian optimal experimental design. Advances in neural information processing systems , 32. [33] Foster, A., Jankowiak, M., O’Meara, M., Teh, Y. W., and Rainforth, T. (2020). A unified stochas-tic gradient approach to designing Bayesian-optimal experiments. In International Conference on Arti-ficial Intelligence and Statistics , pages 2959–2969. PMLR. [34] Frederick, S., Loewenstein, G., and O’donoghue, T. (2002). Time discounting and time preference: A critical review. Journal of Economic Literature ,40(2):351–401. [35] Ghosh, A. and Basu, A. (2016). Robust Bayes es-timation using the density power divergence. Annals of the Institute of Statistical Mathematics , 68(2):413– 437. [36] Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules, prediction, and estimation. 
+
+Journal of the American statistical Association ,102(477):359–378. [37] Go, J. and Isaac, T. (2022). Robust expected information gain for optimal Bayesian experimen-tal design using ambiguity sets. In Cussens, J. and Zhang, K., editors, Proceedings of the Thirty-Eighth Conference on Uncertainty in Artificial Intelligence ,volume 180 of Proceedings of Machine Learning Re-search , pages 728–737. PMLR. [38] Green, L. and Myerson, J. (2004). A discounting framework for choice with delayed and probabilistic rewards. Psychological bulletin , 130(5):769. [39] Gr¨ unwald, P. and van Ommen, T. (2017). Incon-sistency of Bayesian inference for misspecified linear models, and a proposal for repairing it. Bayesian Analysis , 12(4):1069–1103. [40] Gr¨ unwald, P. D. and Dawid, A. P. (2004). Game theory, maximum entropy, minimum discrepancy and robust Bayesian decision theory. The Annals of Statistics , 32(4):1367–1433. [41] Hedman, M., Ivanova, D. R., Guan, C., and Rain-forth, T. (2025). Step-DAD: semi-amortized policy-based Bayesian experimental design. arXiv preprint arXiv:2507.14057 .[42] Huan, X., Jagalur, J., and Marzouk, Y. (2024). Optimal experimental design: Formulations and com-putations. Acta Numerica , 33:715–840. [43] Huang, D., Guo, Y., Acerbi, L., and Kaski, S. (2024). Amortized Bayesian experimental design for decision-making. Advances in Neural Information Processing Systems , 37:109460–109486. [44] Huang, D., Huang, Z., Hassan, C., Acerbi, L., Kaski, S., and Rainforth, T. (2026a). Efficient adap-tive data acquisition via pretrained belief represen-tations. arXiv preprint arXiv:2606.25197 .[45] Huang, D., Wen, X., Bharti, A., Kaski, S., and Acerbi, L. (2026b). ALINE: Joint amortization for Bayesian inference and active data acquisition. Ad-vances in Neural Information Processing Systems ,38:54068–54102. [46] Huang, Z., Smith, F. B., and Rainforth, T. (2026c). Loss-driven Bayesian active learning. arXiv preprint arXiv:2604.11995 .[47] Ivanova, D. R., Foster, A., Kleinegesse, S., Gut-mann, M. U., and Rainforth, T. (2021). Implicit deep adaptive design: Policy-based experimental design without likelihoods. Advances in Neural Information Processing Systems , 34:25785–25798. [48] Jewson, J., Smith, J. Q., and Holmes, C. (2018). Principles of Bayesian inference using general diver-gence criteria. Entropy , 20(6):442. [49] Jin, C., Netrapalli, P., and Jordan, M. (2020). What is local optimality in nonconvex-nonconcave minimax optimization? In International Conference on Machine Learning , pages 4880–4889. PMLR. [50] Jones, A., Cai, D., Li, D., and Engelhardt, B. E. (2024). Optimizing the design of spatial genomic studies. Nature Communications , 15(1):4987. [51] Kallenberg, O. (2002). Foundations of Modern Probability . Springer, 2nd edition. [52] Kasy, M. (2016). Why experimenters might not always want to randomize, and what they could do instead. Political Analysis , 24(3):324–338. [53] Kleijn, B. J. K. and van der Vaart, A. W. (2006). Misspecification in infinite-dimensional bayesian statistics. The Annals of Statistics , 34(2):837–877. [54] Kleijn, B. J. K. and van der Vaart, A. W. (2012). The Bernstein-von Mises theorem under misspecifi-cation. Electronic Journal of Statistics , 6:354–381. Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+[55] Kleinegesse, S. and Gutmann, M. U. (2020). Bayesian experimental design for implicit models by mutual information neural estimation. In In-ternational Conference on Machine Learning , pages 5316–5326. PMLR. [56] Knoblauch, J., Jewson, J., and Damoulas, T. (2022). An optimization-centric view on bayes’ rule: Reviewing and generalizing variational inference. 
+
+Journal of Machine Learning Research , 23(132):1– 109. [57] Kool, W., van Hoof, H., and Welling, M. (2019). Buy 4 REINFORCE samples, get a baseline for free! In ICLR 2019 Workshop on Deep RL Meets Struc-tured Prediction .[58] Kuhn, D., Shafiee, S., and Wiesemann, W. (2026). Distributionally robust optimization. arXiv preprint arXiv:2411.02549 .[59] Laibson, D. (1997). Golden eggs and hyperbolic discounting. The Quarterly Journal of Economics ,112(2):443–478. [60] Laplante, W., Altamirano, M., Duncan, A., Knoblauch, J., and Briol, F.-X. (2025). Robust and conjugate spatio-temporal Gaussian processes. 
+
+arXiv preprint arXiv:2502.02450 .[61] Letcher, A., Balduzzi, D., Racaniere, S., Martens, J., Foerster, J., Tuyls, K., and Graepel, T. (2019). Differentiable game mechanics. Journal of Machine Learning Research , 20(84):1–40. [62] Lindley, D. V. (1956). On a measure of the infor-mation provided by an experiment. The Annals of Mathematical Statistics , 27(4):986–1005. [63] Lindley, D. V. (1972). Bayesian statistics: A re-view . SIAM. [64] Lyle, C., Mehrjou, A., Notin, P., Jesson, A., Bauer, S., Gal, Y., and Schwab, P. (2023). DiscoBAX: Discovery of optimal intervention sets in genomic experiment design. In International Conference on Machine Learning , pages 23170–23189. PMLR. [65] Masood, M. A., Cui, T., and Kaski, S. (2024). Deep Bayesian experimental design for drug discov-ery. In International Workshop on AI in Drug Dis-covery , pages 149–159. Springer. [66] Mazumdar, E., Ratliff, L. J., and Sastry, S. S. (2020). On gradient-based learning in continuous games. SIAM Journal on Mathematics of Data Sci-ence , 2(1):103–131. [67] Mazur, J. E. (1987). An adjusting procedure for studying delayed reinforcement. In Commons, M. L., Mazur, J. E., Nevin, J. A., and Rachlin, H., editors, 
+
+The Effect of Delay and of Intervening Events on Re-inforcement Value , pages 55–73. Lawrence Erlbaum Associates. [68] Mercer, J. (1909). Functions of positive and neg-ative type, and their connection with the theory of integral equations. Philosophical Transactions of the Royal Society of London. Series A. , 209(441-458):415–446. [69] Milnor, J. W. (1954). Games against nature. In 
+
+Decision Processes . John Wiley & Sons. [70] Muandet, K., Fukumizu, K., Sriperumbudur, B., and Sch¨ olkopf, B. (2017). Kernel mean embedding of distributions: A review and beyond. Foundations and Trends in Machine Learning , 10(1-2):1–141. [71] Myerson, J. and Green, L. (1995). Discounting of delayed rewards: Models of individual choice. 
+
+Journal of the Experimental Analysis of Behavior ,64(3):263–276. [72] Neiswanger, W., Yu, L., Zhao, S., Meng, C., and Ermon, S. (2022). Generalizing Bayesian optimiza-tion with decision-theoretic entropies. Advances in Neural Information Processing Systems , 35:21016– 21029. [73] Nguyen, T. and Grover, A. (2022). Trans-former neural processes: Uncertainty-aware meta learning via sequence modeling. arXiv preprint arXiv:2207.04179 .[74] Nystr¨ om, E. J. (1930). ¨Uber die praktische aufl¨ osung von integralgleichungen mit anwendungen auf randwertaufgaben. Acta Mathematica .[75] Ouyang, L., Tessler, M. H., Ly, D., and Good-man, N. (2016). Practical optimal experiment de-sign with probabilistic programs. arXiv preprint arXiv:1608.05046 .[76] Overstall, A. and McGree, J. (2022). Bayesian decision-theoretic design of experiments under an alternative model. Bayesian Analysis , 17(4):1021– 1041. [77] Overstall, A. M., Holloway-Brown, J., and McGree, J. M. (2026). Gibbs optimal design of experiments. 
+
+Statistical Science , 41(3):582–597. [78] Phillips, A., Kerrigan, G., and Rainforth, T. (2026). Bayesian experimental design via score matching. arXiv preprint arXiv:2607.08335 .[79] Pinot, R., Ettedgui, R., Rizk, G., Chevaleyre, Y., and Atif, J. (2020). Randomization matters how to defend against strong adversarial attacks. In International Conference on Machine Learning ,pages 7717–7727. PMLR. [80] Rahimian, H. and Mehrotra, S. (2022). Frame-works and results in distributionally robust optimiza-tion. Open Journal of Mathematical Optimization ,3:1–85. [81] Rainforth, T. (2018). Nesting probabilistic pro-grams. arXiv preprint arXiv:1803.06328 .Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+[82] Rainforth, T., Cornish, R., Yang, H., Warrington, A., and Wood, F. (2018). On nesting Monte Carlo estimators. In International Conference on Machine Learning , pages 4267–4276. PMLR. [83] Rainforth, T., Foster, A., Ivanova, D. R., and Bickford Smith, F. (2024). Modern Bayesian experi-mental design. Statistical Science , 39(1):100–114. [84] Reichelt, T., Rainforth, T., and Watson-Parris, D. (2026). Calibration of climate model parameteriza-tions using Bayesian experimental design. Machine Learning: Earth , 2(1):015003. [85] R´ enyi, A. (1961). On measures of entropy and information. In Proceedings of the Fourth Berkeley Symposium on Mathematical Statistics and Proba-bility, Volume 1: Contributions to the Theory of Statistics , volume 4, pages 547–562. University of California Press. [86] Rossa, T., Phillips, A., and Rainforth, T. (2026). Action-BED: Task-driven Bayesian experimental de-sign with singly intractable objectives. arXiv preprint arXiv:2606.23662 .[87] Rudin, W. (1987). Real and Complex Analysis .McGraw-Hill, 3 edition. [88] Ryan, E. G., Drovandi, C. C., McGree, J. M., and Pettitt, A. N. (2016). A review of modern com-putational algorithms for Bayesian optimal design. 
+
+International Statistical Review , 84(1):128–154. [89] Savage, L. J. (1972). The Foundations of Statistics .Dover Publications, New York, 2 edition. [90] Shen, W., Dong, J., and Huan, X. (2025). Varia-tional sequential optimal experimental design using reinforcement learning. Computer Methods in Ap-plied Mechanics and Engineering , 444:118068. [91] Shen, W. and Huan, X. (2023). Bayesian sequen-tial optimal experimental design for nonlinear models using policy gradient reinforcement learning. Com-puter Methods in Applied Mechanics and Engineer-ing , 416:116304. [92] Sheng, X. and Hu, Y.-H. (2005). Maximum like-lihood multiple-source localization using acoustic energy measurements with wireless sensor networks. 
+
+IEEE transactions on signal processing , 53(1):44–53. [93] Sibson, R. (1969). Information radius. Zeitschrift f¨ ur Wahrscheinlichkeitstheorie und verwandte Gebi-ete , 14(2):149–160. [94] Smith, F. B., Kirsch, A., Farquhar, S., Gal, Y., Foster, A., and Rainforth, T. (2023). Prediction-oriented Bayesian active learning. In International Conference on Artificial Intelligence and Statistics ,pages 7331–7348. PMLR. [95] Smith, F. B., Kossen, J., Trollope, E., Van Der Wilk, M., Foster, A., and Rainforth, T. (2024). Rethinking aleatoric and epistemic uncer-tainty. arXiv preprint arXiv:2412.20892 .[96] Tang, R., Sloman, S. J., and Kaski, S. (2025). Representative, informative, and de-amplifying: Requirements for robust bayesian active learn-ing under model misspecification. arXiv preprint arXiv:2506.07805 .[97] Verd´ u, S. (2015). α-mutual information. In 
+
+2015 Information Theory and Applications Work-shop (ITA) , pages 1–6. IEEE. [98] Vincent, B. T. (2016). Hierarchical Bayesian esti-mation and hypothesis testing for delay discounting tasks. Behavior Research Methods , 48(4):1608–1620. [99] von Neumann, J. and Morgenstern, O. (1947). 
+
+Theory of Games and Economic Behavior . Princeton University Press, 2nd edition. [100] Waite, T. W. and Woods, D. C. (2022). Mini-max efficient random experimental design strategies with application to model-robust design for predic-tion. Journal of the American Statistical Association ,117(539):1452–1465. [101] Walker, S. G. (2013). Bayesian inference with misspecified models. Journal of Statistical Planning and Inference , 143(10):1621–1633. [102] Wang, F., Harker, A., Edirisinghe, M., and Parhizkar, M. (2026). Advanced experiment design strategies for drug development. Advanced Intelligent Discovery , 2(4):e202500087. [103] Watson, J. and Holmes, C. (2016). Approximate models and robust decisions. Statistical Science ,31(4):465 – 489. [104] Wiesemann, W., Kuhn, D., and Sim, M. (2014). Distributionally robust convex optimization. Opera-tions Research , 62(6):1358–1376. [105] Williams, D. (1991). Probability with Martingales .Cambridge university press. [106] Williams, R. J. (1992). Simple statistical gradient-following algorithms for connectionist reinforcement learning. Machine learning , 8(3):229–256. [107] Youssry, A., Todd, S., Murton, P., Arshad, M. J., Werren, N., Peruzzo, A., and Bonato, C. (2026). Bayesian quantum sensing using graybox machine learning. arXiv preprint arXiv:2601.17465 .[108] Zhou, D.-X. (2008). Derivative reproducing prop-erties for kernel methods in learning theory. Journal of computational and Applied Mathematics , 220(1-2):456–463. Robust Experimental Design Should Target Actions, Not Uncertainty: Supplementary Materials 
+
+## A THEORY AND PROOFS 
+
+This section contains full proofs and additional discussion of our theoretical results. We use the convention that the total variation distance between two measures μ, ν is ∥μ − ν∥TV = sup A |μ(A) − ν(A)|.
+
+Setup. Throughout, Θ, X , Y and A are standard Borel spaces, and all policies are Markov kernels. We write H = X T × Y T for the space of all histories. For each πX ∈ ΠX , a model q ∈ Q induces a joint law 
+
+q(θ, h T | πX ) ∈ P (Θ × H ), and the loss functional for a loss ℓ : A × Θ × Q → R is 
+
+L(q, π X , π A) := Eq(θ,h T |πX )πA(a|hT ) [ℓ(a, θ, q )] . (21) Here, we allow for the loss to depend on the model, as is the case for predictive losses (Appendix A.6), where test outcomes are drawn from q, and similarly for regrets. To allow nature to randomise, we equip Q with a 
+
+σ-algebra, and assume that q 7 → q(B | πX ) is measurable for every measurable B ⊆ Θ × H and πX ∈ ΠX , so that the hierarchical model μr (q, θ, h T | πX ) = r(q)q(θ, h T | πX ) is well-defined for every r ∈ P (Q). When Q is a topological space, we use its Borel σ-algebra and equip P(Q) with the narrow topology. Observe that P(Q) is convex regardless of Q.
+
+Assumptions. We make the following assumptions where necessary. 
+
+A1. The loss ℓ : A × Θ × Q → R is jointly measurable and bounded below. 
+
+A2. The set of admissible action policies is ΠA = P(A | H ), the set of all Markov kernels from H to A.
+
+A3. The space Q is a compact metrizable space. 
+
+A4. The space Q is a topological space and, for every πX ∈ ΠX , the map q 7 → q(θ, h T | πX ) from Q to P(Θ × H )
+
+is continuous in total variation. 
+
+A5. The space Q is a topological space and, for every a ∈ A and θ ∈ Θ, the map q 7 → ℓ(a, θ, q ) is continuous. 
+
+A6. There exist non-empty measurable sets A1 ⊆ A 2 ⊆ . . . with S 
+
+> n
+
+An = A, and measurable functions 
+
+gn : Θ → [0 , ∞) with ℓ(a, θ, q ) ≤ gn(θ) for all a ∈ A n, θ ∈ Θ, and q ∈ Q, such that for every n ∈ N and πX ∈ ΠX ,
+
+lim  
+
+> m→∞
+
+sup 
+
+> q∈Q
+
+Eq(θ|πX ) [gn(θ)1{gn(θ) > m }] = 0 , (22) 
+
+where q(θ | πX ) denotes the marginal of q(θ, h T | πX ) over θ.
+
+Assumption A1 ensures that all expected losses are well-defined in ( −∞ , ∞], and that orders of integration may be exchanged by Tonelli’s theorem. The lower bound is required to hold uniformly, i.e., there is a c ≥ 0 with 
+
+ℓ(a, θ, q ) ≥ − c for all a, θ and q. It permits losses that are unbounded above, such as the squared error, and policies whose expected loss is infinite, but excludes the log loss ℓ(a, θ, q ) = − log a(θ) on continuous Θ unless the densities in A are uniformly bounded. This can be handled by truncating the log loss from below at some 
+
+−c. Assumption A2 is used in two ways in Appendix A.5: Π A is convex, which allows the order of play to be exchanged, and it contains every deterministic policy, which allows Bayes-optimal actions to be lifted to action policies. Importantly, we place no further restrictions on πA(· | hT ) ∈ P (A), which may be a Dirac measure. Since Assumption A1 permits infinite expected losses, some results are stated only for policies with a finite worst-case loss, sup q∈Q L(q, π X , π A) < ∞. This is a condition on the policies rather than on the problem: whenever 
+
+L⋆ < ∞, only such policies can be minimax optimal. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+Assumption A3 and Assumption A4 are more substantive assumptions which together imply that the set of induced laws {q(θ, h T | πX ) : q ∈ Q} is compact in total variation. Under Assumption A4, the measurability of q 7 → q(B | πX ) assumed above is automatic, as this map is continuous. Both assumptions hold trivially when Q is finite and carries the discrete topology. More generally, they hold for continuously parametrised families (Proposition 5), like those used in our linear regression and location finding experiments, and also for the nonparametric RKHS ambiguity set used in our temporal discounting experiment (Proposition 22). Together, these cover every ambiguity set used in this work. The following result verifies Assumption A3 and Assumption A4 for continuously parametrised families of likelihoods, including every parametric ambiguity set used in our experiments. 
+
+Proposition 5 (Parametric ambiguity sets) . Suppose that nature selects only the likelihood, as in Section 4.3, so that a likelihood q(y | θ, x ) induces the joint law 
+
+q(θ, h T | πX ) = p(θ)
+
+> T
+
+Y
+
+> t=1
+
+πX (xt | ht−1) q(yt | θ, x t). (23) 
+
+Let Ψ be a compact metrizable space, such as a compact subset of Rd, and let Q = {qψ : ψ ∈ Ψ}, which we identify with Ψ, so that nature selects ψ ∈ Ψ. Suppose that there is a σ-finite measure ν on Y such that (i) for every ψ ∈ Ψ, the likelihood qψ (· | θ, x ) has a density qψ (y | θ, x ) with respect to ν, which is jointly measurable in (y, θ, x ); and (ii) for every (y, θ, x ) ∈ Y × Θ × X , the map ψ 7 → qψ (y | θ, x ) is continuous on Ψ.Then Assumption A3 and Assumption A4 hold. Proof. Assumption A3 holds by assumption, since Q is identified with Ψ. For Assumption A4, fix πX ∈ ΠX . As Ψ is metrizable, it suffices to show that ∥qψn (θ, h T | πX ) − qψ (θ, h T | πX )∥TV → 0 whenever ψn → ψ in Ψ. We may assume without loss of generality that ν is a probability measure. Indeed, as ν is σ-finite, there is a measurable w : Y → (0 , ∞) with R w dν = 1, and replacing ν by wν and each density qψ (y | θ, x ) by 
+
+qψ (y | θ, x )/w (y) preserves (i) and (ii), as w does not depend on ψ.Now define the probability measure m on Θ × H by drawing θ from the prior, designs from πX , and observations from ν, i.e., 
+
+m(θ, h T ) := p(θ)
+
+> T
+
+Y
+
+> t=1
+
+πX (xt | ht−1) ν(yt). (24) This does not depend on ψ. For each ψ ∈ Ψ let Fψ (θ, h T ) := QTt=1 qψ (yt | θ, x t), which is measurable by (i). Integrating out yT , x T , . . . , y 1, x 1 in turn and applying Tonelli’s theorem shows that R g dqψ (· | πX ) = R gF ψ dm
+
+for every non-negative measurable g. Hence Fψ is a probability density of qψ (θ, h T | πX ) with respect to m.By (ii), Fψn → Fψ pointwise on Θ × H , as a finite product of convergent sequences. Since every Fψn and Fψ
+
+integrates to one under m, Scheff´ e’s lemma [105, 5.10] gives 
+
+∥qψn (θ, h T | πX ) − qψ (θ, h T | πX )∥TV = 12
+
+Z
+
+|Fψn − Fψ | dm → 0. (25) 
+
+Application to our experiments. We now show that Proposition 5 holds for the ambiguity sets used for linear regression (Section 5.1), location finding (Section 5.2) and the Green–Myerson family in temporal discounting (Appendix C.3). In each case here, Ψ is a compact interval, the prior is fixed, and each density below is continuous, and hence measurable, in ( y, θ, x ). It therefore remains only to check (ii). 
+
+• Linear regression. Ψ = [ −0.5, 0.5], ν is Lebesgue measure on R, and qs(y | θ, x ) in Equation (99) is continuous in s.Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+• Location finding. Ψ = [1 , 3], ν is Lebesgue measure on (0 , ∞), and qs(y | θ, x ) = ( yσ √2π)−1 exp   − (log y −
+
+log μs(θ, x )) 2/2σ2. By Equation (106), s 7 → μs(θ, x ) is continuous on [1 , 3], since s 7 → ∥ x − θk∥s is continuous (and identically zero if x = θk) and m > 0. Moreover, μs(θ, x ) ≥ b > 0, so s 7 → log μs(θ, x ) is continuous. 
+
+• Temporal discounting (Green–Myerson). Ψ = [0 .75 , 1.25], ν is counting measure on {0, 1}, and qs(y = 1 |
+
+θ, x ) = ϵ + (1 − 2ϵ)Φ  (100 ∆ s − R)/α , where ∆ = 1 /(1 + kD ) ∈ (0 , 1) and α > 0. This is continuous in s,and so is qs(y = 0 | θ, x ) = 1 − qs(y = 1 | θ, x ). We verify the RKHS ambiguity set used in our temporal discounting experiments in Proposition 22. In contrast, Assumption A3 and Assumption A4 can fail for ambiguity sets defined by divergence balls. For example, a KL ball around the nominal model is compact in the narrow topology [24, Lemma 1.4.3], but in general not in total variation. However, nonparametric ambiguity sets are not necessarily excluded, and we emphasise that Assumption A3 and Assumption A4 are sufficient conditions chosen to cover the ambiguity sets used in this work, rather than fundamental restrictions of our framework. Assumption A5 holds trivially when ℓ does not depend on q, as in our location finding and temporal discounting experiments. It is used only in the proofs of Lemma 6 and Lemma 14, to pass limits in q through the loss. For linear regression, with Q identified with Ψ = [ −0.5, 0.5], the loss in Equation (26) is a quadratic polynomial in s,and so is continuous. If ℓ is replaced by a regret ℓ(a, θ, q ) − b(q), then Assumption A1, A5 and A6 continue to hold whenever b is bounded and continuous on Q, with gn replaced by gn + sup q∈Q |b(q)| in Assumption A6. For example, this is the case for the linear regression baseline bθ (qs) = σ2 + cds2 considered in Appendix A.6. Assumption A6 replaces an upper bound on the loss, and is used only in Appendix A.5. It requires that the loss is dominated, uniformly over Q, by a uniformly integrable function of θ once the actions are restricted to 
+
+An, and holds with An = A and constant gn if ℓ is bounded above. If nature selects only the likelihood, then 
+
+q(θ | πX ) = p(θ) for every q ∈ Q, and the condition reduces to Ep(θ) [gn(θ)] < ∞. For example, the squared error 
+
+ℓ(a, θ, q ) = ∥a − θ∥2 on A = Θ = Rd satisfies Assumption A6 with An = {a : ∥a∥ ≤ n} and gn(θ) = 2 n2 + 2 ∥θ∥2
+
+whenever the prior has a finite second moment. Similarly, the predictive loss of our linear regression experiment depends on the model through the test outcome, and is given in closed form by 
+
+ℓ(ˆθ, θ, q s) = σ2 + Ep∗(x∗)
+
+h (θ − ˆθ)T ˜x∗ + s(∥x∗∥2 − 1) 2i
+
+. (26) Since ∥˜x∗∥2 ≤ d + 1 and 0 ≤ ∥ x∗∥2 ≤ d for x∗ ∈ [−1, 1] d, Assumption A6 holds with An = {ˆθ : ∥ˆθ∥ ≤ n} and 
+
+gn(θ) = σ2 + 4( d + 1)( n2 + ∥θ∥2) + 12 max {1, (d − 1) 2} for all |s| ≤ 1/2, as the prior is Gaussian. 
+
+A.1 Basic Results 
+
+We first prove a basic regularity lemma about the loss functional L.
+
+Lemma 6. Under Assumption A1, for every πX ∈ ΠX and πA ∈ ΠA, the expected loss L(q, π X , π A) is well-defined for every q ∈ Q, with values in [inf ℓ, ∞], and q 7 → L(q, π X , π A) is measurable. If Assumption A3 to A5 also hold, then this map is lower semicontinuous. Proof. Let c ≥ 0 be such that ℓ ≥ − c, and define 
+
+fq (θ, h T ) := 
+
+Z
+
+ℓ(a, θ, q ) πA(d a | hT ).
+
+Since ℓ + c ≥ 0 is jointly measurable and πA is a Markov kernel, ( q, θ, h T ) 7 → fq (θ, h T ) is well-defined and measurable, with values in [inf ℓ, ∞] [51, Lemma 1.41]. Hence L(q, π X , π A) = Eq(θ,h T |πX )[fq (θ, h T )] ∈ [inf ℓ, ∞] is well-defined, and it is measurable in q by the same result, as q 7 → q(θ, h T | πX ) is a Markov kernel. Now suppose that Assumption A3 to A5 hold. As Q is metrizable, it suffices to show that lim inf k L(qk, π X , π A) ≥
+
+L(q, π X , π A) whenever qk → q. Write Ek and E for expectations under qk(θ, h T | πX ) and q(θ, h T | πX ), and let 
+
+δk := ∥qk(θ, h T | πX ) − q(θ, h T | πX )∥TV , so that δk → 0 by Assumption A4. By Assumption A5 and Fatou’s lemma, which applies as ℓ ≥ − c, we have lim inf k fqk (θ, h T ) ≥ fq (θ, h T ) for every ( θ, h T ). Fix m ∈ N. Since min( fqk , m ) takes values in [ −c, m ], 
+
+Ek[min( fqk , m )] ≥ E[min( fqk , m )] − (m + c) δk,Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+and by Fatou’s lemma, lim inf k E[min( fqk , m )] ≥ E[min( fq , m )]. Hence lim inf  
+
+> k→∞
+
+L(qk, π X , π A) ≥ lim inf  
+
+> k→∞
+
+Ek[min( fqk , m )] ≥ E[min( fq , m )] ,
+
+and letting m → ∞ gives the claim by monotone convergence. By Lemma 6, under Assumption A1 the expected loss against a randomised adversary r ∈ P (Q), 
+
+L(r, π X , π A) := Eq∼r [L(q, π X , π A)] = Eμr (q,θ,h T |πX )πA(a|hT ) [ℓ(a, θ, q )] , (27) is well-defined in ( −∞ , ∞], where the second equality is Tonelli’s theorem, which applies as ℓ is bounded below. In particular, L(δq , π X , π A) = L(q, π X , π A). The next lemma shows that optimising an expectation over a set of distributions containing all point masses is equivalent to optimising pointwise. 
+
+Lemma 7. Let X be a measurable space, let f : X → (−∞ , ∞] be measurable and bounded below, and let 
+
+B ⊆ P (X) be such that {δx : x ∈ X} ⊆ B. Then, 
+
+inf  
+
+> μ∈B
+
+Ex∼μ[f (x)] = inf  
+
+> x∈X
+
+f (x) and sup 
+
+> μ∈B
+
+Ex∼μ[f (x)] = sup 
+
+> x∈X
+
+f (x). (28) 
+
+Proof. As f is bounded below, R f dμ ∈ (−∞ , ∞] is well-defined for every μ ∈ B, and inf x∈X f (x) ≤ R f dμ ≤
+
+sup x∈X f (x) by monotonicity of the integral. Conversely, for each x ∈ X we have δx ∈ B and R f dδx = f (x), so that inf μ∈B
+
+R f dμ ≤ f (x) ≤ sup μ∈B
+
+R f dμ. Taking the infimum and the supremum over x ∈ X yields the two claims. In particular, an adversary that randomly selects q ∈ Q can do no better than a deterministic adversary against any fixed design and action policy, as claimed in Section 4.3. 
+
+Proposition 8. Under Assumption A1, for every πX ∈ ΠX and πA ∈ ΠA, we have that sup r∈P (Q) L(r, π X , π A) = sup q∈Q L(q, π X , π A).Proof. By Lemma 6, q 7 → L(q, π X , π A) is measurable and bounded below, so the claim follows from Lemma 7 with X = Q, B = P(Q) and f = L(·, π X , π A). 
+
+A.2 Regularised Adversary 
+
+We now discuss the regularised adversary. Using the Gibbs variational principle [22], it is possible to give a closed-form solution to the inner maximisation problem, as an exponential tilting of the reference r0. The following is a formal restatement of Proposition 4, which also makes precise the sense in which β interpolates between the reference r0 and the worst case over Q.
+
+Proposition 9. Fix πX ∈ ΠX and πA ∈ ΠA, and suppose that Assumption A1 holds and that 
+
+sup q∈Q L(q, π X , π A) < ∞. Then: 1. For every β > 0, Equation (18) holds, and the supremum in Equation (17) is uniquely attained by the probability measure r⋆ defined by 
+
+dr⋆
+
+dr0
+
+(q) = exp  βL(q, π X , π A)
+
+Eq′∼r0
+
+ exp  βL(q′, π X , π A) . (29) 
+
+2. The map β 7 → Lβ (πX , π A) is non-decreasing on (0 , ∞), with 
+
+lim  
+
+> β→0
+
+Lβ (πX , π A) = L(r0, π X , π A), lim  
+
+> β→∞
+
+Lβ (πX , π A) = ess sup 
+
+> q∼r0
+
+L(q, π X , π A). (30) 
+
+In particular, L(r0, π X , π A) ≤ Lβ (πX , π A) ≤ ess sup q∼r0 L(q, π X , π A) ≤ sup q∈Q L(q, π X , π A) for every β > 0.3. If Assumption A3, Assumption A4, and Assumption A5 also hold, then 
+
+ess sup 
+
+> q∼r0
+
+L(q, π X , π A) = sup 
+
+> q∈supp( r0)
+
+L(q, π X , π A), (31) 
+
+which is sup q∈Q L(q, π X , π A) when r0 has full support. Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+Proof. By Lemma 6 and assumption, q 7 → L(q, π X , π A) is measurable and bounded. 
+
+Part (i). This is the Gibbs variational principle for bounded measurable functions [24, Proposition 1.4.2], applied to q 7 → − βL(q, π X , π A) and divided by β.
+
+Part (ii). By part (i), 
+
+Lβ (πX , π A) = log 
+
+
+
+Eq∼r0
+
+h
+
+exp  L(q, π X , π A)β i1/β 
+
+(32) is the logarithm of the Lβ (r0) norm of the bounded function q 7 → exp  L(q, π X , π A). As r0 is a probabil-ity measure, this norm is non-decreasing in β, and converges to exp  Eq∼r0 [L(q, π X , π A)]  as β → 0 and to exp   ess sup q∼r0 L(q, π X , π A) as β → ∞ [87, Chapter 3, Exercises 4 and 5]. Taking logarithms gives the claim, as Eq∼r0 [L(q, π X , π A)] = L(r0, π X , π A) by Equation (27). 
+
+Part (iii). Since Q is compact and metrizable, it is separable, so supp( r0) is closed and satisfies r0(supp( r0)) = 1. Hence ess sup 
+
+> q∼r0
+
+L(q, π X , π A) ≤ sup 
+
+> q∈supp( r0)
+
+L(q, π X , π A). (33) Conversely, let q0 ∈ supp( r0) and ε > 0. By Lemma 6, q 7 → L(q, π X , π A) is lower semicontinuous, so {q ∈ Q :
+
+L(q, π X , π A) > L(q0, π X , π A) − ε} is an open neighbourhood of q0, and hence has positive r0-measure by definition of the support. Thus ess sup 
+
+> q∼r0
+
+L(q, π X , π A) ≥ L(q0, π X , π A) − ε, (34) and the reverse inequality follows as q0 ∈ supp( r0) and ε > 0 are arbitrary. 
+
+A.3 Performance Guarantees 
+
+This subsection concerns the various performance guarantees (or lack thereof) discussed in the main paper. Both results hold whenever the expected losses are well-defined, e.g., under Assumption A1. As in Section 4.3, they are stated for models of the form p(θ)q(hT | θ, π X ), so that q† may be interpreted as the true likelihood. However, neither proof uses this factorisation. For a general ambiguity set Q as in Section 4.2, the same arguments show that Proposition 2 holds as stated, and that Proposition 1 holds in the form L(q†, π ⋆ 
+
+> X
+
+, π ⋆
+
+> A
+
+) ≤ L⋆, where q† ∈ Q is now the true joint law of ( θ, h T ). We begin by proving that our min-min-max game provides performance guarantees when the true likelihood is in the ambiguity set. 
+
+Proposition 1. Let (πX , π A) ∈ ΠX × ΠA be any policy pair, and suppose that the true data-generating process is a model q† ∈ Q. Then, 
+
+L(q†, π X , π A) ≤ L′(πX , π A). (11) 
+
+Proof. Since q† ∈ Q,
+
+L(q†, π X , π A) ≤ sup 
+
+> q∈Q
+
+L(q, π X , π A) = L′(πX , π A). (35) Since L⋆ is the infimum of L′ over all policy pairs, L⋆ ≤ L′(πX , π A), with equality precisely when ( πX , π A) attains this infimum. Next, we show that the min-max-min game cannot provide performance guarantees when it is not equivalent to the min-min-max game. 
+
+Proposition 2. Suppose J⋆ < L⋆. Then for every policy pair (πX , π A) ∈ ΠX × ΠA, there exists q ∈ Q with 
+
+J⋆ < L(q, π X , π A). (12) 
+
+Proof. First, recall that J⋆ ≤ L⋆ by the max-min inequality. Let ( πX , π A) ∈ ΠX × ΠA be arbitrary. By the definition of L⋆ as an infimum over policy pairs, 
+
+L⋆ ≤ L′(πX , π A) = sup 
+
+> q∈Q
+
+L(q, π X , π A). (36) If J⋆ < L⋆, then L′(πX , π A) > J⋆, so by definition of the supremum there exists q ∈ Q with L(q, π X , π A) > J⋆.Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+A.4 Other Methods as Min-Max-Min Games 
+
+In this section, we discuss the interpretation of the Sibson-MI [1] and GBOED [5] as min–max–min games of the form Equation (6). While the Sibson-MI was originally derived from a two-player game, this interpretation of GBOED is new. Both methods score a single design x and observation y at a time. The Sibson MI is only phrased for T = 1, but the Gibbs EIG performs myopic design optimisation for T > 1, i.e., using the Gibbs posterior as the prior in the next step. We thus focus here on the T = 1 case as the T > 1 case for myopic designs follows by appropriately conditioning on ht.As in Section 4.1, both take A = P(Θ) and the log loss relative to the prior, ℓ(a, θ ) = log p(θ) − log a(θ). For any 
+
+q(θ, y | x), the Bayes-optimal action is then the posterior q(θ | y, x ) by Gibbs’ inequality, so that 
+
+Eq(y|x)
+
+
+
+inf  
+
+> a∈A
+
+Eq(θ|y,x )
+
+
+
+log p(θ)
+
+a(θ)
+
+ 
+
+= −Eq(y|x) [KL [q(θ | y, x ) || p(θ)]] . (37) 
+
+A.4.1 Sibson’s α-Mutual Information 
+
+Abdulsamad et al. [1] propose a method for robust BED in the static ( T = 1) setting. In particular, they fix 
+
+α ∈ (0 , 1) and propose to select a stochastic design policy πX (x) by maximising Sibson’s α-mutual information 
+
+[26, 93] 
+
+ISα (x) := αα − 1 log Ep(y|x)
+
+"
+
+Ep(θ)
+
+ p(y | θ, x )
+
+p(y | x)
+
+α 1/α #
+
+(38) in expectation over x ∼ πX . As α → 1, ISα (x) converges to the standard mutual information (i.e., the EIG). While Abdulsamad et al. [1] also regularise the design policy to improve its empirical performance, we focus on the unregularised case to make the distinction with our approach more clear. As shown by Abdulsamad et al. [1], Sibson’s α-mutual information arises from the min–max–min game in Equation (6) under a particular choice of ambiguity set. For a fixed ρ > 0, they let nature select a conditional joint law q(θ, y | x) from 
+
+Qρ(πX ) := 
+
+
+
+q(θ, y | x) : EπX (x) [KL [q(θ, y | x) || p(θ, y | x)]] ≤ ρ
+
+
+
+, (39) i.e., all conditional joint laws on ( θ, y ) whose average KL divergence to the nominal model p(θ, y | x) = p(θ)p(y |
+
+θ, x ) under the policy πX is at most ρ. Since Eq(y|x) [KL [q(θ | y, x ) || p(θ)]] = KL [q(θ, y | x) || p(θ)q(y | x)], by Equation (37) the game in Equation (6) becomes 
+
+π∗X = argmax  
+
+> πX∈ΠX
+
+inf   
+
+> q∈Qρ(πX)
+
+EπX (x) [KL [q(θ, y | x) || p(θ)q(y | x)]] . (40) The inner problem is solved by Lagrangian duality. For a multiplier β > 0 and α = β/ (1 + β) ∈ (0 , 1), the penalised problem has the closed form [1, Proposition 1] inf 
+
+> q(θ,y |x)
+
+n
+
+KL [q(θ, y | x) || p(θ)q(y | x)] + β KL [q(θ, y | x) || p(θ, y | x)] 
+
+o
+
+= ISα (x), (41) where the infimum is attained by a joint law with the tempered posterior q(θ | y, x ) ∝ p(θ)p(y | θ, x )α, and the inner infimum in Equation (40) is [1, Lemma 1] inf   
+
+> q∈Qρ(πX)
+
+EπX (x) [KL [q(θ, y | x) || p(θ)q(y | x)]] = sup 
+
+> β> 0
+
+n
+
+EπX (x)
+
+h
+
+ISβ/ (1+ β)(x)
+
+i
+
+− βρ 
+
+o
+
+. (42) The order α is thus determined by the radius ρ through the optimal multiplier β.This corresponds to a game where a designer selects a design policy, nature selects an adversarial conditional joint law, and a decision maker acts last, with full knowledge of both the design policy and nature’s law. Note that the ambiguity set depends on the design policy, and that nature may perturb the marginal of θ as well as the likelihood, so the reference term log p(θ) in the loss does not drop out. In Appendix A.5, we compare against the general form of this game in Equation (6), with an arbitrary loss ℓ and ambiguity set Q.Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+A.4.2 GBOED and Gibbs EIG 
+
+Barlas et al. [5] propose a method called GBOED, in which designs are selected by sequentially optimising their proposed Gibbs EIG . While they do not derive it in this fashion, their method is also defined in terms of a min–max–min game, as in the Sibson-MI. They originally derive their method by considering an inferential loss φ(θ, y, x ), fixing a weight η > 0, and defining the pseudo-joint pφ(θ, y | x) := p(θ) exp( −ηφ (θ, y, x )), with pseudo-marginal pφ(y | x) := R pφ(θ, y | x) d θ and Gibbs posterior [9] 
+
+pφ(θ | y, x ) := p(θ) exp( −ηφ (y, θ, x )) 
+
+pφ(y | x) . (43) By analogy with the standard EIG, they define the Gibbs EIG of a design to be 
+
+IGφ (x) := 
+
+Z
+
+pφ(y | x)KL [pφ(θ | y, x ) || p(θ)] d y. (44) When R exp( −ηφ (θ, y, x )) d y = 1 for all ( θ, x ), this is the standard EIG under the surrogate likelihood exp( −ηφ (θ, y, x )). Otherwise, pφ(y | x) is unnormalised, and any design dependence of the normalising constant leaks into the design criterion, as noted by Abdulsamad et al. [1, Appendix H]. Designs are then selected as argmax x∈X IGφ (x), followed by updating to the Gibbs posterior after each observation. We now show that the negative Gibbs EIG is the value of the min–max–min game in Equation (6), where nature chooses an unnormalised joint q(θ, y | x) which is constrained to match the pseudo-marginal pφ(y | x). In particular, the adversary in GBOED can never attack the marginal of the data. For a non-negative function q(θ, y | x), we write q(y | x) := R q(θ, y | x) d θ, q(θ | y, x ) := q(θ, y | x)/q (y | x), and Eq(θ,y |x) [f (θ, y )] := R f (θ, y )q(θ, y | x) d θ dy,and similarly for Eq(y|x).
+
+Proposition 10. Fix x ∈ X and η > 0, and suppose that 0 < p φ(y | x) < ∞ for all y ∈ Y , and that 
+
+Epφ(θ,y |x) [|φ(θ, y, x )|] and R pφ(y | x) |log pφ(y | x)| dy are finite. Let Qφ(x) be the set of non-negative func-tions q(θ, y | x) with R q(θ, y | x) d θ = pφ(y | x), Eq(θ,y |x) [|φ(θ, y, x )|] < ∞, and Eq(θ,y |x) [φ(θ, y, x )] ≤
+
+Epφ(θ,y |x) [φ(θ, y, x )] . Then, 
+
+−I Gφ (x) = sup 
+
+> q∈Qφ(x)
+
+Eq(y|x)
+
+
+
+inf  
+
+> a∈A
+
+Eq(θ|y,x )
+
+
+
+log p(θ)
+
+a(θ)
+
+ 
+
+, (45) 
+
+and the supremum is attained by q(θ, y | x) = pφ(θ, y | x), uniquely up to null sets, with Bayes-optimal action 
+
+a(θ) = pφ(θ | y, x ).Proof. For any y ∈ Y and any density r(θ) with Er(θ) [|φ(y, θ, x )|] < ∞, expanding the definition of the Gibbs posterior gives 
+
+KL [r(θ) || p(θ)] = KL [r(θ) || pφ(θ | y, x )] − ηEr(θ) [φ(y, θ, x )] − log pφ(y | x). (46) Applying Equation (46) with r(θ) = pφ(θ | y, x ) and integrating against pφ(y | x) gives 
+
+IGφ (x) = −ηEpφ(θ,y |x) [φ(θ, y, x )] −
+
+Z
+
+pφ(y | x) log pφ(y | x) d y, (47) which is finite by assumption. Now let q ∈ Qφ(x), so that q(y | x) = pφ(y | x). As φ is integrable under q, we have Eq(θ|y,x ) [|φ(θ, y, x )|] < ∞
+
+for almost every y. Applying Equation (46) with r(θ) = q(θ | y, x ) and integrating against pφ(y | x), 
+
+Eq(y|x) [KL [q(θ | y, x ) || p(θ)]] = Eq(y|x) [KL [q(θ | y, x ) || pφ(θ | y, x )]] − ηEq(θ,y |x) [φ(θ, y, x )] 
+
+−
+
+Z
+
+pφ(y | x) log pφ(y | x) d y
+
+≥ Eq(y|x) [KL [q(θ | y, x ) || pφ(θ | y, x )]] + IGφ (x) (48) 
+
+≥ I Gφ (x),Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+where the first inequality uses Eq(θ,y |x) [φ(θ, y, x )] ≤ Epφ(θ,y,x |x) [φ(y, θ, x )] and Equation (47). By Equation (37), the objective in Equation (45) is therefore at most −I Gφ (x) for every q ∈ Qφ(x). Since pφ ∈ Qφ(x) at-tains this value, Equation (45) holds. By Equation (48), any q ∈ Qφ(x) attaining the supremum satisfies 
+
+KL [q(θ | y, x ) || pφ(θ | y, x )] = 0 for almost every y, and hence q = pφ almost everywhere. GBOED therefore selects a single design by solving Equation (6) with T = 1 and Q = Qφ(x). For T > 1, however, GBOED does not solve a single game of this form. Instead, the Gibbs EIG is applied greedily: after observing 
+
+ht−1, the prior p(θ) is replaced by the Gibbs posterior pφ(θ | ht−1) ∝ p(θ) exp   − η Pt−1 
+
+> s=1
+
+φ(θ, y s, x s), and the next design xt is selected to maximise the resulting Gibbs EIG. Applying Proposition 10 with pφ(θ | ht−1) in place of p(θ) shows that each step is a separate one-step min–max–min game, whose worst-case model is the Gibbs pseudo-joint pφ(θ | ht−1) exp( −ηφ (θ, y t, x t)), and whose Bayes-optimal action is the updated Gibbs posterior 
+
+pφ(θ | ht). In other words, the Gibbs update is the decision maker’s best response to nature’s model at step t,and it becomes the reference for the game at step t + 1. This sequence of games differs from a single game over T steps, as studied in Section 4.3 and Appendix A.5, in three ways. First, nature selects a new model at every step, from an ambiguity set that depends on the history ht−1 through the Gibbs posterior, rather than committing to a single model which generates the entire history. Second, each of these models is a joint over ( θ, y t) whose marginal over θ is not required to agree with the current belief pφ(θ | ht−1), so nature is not restricted to selecting a likelihood. Third, the decision maker acts at every step, under a loss log pφ(θ | ht−1) − log a(θ) that changes with the history, and each design xt is selected myopically for its own game. Sequential GBOED is therefore not an instance of the T -step game analysed in Appendix A.5. Within each step, however, the order of play is that of Equation (6): nature moves before the decision maker. 
+
+A.5 On the Order of Play 
+
+This section contains the formal statement and proof of Theorem 3, given in Theorem 17, as well as the decompo-sition in Equation (15) and Equation (16), and conditions under which the two games coincide. Throughout, 
+
+Q is an arbitrary set of models as in Section 4.2. In particular, we do not require that nature selects only the likelihood, which is the special case q(θ, h T | πX ) = p(θ)q(hT | θ, π X ) considered in Section 4.3. All results are stated for a fixed design policy πX , and so remain valid if Q depends on πX . For readability, we write all joint laws in terms of their densities, so that e.g. μr(θ, h T | πX ) = R r(q)q(θ, h T | πX ) d q. Under Assumption A1, all exchanges of integrals below are justified by Tonelli’s theorem. All conditional densities exist as regular conditional distributions, since Θ and H are standard Borel, and so is Q under Assumption A3, as every compact metrizable space is Polish. We first recall the minimax theorem of Fan [27], which gives conditions under which we may swap the order of minima and maxima. This requires us to relax the notions of convexity and concavity to allow for arbitrary sets. 
+
+Definition 11 (Fan Convexity [27]) . Let X, Y be arbitrary sets and suppose f : X × Y → R is a real-valued function. We say that f is Fan concave in x if for any x1, x 2 ∈ X and λ ∈ [0 , 1] there exists x0 ∈ X such that 
+
+f (x0, y ) ≥ λf (x1, y ) + (1 − λ)f (x2, y ) for all y ∈ Y . Similarly, we say that f is Fan convex in y if for any 
+
+y1, y 2 ∈ Y and λ ∈ [0 , 1] there exists y0 ∈ Y with f (x, y 0) ≤ λf (x, y 1) + (1 − λ)f (x, y 2) for all x ∈ X.
+
+Theorem 12 (Fan’s Minimax Theorem [27]) . Let X be a compact Hausdorff space and Y an arbitrary set. Let 
+
+f : X × Y → R be a real-valued function which is Fan concave in x and Fan convex in y, and such that f (·, y ) is upper semicontinuous for each y ∈ Y . Then, max x∈X inf y∈Y f (x, y ) = inf y∈Y max x∈X f (x, y ).
+
+This result follows immediately from applying the original result of Fan [27] to −f . Note that f is Fan concave in x if X is a convex set and f (·, y ) is concave for each y ∈ Y , and similarly that f is Fan convex in y if Y is a convex set and f (x, ·) is convex for each x ∈ X.Next, recall the generalised entropy Hℓ of Equation (3) [20, 21]. As the loss may depend on the model, we extend it to beliefs over both the model and the parameter, defining for ν ∈ P (Q × Θ) the functional 
+
+Hℓ[ν] := inf  
+
+> a∈A
+
+Eν(q,θ )
+
+ℓ(a, θ, q ). (49) Under Assumption A1, it takes values in [inf ℓ, ∞]. If ℓ does not depend on q, then Hℓ[ν] is the standard generalised Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+entropy evaluated at the θ-marginal of ν. If instead the model is known, i.e., ν = δq ⊗ ν′ for some q ∈ Q and 
+
+ν′ ∈ P (Θ), then Hℓ[ν] = inf a∈A Eν′(θ)[ℓ(a, θ, q )]. 
+
+Lemma 13. Under Assumption A1, the generalised entropy ν 7 → Hℓ[ν] is concave on P(Q × Θ) .Proof. For every a ∈ A , the map ν 7 → Eν(q,θ )[ℓ(a, θ, q )] is linear. Hence Hℓ is concave, as a pointwise infimum of linear functionals. We now show that the action policy and a randomised adversary may exchange their order of play. As the loss may be unbounded above, L may be infinite and need not be continuous in the adversary. We therefore first restrict to policies whose actions lie in one of the sets An of Assumption A6. For n ∈ N, let Π n 
+
+> A
+
+be the set of all 
+
+πA ∈ ΠA such that πA(An | hT ) = 1 for every hT .
+
+Lemma 14. Under Assumption A1, Assumption A2, Assumption A3, Assumption A4, Assumption A5 and Assumption A6, for every πX ∈ ΠX :1. For every n ∈ N and πA ∈ Πn
+
+> A
+
+, the map q 7 → L(q, π X , π A) is continuous and bounded on Q. Hence 
+
+r 7 → L(r, π X , π A) is real-valued and narrowly continuous on P(Q).2. For every r ∈ P (Q),
+
+inf 
+
+> πA∈ΠA
+
+L(r, π X , π A) = inf  
+
+> πA∈S
+> nΠn
+> A
+
+L(r, π X , π A). (50) 
+
+3. The map q 7 → inf πA∈ΠA L(q, π X , π A) is upper semicontinuous and bounded on Q.Proof. Let c ≥ 0 be such that ℓ ≥ − c. For n ∈ N and t ≥ 0, write 
+
+τn(t) := sup 
+
+> q∈Q
+
+Eq(θ|πX )
+
+gn(θ) 1{gn(θ) > t },
+
+so that τn(t) → 0 as t → ∞ by Assumption A6. 
+
+Part (i). Let πA ∈ Πn 
+
+> A
+
+and, for q ∈ Q, let fq be as in the proof of Lemma 6. Since πA(An | hT ) = 1, Assumption A1 and A6 give −c ≤ fq (θ, h T ) ≤ gn(θ) for all q, θ and hT , and L(q, π X , π A) = Eq(θ,h T |πX )[fq (θ, h T )]. In particular, 
+
+L(q, π X , π A) lies in [ −c, t + τn(t)] for every q ∈ Q and t ≥ 0, so q 7 → L(q, π X , π A) is bounded. As Q is metrizable by Assumption A3, it suffices to prove sequential continuity. Let qk → q in Q, and define Ek,
+
+E and δk → 0 as in the proof of Lemma 6. Then 
+
+L(qk, π X , π A) − L(q, π X , π A) ≤ Ek[fq ] − E[fq ] + Ek
+
+|fqk − fq |. (51) For the first term of Equation (51), fix m ∈ N. Since 0 ≤ fq − min( fq , m ) ≤ gn1{gn > m }, the expectations of fq
+
+and min( fq , m ) differ by at most τn(m) under every model in Q. As min( fq , m ) takes values in [ −c, m ], it follows that 
+
+Ek[fq ] − E[fq ] ≤ 2τn(m) + ( m + c) δk.
+
+For the second term, let ∆ k := |fqk − fq |. For fixed ( θ, h T ), Assumption A5 gives ℓ(a, θ, q k) → ℓ(a, θ, q ) for every 
+
+a, and −c ≤ ℓ(a, θ, q k) ≤ gn(θ) for πA(· | hT )-almost every a, so that ∆ k(θ, h T ) → 0 by dominated convergence. Moreover, 0 ≤ ∆k ≤ gn + c, and hence ∆ k ≤ min(∆ k, m ) + ( gn + c) 1{gn + c > m } for every m. As min(∆ k, m )takes values in [0 , m ], 
+
+Ek[∆ k] ≤ E[min(∆ k, m )] + m δ k + sup 
+
+> q′∈Q
+
+Eq′(θ|πX )
+
+(gn(θ) + c) 1{gn(θ) > m − c}.
+
+The first term vanishes as k → ∞ by bounded convergence. For m > c , the last term is at most  1 + c/ (m −
+
+c) τn(m − c) by Markov’s inequality. Letting k → ∞ and then m → ∞ shows that both terms of Equation (51) vanish. Thus q 7 → L(q, π X , π A) is continuous and bounded on Q. Since L(r, π X , π A) = Eq∼r [L(q, π X , π A)], the second claim holds by the definition of the narrow topology. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+When ℓ does not depend on q, the second term of Equation (51) vanishes. The first-term bound then shows q 7 →
+
+L(q, π X , π A) is a uniform limit of the continuous maps q 7 → Eq(θ,h T |πX )[min( f, m )], so in that case Assumption A3 and A5 are not needed. 
+
+Part (ii). As S 
+
+> n
+
+Πn 
+
+> A
+
+⊆ ΠA, it suffices to show that the right-hand side of Equation (50) is at most the left-hand side. Let πA ∈ ΠA with L(r, π X , π A) < ∞, fix a0 ∈ A 1, and for n ∈ N consider the policy which follows πA, but replaces any action outside of An with a0,
+
+πn
+
+> A
+
+(B | hT ) := πA(B ∩ A n | hT ) + πA(A \ A n | hT ) δa0 (B). (52) Then πn 
+
+> A
+
+∈ Πn 
+
+> A
+
+by Assumption A2, and 
+
+L(r, π X , π n
+
+> A
+
+) = Eμr (q,θ,h T |πX ) πA(a|hT )
+
+ℓ(a, θ, q ) 1{a ∈ A n} + ℓ(a0, θ, q ) 1{a / ∈ A n}.
+
+As S 
+
+> n
+
+An = A, the integrand converges pointwise to ℓ(a, θ, q ) as n → ∞ . Since −c ≤ ℓ(a0, θ, q ) ≤ g1(θ) for every 
+
+q, the integrand is dominated by |ℓ(a, θ, q )| + g1(θ) + c. This is integrable, since L(r, π X , π A) < ∞ and ℓ ≥ − c, and since sup q∈Q Eq(θ|πX )[g1(θ)] < ∞ by Assumption A6. By dominated convergence, L(r, π X , π n
+
+> A
+
+) → L(r, π X , π A), which proves the claim. 
+
+Part (iii). By part (ii) with r = δq , this map is the pointwise infimum over πA ∈ S 
+
+> n
+
+Πn 
+
+> A
+
+of the maps 
+
+q 7 → L(q, π X , π A), which are continuous by part (i). It is therefore upper semicontinuous. It is bounded below by 
+
+−c, and bounded above by sup q∈Q L(q, π X , δ a0 ) for any fixed a0 ∈ A 1, which is finite by part (i) as the constant policy δa0 lies in Π 1
+
+> A
+
+.
+
+Proposition 15. Under Assumption A1, Assumption A2, Assumption A3, Assumption A4, Assumption A5, and Assumption A6, for every πX ∈ ΠX ,
+
+inf 
+
+> πA∈ΠA
+
+sup 
+
+> r∈P (Q)
+
+L(r, π X , π A) = max  
+
+> r∈P (Q)
+
+inf 
+
+> πA∈ΠA
+
+L(r, π X , π A), (53) 
+
+where both sides are finite. In particular, the adversary attains its supremum on the right-hand side. Proof. We apply Theorem 12 to the function ( r, π A) 7 → L(r, π X , π A) on P(Q) × S 
+
+> n
+
+Πn
+
+> A
+
+, which is real-valued by Lemma 14. Since Q is compact and metrizable, Prokhorov’s theorem yields that P(Q) is compact and metrizable in the narrow topology, and in particular Hausdorff. By Lemma 14, r 7 → L(r, π X , π A) is narrowly continuous for every πA ∈ S 
+
+> n
+
+Πn
+
+> A
+
+. By Equation (27), L(r, π X , π A) is an integral against r and against πA, so that for all 
+
+λ ∈ [0 , 1], 
+
+L(λr + (1 − λ)r′, π X , π A) = λL(r, π X , π A) + (1 − λ)L(r′, π X , π A), (54) 
+
+L(r, π X , λπ A + (1 − λ)π′A) = λL(r, π X , π A) + (1 − λ)L(r, π X , π ′A). (55) Since P(Q) is convex, the first identity shows that this function is Fan concave in r. Since the sets Π n 
+
+> A
+
+are convex and increasing in n, their union is convex, so the second identity shows that this function is Fan convex in πA.Hence, by Theorem 12, max  
+
+> r∈P (Q)
+
+inf  
+
+> πA∈S
+> nΠn
+> A
+
+L(r, π X , π A) = inf  
+
+> πA∈S
+> nΠn
+> A
+
+max  
+
+> r∈P (Q)
+
+L(r, π X , π A), (56) and both sides are finite, as L is bounded below. By Equation (50), the left-hand side of Equa-tion (56) is max r∈P (Q) inf πA∈ΠA L(r, π X , π A). As S 
+
+> n
+
+Πn 
+
+> A
+
+⊆ ΠA, the right-hand side of Equation (56) is at least inf πA∈ΠA sup r∈P (Q) L(r, π X , π A), which by the max–min inequality is in turn at least sup r∈P (Q) inf πA∈ΠA L(r, π X , π A). All of these quantities are therefore equal. 
+
+Lifting Bayes-optimal actions. Next, we make precise the lifting of pointwise Bayes-optimal actions to action policies in Equation (7), which we state for a randomised adversary. 
+
+Lemma 16. Under Assumption A1, Assumption A2, and Assumption A3, for every πX ∈ ΠX and r ∈ P (Q),
+
+inf 
+
+> πA∈ΠA
+
+L(r, π X , π A) = Eμr (hT |πX )
+
+h
+
+Hℓ
+
+μr (q, θ | hT , π X )i
+
+. (57) 
+
+In particular, taking r = δq , for which μδq (· | hT , π X ) = δq ⊗ q(θ | hT , π X ) and Assumption A3 is not needed, gives Equation (7) for every q ∈ Q.Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+Proof. Let πA ∈ ΠA. By Equation (27), 
+
+L(r, π X , π A) = 
+
+Z
+
+r(q) q(θ, h T | πX ) πA(a | hT ) ℓ(a, θ, q ) d q dθ dhT da
+
+=
+
+Z
+
+μr (hT | πX )
+
+ Z 
+
+πA(a | hT )
+
+ Z 
+
+μr (q, θ | hT , π X ) ℓ(a, θ, q ) d q dθ
+
+
+
+da
+
+
+
+dhT , (58) where the second line uses the factorisation μr(q, θ, h T | πX ) = μr(hT | πX ) μr(q, θ | hT , π X ). The innermost integral in Equation (58) is the posterior expected loss Eμr (q,θ |hT ,π X )[ℓ(a, θ, q )] of the action a, whose infimum over a ∈ A is Hℓ[μr(q, θ | hT , π X )] by Equation (49). For each hT , Lemma 7 with X = A and B = P(A) shows that Z
+
+πA(a | hT ) Eμr (q,θ |hT ,π X )[ℓ(a, θ, q )] d a ≥ Hℓ
+
+μr (q, θ | hT , π X ). (59) Substituting this into Equation (58) shows that the left-hand side of Equation (57) is at least the right-hand side. Conversely, let ε > 0. By a measurable selection theorem [8, Proposition 7.50], there exists a measurable map 
+
+aε : H → A such that, for μr (hT | πX )-almost every hT ,
+
+Eμr (q,θ |hT ,π X )
+
+ℓ(aε(hT ), θ, q ) ≤ Hℓ
+
+μr (q, θ | hT , π X ) + ε. (60) By Assumption A2, the deterministic policy πA(a | hT ) = δaε(hT )(a) lies in Π A, and by Equation (58) its expected loss is at most the right-hand side of Equation (57) plus ε. As ε > 0 is arbitrary, the claim follows. We can now state and prove the formal version of Theorem 3. 
+
+Theorem 17. Under Assumption A1, Assumption A2, Assumption A3, Assumption A4, Assumption A5, and Assumption A6, for every πX ∈ ΠX ,
+
+inf 
+
+> πA∈ΠA
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A) = sup 
+
+> r∈P (Q)
+
+Eμr (hT |πX )
+
+h
+
+Hℓ
+
+μr (q, θ | hT , π X )i
+
+, (61) sup 
+
+> q∈Q
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A) = sup 
+
+> r∈P (Q)
+
+Eμr (q,h T |πX )
+
+h
+
+Hℓ
+
+δq ⊗ μr (θ | hT , q, π X )i
+
+, (62) 
+
+where all four quantities are finite, and the supremum over r ∈ P (Q) in Equation (61) is attained. Proof. For Equation (61), we have inf 
+
+> πA∈ΠA
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A) = inf 
+
+> πA∈ΠA
+
+sup 
+
+> r∈P (Q)
+
+L(r, π X , π A) (63) = max  
+
+> r∈P (Q)
+
+inf 
+
+> πA∈ΠA
+
+L(r, π X , π A) (64) = max  
+
+> r∈P (Q)
+
+Eμr (hT |πX )
+
+h
+
+Hℓ
+
+μr (q, θ | hT , π X )i
+
+, (65) by Proposition 8, Proposition 15 and Lemma 16 respectively. For Equation (62), conditioning μr (q, θ, h T | πX ) = r(q) q(θ, h T | πX ) on q shows that 
+
+μr (q, h T | πX ) = r(q) q(hT | πX ), (66) and that the conditional law of ( q, θ ) given ( hT , q ) is δq ⊗ q(θ | hT , π X ). Hence, for every r ∈ P (Q), 
+
+Eμr (q,h T |πX )
+
+h
+
+Hℓ
+
+δq ⊗ q(θ | hT , π X )i
+
+= Eq∼r
+
+h
+
+Eq(hT |πX )
+
+h
+
+Hℓ
+
+δq ⊗ q(θ | hT , π X )ii 
+
+= Eq∼r
+
+h
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A)
+
+i
+
+. (67) By Lemma 14, q 7 → inf πA∈ΠA L(q, π X , π A) is measurable and bounded, so that Lemma 7 with X = Q and 
+
+B = P(Q) gives sup 
+
+> r∈P (Q)
+
+Eq∼r
+
+h
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A)
+
+i
+
+= sup 
+
+> q∈Q
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A). (68) Combining this with Equation (67) gives Equation (62). Finally, the left-hand side of Equation (61) is finite by Proposition 15, and the left-hand side of Equation (62) is finite by Lemma 14. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+The proof shows exactly where the two games differ. By Equation (67), letting the decision maker act after nature is equivalent to letting nature draw q ∼ r, and then telling the decision maker which q was drawn, so that they may use a different action policy for each q. When the decision maker acts first, nature again draws 
+
+q ∼ r, but a single action policy must now perform well on average over q, which it can only learn about through the data. The gap between the two is the value of knowing q, which we now make precise. For r ∈ P (Q) and 
+
+πX ∈ ΠX , we define 
+
+Irℓ (πX ) := Eμr (hT |πX )
+
+h
+
+Hℓ
+
+μr (q, θ | hT , π X )i
+
+− Eμr (q,h T |πX )
+
+h
+
+Hℓ
+
+δq ⊗ μr (θ | hT , q, π X )i
+
+, (69) the generalised conditional mutual information between ( q, θ ) and q given hT [21]. When ℓ does not depend on q,this is the generalised conditional mutual information between θ and q given hT .
+
+Corollary 18. Under Assumption A1, Assumption A2, Assumption A3, Assumption A4, Assumption A5, and Assumption A6, for every πX ∈ ΠX and r ∈ P (Q),
+
+Irℓ (πX ) = inf 
+
+> πA∈ΠA
+
+Eq∼r
+
+h
+
+L(q, π X , π A)
+
+i
+
+− Eq∼r
+
+h
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A)
+
+i
+
+∈ [0 , ∞), (70) 
+
+and 
+
+inf 
+
+> πA∈ΠA
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A) = sup 
+
+> r∈P (Q)
+
+n
+
+Eq∼r
+
+h
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A)
+
+i
+
++ Irℓ (πX )
+
+o
+
+, (71) sup 
+
+> q∈Q
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A) = sup 
+
+> r∈P (Q)
+
+Eq∼r
+
+h
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A)
+
+i
+
+. (72) 
+
+Taking the infimum over πX ∈ ΠX gives Equation (15) and Equation (16) .Proof. The first term of Equation (69) is inf πA∈ΠA L(r, π X , π A) = inf πA∈ΠA Eq∼r [L(q, π X , π A)] by Lemma 16, and the second term is Eq∼r [inf πA∈ΠA L(q, π X , π A)] by Equation (67). Both are finite by Proposition 15 and Lemma 14, which gives the identity in Equation (70). For every π′A ∈ ΠA and q ∈ Q we have L(q, π X , π ′A) ≥
+
+inf πA∈ΠA L(q, π X , π A), and taking the expectation over q ∼ r and then the infimum over π′A shows that Irℓ (πX ) ≥ 0. Finally, Equation (71) and Equation (72) are Equation (61) and Equation (62), rewritten using Equation (69) and Equation (67). The non-negativity of Irℓ (πX ) can also be seen as an instance of Jensen’s inequality, since Hℓ is concave by Lemma 13 and μr (q, θ | hT , π X ) = Eμr (q′|hT ,π X )
+
+δq′ ⊗ q′(θ | hT , π X ).
+
+When do the two games coincide? By Corollary 18, the order of play is immaterial precisely when nature gains nothing from hiding its choice of model. The following shows that this is the case whenever every mixture of models in Q is itself a model in Q, in the setting where the loss itself does not depend on q.
+
+Proposition 19. Take the assumptions of Theorem 17 and fix πX ∈ ΠX . Suppose that ℓ(a, θ, q ) = ℓ(a, θ ) does not depend on q, and suppose that for every r ∈ P (Q) there exists qr ∈ Q such that 
+
+qr (θ, h T | πX ) = 
+
+Z
+
+r(q)q(θ, h T | πX ) d q. (73) 
+
+Then, 
+
+inf 
+
+> πA∈ΠA
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A) = sup 
+
+> q∈Q
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A). (74) 
+
+Proof. Let r ∈ P (Q). The right-hand side of Equation (73) is μr(θ, h T | πX ), so by Equation (27), for every 
+
+πA ∈ ΠA,
+
+L(r, π X , π A) = Eμr (θ,h T |πX )πA(a|hT ) [ℓ(a, θ )] = L(qr , π X , π A). (75) It follows that inf 
+
+> πA∈ΠA
+
+L(r, π X , π A) = inf 
+
+> πA∈ΠA
+
+L(qr , π X , π A) ≤ sup 
+
+> q∈Q
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A). (76) Taking the supremum over r ∈ P (Q) and applying Proposition 8 and Proposition 15, inf 
+
+> πA∈ΠA
+
+sup 
+
+> q∈Q
+
+L(q, π X , π A) = sup 
+
+> r∈P (Q)
+
+inf 
+
+> πA∈ΠA
+
+L(r, π X , π A) ≤ sup 
+
+> q∈Q
+
+inf 
+
+> πA∈ΠA
+
+L(q, π X , π A). (77) The reverse inequality is the max–min inequality. Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+The condition in Equation (73) concerns the laws that the models induce over ( θ, h T ), rather than Q itself, and whether it holds depends on both Q and T . Suppose first that T = 1, so that hT = ( x, y ) and 
+
+Z
+
+r(q)q(θ, x, y | πX ) d q = πX (x)
+
+Z
+
+r(q)q(θ, y | x) d q. (78) The induced law is then linear in the model, and Equation (73) holds whenever Q is a set of conditional joint laws q(θ, y | x) which is closed under mixtures, in that R r(q)q(θ, y | x) d q lies in Q for every r ∈ P (Q). The same is true if nature selects only the likelihood and Q is a set of likelihoods q(y | θ, x ) which is closed under mixtures. For finitely supported r, this is precisely convexity of Q. For a single experiment and an ambiguity set which is closed under mixtures, the order of play therefore does not matter. However, we emphasise that this is a quite restrictive special case. There are two ways in which Equation (73) can fail, and these are the settings in which the order of play can be consequential. The first is when Q is not convex, e.g., when Q is a finite set of candidate models or a parametric family, as in Example 20 below. The second is when T > 1 and nature must commit to a single likelihood for the entire experiment, as in Section 4.3. In this case, 
+
+Z
+
+r(q)q(θ, h T | πX ) d q = p(θ)
+
+" TY
+
+> t=1
+
+πX (xt | ht−1)
+
+# Z
+
+r(q)
+
+> T
+
+Y
+
+> t=1
+
+q(yt | θ, x t) d q, (79) and a mixture of product likelihoods is not in general a product likelihood, even if Q is convex. Under the right-hand side of Equation (79), the observations are dependent given θ, because earlier observations are informative about which likelihood nature has selected. It is exactly this dependence that allows a design policy to gather data which discriminate between models. 
+
+Example 20. Let Θ = Y = A = {0, 1} with p(θ) uniform, let T = 1 with a single design, so that ΠX = {πX },and let ℓ(a, θ ) = 1{a̸ = θ}. Let Q = {q0, q 1}, where y = θ under q0 and y = 1 − θ under q1. If q is known, then θ can be recovered from y exactly, so that sup q∈Q inf πA∈ΠA L(q, π X , π A) = 0 . On the other hand, for every 
+
+πA ∈ ΠA,
+
+L(q0, π X , π A) + L(q1, π X , π A) = 12
+
+X
+
+> y∈{ 0,1}
+
+πA(a̸ = y | y) + πA(a = y | y) = 1 , (80) 
+
+so that inf πA∈ΠA sup q∈Q L(q, π X , π A) = 1 /2, which is attained by choosing a uniformly at random. Here Equa-tion (73) fails, since under the uniform mixture of q0 and q1, y is independent of θ.
+
+A.6 On the Choice of Loss 
+
+Under standard Bayesian decision theory, which only considers a fixed model q, subtracting any quantity that does not depend on the policies from L(q, π X , π A) leaves the optimal policies unchanged. In particular, adding to ℓ(a, θ ) any function of θ alone does not affect Bayes-optimal designs or actions. In the minimax problem Equation (8), however, only shifts that are constant over Q do not affect the optimal policies. For a baseline 
+
+b : Q → R, consider the regret formulation inf   
+
+> πX∈ΠX, π A∈ΠA
+
+sup 
+
+> q∈Q
+
+n
+
+L(q, π X , π A) − b(q)
+
+o
+
+. (81) Note that a function c(θ) added to the loss contributes Eq(θ|πX )[c(θ)] to L(q, π X , π A). This is constant over Q
+
+when nature selects only the likelihood, but not when nature may also perturb the prior. There are several natural notions of the best loss achievable under q, which differ in what the oracle is assumed to know. Assuming the relevant quantities are well-defined, we may take the expected loss of an oracle that knows θ,the risk of the best policies for q, or the risk of the best action policy for q given the design policy: 
+
+bθ (q) := Eq(θ|πX )
+
+h
+
+inf  
+
+> a∈A
+
+ℓ(a, θ, q )
+
+i
+
+, (82) 
+
+b⋆(q) := inf   
+
+> π′X∈ΠX, π ′A∈ΠA
+
+L(q, π ′X , π ′A), (83) 
+
+bX (q, π X ) := inf 
+
+> π′A∈ΠA
+
+L(q, π X , π ′A) = Eq(hT |πX )
+
+h
+
+inf  
+
+> a∈A
+
+Eq(θ|hT ) [ℓ(a, θ, q )] 
+
+i
+
+, (84) Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+where the last equality is by Lemma 16. Here bθ does not depend on πX when nature selects only the likelihood, and in general bθ (q) ≤ b⋆(q) ≤ bX (q, π X )for every πX . The baseline bθ gives the classical regret. The baseline b⋆ compares against an experimenter who knew q before designing the experiment. However, evaluating b⋆(q) requires solving a separate experimental design problem for each q ∈ Q, and is generally intractable in practice. The baseline bX depends on the design policy, and so does not necessarily reward informative designs. In particular, when Q = {q} is a singleton, the regret L(q, π X , π A) − bX (q, π X ) vanishes for every design policy once πA is Bayes-optimal. In fact, by Corollary 18, for every r ∈ P (Q) and πA ∈ ΠA,
+
+Eq∼r
+
+h
+
+L(q, π X , π A) − bX (q, π X )
+
+i
+
+≥ Irℓ (πX ), (85) so this regret notion isolates the value of knowing the model in Equation (71), and ignores the risk of not knowing the optimal action once the model itself is known. In all of our experiments, nature selects only the likelihood, and we optimise the loss directly. On location finding and temporal discounting, the loss does not depend on q, and inf a ℓ(a, θ ) equals 0 for the permutation-invariant squared error and log δ for the CMSE loss in Equation (114). Hence bθ is constant on Q, and our objective coincides with the classical regret. For linear regression, the loss Equation (100) depends on qs through the test outcome, and bθ is not constant. For fixed ( θ, s ), the best linear predictor attains the noise variance plus the error of the best linear approximation to the misspecification term s(∥x∗∥2 − 1) under p∗(x∗). Since the coordinates of x∗ are independent, this gives 
+
+bθ (qs) = σ2 + cd s2, cd := d min  
+
+> w∈R2
+
+E  (x1
+
+> ∗
+
+)2 − w0 − w1x1
+
+> ∗
+
+2 = d
+
+63 , (86) where the minimum is computed under the rescaled Beta(5 , 2) distribution of Appendix C.1. This baseline does not depend on θ, but grows with |s|, so the two formulations differ. Nonetheless, the loss of ARED lies close to this floor. At the values of s reported in Table 2, its regret varies by at most 0 .003 over the ambiguity set 
+
+|s| ≤ 0.5, for every d. For d = 8, it lies between 0 .0019 and 0 .0030 for all |s| ≤ 1, whereas that of ActionBED grows from 0 .001 at s = 0 to 8 .21 at s = 0 .5. The increase in the loss of ARED with |s| is therefore almost entirely due to irreducible misspecification error. Since bθ is available in closed form, minimising the Savage regret would only require subtracting bθ (qk) from each bLk in Equation (19). We train ARED with this regret on linear regression in Appendix D. The baselines b⋆ and bX generally vary over Q in all three experiments, for instance because the informativeness of the data changes with the decay exponent in location finding. Minimax regret with respect to these baselines may therefore lead to different policies, and we leave its investigation to future work. 
+
+A worked example. We now give a simple example showing that the choice of baseline can change the minimax solution significantly. To isolate the effect of the baseline, we remove the experiment entirely. Take T = 0, so that no data is observed, and an action policy is simply a distribution πA ∈ P (A) over actions. Let A = {1, 2, 3} and Θ = {1, 3}, and let nature choose θ directly, i.e., Q = {δ1, δ 3}, so that L(δθ , π A) = EπA(a) [ℓ(a, θ )] .
+
+Consider the loss 
+
+a = 1 a = 2 a = 3 
+
+ℓ(a, 1) 0 1 5000 
+
+ℓ(a, 3) d + 5000 d + 1 d
+
+(87) for some d ≥ 0. Action 1 is optimal if θ = 1, and action 3 is optimal if θ = 3, but each is very costly if θ takes the other value. Action 2 is optimal under neither, but is always within 1 of optimal, and so acts as a hedge. The constant d is an irreducible loss under θ = 3: it is incurred by every action, as happens when one model is intrinsically harder than another, e.g., because its observations or outcomes are noisier. All three baselines Equations (82) to (84) coincide with the floor cθ := min a∈A ℓ(a, θ ), the loss of the best action when θ is known. Here c1 = 0 and c3 = d, so the regret ℓ(a, θ ) − cθ is given by the same table with d = 0. Minimax regret thus corresponds to the case d = 0, and minimax loss with a large irreducible loss corresponds to large d.Under any fixed belief over θ, d only adds a constant to the expected loss of every action, and never changes the Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+Bayes action. In contrast, the minimax problem depends on d. The worst-case loss of a policy πA = ( p1, p 2, p 3) is max  
+
+> q∈Q
+
+L(q, π A) = max p2 + 5000 p3, d + 5000 p1 + p2 , (88) and one can verify that this is minimised by 
+
+π⋆ 
+
+> A
+
+= (0 , 1 − s, s ), s := min {d/ 5000 , 1}. (89) For d < 5000, the two terms in the maximum in Equation (88) are equal under π⋆
+
+> A
+
+, so nature is indifferent between the two models. Conversely, π⋆ 
+
+> A
+
+is a Bayes action under the mixture λδ 1 + (1 − λ)δ3 with λ = 1 /5000. The pair ( π⋆
+
+> A
+
+, λδ 1 + (1 − λ)δ3) therefore forms a saddle point over P(A) × P (Q), and by Proposition 8 π⋆ 
+
+> A
+
+also solves the minimax problem over Q. For d ≥ 5000, the policy π⋆ 
+
+> A
+
+= δ3 and the model δ3 form a saddle point in the same way. Two cases are of particular interest: 1. Minimax loss with a large irreducible loss ( d ≥ 5000 ). The irreducible loss under δ3 is so large that nature selects δ3 regardless of the action policy. The minimax policy is then a = 3, the Bayes action under this single worst-case model. 2. Minimax regret ( d = 0 ). Once the irreducible loss is removed, nature has no preferred model, and the unique minimax policy is the hedge a = 2. This policy is not a Bayes action under either model in Q, so it can never be obtained by acting optimally against a single worst-case model. Instead, it is a Bayes action under a least favourable mixture of models, as in Section 4.3. Here the order of play also matters: if nature moves first, the decision maker can always achieve zero regret, so that max q∈Q min πA = 0 < 1 = min πA max q∈Q.Note further that being a Bayes action under a least favourable mixture is not sufficient for being minimax. For 0 < d < 5000, actions 2 and 3, and every mixture of them, are Bayes actions against λ = 1 /5000, but only π⋆ 
+
+> A
+
+is minimax. 
+
+## B GRADIENT ESTIMATION WITH NON-REPARAMETRISABLE LIKELIHOODS 
+
+When the likelihoods in Q are reparametrisable, gradients of Equation (19) with respect to the policies are obtained by backpropagating through the rollouts. This is not possible when the observations are discrete, as in our temporal discounting experiments (Appendix C.3). In this case, we instead use a score-function (REINFORCE-style) estimator [106]. Throughout this section, we consider deterministic policies, as used in our experiments, so that xt = πX (ht−1) and a = πA(hT ). We further assume that nature selects only the likelihood, so that log q(hT | θ, π X ) = PTt=1 log q(yt | θ, x t), and that each likelihood q(y | θ, x ) is differentiable in x.
+
+Score-function gradient. Let ϕ denote the parameters of both policies. The loss L(q, π X , π A) depends on ϕ
+
+both through the designs and actions computed by the policies, and through the distribution of the observations. Thus, its gradient is the sum of a pathwise term and a score-function term, 
+
+∇ϕL(q, π X , π A) = Ep(θ)q(hT |θ,π X )
+
+h
+
+ℓ πA(hT ), θ, q  ∇ϕ log q(hT | θ, π X ) + ∇ϕℓ πA(hT ), θ, q i
+
+, (90) where both gradients inside the expectation are taken with the observations y1: T held fixed. Backpropagating through the loss alone recovers only the second term. For the parameters of the action policy the first term vanishes, as πA does not affect the distribution of the observations. 
+
+Surrogate loss. In ARED we estimate Equation (90) separately for each of the likelihoods q1, . . . , q K ∼
+
+r0 in Equation (19). For the mth rollout under qk, write ℓk,m := ℓ(ak,m , θ k,m , q k) for its loss and log qk,m := log qk(hT,k,m | θk,m , π X ) for its log-likelihood. For variance reduction, we use the leave-one-out baseline [57] 
+
+bk,m := 1
+
+M − 1
+
+X 
+
+> m′̸=m
+
+ℓk,m ′ . (91) Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+We implement the resulting estimator with the DiCE operator [29], □k,m := exp   log qk,m − stopgrad(log qk,m ),where stopgrad denotes the stop-gradient operator, so that an automatic differentiation framework yields □k,m = 1 and ∇ϕ□k,m = ∇ϕ log qk,m . The resulting surrogate loss is 
+
+eLk := 1
+
+M
+
+> M
+
+X
+
+> m=1
+
+h
+
+stopgrad  ℓk,m − bk,m 
+
+   □k,m − 1 + ℓk,m 
+
+i
+
+. (92) The value of Equation (92) is exactly the Monte Carlo estimate bLk, and its gradient is 
+
+∇ϕeLk = 1
+
+M
+
+> M
+
+X
+
+> m=1
+
+h ℓk,m − bk,m 
+
+ ∇ϕ log qk,m + ∇ϕℓk,m 
+
+i
+
+. (93) This is an unbiased estimate of Equation (90) for q = qk. Indeed, the baseline does not introduce any bias, since 
+
+bk,m is independent of the mth rollout and Eqk (hT |θ,π X ) [∇ϕ log qk(hT | θ, π X )] = 0. In practice, we use the same draws θk,m = θm ∼ p(θ) for every k, with separate observations, log-likelihoods and baselines for each k.
+
+Log-sum-exp objective. For our robust objective, we apply the log-sum-exp in Equation (19) to the surrogates 
+
+eLk rather than to the loss estimates, and minimise 
+
+eLβ := 1
+
+β log 1
+
+K
+
+> K
+
+X
+
+> k=1
+
+exp 
+
+
+
+βeLk
+
+!
+
+. (94) The value of Equation (94) is exactly bLβ in Equation (19), and by the chain rule its gradient is 
+
+∇ϕeLβ =
+
+> K
+
+X
+
+> k=1
+
+bωk ∇ϕeLk, bωk := exp  βbLk
+
+PKk′=1 exp  βbLk′
+
+ . (95) This is a plug-in estimate of the gradient of Equation (18), which is the expected gradient under the tilted adversary r⋆ of Proposition 4, 
+
+∇ϕLβ (πX , π A) = 
+
+Eq∼r0
+
+h
+
+exp  βL(q, π X , π A) ∇ϕL(q, π X , π A)
+
+i
+
+Eq∼r0
+
+h
+
+exp  βL(q, π X , π A)i = Eq∼r⋆
+
+h
+
+∇ϕL(q, π X , π A)
+
+i
+
+. (96) The weights bωk are thus a self-normalised approximation of r⋆ on the samples qk ∼ r0, so that each update focuses on the likelihoods under which the current policies perform worst. The fact that the surrogate in Equation (92) preserves the value of the loss estimate is essential here. The weights in Equation (95) are computed from the values of the surrogates, and so are the correct softmax weights only because eLk = bLk. The more common surrogate M −1 PMm=1 [stopgrad( ℓk,m − bk,m ) log qk,m + ℓk,m ] has the same gradient as Equation (92) but a different value, and would give incorrect weights. Conversely, applying the log-sum-exp to the loss estimates bLk directly would give the correct weights, but would drop the score-function term for every likelihood. 
+
+## C EXPERIMENT DETAILS 
+
+In this section, we provide additional details regarding our experiments. We first describe the settings which are shared across all of our experiments, followed by the details specific to each. All of our experiments were conducted on an internal cluster using an NVIDIA H100 GPU. 
+
+Architectures. Both ActionBED and ARED require fitting neural networks for the design and action policies. In addition, the Random baseline requires fitting an action network. We closely follow the architectures used in ActionBED [86], and all policies are deterministic unless otherwise stated. All of our experiments use a shared action policy architecture, which is an MLP with GELU activations and layer sizes [ T ∗ demb , 512 , 256 , 128 , d a], where demb is an embedding dimension and da is the dimension of the Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+actions. For location finding, we simply concatenate each ( xt, y t), so that demb = dx + dy , where dx and dy are the design and observation dimensions, respectively. For temporal discounting and linear regression, we first pass each xt and yt through separate small embedding MLPs, each having a single hidden layer of width 64 and an output dimension of 16. These embeddings are then concatenated to give demb = 32. For the design policy, we use a TNP-inspired architecture [45, 73, 86] with two transformer blocks, four attention heads and an embedding dimension of 64. The input tokens ( xt, y t) for the design net are embedded in exactly the same way as the action net as described above. 
+
+Training. All networks are trained with the Adam optimiser, with momentum parameters (0 .8, 0.998), and an initial learning rate of 5 × 10 −4. We additionally use a gradient clipping of 1 .0 on temporal discounting. For ActionBED and ARED , we follow Rossa et al. [86] and use a warm-up phase, in which only the action network is trained on random designs for 10 000 gradient steps, before jointly training the action and design networks for 50 000 steps. After the warm-up phase, we decay the learning rate by a factor of 0 .95 every 2 000 steps. We use a batch size of M = 1 024 rollouts, except on temporal discounting where we use M = 4 096 to further reduce the variance of the score-function estimator of Appendix B. ActionBED uses the same loss as ARED in each experiment, but is trained only under the nominal model. For ARED , we draw K = 5 likelihoods from r0 at each gradient step in all experiments, and the inverse temperature in Equation (19) is β = 50 for location finding and β = 10 for linear regression and temporal discounting. 
+
+Baselines. The Random baseline draws its designs from a fixed distribution, specified for each experiment below, and only trains an action network. For the Sibson MI baseline [1], we select a static batch of designs x1: T
+
+by maximising Sibson’s α-mutual information between θ and y1: T under the nominal model. As in Appendix A.4, we use the maximiser of this criterion directly, rather than the regularised stochastic design policy of Abdulsamad et al. [1], instead choosing to optimise it by gradient ascent from several random initialisations, keeping the best. The Gibbs EIG baseline [5] is available in closed form for linear regression (Appendix C.1), and its implementation for the remaining experiments is described at the end of this section. We use α = 0 .8 throughout for the Sibson’s 
+
+α-mutual information. For the Gibbs EIG, we use η = 0 .8, except on temporal discounting, where we use η = 0 .2. 
+
+Evaluation. In every experiment, we report the mean loss ( ± one standard error) over 1 024 rollouts (256 for the Gibbs EIG), where in each rollout θ is drawn from the prior and the observations are drawn from the likelihood q under consideration. ActionBED, ARED and Random act using their learned action policies. The Gibbs EIG and Sibson MI baselines do not directly output actions, so for these we take the Bayes-optimal action under the loss of each experiment with respect to their final robust posterior, i.e., the Gibbs posterior for GBOED and the tempered posterior q(θ | hT ) ∝ p(θ) QTt=1 p(yt | θ, x t)α for Sibson’s α-mutual information. The Bayes optimal action under the corresponding posteriors are found numerically, as detailed below. 
+
+C.1 Linear Regression 
+
+We consider the misspecified linear regression problem of Forster et al. [30] described in Section 5.1. The goal is to fit a linear regression model in d dimensions which predicts well under a test-time input distribution p∗(x∗), by selecting T = 15 designs xt ∈ [−1, 1] d at which to observe noisy evaluations of a regression function which may be nonlinear. The coordinates of x∗ are drawn independently from a Beta(5 , 2) distribution rescaled to [ −1, 1], i.e., 
+
+ui ∼ Beta(5 , 2) , xi 
+
+> ∗
+
+= 2 ui − 1, i = 1 , . . . , d, (97) so that the test-time inputs concentrate in one region of the design space. We consider d ∈ { 1, 8, 16 , 32 } to study how performance scales with dimension. The nominal model assumes that the regression function is linear. We write ex = [1 , x 1, . . . , x d]T ∈ Rd+1 for a design with a bias term prepended, so that for parameters θ ∈ Rd+1 ,
+
+p(y | θ, x ) = N (y | θT ex, σ 2), (98) with σ = 0 .1. The prior is p(θ) = N (0 , Σ0) with Σ 0 = diag(1 , 0.25 , . . . , 0.25), where the first entry is the prior variance of the intercept. Following Forster et al. [30], we introduce misspecification by adding a quadratic term to the mean function, whose strength is controlled by s ∈ R,
+
+qs(y | θ, x ) = N  y | θT ex + s(∥x∥2 − 1) , σ 2, (99) Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+so that s = 0 recovers the nominal model. We take Q = {qs : s ∈ [−0.5, 0.5] }, and the reference distribution r0
+
+draws s uniformly from [ −0.5, 0.5]. At evaluation time, we also consider values of s outside of this range (Figure 1 and Appendix D). Since the downstream goal is prediction, we use a predictive loss [94]. The action space is A = Θ, where an action 
+
+a = bθ specifies the linear model x 7 → bθT ex, and the loss is its expected squared error on a test outcome y∗ at an input x∗ ∼ p∗(x∗), 
+
+ℓ(bθ, θ, q s) = Ep∗(x∗)qs(y∗|θ,x ∗)
+
+h y∗ − bθT ex∗
+
+2i
+
+(100) Here the test outcome is generated by the same likelihood qs as the observations, so that the loss depends on the model as well as on θ. Its closed form is given in Equation (26). For all methods, the loss in Equation (100) is estimated using 512 test pairs ( x∗, y ∗) per rollout. Designs for the Random baseline are drawn from the test-time input distribution p∗(x∗). 
+
+Baselines. Both the Gibbs EIG and Sibson MI baselines select designs and perform inference under the nominal model, so that the misspecification s enters only through the observed data and the evaluation. For this model, both criteria and both posteriors are available in closed form, so neither baseline requires any Monte Carlo estimation. Both baselines take the posterior mean bθ = μT as their action. This is the Bayes-optimal action for the loss in Equation (100) under the nominal model, for which the loss is σ2 plus a positive semi-definite quadratic form in θ − bθ. All methods are evaluated for each s ∈ {− 1, −0.9, . . . , 1}.
+
+Gibbs EIG. Following Barlas et al. [5], we use the power likelihood, i.e., the inferential loss φ(y, θ, x ) = 
+
+− log p(y | θ, x ) with weight η, so that exp( −ηφ (y, θ, x )) = p(y | θ, x )η . Since 
+
+p(y | θ, x )η = cη N  y | θT ex, σ 2/η , cη := (2 πσ 2)(1 −η)/2η−1/2, (101) the Gibbs posterior after t experiments is the conjugate posterior N (μt, Σt) of a linear-Gaussian model with noise variance σ2/η ,Σ−1 
+
+> t
+
+= Σ −10 + ησ2
+
+> t
+
+X
+
+> i=1
+
+exi exT 
+
+> i
+
+, μt = ησ2 ΣttX
+
+> i=1
+
+exiyi. (102) As described in Appendix A.4, the design xt is selected by maximising the Gibbs EIG with the prior replaced by the current Gibbs posterior N (μt−1, Σt−1), which is 
+
+IGφ (x) = cη
+
+2 log 
+
+
+
+1 + ησ2 exTΣt−1 ex
+
+
+
+. (103) At each step, we maximise Equation (103) over x ∈ [−1, 1] d, observe yt from the true likelihood qs, and update the posterior via Equation (102). The maximisation uses Adam with 200 steps and learning rate 0 .1 on an unconstrained parametrisation of [ −1, 1] d, from 32 random initialisations near the centre of the design space, keeping the best. Note that cη does not depend on x, and that Σ t does not depend on the observations, so the resulting sequence of designs is non-adaptive. 
+
+Sibson MI. Following Abdulsamad et al. [1], a static batch of designs x1: T is selected before any data are observed, by maximising Sibson’s α-mutual information between θ and y1: T . Writing eX ∈ RT ×(d+1) for the matrix with rows exT 
+
+> t
+
+, this is [1, Appendix G.1] 
+
+ISα (x1: T ) = 12 log IT + ασ2 eXΣ0 eXT , (104) which is the standard EIG at α = 1. As in Appendix A.4, we use the maximiser of Equation (104) directly, rather than the regularised stochastic design policy of Abdulsamad et al. [1]. We maximise Equation (104) jointly over all T designs using Adam with 500 steps and learning rate 0 .1, keeping the best of 32 random initialisations. Inference uses the tempered posterior q(θ | y1: T , x 1: T ) ∝ p(θ) QTt=1 p(yt | θ, x t)α of Abdulsamad et al. [1], which is Equation (102) with t = T .Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+Relationship between the baselines. By the matrix determinant lemma, with Σ t as in Equation (102), 12 log IT + ασ2 eXΣ0 eXT =
+
+> T
+
+X
+
+> t=1
+
+12 log 
+
+
+
+1 + ασ2 exT 
+
+> t
+
+Σt−1 ext
+
+
+
+. (105) Taking α = η, up to the constant cη , the Gibbs EIG baseline is therefore the greedy maximisation of Equation (104), and the two baselines use the same posterior. In this task, they differ only in the greedy versus joint optimisation of the same criterion. In our runs, the greedy sequence attains within roughly 1% of the jointly optimised value (e.g., 48 .6 versus 48 .9 nats at d = 32). Neither set of designs depends on s or on the observations. Moreover, both criteria are maximised only by designs at the vertices of [ −1, 1] d. Indeed, Equation (103) is an increasing function of exTΣt−1 ex, which is a strictly convex quadratic function of x as Σ t−1 is positive definite, and a strictly convex function on [ −1, 1] d attains its maximum only at vertices. By Equation (105), whose left-hand side does not depend on the order of the designs, the same holds for Equation (104) as a function of any single design xt with the others held fixed. At a vertex we have ∥x∥2 = d, so that the misspecification term in qs is the constant s(d − 1). This vanishes when d = 1, and when d > 1 it cannot be distinguished from a shift of the intercept. In either case, the data gathered by these baselines cannot distinguish qs from the nominal model. 
+
+C.2 Location Finding 
+
+The goal of the location finding task is to locate two unknown sources θ = ( θ1, θ 2), where each θk ∈ R2. Designs are points x ∈ R2 corresponding to measurement locations, and y > 0 are noisy observations of the total amount of signal emitted by the sources, each of which decays with distance to the design. We select T = 15 designs. The mean signal strength is assumed to be given by 
+
+μs(θ, x ) = b +
+
+> 2
+
+X
+
+> k=1
+
+am + ∥x − θk∥s (106) where s > 0 is an exponent that controls the rate of signal decay. We use a signal bias of b = 0 .1, a signal amplitude of a = 1, and m = 10 −4, which bounds the signal of each source by a/m . The nominal model uses a standard Gaussian prior and assumes log-scale Gaussian noise with s = 2 and noise scale σ = 0 .5, i.e., 
+
+p(θk) = N (0 , I 2) ∀k, log y | θ, x ∼ N (log μ2(θ, x ), σ 2). (107) We define the ambiguity set Q by varying the exponent s appearing in the mean signal function μs(θ, x ). That is, we write qs for the likelihood under which log y | θ, x ∼ N (log μs(θ, x ), σ 2), and take Q = {qs : s ∈ [1 , 3] }, with the reference distribution r0 drawing s uniformly from [1 , 3]. At evaluation time, we also consider values of s
+
+outside of this range (Figure 2). Results for other choices of the ambiguity set are given in Appendix D. The action space is A = Θ, so that an action a = bθ is an estimate of the source locations. We use the permutation-invariant MSE loss proposed by Rossa et al. [86, Appendix F], for both ARED and the loss-based baselines (ActionBED, Random). This is a variant of the standard squared-error loss on θ that accounts for the fact that there is no canonical ordering of the sources. 
+
+Training Details. As the likelihoods in this problem are reparametrisable, gradients are computed by back-propagating through the rollouts. Unlike our other experiments, we do not use an embedding MLP, so that the action network has layer sizes [45 , 512 , 256 , 128 , 4]. Designs for the Random baseline are drawn from a standard 
+
+N (0 , I 2) distribution, and its action policy is trained with the same architecture and hyperparameters, for 50 000 steps in total. 
+
+Baselines. For the Sibson MI baseline, Sibson’s α-mutual information is estimated by nested Monte Carlo, using 512 outer samples and 512 inner samples. We optimise the designs for 1 000 steps with a learning rate of 0 .003, which we found sufficient for convergence, from 8 random initialisations. The Gibbs EIG is discussed further in Appendix C.4. For inference, the tempered posterior q(θ | hT ) ∝ p(θ) QTt=1 p(yt | θ, x t)α is not available in closed form, and we sample from it independently for each rollout using a sequential Monte Carlo sampler with Metropolis–Hastings Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+rejuvenation [17]. We draw 4 096 particles from the prior, and then assimilate one observation at a time. At step 
+
+t, each particle is reweighted by p(yt | θ, x t)α, the particles are resampled using systematic resampling, and they are then rejuvenated with 10 sweeps of random-walk Metropolis–Hastings targeting p(θ) Qti=1 p(yi | θ, x i)α. The 4 096 equally weighted particles after step T are taken as the posterior sample. The Metropolis–Hastings proposal is an isotropic Gaussian on all of the source coordinates, with an initial scale of 0 .12. This scale is held fixed within the 10 sweeps, and adapted between assimilation steps: it is multiplied by 0 .75 if the acceptance rate is below 0 .15 and by 1 .2 if it is above 0 .5, and is clamped to [0 .01 , 0.5]. For both baselines, the Bayes action is estimated numerically, where we iteratively alternate between re-ordering the source locations in θ to best match the current action a, followed by setting a to the mean of the re-labelled particles, until convergence. As this scheme possibly converges to a local minimiser, we use 64 random restarts in parallel. 
+
+C.3 Hyperbolic Temporal Discounting 
+
+The hyperbolic temporal discounting (HTD) task aims at assessing a participant’s discounting rate of future rewards. Designs are questions of the form “Would you prefer £R today or £100 in D days?”, so that x = ( R, D )where 0 ≤ R ≤ 100 and D > 0. Observations y ∈ { 0, 1} indicate the participant’s stated preference, with y = 0 indicating the immediate reward of £R and y = 1 indicating the later reward of £100 in D days. We design 
+
+T = 10 questions. This task is challenging as it requires highly precise designs, i.e., those falling around the indifference curve. Furthermore, the discrete nature of the observations adds technical difficulties. There are two parameters θ = ( k, α ) in the nominal model. Intuitively, k controls the rate of decay of the value function, and α controls how noisy the responses are. The nominal model assumes that the value of a reward R
+
+at delay D is given by 
+
+V (R, D ) = R
+
+1 + kD (108) so that V0 := V (R, 0) = R and V1 := V (100 , D ) = 100 /(1 + kD ) is the value of the two propositions. The response model is then defined to be 
+
+p(y = 1 | θ, x ) = ϵ + (1 − 2ϵ)Φ 
+
+ V1 − V0
+
+α
+
+
+
+(109) where ϵ = 0 .01 is a noise rate and Φ( ·) is the standard Gaussian CDF. The nominal prior is log k ∼ N (−4.25 , 1.52) α ∼ HalfNormal(0 , 22). (110) We specify the ambiguity set Q by modifying the value function V (R, D ). In particular, let g : [0 , 1] → R be a warping function of the discount factor ∆ := 1 /(1 + kD ), and define the warped value to be 
+
+Vg (R, D ) = R g (∆) = R g 
+
+ 11 + kD 
+
+
+
+, (111) with corresponding likelihood qg (y = 1 | θ, x ) = ϵ + (1 − 2ϵ)Φ (( Vg (100 , D ) − Vg (R, 0)) /α ). The ambiguity set is then Q = {qg : g ∈ G} for a set G of warping functions, where the nominal model corresponds to the identity warp g = id. We experiment with two cases. First, we consider warps of the form 
+
+GGM := {∆ 7 → ∆s : s > 0} (112) so that the value function is controlled by a single parameter s > 0, i.e., 
+
+Vs(R, D ) = R
+
+(1 + kD )s . (113) This corresponds to the Green-Myerson value function [38, 71] which is widely studied in the psychometrics literature. The standard HTD value function is a special case where s = 1. We take the ambiguity set to consist of the corresponding likelihoods with s ∈ [0 .75 , 1.25]. For the reference distribution r0, we place a grid on the exponents s ∈ { 0.75 , 0.875 , 1, 1.125 , 1.25 } and add jitter to each, i.e., independent Gaussian noise with standard deviation 0 .06, clipped to lie in [0 .75 , 1.25]. Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+Second, we consider a much more flexible, nonparametric set of warps Gκ,ρ 0 , given by a ball around the identity function in an RKHS. While the Green-Myerson family only modifies the rate of decay by a parameter s,function-space warps allow for more complex discounting functions in the ambiguity set. As this construction is more involved, we defer its details, together with the corresponding reference distribution r0, to Section C.3.1. 
+
+Loss Function. Practitioners are primarily interested in the decay rate k, with α a nuisance parameter controlling the response noise. Rather than predicting the full θ, we therefore take A = R>0, so that an action 
+
+a = bk is an estimate of k alone, and use the CMSE loss of Rossa et al. [86], 
+
+ℓ(bk, θ ) = |k − bk|2 + log 
+
+
+
+|k − bk|2 + δ
+
+
+
+, (114) where δ = 10 −6 is a small constant included for numerical reasons. As k is typically small in magnitude, this loss is better suited to this task than the standard squared error [86]. 
+
+Training Details. Since the designs are constrained, we follow DAD [31, 41] and reparametrise the output of our design policy with the mappings 
+
+D 7 → exp  D − log Ep(θ)[k] R 7 → 100 sigmoid( R). (115) Furthermore, as k > 0, we reparametrise the output of our action policy via k 7 → exp( k). For our Random 
+
+baseline, we produce random designs by sampling ( R, D ) ∼ N (0 , I 2) followed by the maps in Equation (115). These designs tend to be somewhat more realistic than e.g. a uniform distribution, with some designs tending to fall on both sides of the indifference curve. Since y is discrete in this task, we train ActionBED and ARED using the score-function estimator described in Appendix B. We found during early experiments that a poor initialisation of the design policy could sometimes lead to poor local minima with action-based approaches. In particular, standard neural network initialisation techniques in conjunction with the reparametrisation in Equation (115) tend to lead to designs which are highly clustered, thus yielding observations y that are either all zeroes or all ones and resulting in a poor learning signal. To overcome this, we perform a data-dependent initialisation of the design network, aimed at making its outputs closer to the Random baseline. In particular, we draw a batch of 2 048 rollouts from the design network at initialisation and 2 048 random designs, and re-scale the final linear layer of the design network so that the mean and standard deviation of the policy designs match those of the random designs. 
+
+Baselines. For the Sibson MI baseline, the design is static and the observations are binary, so we enumerate over all 2 T possible sequences of observations rather than sampling them, which avoids the need for a score-function estimator. We optimise the designs for 3 000 gradient steps with a learning rate of 0 .01 and an outer batch size of 8 192, from 16 random initialisations. The tempered posterior is computed by quadrature on a fixed grid. This similarly allows us to estimate the Bayes action, by taking the same grid over k as candidate actions, computing each candidate’s expected posterior loss, and selecting the minimiser. See Appendix C.4 for details on the Gibbs EIG baseline. 
+
+Evaluation. For the Green–Myerson ambiguity set, we evaluate each method under the likelihood with exponent 
+
+s, over a grid of values of s which extends beyond the ambiguity set. For the RKHS ambiguity set, we evaluate each method under the worst-case warp of pointwise radius ρ0, which is found by optimising over the basis coefficients a1: J of the warp (Section C.3.1) at evaluation time. This is a more stringent test than our training objective, which only uses samples from r0. Results for the RKHS ambiguity set are given in Section 5.3, and results for the Green–Myerson ambiguity set are given in Appendix D. 
+
+C.3.1 The RKHS Ambiguity Set 
+
+We now describe the RKHS ambiguity set Gκ,ρ 0 used in our temporal discounting experiments, and the corre-sponding reference distribution r0.
+
+Construction. Write g = id + f for a perturbation of the identity function, where f lies in the RKHS Hκ of a kernel κ on [0 , 1], with inner product ⟨· , ·⟩ κ and norm ∥·∥ κ. We would like to ensure that g(1) = 1 and g(0) = 0, Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+to enforce Vg (R, 0) = R and lim D→∞ Vg (R, D ) = 0 respectively. This requires f (0) = f (1) = 0, and we thus consider the space of functions 
+
+H0 := {f ∈ H κ : f (0) = 0 , f (1) = 0 } . (116) The following standard result shows that H0 is itself an RKHS, and identifies its kernel. We write C = {0, 1},
+
+κ(∆ , C ) := ( κ(∆ , 0) , κ (∆ , 1)) and κ(C, ∆) := κ(∆ , C )T, and write κ(C, C ) for the 2 × 2 Gram matrix of κ on C.
+
+Proposition 21. Suppose that κ(C, C ) is invertible. Then H0 is a closed subspace of Hκ, and equipped with the inner product ⟨· , ·⟩ κ it is an RKHS with reproducing kernel 
+
+κ0(∆ , ∆′) = κ(∆ , ∆′) − κ(∆ , C )κ(C, C )−1κ(C, ∆′). (117) 
+
+Proof. Let S := span {κ(·, 0) , κ (·, 1) } ⊂ H κ, and let P be the orthogonal projection onto S. By the reproducing property, ⟨f, κ (·, c )⟩κ = f (c) for every f ∈ H κ and c ∈ C, so that H0 = S⊥, which is a closed subspace of Hκ.Fix ∆ ′ ∈ [0 , 1]. The projection P κ (·, ∆′) is the unique element of S such that κ(·, ∆′) − P κ (·, ∆′) is orthogonal to κ(·, c ) for each c ∈ C. Since ⟨κ(·, ∆′), κ (·, c )⟩κ = κ(c, ∆′) and ⟨κ(·, c ′), κ (·, c )⟩κ = κ(c, c ′), solving the resulting linear system gives P κ (·, ∆′) = κ(·, C )κ(C, C )−1κ(C, ∆′). Hence κ0(·, ∆′) = ( I − P )κ(·, ∆′), which lies in S⊥.Moreover, for every f ∈ S⊥,
+
+⟨f, κ 0(·, ∆′)⟩κ = ⟨f, κ (·, ∆′)⟩κ − ⟨ f, P κ (·, ∆′)⟩κ = f (∆ ′). (118) Hence κ0 is the reproducing kernel of S⊥ = H0 with the inherited inner product. Note that Equation (117) is the same kernel one obtains by conditioning a GP (0 , κ ) measure on its values at C,except that our construction requires no randomness in the definition of f . As H0 inherits the inner product of 
+
+Hκ, we continue to write ∥·∥ κ for its norm. In particular, ∥κ0(·, ∆) ∥2 
+
+> κ
+
+= κ0(∆ , ∆) by the reproducing property. For a pointwise radius ρ0 > 0, we then define the warp set to be 
+
+Gκ,ρ 0 := {id + f : f ∈ H 0, ∥f ∥κ ≤ ρ} , ρ := ρ0
+
+sup ∆∈[0 ,1] 
+
+pκ0(∆ , ∆) . (119) That is, Gκ,ρ 0 is the closed ball of radius ρ in the RKHS H0, translated to be centred at the identity function. The choice of kernel κ controls the regularity of the functions in this space. Unlike many other approaches to robustness, this ambiguity set is highly interpretable: ρ0 is the maximum allowable pointwise deviation from the identity. Indeed, by the reproducing property and Cauchy-Schwarz, for any g = id + f ∈ G κ,ρ 0 and ∆ ∈ [0 , 1] we have 
+
+|g(∆) − ∆| = |⟨ f, κ 0(·, ∆) ⟩κ| ≤ ∥ f ∥κ
+
+pκ0(∆ , ∆) ≤ ρ0. (120) 
+
+Basis Representation. In practice, our method requires us to be able to sample g ∈ G κ,ρ 0 , which in turn requires us to be able to easily compute ∥f ∥κ. We therefore work with a basis representation. Suppose that κ is continuous, and consider the Mercer expansion κ0(∆ , ∆′) = P 
+
+> j
+
+λj ϕj (∆) ϕj (∆ ′) [68, 70], where λ1 ≥ λ2 ≥ · · · > 0are the non-zero eigenvalues of the integral operator on L2[0 , 1] associated with κ0, and ϕj are the corresponding orthonormal eigenfunctions. Then {pλj ϕj }j is an orthonormal basis of H0, so that for any sequence of square-summable coefficients a = ( a1, a 2, . . . ), 
+
+X
+
+> j
+
+aj
+
+pλj ϕj κ
+
+= ∥a∥2 . (121) Thus, truncating at J modes, every a ∈ RJ with ∥a∥2 ≤ ρ defines a warp id + PJj=1 aj
+
+pλj ϕj ∈ G κ,ρ 0 , and a sampling distribution over Q can be obtained from a distribution over such coefficients. 
+
+Kernel and Hyperparameters. In our temporal discounting experiments, we choose a squared-exponential kernel κ(∆ , ∆′) = exp( −(∆ − ∆′)2/2σ2) where σ = 0 .3 is a fixed length-scale. We set the pointwise radius to be ρ0 = 0 .1; since the delayed reward is £100, a value of ρ0 = 0 .1 means that its value shifts by at most 
+
+£10. We select J by using the leading modes, i.e., only selecting modes with λj /λ 1 > 10 −10 , yielding J = 10. Here sup ∆∈[0 ,1] 
+
+pκ0(∆ , ∆) ≈ 0.936, which is readily computable, so that ρ ≈ 0.107. The eigenpairs ( ϕj , λ j )associated with κ0 are approximated using the Nystr¨ om method on a 1025-point grid, and g is evaluated via linear interpolation off the grid. Robust Experimental Design Should Target Actions, Not Uncertainty 
+
+Monotonicity. Under this setup, every g ∈ G κ,ρ 0 is in fact strictly increasing, encoding a belief about the monotonicity of the value in the delay. Since κ0 is smooth, derivatives also admit a reproducing property [108], namely f ′(∆) = ⟨f, ∂ 2κ0(·, ∆) ⟩κ with ∥∂2κ0(·, ∆) ∥2 
+
+> κ
+
+= ∂1∂2κ0(∆ , ∆), yielding by Cauchy-Schwarz that 
+
+|g′(∆) − 1| = |f ′(∆) | ≤ ∥ f ∥κ
+
+p∂1∂2κ0(∆ , ∆) ≤ ρσ . (122) The last inequality holds as ∂1∂2κ0(∆ , ∆) = σ−2 − ∂1κ(∆ , C ) κ(C, C )−1∂2κ(C, ∆) ≤ σ−2, since ∂2κ(C, ∆) = 
+
+∂1κ(∆ , C )T and κ(C, C )−1 is positive definite. Hence g′(∆) ≥ 1 − ρ/σ > 0 whenever ρ < σ , which is true under our choices. 
+
+Sampling. For the reference distribution r0 over Gκ,ρ 0 , we sample the coefficients a1: J in the basis expansion of 
+
+f via 
+
+τ ∼ U [0 , 1]; ∀1 ≤ j ≤ J zj ∼ N  0, (λj /λ 1)γ  (123) and setting a = ρτ z/ ∥z∥2, so that g = id + PJj=1 aj
+
+pλj ϕj . By construction ∥a∥2 ≤ ρ, so each draw lies in Gκ,ρ 0 .This corresponds to sampling a direction on the unit sphere in RJ (via z/ ∥z∥2) and uniformly selecting a radius 
+
+ρτ ∈ [0 , ρ ] along this direction. This choice of variances ( λj /λ 1)γ corresponds to an angular law which controls how much of the budget ρ goes to each perturbation component ϕj . Recall that the role of this sampling distribution is to approximate the worst-case likelihood in Gκ,ρ 0 . Setting γ ≈ 0 small, so that the angular distribution is nearly uniform, over-represents the large-j modes, and can lead to poor approximations to the true maximum in the resulting log-sum-exp calculation. We set γ = 0 .5 in our experiments. 
+
+Evaluation. In our experiments, we report the performance of the various methods considered under the worst-case warp. For policy-based methods (ActionBED, ARED , Random), we estimate these worst-case warps by freezing the policy and performing stochastic gradient ascent on the warp coefficients to maximise the expected loss, using REINFORCE [106] as a gradient estimator as y is discrete. We use 8 random restarts, a learning rate which decays linearly from 0 .3 to 0 .01 over 1 000 gradient steps with the Adam optimiser. For Gibbs EIG, calculating the worst-case warp would be prohibitively expensive due to the sequential nature of this method. We instead report the loss on the worst-case warp for the Random baseline. We note this is an optimistic evaluation of Gibbs EIG, and the true worst-case warp will give worse performance. However, ARED outperforms Gibbs EIG even under this comparison that is slightly biased in Gibbs EIG’s favour. The final evaluation in Table 7 uses M = 2 14 rollouts, except for Gibbs which uses M = 256 due to its high computational costs. 
+
+Verifying Total Variation Compactness. Although Gκ,ρ 0 is infinite-dimensional, the corresponding ambiguity set satisfies Assumption A3 and Assumption A4. Write 
+
+Bρ := {f ∈ H 0 : ∥f ∥κ ≤ ρ} , (124) so that Gκ,ρ 0 = id + Bρ, and index the ambiguity set Q = {qid+ f : f ∈ Bρ} by f ∈ Bρ. As Bρ is not compact in the norm topology of H0, we instead equip it with the weak topology. 
+
+Proposition 22 (RKHS ambiguity set is TV compact) . Let κ be a continuous kernel on [0 , 1] such that κ(C, C )
+
+is invertible, let ρ0 > 0, and let ρ be as in Equation (119) . Equip Bρ with the weak topology of H0. Then the ambiguity set Q = {qid+ f : f ∈ Bρ} satisfies Assumption A3 and Assumption A4. Proof. By Equation (117), κ0 is continuous on [0 , 1] 2. By the reproducing property and the Cauchy–Schwarz inequality, for every f ∈ H 0 and ∆ , ∆′ ∈ [0 , 1], 
+
+|f (∆) − f (∆ ′)| = |⟨ f, κ 0(·, ∆) − κ0(·, ∆′)⟩κ| ≤ ∥ f ∥κ dκ0 (∆ , ∆′), (125) where dκ0 (∆ , ∆′)2 := κ0(∆ , ∆) − 2κ0(∆ , ∆′) + κ0(∆ ′, ∆′) is continuous and vanishes on the diagonal. Hence every f ∈ H 0 is continuous. Moreover, H0 is separable. To see this, suppose f ∈ H 0 is orthogonal to κ0(·, ∆) for every ∆ ∈ [0 , 1] ∩ Q. Then f vanishes on a dense set, and so f = 0 by continuity. Hence the Q-linear span of 
+
+{κ0(·, ∆) : ∆ ∈ [0 , 1] ∩ Q} is a countable dense subset of H0.By Proposition 21, H0 is a Hilbert space, and by the Riesz representation theorem its weak and weak-∗ topologies coincide. The closed ball Bρ is therefore weakly compact [13, Theorem 3.16]. Since H∗ 
+
+> 0
+
+∼= H0 is separable, the weak topology on Bρ is metrizable [13, Theorem 3.29]. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+As f (1) = 0, the warped likelihood of Appendix C.3 is 
+
+qid+ f (y = 1 | θ, x ) = ϵ + (1 − 2ϵ) Φ 
+
+ 100 (∆ + f (∆)) − Rα
+
+
+
+, (126) which is measurable in ( y, θ, x ), as f is continuous by the above. For fixed ( θ, x ), the evaluation f 7 → f (∆) = 
+
+⟨f, κ 0(·, ∆) ⟩κ is a continuous linear functional on H0, and is therefore weakly continuous. As Φ is continuous, 
+
+f 7 → qid+ f (y | θ, x ) is weakly continuous on Bρ for every ( y, θ, x ). The conditions of Proposition 5 thus hold with Ψ := Bρ, which is compact and metrizable by the above. This gives Assumption A3 and Assumption A4. In particular, Proposition 22 holds for the squared exponential kernel we use in practice. Furthermore, to make our setup practical, we use a truncated basis expansion when sampling from r0, under which samples are of the form id + fa with fa = PJj=1 aj
+
+pλj ϕj and a in the closed ball {a ∈ RJ : ∥a∥2 ≤ ρ}, which is compact. The likelihood depends on a only through fa(∆), which is linear in a. The truncated family therefore satisfies Proposition 5 directly, with Ψ the J-dimensional ball. This also holds for the Nystr¨ om-approximated, interpolated eigenfunctions used in our implementation. 
+
+C.4 Gibbs EIG 
+
+We describe the Gibbs EIG baseline [5] in additional detail here, as this requires specific considerations beyond those which we have already described, except on linear regression which admits closed-form Gibbs EIG expressions. For location finding (LF), we adapt the authors’ variational implementation; for hyperbolic temporal discounting (HTD), we extend it to binary observations and continuous reward–delay designs. 2 The nominal likelihoods and priors are those specified in the task descriptions. 
+
+Posterior approximation. After observing history ht, we approximate the Gibbs posterior by minimising the generalised variational objective [56] 
+
+Jt(q) = KL( q(θ) ∥ p(θ)) + η Eq(θ)
+
+" tX
+
+> i=1
+
+Si(θ)
+
+#
+
+. (127) Here Si is an inference scoring rule, distinct from the downstream decision loss. The factorised Gaussian LF guide follows the pinned code. For HTD, we introduce Gaussian factors in (log k, log α), retaining the half-normal prior on α. Both use stochastic variational inference with the paper’s Adam learning rate and iteration budget. 
+
+Implementation corrections for the LF baseline. We adapt the authors’ LF implementation [5] at revision 
+
+12926f2 3 to address discrepancies that alter the variational target or omit a design coordinate from the GP surrogate. 1. Prior multiplicity. For a history of length t, generalised elbo replays a shared guide draw through 
+
+make location model , whose prior distribution is batched over the history. This contributes t log r(θ) −
+
+log q(θ), where r is the current reference density and q is the guide. With zero data loss, the implied target is proportional to rt; for r = N (μ, Σ), it has covariance Σ /t . We instead evaluate one joint prior and one joint guide log density per latent draw. 2. Repeated incorporation of past observations. The code replaces the reference density with the fitted guide before refitting the complete history, so earlier observations enter through both the reference and the loss. We instead retain the original prior and include each observation once in each refitting objective, initialising the guide from the previous fit. 3. Design-space dimensionality. Pyro’s Matern52(input dim=1) uses only the first LF design coordinate, making the GP surrogate and its UCB acquisition independent of the second. We use input dim=2 , retaining the Mat´ ern-5 /2 kernel family, lengthscale 15, variance 4, and UCB coefficient 12.             
+
+> 2We use the authors’ code at revision 12926f2 ,available at https://github.com/yasirbarlas/GBOED/tree/ 12926f2722dbabfacb9af7f5f8a81f5979855bb7 , with the modifications described below.
+> 3Pinned source: yasirbarlas/GBOED ,location.py .
+
+Robust Experimental Design Should Target Actions, Not Uncertainty 0.25 0.5 0.75 1 1.25 1.5 1.75              
+
+> Exponent s
+> ¡12
+> ¡10
+> ¡8
+> CMSE on  k
+> ´= 0 :2
+> ´= 0 :4
+> ´= 0 :6
+> ´= 0 :800.05 0.1 0.15 0.2
+> ½0
+> ¡12
+> ¡10
+> ¡8
+> Worst-case CMSE on  k
+> ´= 0 :2
+> ´= 0 :4
+> ´= 0 :6
+> ´= 0 :8
+
+Figure 5: Sensitivity of GBOED to likelihood power η in temporal discounting. Mean downstream CMSE on 
+
+k after T = 10 observations under exponent misspecification (left) and GP-warp misspecification (right), for 
+
+η ∈ { 0.2, 0.4, 0.6, 0.8}. The well-specified cases are s = 1 and ρ0 = 0, respectively. Curves average 32 rollouts per setting; shaded bands indicate ±1 standard error. 
+
+Scoring rules. For LF, we retain the authors’ weighted score-matching loss on log-intensity z = log y, with inverse-multiquadric weight 
+
+wi(z) = aw
+
+1 + ( z − γi)2/c 2
+
+> i
+
+−1/2 . (128) Both variants centre the kernel at the nominal posterior-predictive mean γi, estimated before observing zi.Laplante sets c2 
+
+> i
+
+to the predictive variance; Exponential Decay uses ci = 9 exp[ −0.1( i − 1)] + 1. We use 1 ,000 predictive samples and select decay rate 0 .1 from the rates investigated in the paper. Following the authors’ implementation, the kernel amplitude aw and the external Gibbs multiplier η are separate factors, both equal to 0.2 in our experiments. 
+
+HTD extension. The paper discusses power likelihoods but does not report an HTD experiment. We use 
+
+Si(θ) = − log p(yi | θ, x i) and fix η = 0 .2 following a separate pilot over {0.2, 0.4, 0.6, 0.8} (see Figure 5), with fresh evaluation seeds. We transfer the LF SVI settings, GP-UCB rule and total design-search budget; the positive-parameter guide, binary-outcome calculation and rescaled, fitted GP below are task-specific adaptations. To find the Bayes optimal action on HTD, we note that Gibbs uses stochastic variational inference, returning a Gaussian approximation to the posterior over log k. This allows us to estimate the expected posterior loss for any action a via quadrature; we then optimise a by evaluating the expected posterior loss on a dense grid of 1 024 candidate actions, and selecting the minimiser. 
+
+Design optimisation. We use the self-normalised Gibbs-EIG estimator of Barlas et al. [5, Appendix B]. LF uses nested Monte Carlo. For HTD, we sum over both outcomes, using a fixed posterior sample bank within each design search. With fy (θ, x ) = p(y | θ, x )η and Zy (x) = Eqt [fy (θ, x )], we evaluate 
+
+Ut(x) = 
+
+> 1
+
+X
+
+> y=0
+
+{Eqt [fy log fy ] − Zy log Zy }
+
+Z0 + Z1
+
+. (129) This implements the practical self-normalised objective, not the unnormalised pseudo-expectation. At the first decision, samples are drawn from the exact prior. Both tasks use Gaussian-process (GP) Bayesian optimisation with upper confidence bound μGP + 12 σGP , returning the design with the largest evaluated Gibbs EIG. LF search is restricted to [ −4, 4] 2. HTD uses the task’s unconstrained reward–delay reparameterisation. Initial candidates and optimisation restarts are uniform over the LF search box, and independently N (0 , I 2) in raw HTD design coordinates. Its GP inputs and outputs are standardised and its kernel hyperparameters are fitted. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth                                                       
+
+> Parameter LF HTD (adapted) Gibbs multiplier η0.80.2SVI steps per observation 10 000 10 000 Adam learning rate (SVI) 0.005 0.005 Guide samples per SVI step 11Acquisition outer samples N10 000 —Acquisition inner samples M100 —Acquisition parameter-bank size —10 000 Total acquisition evaluations 5 000 5 000 Initial acquisition evaluations 500 500 Further rounds ×evaluations 9×500 9×500 GP covariance Mat´ ern-5 /2Mat´ ern-5 /2GP lengthscale 15 , fixed (1 ,1) initially GP signal variance 4 , fixed 1 initially GP noise variance / nugget 0.04 10 −5
+> UCB exploration coefficient 12 12 Fitted lengthscale bounds —[0 .05 ,20] per coordinate Fitted signal-variance bounds —[0 .1,10] GP hyperparameter fitting None 50 Adam steps/fit, rate 0 .05 Maximum points for GP fitting —512 L-BFGS evaluation limit 20 20
+
+Table 1: GBOED settings. 
+
+## D ADDITIONAL EXPERIMENTAL RESULTS 
+
+In this final appendix section, we include additional experimental results not included in the main paper. 
+
+Linear Regression. Table 2 provides a tabular version of our experimental results on the linear regression problem, as shown in Figure 1. In addition Figure 7 shows several example designs on this task. Table 3 contains several ablations as well. First, we show the effect of using a stochastic action policy (“Stoch. A”) or both stochastic design and action policies (“Stoch. D+A”). We do this in practice by sampling a latent Gaussian noise vector of 8 dimensions and appending it to the input of each policy network. This allows the network to possibly randomise by using this latent as a source of entropy. We see that the randomised policies do no better than the non-random policies. However, this may be due to our relatively simple mechanism for randomisation, and future work is needed to more precisely study randomised policies in experimental design. Furthermore, we compare against an ablation of our method which is the β → 0 limit of ARED , i.e., we only sample models from r0 and average rather than taking a log-sum-exp. Again, we see that the performance is comparable to our method with β = 10. In addition to the standard predictive loss (Equation (100)), we train ActionBED and ARED using a regret-style loss 
+
+ℓR(bθ, θ, q s) = Ep∗(x∗)qs(y∗|θ,x ∗)
+
+h y∗ − bθT ex∗
+
+2i
+
+−
+
+
+
+σ2 + ds 2
+
+63 
+
+
+
+(130) which arises from choosing the baseline b(q) to be the minimal achievable loss when θ, q are known. All other hyperparameters remain the same as in the predictive loss setting. See Appendix A.6 for additional discussion. Rollouts are plotted in Figure 7, showing that the resulting designs are similar to the standard loss-based setting. We also plot the corresponding regret in Figure 6. Only ARED has a regret which remains flat across the ambiguity set Q, indicating that our method attains designs that are highly robust to the misspecification considered in this experiment. Robust Experimental Design Should Target Actions, Not Uncertainty ¡1 ¡0:5 0 0:5 1
+
+s
+
+> 10 ¡3
+> 10 ¡2
+> 10 ¡1
+> 10 0
+> Regret
+
+d = 1     
+
+> ¡1¡0:500:51
+
+s
+
+> 10 ¡3
+> 10 ¡2
+> 10 ¡1
+> 10 0
+> 10 1
+> 10 2
+
+d = 8     
+
+> ¡1¡0:500:51
+
+s
+
+> 10 ¡1
+> 10 0
+> 10 1
+> 10 2
+
+d = 16     
+
+> ¡1¡0:500:51
+
+s
+
+> 10 0
+> 10 1
+> 10 2
+> 10 3
+
+d = 32     
+
+> ARED (ours) ActionBED Random Sibson MI Gibbs EIG (Power Like.)
+
+Figure 6: Regret for the linear regression problem, using a predictive squared-error loss with a baseline that corresponds to the minimal achievable loss when both θ, q are known. 
+
+s ARED (ours) ActionBED Random Gibbs EIG Sibson MI 1D Designs 0.00 0.0110 ±0.00004 0.0108 ±0.00004 0.0116 ±0.00007 0.0109 ±0.00009 0.0109 ±0.00004 
+
+0.20 0.0116 ±0.00004 0.0337 ±0.00025 0.0125 ±0.00008 0.0331 ±0.00050 0.0336 ±0.00025 
+
+0.50 0.0149 ±0.00004 0.1535 ±0.00062 0.0168 ±0.00012 0.1516 ±0.00128 0.1525 ±0.00062 
+
+0.80 0.0228 ±0.00008 0.3759 ±0.00101 0.0250 ±0.00019 0.3724 ±0.00211 0.3730 ±0.00101 
+
+1.00 0.0314 ±0.00012 0.5812 ±0.00129 0.0325 ±0.00026 0.5764 ±0.00270 0.5765 ±0.00129 
+
+8D Designs 0.00 0.012 ±0.00006 0.011 ±0.00004 0.074 ±0.00148 0.013 ±0.00019 0.012 ±0.00007 
+
+0.20 0.017 ±0.00007 1.331 ±0.00195 0.086 ±0.00159 1.300 ±0.00641 1.317 ±0.00276 
+
+0.50 0.044 ±0.00011 8.252 ±0.00544 0.148 ±0.00213 8.076 ±0.01704 8.158 ±0.00723 
+
+0.80 0.094 ±0.00022 21 .081 ±0.01018 0.260 ±0.00308 20 .667 ±0.02993 20 .862 ±0.01262 
+
+1.00 0.140 ±0.00033 32 .906 ±0.01421 0.363 ±0.00389 32 .288 ±0.04012 32 .587 ±0.01694 
+
+16D Designs 0.00 0.071 ±0.0016 0.052 ±0.0013 0.295 ±0.0040 0.127 ±0.0094 0.187 ±0.0067 
+
+0.20 0.081 ±0.0016 4.126 ±0.0041 0.328 ±0.0042 5.183 ±0.0738 5.036 ±0.0485 
+
+0.50 0.133 ±0.0016 25 .583 ±0.0104 0.492 ±0.0052 31 .856 ±0.1836 30 .108 ±0.1190 
+
+0.80 0.233 ±0.0016 65 .499 ±0.0182 0.777 ±0.0067 81 .435 ±0.2958 76 .539 ±0.1902 
+
+1.00 0.326 ±0.0017 102 .247 ±0.0242 1.029 ±0.0079 127 .213 ±0.3729 119 .359 ±0.2382 
+
+32D Designs 0.00 0.471 ±0.0051 0.451 ±0.0047 0.787 ±0.0070 1.247 ±0.0701 1.206 ±0.0331 
+
+0.20 0.489 ±0.0051 10 .612 ±0.0092 0.830 ±0.0071 21 .746 ±0.5054 18 .012 ±0.2175 
+
+0.50 0.596 ±0.0051 64 .093 ±0.0233 1.046 ±0.0079 127 .156 ±1.2682 105 .821 ±0.5423 
+
+0.80 0.825 ±0.0053 162 .712 ±0.0450 1.441 ±0.0094 322 .033 ±2.0989 268 .747 ±0.8703 
+
+1.00 1.051 ±0.0056 252 .976 ±0.0635 1.801 ±0.0110 501 .745 ±2.7001 419 .098 ±1.0907 
+
+Table 2: Quantitative results on the linear regression problem, using a predictive loss, corresponding to Figure 1. Results are means ± one standard error across rollouts. 
+
+s ARED ARED (Stoch. D+A) ARED (Stoch. A) ARED (β = 0) 8D Designs 0.00 0.012 ±0.00006 0.012 ±0.00006 0.013 ±0.00007 0.012 ±0.00006 
+
+0.20 0.017 ±0.00007 0.017 ±0.00007 0.018 ±0.00007 0.017 ±0.00007 
+
+0.50 0.044 ±0.00011 0.044 ±0.00011 0.044 ±0.00012 0.044 ±0.00011 
+
+0.80 0.094 ±0.00022 0.095 ±0.00022 0.094 ±0.00023 0.094 ±0.00022 
+
+1.00 0.140 ±0.00033 0.142 ±0.00032 0.140 ±0.00034 0.141 ±0.00032 
+
+Table 3: Ablations on the linear regression task. Results are means ± one standard error across rollouts. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+> ARED (ours; loss)
+
+s = 0.0 
+
+Designs True Fit 1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+s = 0.5 
+
+1.0 0.5 0.0 0.5 1.0 3
+
+2
+
+1
+
+01
+
+s = 1.0 
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+> ARED (ours; regret)
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 3
+
+2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+> ActionBED
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 3
+
+2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+> Random
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 3
+
+2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+> Gibbs EIG
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 3
+
+2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+> Sibson MI
+
+1.0 0.5 0.0 0.5 1.0 2
+
+1
+
+01
+
+1.0 0.5 0.0 0.5 1.0 3
+
+2
+
+1
+
+01
+
+Figure 7: Example designs on the linear regression problem. Robust Experimental Design Should Target Actions, Not Uncertainty                                                      
+
+> sARED U(2 ,4) ARED U(1 ,3) ActionBED Random Sibson MI Gibbs (Laplante) Gibbs (Exp. Decay) 0.50 0.789 ±0.0216 0.637 ±0.0191 0.926 ±0.0252 0.821 ±0.0202 0.826 ±0.0459 0.793 ±0.0404 0.800 ±0.0384
+> 1.00 0.400 ±0.0165 0.296 ±0.0138 0.440 ±0.0177 0.564 ±0.0178 0.566 ±0.0471 0.696 ±0.0396 0.563 ±0.0335
+> 2.00 0.058 ±0.0056 0.084 ±0.0073 0.064 ±0.0056 0.295 ±0.0150 0.217 ±0.0370 0.555 ±0.0356 0.377 ±0.0364
+> 3.00 0.023 ±0.0034 0.048 ±0.0047 0.065 ±0.0051 0.328 ±0.0181 0.271 ±0.0515 0.645 ±0.0480 0.304 ±0.0360
+> 4.00 0.018 ±0.0029 0.053 ±0.0050 0.164 ±0.0127 0.411 ±0.0210 0.409 ±0.0632 0.647 ±0.0435 0.461 ±0.0499
+> 5.00 0.024 ±0.0050 0.075 ±0.0063 0.330 ±0.0199 0.474 ±0.0229 0.457 ±0.0676 0.684 ±0.0465 0.436 ±0.0479
+
+Table 4: Location finding results (mean ± one s.e. over rollouts). 
+
+s ARED U(1 , 3) ARED (Stoch. D+A) ARED (Stoch. A) ARED (β = 0) 0.50 0.637 ±0.0191 0.653 ±0.0192 0.621 ±0.0186 0.665 ±0.0183 
+
+1.00 0.296 ±0.0138 0.281 ±0.0128 0.272 ±0.0124 0.295 ±0.0126 
+
+2.00 0.084 ±0.0073 0.076 ±0.0060 0.066 ±0.0034 0.056 ±0.0049 
+
+3.00 0.048 ±0.0047 0.051 ±0.0049 0.040 ±0.0019 0.024 ±0.0031 
+
+4.00 0.053 ±0.0050 0.056 ±0.0052 0.046 ±0.0026 0.027 ±0.0035 
+
+5.00 0.075 ±0.0063 0.079 ±0.0068 0.066 ±0.0037 0.049 ±0.0066 
+
+Table 5: Location finding ablations. Results are mean ± one s.e. over rollouts. 
+
+Location Finding. Table 4 provides a tabular form of the data plotted in Figure 2. In addition, we conduct an ablation, where we change the ambiguity set to be s ∈ [2 , 4] rather than s ∈ [1 , 3]. Exponents s < 2 are generally more challenging than s > 2. We see that, by changing the ambiguity set to not cover s < 2, ARED has an increased loss. However, this loss is still better than the other methods. Hence, while it is important to choose the ambiguity set in a way that reflects the ways in which we expect to encounter misspecification, ARED tends to yield designs that give robustness even outside of the ambiguity set. Table 5 provides additional ablations, similar to those on linear regression. We again compare against stochastic design and/or action policies, using r0 = U(1 , 3). Here, we find that stochastic policies can indeed provide gains in performance, though small and not always statistically significant. We also find that the β = 0 ablation of our method gives fairly strong results. 
+
+Temporal Discounting. Figure 8 shows results for the Green–Myerson ambiguity set described in Appendix C.3. As in our other experiments, the loss of ARED is approximately flat across the ambiguity set, while the losses of the non-robust baselines rise sharply away from the nominal model. Sibson MI again performs only slightly better than Random, which we attribute largely to its non-adaptivity. Adaptivity is particularly important in this task, as informative questions lie close to the participant’s indifference curve, whose location depends on the unknown k. The Gibbs EIG, which is adaptive, performs better than Sibson MI near the nominal model, but does not yield robust designs. Tabular results are in Table 6. 0.25 0.5 0.75 1 1.25 1.5 1.75 
+
+Exponent s   
+
+> −13
+> −12
+> −11
+> −10
+> −9
+> −8
+> CMSE on  k
+> Sibson MI Gibbs (Power Like.) ARED (ours) ActionBED Random
+
+Figure 8: Loss (mean ± s.e.) on temporal discounting under the Green–Myerson likelihood with exponent s. The dotted line shows the nominal model s = 1, and the shaded region the ambiguity set 0 .75 ≤ s ≤ 1.25. Gavin Kerrigan, Zhuoyue Huang, Tom Rainforth 
+
+s ARED ARED (β = 0) ActionBED Random Sibson MI Gibbs EIG 0.250 −8.656 ±0.0922 −8.814 ±0.0894 −8.462 ±0.0934 −9.064 ±0.0956 −8.759 ±0.0928 −8.418 ±0.1991 
+
+0.500 −9.243 ±0.0916 −9.663 ±0.0874 −9.079 ±0.0898 −9.451 ±0.0910 −9.237 ±0.0867 −8.964 ±0.1899 
+
+0.750 −12 .120 ±0.0689 −11 .035 ±0.0824 −10 .276 ±0.0824 −10 .229 ±0.0822 −10 .335 ±0.0830 −10 .054 ±0.1796 
+
+0.875 −12 .159 ±0.0665 −12 .078 ±0.0742 −11 .389 ±0.0736 −10 .902 ±0.0775 −11 .337 ±0.0834 −11 .020 ±0.1722 
+
+1.000 −12 .197 ±0.0634 −12 .277 ±0.0590 −12 .909 ±0.0529 −11 .261 ±0.0737 −11 .829 ±0.0814 −12 .452 ±0.1525 
+
+1.125 −12 .204 ±0.0633 −11 .343 ±0.0562 −11 .095 ±0.0738 −11 .063 ±0.0758 −11 .412 ±0.0826 −11 .491 ±0.1519 
+
+1.250 −12 .123 ±0.0661 −10 .392 ±0.0660 −10 .082 ±0.0815 −10 .545 ±0.0801 −10 .642 ±0.0805 −10 .324 ±0.1644 
+
+1.500 −10 .011 ±0.0744 −9.263 ±0.0762 −8.909 ±0.0871 −9.657 ±0.0905 −9.478 ±0.0784 −9.088 ±0.1746 
+
+1.750 −8.844 ±0.0806 −8.575 ±0.0816 −8.144 ±0.0907 −8.948 ±0.0934 −8.797 ±0.0773 −8.372 ±0.1746 
+
+Table 6: Temporal discounting results on the Green-Myerson ambiguity set (mean ± s.e. over rollouts). 
+
+ρ0 ARED ActionBED Random Sibson MI Gibbs EIG 0.000 −12 .225 ±0.0160 −13 .089 ±0.0107 −11 .088 ±0.0193 −11 .741 ±0.0210 −12 .452 ±0.1525 
+
+0.025 −12 .024 ±0.0176 −11 .944 ±0.0152 −10 .990 ±0.0194 −11 .580 ±0.0211 −12 .024 ±0.1494 
+
+0.050 −11 .614 ±0.0190 −11 .161 ±0.0184 −10 .768 ±0.0197 −11 .149 ±0.0211 −11 .142 ±0.1566 
+
+0.075 −11 .177 ±0.0169 −10 .421 ±0.0199 −10 .481 ±0.0201 −10 .598 ±0.0209 −10 .369 ±0.1640 
+
+0.100 −10 .582 ±0.0180 −9.843 ±0.0209 −10 .171 ±0.0208 −10 .103 ±0.0207 −9.837 ±0.1688 
+
+0.125 −10 .058 ±0.0188 −9.368 ±0.0215 −9.863 ±0.0213 −9.659 ±0.0206 −9.358 ±0.1708 
+
+0.150 −9.598 ±0.0194 −8.961 ±0.0220 −9.570 ±0.0218 −9.298 ±0.0204 −8.969 ±0.1756 
+
+0.175 −9.193 ±0.0200 −8.611 ±0.0224 −9.284 ±0.0224 −8.991 ±0.0202 −8.659 ±0.1766 
+
+0.200 −8.849 ±0.0204 −8.299 ±0.0227 −9.016 ±0.0228 −8.731 ±0.0201 −8.397 ±0.1754 
+
+Table 7: Temporal discounting worst-case results under an RKHS adversary (single seed ± one s.e. over rollouts). Table 6 contains an ablation where we consider the β = 0 version of ARED . We see on this problem that the β = 0 variant has a significantly higher loss. Thus, the strong β = 0 results on location finding and linear regression are task dependent. We additionally provide quantitative results for Figure 3 in Table 7. 
+
+Computational Costs Table 8 reports wall-clock times for each method, measured on the same hardware as all of our experiments (a single NVIDIA H100 GPU; see Appendix C). We report the cost of training, and the cost of deployment, i.e., of producing the designs and final action for a single rollout. ActionBED and ARED incur an upfront training cost, after which each design and action requires only a forward pass of the corresponding policy network, so that deployment takes only milliseconds. The training cost of ARED 
+
+scales linearly with the number K of likelihoods sampled from r0 at each gradient step (Equation (19)). The Gibbs EIG baseline requires no training, but instead optimises each design from scratch at deployment, and on location finding and temporal discounting it also fits a variational approximation to the Gibbs posterior after each observation (Appendix C.4). This makes its deployment several orders of magnitude slower than that of the policy-based methods. The Sibson MI baseline fits a single static batch of designs, so that deployment consists only of making the measurements and computing the tempered posterior and the corresponding Bayes action. This is faster than ARED on linear regression, where the posterior is available in closed form, and on temporal discounting, where the Bayes actions can be precomputed for all 2 T possible sequences of observations. It is slower on location finding, where the posterior is approximated by sequential Monte Carlo. Our implementations are not optimised for speed, so Table 8 should be read as an indication of relative cost. These costs should also be weighed against performance: the robust baselines give little improvement over ActionBED in our experiments, whereas ARED consistently yields robust designs. Table 8: Wall-clock times on a single NVIDIA H100 GPU. Training times are for the full training procedure; deployment times are for producing all designs and the final action of a single rollout. Training Deployment (ms) Task ActionBED ARED Sibson Gibbs ActionBED ARED Sibson Gibbs LR ( d = 1) 1.08 h 3.71 h 0.44 s – 19.0 19.1 8.1 1.9 × 10 3
+
+LR ( d = 32) 0.82 h 3.80 h 0.45 s – 19.3 19.4 7.8 1.9 × 10 3
+
+LF 0.74 h 3.33 h 95 s – 14.9 14.8 224 1.42 × 10 5
+
+HTD 0.96 h 5.42 h 35 s – 14.4 14.4 3.89 1.38 × 10 5

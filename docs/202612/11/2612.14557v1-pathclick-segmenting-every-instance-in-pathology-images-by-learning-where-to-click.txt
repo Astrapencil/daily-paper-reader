@@ -1,0 +1,1383 @@
+PathClick: Segmenting Every Instance in Pathology Images by Learning Where
+to Click
+Runxuan Tang1
+Ruiyang Yan2
+Zeyu Liu1,3
+Tianyi Zhang1
+Xiangyu Zhao4
+1National University of Singapore
+2Sun Yat-sen University
+3PuzzleLogic Pte. Ltd., Singapore
+4Monash University
+Abstract
+Instance segmentation underlies the measurement of cells
+in pathology images, and users increasingly want to say in
+plain language which objects to segment. Current models
+cannot do both at once: language-driven segmenters re-
+turn one or a few masks, or every instance of one fixed
+noun, while instance segmenters ignore the request alto-
+gether. We present PathClick, which treats segmentation
+from language as the gradual construction and correction
+of an instance set. A vision-language model (VLM) reads
+the request, inspects the instances drawn on the image so
+far, and calls a frozen promptable segmenter to add missing
+instances, repair or delete wrong ones, and decide when
+to stop. Three components make this process learnable:
+coverage-first expert trajectories that give consistent action
+labels, coverage-aware policy improvement on the agent’s
+own rollouts, and error-typed verification, which checks ev-
+ery instance on a local crop. On three nucleus segmenta-
+tion benchmarks, with requests phrased as a user would
+phrase them, PathClick is the most accurate language-
+driven method, and it improves the output of segmenters it
+never saw during training. It also transfers to unseen tis-
+sues, stains, organs, cell types and request wordings.
+1. Introduction
+Instance segmentation gives every object in an image its
+own mask, the basis for counting and measuring objects.
+Recent models let users choose these objects with language:
+reasoning segmentation maps a sentence to a mask [25, 37],
+and concept segmentation such as SAM3 [3] returns every
+instance of a short noun phrase. Most of this progress con-
+cerns scenes with a few salient objects. In digital pathol-
+ogy, where stained tissue is scanned at high resolution, a
+single 256 × 256 tile can hold tens to hundreds of cell nu-
+clei, the small, darkly stained structures whose size, shape
+and arrangement pathologists use to grade tumours [8] and
+to judge the immune response [43]. Nuclei are tiny, densely
+Task: one request, one mask per nucleus
+PanNuke cervix tile
+27 annotated nuclei
+“Segment all nuclei.”
+Return a separate mask
+for every nucleus.
+Baseline masks on the same tile
+SAM3
+“cell”, threshold 0.4
+MedSAM3
+“nuclei”
+PathSegmentor
+cervix · structured prompt
+PathClick edits an instance set
+Start at S0 = ∅. The VLM sees each updated set before prompting frozen SAM2.1 again.
+Add 23 masks
+Step 1
+S1  ·  23 masks
+Trim 1, add 3
+Steps 2–3
+S3  ·  26 masks
+Refine 1 mask
+Steps 4–6
+S6  ·  26 masks
+Zoom: red pixels are trimmed. Teal outlines mark the 3 added masks.
+During the last edit, the other 25 masks stay exactly the same.
+F1 0.84
+F1 0.83
+F1 0.68
+final F1 0.94
+Figure 1.
+Instance segmentation as set editing.
+On this se-
+lected PanNuke cervix test tile, PathClick builds a set of 23 masks
+from an empty set, then observes it, trims a mask and adds three
+more. Later clicks refine one mask while the other 25 stay fixed.
+PathClick reaches .94 object F1. SAM3 uses “cell” at threshold
+0.4, MedSAM3 uses “nuclei”, and PathSegmentor uses “nuclei-
+level nuclei in cervix pathology”.
+packed and often touch, and they change appearance across
+organs, diseases and stains. A user may want all of them,
+or only those of a certain type, size or location, described in
+their own words; turning such requests into a complete and
+accurate set of instances is the problem we study.
+Existing methods solve parts of it. Dedicated instance
+segmenters [11, 16, 45, 50] are accurate on the classes
+they were trained for but cannot be told what to segment.
+Promptable models [22, 32, 38] turn points or boxes into
+1
+arXiv:2612.14557v1  [cs.CV]  9 Dec 2026
+
+
+good masks, yet someone has to place the prompts. Con-
+cept segmentation models [3, 6, 26, 57] use model-specific
+prompts. SAM3 is sensitive to the noun (“cell” works better
+than “nuclei” in our experiments), and PathSegmentor uses
+a structured prompt specifying the scale, target and tissue.
+Reasoning segmentation models built on VLMs [25, 37, 39]
+and segmentation agents [20, 59] understand richer lan-
+guage but predict or refine one mask, or a few, at a time,
+so a request covering a hundred touching objects collapses
+into a single region. How to turn a request in the user’s own
+words into a set of instances that is accurate, complete and
+able to correct itself therefore remains open.
+Human annotators solve this incrementally: they look at
+what is already segmented, add the missing objects, fix the
+wrong masks, and stop when every target is covered. Fol-
+lowing this idea, we treat segmentation from language as the
+gradual construction and correction of an instance set, the
+masks produced so far: a VLM inspects them and chooses
+the next operation, and a frozen promptable segmenter turns
+it into pixels.
+We present PathClick, a VLM agent that edits the in-
+stance set with a few text actions, adding, refining and
+deleting instances or terminating, executed by a frozen
+SAM2.1 [38]. Making it work raises three challenges, each
+answered by one component. (a) Consistent action labels.
+In a dense tile many next actions are reasonable, and an
+expert that picks among them by cues the image does not
+reveal gives similar observations different labels; coverage-
+first expert trajectories follow one order that is predictable
+from the image. (b) Complete coverage. An agent trained
+only on expert states misses objects and stops early on its
+own imperfect results; coverage-aware policy improvement
+relabels the agent’s rollouts with a value computed over the
+whole set, which rewards newly covered objects and penal-
+izes spurious ones. (c) Finding wrong instances. A missing
+object leaves visible uncovered tissue, but a false or frag-
+mented mask looks like any other outline at tile scale; error-
+typed verification labels each instance on a local crop before
+editing. Acting on an instance set, PathClick can also start
+from another segmenter’s output and correct it.
+Our contributions are:
+• Segmentation as editing an instance set. We cast seg-
+mentation from a text request as building and correcting
+a set of instances, decoupling visual reasoning by a VLM
+from pixel prediction by a frozen promptable segmenter.
+• A learnable agent for dense instances: coverage-first
+trajectory synthesis, coverage-aware policy improvement,
+and error-typed verification.
+• Evidence on six nucleus datasets. Given the same re-
+quest, PathClick outperforms concept segmenters, VLM
+baselines and an agent that refines a single mask, corrects
+segmenters it never saw, and transfers to unseen tissues,
+stains, organs, cell types and wordings.
+2. Related Work
+Pathology image segmentation.
+Tissue segmentation
+builds on encoder-decoder networks [40] and detect-then-
+segment frameworks [15], driven by benchmarks for
+glands, the tube-like structures lined by cells (GlaS [48],
+CRAG [10]), and for nuclei (MoNuSeg [24], PanNuke [9],
+Lizard [12]). Pathology foundation models learn general
+representations [5], align them with text [18, 19, 30] and
+power assistants [31], but they classify, retrieve and describe
+rather than output instances, while segmentation networks
+are trained for fixed classes. In PathClick, a VLM interprets
+the request and a segmentation model produces the pixels.
+Foundation
+models
+and
+agents
+for
+segmentation.
+Promptable segmenters turn points or boxes into high-
+quality masks [22, 32, 38], and PathoSAM [13] adapts them
+to nuclei; used without prompts, they fragment or miss
+dense nuclei [7]. Open-vocabulary detectors [29] and uni-
+versal segmenters [60] ground text in natural images, and
+concept segmentation models extend promptable segmen-
+tation to text: SAM3 [3] returns every instance of a noun
+phrase, MedSAM3 [26] transfers it to medical images, and
+BiomedParse [57] and PathSegmentor [6] cover biomedical
+and pathology concepts. Language models also act through
+tools [14, 44, 51, 55], and instruction-tuned VLMs [27] in-
+creasingly serve as agents [54]. For segmentation, reason-
+ing models decode one or a few masks from special to-
+kens [25, 37, 39], while agents operate an interactive seg-
+menter [23, 28, 49]: SegAgent [59] imitates simulated an-
+notator clicks and refines its policy by relabelling its own
+rollouts, and IBISAgent [20] brings click-based refinement
+to biomedical images with reinforcement learning [47]. In
+both agents, the state is one target mask and the reward
+is its IoU. PathClick instead acts on a whole instance set
+and learns, through coverage-first trajectories and coverage-
+aware policy improvement, to build and correct that set.
+Pathology instance segmentation.
+Nuclei are small, nu-
+merous and often touch, so instance methods add cues that
+separate neighbours: contour maps [4], star-convex poly-
+gons [45], flow fields [50] and horizontal-vertical distance
+maps [11], with further gains from pretrained vision back-
+bones [16]. They segment predefined classes and ignore re-
+quests. Text-conditioned segmenters return instance sets or
+semantic masks, and their accuracy depends on the prompt
+wording [53]. Finding and fixing their own errors requires
+another step, a form of self-correction [33] that is hard
+for language models without external feedback [17, 52].
+PathClick finds missing instances by multi-step interaction
+and corrects wrong ones by error-typed verification, from
+scratch or starting from another segmenter’s output.
+2
+
+
+Free-form
+Instance
+Iterative
+Corrects other
+Readable
+Method
+request
+output
+correction
+models’ output
+reasoning
+SAM2 automatic masks [38]
+✗
+✓
+✗
+✗
+✗
+SAM3 [3], MedSAM3 [26]
+◦
+✓
+✗
+✗
+✗
+PathSegmentor [6]
+◦
+✗
+✗
+✗
+✗
+LISA [25]
+✓
+✗
+✗
+✗
+◦
+Single-mask click agent [20]
+✓
+✗
+✓
+✗
+✓
+PathClick (ours)
+✓
+✓
+✓
+✓
+✓
+Table 1. Capabilities. PathClick is the only approach with all five.
+◦denotes restricted text prompts or partial reasoning.
+Action
+Effect on the instance set
+New Instances [b1, . . . , bk]
+add one instance per box (k ≤48)
+Positive Point (x,y)
+extend the nearest instance
+Negative Point (x,y)
+cut the instance containing (x, y)
+Remove Instances [p1, . . . , pk]
+delete the instance at each point
+Terminate
+return the instance set
+Table 2. Action space. Actions are plain text with integer coordi-
+nates in [0, 1000); the frozen segmenter produces all pixels.
+3. Method
+3.1. Problem Formulation
+Given an image I and a natural-language request q,
+language-driven instance segmentation predicts the set of
+instance masks G = {Gj}m
+j=1 that q refers to, where the
+number of targets m is unknown. In a dense image, a one-
+shot prediction cannot look at its own result to see which
+targets are still uncovered or which masks need repair, so
+we formulate the task as a sequential decision process. The
+state is an explicit instance set St = {(Pi, Mi)}nt
+i=1, where
+Pi are the visual prompts of instance i (a box and positive
+or negative points) and Mi = T (I, Pi) is its mask from
+a frozen promptable segmenter T ; masks are kept disjoint.
+Unlike a single foreground mask, this lets one instance be
+added, modified or deleted without re-predicting the image.
+The observation ot is the image with every current instance
+overlaid and outlined, and the policy chooses the next action
+from it and the request, at = πθ(ot, q). An episode ends
+when the agent terminates or after Tmax steps and returns
+the masks in ST ; the goal is to maximize their agreement
+with G under instance-level metrics.
+3.2. Framework Overview
+PathClick pairs a VLM, Qwen3-VL-8B [1], with a frozen
+promptable segmenter, SAM2.1 [38] (Fig. 2), so that the
+VLM contributes language understanding and visual rea-
+soning and the segmenter contributes accurate masks. At
+every step the VLM looks at the current outlines, names
+the targets that are still missing or inaccurate, estimates
+how many remain, and emits one action from Tab. 2.
+New Instances covers many missing targets at once,
+positive and negative points refine a boundary, Remove
+Instances deletes wrong instances, and Terminate
+ends the episode. The VLM never generates pixels; it only
+Algorithm 1 Coverage-first expert (one step)
+Require: image I, targets G, instance set S, segmenter T ,
+capacity K
+1: M ←targets with best IoU < 0.1 and coverage < 0.5
+2: if M̸ = ∅then
+3:
+B ←boxes of M in reading order, first K
+4:
+drop b ∈B whose mask T (I, b) covers ≥2 targets
+5:
+return New Instances(B)
+6: W ←spurious or merged instances of S whose re-
+moval and re-covering raises Q
+7: if
+W̸
+=
+∅
+then
+return
+Remove
+Instances(interiors of W in reading order)
+8: i⋆←unfinished instance with largest error region E
+9: if i⋆exists then return Positive/Negative
+Point(interior of E)
+10: return Terminate
+decides where and how to act, which keeps its native text
+output space and makes every decision readable.
+Three
+mechanisms make this learnable: coverage-first trajecto-
+ries give consistent labels (Sec. 3.3), coverage-aware pol-
+icy improvement teaches the agent to recover from its own
+states (Sec. 3.4), and error-typed verification finds wrong
+instances that are hard to see in the full view (Sec. 3.5).
+3.3. Coverage-First Trajectory Synthesis
+Unlike single-object interactive segmentation, a dense tile
+admits many reasonable next actions. If an expert chooses
+among them by object size or by the prompt the segmenter
+happens to prefer, visually similar observations receive dif-
+ferent labels, and the policy cannot learn. Our expert there-
+fore follows an order that is predictable from the image.
+Coverage-first expert.
+The expert (Algorithm 1) com-
+pares S with G, labels each target as missed, unfinished
+or done, and flags predicted instances that are spurious
+(overlapping no target) or merged (covering several targets).
+Coverage comes first: it creates instances for missed tar-
+gets, then deletes spurious and merged instances whose re-
+moval and re-covering raises the coverage value of Sec. 3.4,
+then refines unfinished instances with points, and terminates
+when nothing is left. Each step becomes a training sample
+whose reasoning states the error type, its location and the
+number of remaining targets.
+Predictable coverage order.
+Missed targets are listed in
+reading order (left to right, top to bottom), not by size or
+prompt preference, and always prompted with boxes, which
+on the training data localize pathology objects far more reli-
+ably than single points. The expert adds at most K instances
+3
+
+
+Add masks
+Refine a mask
+Remove a mask
+Return masks
+Observe
+Edit
+Observe
+Edit
+40× tiles
+partial masks
+varied requests
+Read
+Edit
+See
+Stop
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Keep high-gain edits
+without merges
+Otherwise use expert edit
+(a) PathClick: editing an instance set
+Request
+"Outline every
+nucleus located
+in the upper half."
+Current masks
+frozen
+Mask
+tool
+Updated masks
+Observe again
+Choose
+an edit
+VLM policy (LoRA)
+Projector
+Vision Encoder
+Request +
+masks
+Evolving
+instance
+set
+Empty set
+Add 11 nuclei
+Trim one mask
+Return masks
+Check existing masks
+one
+none
+merged
+part
+(b) Coverage-first SFT
+training tiles
++ instance labels
+expert
+Expert edit priorities
+1 Add all missed targets
+2 Remove extra or
+merged masks
+3 Refine the largest error
+4 Return masks
+trajectories
+Image-based
+choices
+(c) Coverage-aware policy improvement
+policy
+SFT
+Policy rollouts
+Flag a poor edit
+Score the mask set
+Reward covered targets
+Penalize extra masks
+Correct the remaining count
+fine-tune on relabelled + replayed steps
+✘
+Figure 2. Overview of PathClick. (a) The VLM reads the request and current masks, chooses an edit, and observes the updated set. A
+frozen promptable segmenter produces masks. When given masks from another model, the VLM checks local crops and removes false
+or partial nuclei (red). This PanNuke rollout targets a subset of nuclei. The quantitative evaluation uses requests for all nuclei. (b) A
+coverage-first expert provides imitation trajectories. (c) The policy scores edits by their effect on the instance set and uses expert labels for
+edits with low coverage gains or merges.
+per step, matching the segmenter’s capacity, so no target is
+silently dropped.
+Consistent scale and partially covered states.
+All nu-
+cleus images are processed as tiles of about 256 × 256 pix-
+els at 40× magnification (the standard scanner resolution,
+about 0.25 µm per pixel), in training and at inference. The
+expert covers most targets in a few steps and so rarely shows
+an incomplete result, which the agent’s own first action of-
+ten produces. We therefore delete a random 20–80% of the
+expert’s final instances and label each such partially cov-
+ered state with the expert’s next action, so the agent learns
+both to start from an empty set and to complete an existing
+one.
+Instruction diversity.
+Each structure has ten training
+wordings of the request for all targets, so the agent does not
+tie its behaviour to one string; test wordings never appear in
+training.
+3.4. Coverage-Aware Policy Improvement
+Imitation only shows the agent states produced by the ex-
+pert, whereas at inference it must act on its own imperfect
+results; this mismatch leads to compounding errors [42],
+which in our setting show up as missed objects and early
+stopping. We therefore let the agent learn from the states it
+produces itself.
+Set-level coverage value.
+Interactive segmenters score an
+action by the IoU of one mask, but in an instance set a good
+action may also add a target or delete a wrong one, so we
+score a state with
+Q(S) =
+∑︁
+j maxi IoU(Gj, Mi)
+|G| + |{i : maxj IoU(Gj, Mi) < 0.1}|,
+(1)
+where Gj are ground-truth and Mi predicted instances. The
+numerator measures how well each target is matched, and
+the denominator adds the spurious predictions to the targets,
+so Q rises when a target is covered or a mask improves and
+falls when a spurious instance appears. Since Q alone does
+not keep neighbouring targets apart, merged instances are
+checked explicitly.
+Relabelling by coverage gain.
+We roll out the imitation
+policy on training images. At every visited state the expert
+proposes an action with gain ∆Q⋆, and the agent’s own ac-
+tion achieves ∆Q. The agent’s action is kept as the tar-
+get if it is valid, creates no merged instance and reaches
+∆Q ≥max(ϵ, ρ ∆Q⋆) with ρ = 0.8; otherwise the expert’s
+action replaces it. This keeps actions that differ from the ex-
+pert’s but still improve the set. During rollouts the agent’s
+4
+
+
+A  one nucleus  0.98
+B  no nucleus  1.00
+C  merged  0.94
+D  part  0.93
+What does the yellow outline contain?
+keep
+remove; agent re-covers
+keep
+remove; agent re-covers
+Figure 3. Error-typed verification of SAM3 instances on test
+tiles: the local crop the verifier sees, its answer and its probabil-
+ity. Thresholds chosen on training images remove instances that
+contain no nucleus or only part of one. Merged instances are kept,
+because removing one only pays off if every nucleus it hides is
+covered again.
+action is executed whenever it makes progress, so the states
+reflect its own results; termination is kept only if the ex-
+pert would also stop, and the remaining-target count in the
+reasoning is set to its true value, which teaches the agent
+when it is done. The relabelled steps join the expert trajec-
+tories for fine-tuning. Unlike prior relabelling [41, 56, 59],
+this scores the coverage of a whole instance set and handles
+spurious and merged instances explicitly.
+3.5. Error-Typed Instance Verification
+A missing instance leaves uncovered tissue that is easy to
+see in the full tile, whereas a false, merged or fragmentary
+instance can look like any correct outline at that scale, and
+language models struggle to locate their own errors without
+targeted feedback [17, 52]. We therefore separate finding
+errors from fixing them. For each instance Mi, the same
+VLM sees a crop about twice the size of the instance, with
+Mi outlined in bold and its neighbours in thin lines (Fig. 3),
+which shows what lies inside the mask and around it. Since
+different errors call for different remedies [2], it answers
+one of four types: exactly one object (correct), no object
+(false), several objects (merged), or part of an object (frag-
+ment). Labels come from the ground truth of training im-
+ages, applied to a real segmenter’s outputs and to simulated
+proposals with injected errors. At inference, the probability
+of each type is read from the logits of the four answer letters,
+and an instance is removed when the probability of being
+false or a fragment exceeds a threshold chosen on held-out
+training images; the agent then covers the freed area with
+its usual actions. Merged instances are kept, since remov-
+ing one helps only if all objects it hides are covered again.
+Verification costs one forward pass per instance and applies
+to any segmenter’s output.
+3.6. Training and Inference
+Training.
+We train LoRA adapters of rank 32 on all
+linear layers of the language model of Qwen3-VL-8B
+with LLaMA-Factory [58], keeping the vision encoder
+and SAM2.1-L frozen. Training begins with imitation of
+coverage-first trajectories (21K steps from 5.2K training
+tiles of four public datasets, at most three refinement steps
+per trajectory; two epochs, learning rate 10−4, cosine decay,
+batch size 16). Later stages (one epoch each at 5 × 10−5,
+replaying earlier data) add coverage-aware relabelling, pro-
+posals of other segmenters, more tissues and wordings, and
+finally verification on 20K balanced instance questions.
+Inference.
+Decoding is greedy;
+an episode stops at
+Terminate, after an unparsable or thrice-repeated action,
+or after 30 steps (5 when editing another output), and larger
+images are tiled and stitched.
+4. Experiments
+4.1. Datasets and Evaluation Metrics
+Datasets.
+We compare methods on three nucleus instance
+segmentation benchmarks: MoNuSeg [24] (seven organs,
+14 test images of 1000 × 1000 pixels), PanNuke [9] (19 tis-
+sue types, 300 test images) and PUMA [46] (primary and
+metastatic melanoma, a skin cancer, with 20 test regions of
+1024 × 1024 pixels). Transfer is measured on LyNSeC [36]
+(lymphoma, a cancer of immune cells, in both the standard
+H&E stain, which colours nuclei purple and the rest pink,
+and immunohistochemistry, an antibody stain that turns se-
+lected cells brown), NuInsSeg [35] (31 human and mouse
+organs) and CryoNuSeg [34] (frozen sections, tissue cut
+quickly during surgery, with lower image quality; never
+used for training). Images are split into non-overlapping
+tiles of about 256 × 256 pixels (250 × 250 for MoNuSeg),
+and predictions are stitched back before scoring. We eval-
+uate the request “segment all nuclei” and rewordings never
+seen in training; training and test images are disjoint by case
+and region.
+Metrics.
+We report the standard nucleus metrics [11]:
+the aggregated Jaccard index (AJI), a pixel overlap over
+matched instances; object-level F1 under one-to-one match-
+ing at IoU 0.5; and panoptic quality (PQ) [21], which com-
+bines detection and mask quality.
+4.2. Implementation Details
+Baselines.
+Baselines include SAM2 automatic masks,
+the official SAM3 and MedSAM3 weights with the re-
+quest noun, PathSegmentor with structured text, an un-
+tuned Qwen3-VL-8B agent, Qwen3-VL-8B boxes passed to
+SAM2.1, and a single-mask agent trained with the official
+IBISAgent code [20], our backbone and our images. Path-
+Segmentor receives “nuclei-level nuclei in [organ] pathol-
+ogy”, using the available organ metadata when supported
+and “multiple” otherwise.
+Its instances are 8-connected
+components of the output mask.
+5
+
+
+MoNuSeg
+PanNuke
+PUMA
+Method
+AJI
+F1
+PQ
+AJI
+F1
+PQ
+AJI
+F1
+PQ
+SAM2 automatic masks [38]
+.408
+.596
+.440
+.375
+.581
+.440
+.448
+.608
+.486
+SAM3 [3]
+.000
+.000
+.000
+.000
+.000
+.000
+.011
+.020
+.015
+MedSAM3 [26]
+.536
+.671
+.490
+.495
+.612
+.489
+.395
+.488
+.387
+PathSegmentor (structured) [6]
+.414
+.516
+.380
+.331
+.427
+.314
+.305
+.337
+.257
+Qwen3-VL-8B agent (prompted)
+.020
+.022
+.016
+.009
+.009
+.007
+–
+–
+–
+Qwen3-VL-8B boxes + SAM2.1
+.031
+.235
+.171
+.276
+.290
+.269
+.070
+.361
+.294
+Single-mask click agent [20]
+.011
+.036
+.034
+.114
+.013
+.043
+.027
+.018
+.019
+PathClick (ours)
+.555
+.702
+.524
+.562
+.679
+.545
+.618
+.751
+.600
+SAM3, noun and threshold searched on labelled images (“cell”)
+.607
+.742
+.563
+.628
+.729
+.598
+.662
+.740
+.598
+PathClick + SAM3 proposals (ours)
+.610
+.755
+.572
+.643
+.753
+.621
+.662
+.754
+.609
++ error-typed verification (ours)
+.613
+.764
+.580
+.646
+.762
+.631
+.669
+.770
+.625
+Table 3. Segmenting every nucleus. SAM3 and MedSAM3 receive “nuclei” by default. PathSegmentor uses structured prompts.
+PathClick receives “Segment all nuclei”. Bottom: SAM3 tuned on training images, then edited in five steps with and without verifica-
+tion (Sec. 3.5). F1 is micro-averaged. AJI and PQ are image means after stitching where applicable.
+Setup.
+All click-based methods share the frozen SAM2.1-
+L and the tiles. For SAM3 we also search the noun and
+threshold that work best on labelled training images (“cell”,
+0.4); no test image is used for any choice. From an empty
+set, PathClick processes a tile in about 11 s on one RTX
+4090.
+4.3. Comparison with State-of-the-Art Methods
+Language-driven instance segmentation.
+Under the
+full-benchmark settings in Tab. 3, standalone PathClick ex-
+ceeds structured PathSegmentor in object F1 on all three
+benchmarks, by 0.414 on PUMA.
+Why other paradigms fail.
+Given “nuclei”, SAM3 finds
+almost nothing and MedSAM3 misses many nuclei on the
+PUMA tile (Fig. 4). SAM2 automatic masks ignore the re-
+quest. The untuned VLM stops after about one action, and
+the single-mask agent scores near zero on object F1 because
+it returns one region for many objects.
+Improving existing results.
+With a noun searched on la-
+belled images, SAM3 becomes a strong detector, and as the
+initial instance set it makes PathClick stronger still: within
+five steps the agent keeps correct instances, adds missed nu-
+clei and removes false ones, lowering F1 on at most 2%
+of tiles, and verification adds a further gain on every met-
+ric. Both gains, over SAM3 and of verification over editing
+alone, are significant under an image-level paired bootstrap,
+and every MoNuSeg and PUMA test image improves. A
+supervised segmenter that takes no request, CellViT [16],
+remains more accurate on MoNuSeg and PUMA (.823/.840
+vs. .764/.770), and PathClick leaves its output unchanged.
+Object F1: alone →edited
+MoNuSeg
+PanNuke
+PUMA
+SAM3 (“cell”) [3]
+.742 →.764 .729 →.762 .740 →.770
+MedSAM3 [26]
+.671 →.702 .612 →.676 .488 →.698
+SAM2 automatic masks [38] .596 →.679 .581 →.655 .608 →.678
+PathClick itself
+.702 →.717 .679 →.681 .751 →.754
+Table 4. Editing other nucleus segmenters. The same PathClick
+verifies and edits (5 steps) each segmenter’s instances. Apart from
+SAM3, whose outputs on training images teach verification, no
+segmenter’s output is seen in training.
+Object F1
+LyNSeC
+NuInsSeg
+CryoNuSeg
+SAM2 automatic masks [38]
+.696
+.332
+.449
+MedSAM3 [26]
+.486
+.407
+.384
+PathSegmentor (structured) [6]
+.342
+.075
+.333
+SAM3 (“cell”) [3]
+.731
+.566
+.621
+PathClick, zero-shot
+.620
+.452
+.423
+PathClick
+.718
+.501
+.442
++ SAM3 proposals, verification
+.754
+.573
+.624
+Table 5.
+Transfer to new tissues and stains: lymphoma in
+H&E and antibody stains (LyNSeC), 31 organs (NuInsSeg) and
+frozen sections (CryoNuSeg). Zero-shot: PathClick trained with-
+out LyNSeC, NuInsSeg and PUMA. No method is trained on Cry-
+oNuSeg. Gray: noun found by searching labelled images.
+4.4. Generalization
+Other segmenters.
+One PathClick improves every seg-
+menter on every benchmark (Tab. 4), including MedSAM3
+and SAM2 automatic masks, whose outputs were never
+used in training, and the gain grows as the input gets weaker.
+On glands and on an already accurate supervised segmenter,
+editing changes little.
+6
+
+
+Existing models
+Request:
+"Segment all nuclei."
+Melanoma (skin cancer) tile, PUMA test set;
+27 annotated nuclei.
+input
+ground truth
+SAM3
+SAM3 concept prompt "nuclei"
+The word is outside its working vocabulary:
+no instance is returned.
+MedSAM3
+MedSAM3
+concept prompt "nuclei"
+Detects a few large nuclei and misses
+most of the tile.
+PathSegmentor
+PathSegmentor
+SAM2 automatic masks
+SAM2 automatic masks
+no language input
+Fragments nuclei and outlines connective tissue;
+cannot follow any request.
+PathClick
+Iteration 1
+<think>
+27 nuclei are uncovered, around the upper left and upper
+border; each gets its own instance, in reading order.
+Remaining: 27
+<action>New Instances [(2, 2, 53, 154), ... 27 boxes]
+Iteration 2
+<think>
+The instance near the lower right spills beyond the
+nucleus boundary into the surrounding tissue.
+Remaining: 1
+<action>Negative Point (939, 826)
+Result
+Each nucleus is started as its own instance; touching
+nuclei stay apart because each instance is started from its
+own box while all earlier instances are visible.
+Final instance set: object F1 0.85
+F1 0.00
+F1 0.20
+F1 0.58
+F1 0.88
+"nuclei-level nuclei in skin pathology"
+Matches 22 of 27 nuclei with the structured prompt.
+Five nuclei are missed (red outlines).
+(PathSegmentor on this tile: 0.88)
+Figure 4. Segmentation outputs and agent actions on a second PUMA melanoma tile. With a structured prompt, PathSegmentor matches
+22 of 27 nuclei. PathClick adds one box per uncovered nucleus in one action, then trims a mask that leaks into the surrounding tissue.
+Recall
+Tumour Immune Connective Dead Epithelial
+SAM2 automatic masks
+.572
+.732
+.554
+.569
+.592
+MedSAM3
+.703
+.377
+.591
+.408
+.634
+PathSegmentor (structured)
+.491
+.209
+.043
+.062
+.475
+PathClick
+.688
+.652
+.581
+.400
+.671
+SAM3 (“cell”, searched)
+.870
+.702
+.776
+.662
+.809
+PathClick + SAM3
+.872
+.799
+.792
+.662
+.849
+Table 6. Cell types. Recall (IoU 0.5) of the 8.1K PanNuke test
+nuclei by annotated type: tumour (neoplastic) cells, immune (in-
+flammatory) cells, connective-tissue cells, dead cells, and epithe-
+lial cells that line organ surfaces.
+New tissues and stains.
+Even without training on these
+tissues, PathClick is more accurate than the default concept
+segmentation baselines (Tab. 5). With SAM3 proposals and
+verification it is the most accurate system on all three, in-
+cluding frozen sections that no method has seen, so check-
+ing and editing an instance set does not depend on the tissue
+or stain of the training data.
+Cell types.
+MedSAM3 misses most immune cells, whose
+nuclei are small and crowded (Tab. 6). PathClick finds all
+five types, and editing SAM3’s instances helps most on im-
+mune cells.
+Organs and wordings.
+A PathClick configuration is the
+most accurate on 18 of 19 PanNuke organs (Fig. 6).
+SAM3 and MedSAM3 vary across five noun prompts, and
+PathClick maintains its accuracy across four unseen word-
+Object F1 ↑
+MoNuSeg
+Training recipe
+MoNuSeg
+PanNuke
+Recall ↑
+Count err. ↓
+Prompting only
+.022
+.009
+–
+–
+Largest-first expert
+.072
+.322
+.04
+.92
++ predictable coverage order
+.084
+.574
+.07
+.62
++ consistent scale, partial states
+.712
+.654
+.73
+.12
++ coverage-aware improvement
+.712
+.645
+.75
+.14
+−partial states
+.642
+.601
+.65
+.16
++ instruction diversity, more tissues
+.702
+.679
+.79
+.18
+Table 7.
+Training recipe.
+Components are added one at a
+time; gray: the row above without partially covered states. The
+largest-first expert starts instances on the biggest objects with
+the segmenter’s preferred prompt.
+Recall at IoU 0.5.
+Count
+error is the relative error in the number of predicted instances,
+|Npred −NGT|/NGT.
+ings (Fig. 5a).
+4.5. Ablation Studies
+Coverage-first trajectories.
+Table 7 adds the compo-
+nents one at a time. A largest-first expert yields an agent
+that finds almost no nuclei on dense MoNuSeg tiles and
+badly misjudges their number, and a predictable order alone
+mainly helps on PanNuke. The decisive step is a consistent
+scale together with partially covered states, which turns the
+failing agent into an accurate one: it learns to keep cov-
+ering when its first action is incomplete. Removing only
+the partial states from the final recipe costs 7 F1 points on
+MoNuSeg, and the agent then stops covering after its first
+action and misses a third of the nuclei.
+7
+
+
+SAM3
+MedSAM3
+PathSegm.
+PathClick
+0.0
+0.2
+0.4
+0.6
+0.8
+object F1 (PanNuke)
+"cell"
+"nuclei"
+dots: prompts · bar: mean · red line: worst
+(a) Reworded requests
+PathSegm. SAM2 auto. MedSAM3
+PathClick
+0.0
+0.2
+0.4
+0.6
+0.8
+recall
+(b) Touching nuclei
+touching
+isolated
+1
+5
+30
+step budget
+0.64
+0.66
+0.68
+0.70
+0.72
+object F1
+(c) Steps
+PanNuke
+MoNuSeg
+Figure 5. Analysis. (a) Object F1 on 60 PanNuke tiles. SAM3 and MedSAM3 receive five nouns, PathClick four unseen sentences, and
+PathSegmentor its structured prompt (diamond). (b) Recall of the 5.3K test nuclei that touch another nucleus, and of isolated ones. (c)
+Object F1 under a budget on the number of steps.
+Testis
+Colon
+Uterus
+Skin
+Adrenal
+Cervix
+Lung
+Esophagus
+Bladder
+Ovary
+Pancreas
+Bile duct
+Prostate
+Breast
+Liver
+Head & neck
+Thyroid
+Stomach
+Kidney
+0.2
+0.4
+0.6
+0.8
+object F1
+SAM2 auto.
+PathSegm.
+MedSAM3
+SAM3 ("cell")
+PathClick
+PathClick + SAM3
+Figure 6. Organs. Object F1 on the 19 PanNuke organs (300 test
+images), sorted by the best PathClick configuration. A vertical
+line joins it to the best baseline. PathSegmentor uses structured
+prompts.
+Coverage-aware improvement.
+Relabelling the agent’s
+rollouts raises recall at unchanged MoNuSeg F1, while the
+count error grows slightly: the agent finds more nuclei but
+adds a few extra instances, a recall-precision trade-off.
+Verification, wordings and tissues.
+Verification raises
+every metric over editing alone (Tab. 3), so the local view
+catches errors the full view misses; instruction diversity and
+more tissues keep accuracy while making the agent robust
+to unseen wordings (Fig. 5a).
+4.6. Further Analysis
+Touching nuclei.
+Concept segmenters fail most on nu-
+clei that touch a neighbour, merging them into one region
+(Fig. 5b). PathClick recovers the most touching nuclei, be-
+cause each box starts its own instance and existing instances
+stay outlined in the next observation.
+Instance sets versus a single mask.
+The single-mask
+agent finds nuclear tissue (foreground Dice .39–.43) but re-
+turns one region (Tab. 3); with the same backbone and im-
+ages, the gain therefore comes from acting on an instance
+set.
+Later steps, guided by the current result, add missed nu-
+clei and repair masks (Fig. 5c).
+5. Conclusion
+This paper studied how to segment many densely packed
+instances, accurately and completely, from a free-form re-
+quest. PathClick casts language-driven instance segmenta-
+tion as the autonomous construction and correction of an
+instance set, and our experiments confirm that this formu-
+lation works for segmentation from scratch, for correcting
+the results of other segmenters, and across image conditions
+and request wordings. Its core idea is that a visual agent can
+treat its own predictions as feedback, finding what it missed
+and fixing what it got wrong. Instance segmentation thus
+becomes a language-driven process that refines its own re-
+sult, not a single pixel-level prediction. We hope this moves
+visual agents from single objects toward large instance sets
+and other fine-grained tasks.
+References
+[1] Shuai Bai, Yuxuan Cai, Ruizhe Chen, et al. Qwen3-vl tech-
+nical report. arXiv preprint arXiv:2511.21631, 2025.
+[2] Daniel Bolya, Sean Foley, James Hays, and Judy Hoffman.
+TIDE: A general toolbox for identifying object detection er-
+rors. In European Conference on Computer Vision (ECCV),
+2020.
+[3] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoubhik
+Debnath, et al. SAM 3: Segment anything with concepts. In
+ICLR, 2026.
+[4] Hao Chen, Xiaojuan Qi, Lequan Yu, and Pheng-Ann Heng.
+DCAN: Deep contour-aware networks for accurate gland
+segmentation. In CVPR, 2016.
+[5] Richard J. Chen, Tong Ding, Ming Y. Lu, Drew F. K.
+Williamson, Guillaume Jaume, Andrew H. Song, et al. To-
+wards a general-purpose foundation model for computational
+pathology. Nature Medicine, 30:850–862, 2024.
+[6] Zhixuan Chen, Junlin Hou, Liqi Lin, Yihui Wang, et al. Seg-
+8
+
+
+ment anything in pathology images with natural language.
+Nature Computational Science, 6(9):1024–1038, 2026.
+[7] Ruining Deng, Can Cui, Quan Liu, Tianyuan Yao, Lucas W.
+Remedios, Shunxing Bao, et al. Segment anything model
+(SAM) for digital pathology: Assess zero-shot segmenta-
+tion on whole slide imaging. Electronic Imaging, 37(14):
+COIMG–132, 2025.
+[8] Christopher W. Elston and Ian O. Ellis. Pathological prog-
+nostic factors in breast cancer. I. The value of histological
+grade in breast cancer: experience from a large study with
+long-term follow-up. Histopathology, 19(5):403–410, 1991.
+[9] Jevgenij Gamper, Navid Alemi Koohbanani, Ksenija Benet,
+Ali Khuram, and Nasir Rajpoot. Pannuke: An open pan-
+cancer histology dataset for nuclei instance segmentation and
+classification. In European Congress on Digital Pathology,
+2019.
+[10] Simon Graham, Hao Chen, Jevgenij Gamper, Qi Dou,
+Pheng-Ann Heng, David Snead, Yee Wah Tsang, and Nasir
+Rajpoot. Mild-net: Minimal information loss dilated net-
+work for gland instance segmentation in colon histology im-
+ages. Medical Image Analysis, 52:199–211, 2019.
+[11] Simon Graham, Quoc Dang Vu, Shan E Ahmed Raza,
+Ayesha Azam, Yee Wah Tsang, Jin Tae Kwak, and Nasir
+Rajpoot. Hover-net: Simultaneous segmentation and classi-
+fication of nuclei in multi-tissue histology images. Medical
+Image Analysis, 58:101563, 2019.
+[12] Simon Graham, Mostafa Jahanifar, Ayesha Azam, Mo-
+hammed Nimir, Yee-Wah Tsang, Katherine Dodd, Emily
+Hero, Harvir Sahota, Atisha Tank, Ksenija Benes, et al.
+Lizard: A large-scale dataset for colonic nuclear instance
+segmentation and classification. In ICCV Workshops, 2021.
+[13] Titus Griebel, Anwai Archit, and Constantin Pape. Segment
+anything for histopathology. In Medical Imaging with Deep
+Learning (MIDL), PMLR 301, 2025.
+[14] Tanmay Gupta and Aniruddha Kembhavi. Visual program-
+ming: Compositional visual reasoning without training. In
+CVPR, 2023.
+[15] Kaiming He, Georgia Gkioxari, Piotr Doll´ar, and Ross Gir-
+shick. Mask R-CNN. In ICCV, 2017.
+[16] Fabian H¨orst, Moritz Rempe, Lukas Heine, Constantin Sei-
+bold, Julius Keyl, Giulia Baldini, Selma Ugurel, Jens Siveke,
+Barbara Gr¨unwald, Jan Egger, and Jens Kleesiek. Cellvit:
+Vision transformers for precise cell segmentation and classi-
+fication. Medical Image Analysis, 94:103143, 2024.
+[17] Jie Huang, Xinyun Chen, Swaroop Mishra, Huaixiu Steven
+Zheng, Adams Wei Yu, Xinying Song, and Denny Zhou.
+Large language models cannot self-correct reasoning yet. In
+ICLR, 2024.
+[18] Zhi Huang, Federico Bianchi, Mert Yuksekgonul, Thomas J.
+Montine, and James Zou.
+A visual–language foundation
+model for pathology image analysis using medical Twitter.
+Nature Medicine, 29:2307–2316, 2023.
+[19] Wisdom Oluchi Ikezogwo, Mehmet Saygin Seyfioglu, Fate-
+meh Ghezloo, Dylan Stefan Chan Geva, Fatwir Sheikh
+Mohammed, Pavan Kumar Anand, Ranjay Krishna, and
+Linda Shapiro. Quilt-1M: One million image-text pairs for
+histopathology. In NeurIPS Datasets and Benchmarks, 2023.
+[20] Yankai Jiang, Qiaoru Li, Bin Xu, Hao-Ran Sun, Chao Ding,
+Jun-Ting Dong, Yu-Xiang Cai, Xuhong Zhang, and Jian-Wei
+Yin. Ibisagent: Reinforcing pixel-level visual reasoning in
+mllms for universal biomedical object referring and segmen-
+tation. In CVPR, 2026. arXiv:2601.03054.
+[21] Alexander Kirillov, Kaiming He, Ross Girshick, Carsten
+Rother, and Piotr Doll´ar. Panoptic segmentation. In CVPR,
+2019.
+[22] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C. Berg, Wan-Yen Lo, Piotr Doll´ar, and
+Ross Girshick. Segment anything. In ICCV, 2023.
+[23] Navid Alemi Koohbanani, Mostafa Jahanifar, Neda Zamani
+Tajadin, and Nasir Rajpoot. Nuclick: A deep learning frame-
+work for interactive segmentation of microscopy images.
+Medical Image Analysis, 65:101771, 2020.
+[24] Neeraj Kumar, Ruchika Verma, Sanuj Sharma, Surabhi
+Bhargava, Abhishek Vahadane, and Amit Sethi. A dataset
+and a technique for generalized nuclear segmentation for
+computational pathology.
+IEEE TMI, 36(7):1550–1560,
+2017.
+[25] Xin Lai, Zhuotao Tian, Yukang Chen, Yanwei Li, Yuhui
+Yuan, Shu Liu, and Jiaya Jia. Lisa: Reasoning segmenta-
+tion via large language model. In CVPR, 2024.
+[26] Anglin Liu, Rundong Xue, Xu R. Cao, Yifan Shen, Yi Lu,
+Xiang Li, Qianqian Chen, and Jintai Chen.
+MedSAM3:
+Delving into segment anything with medical concepts. arXiv
+preprint arXiv:2511.19046, 2025.
+[27] Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee.
+Visual instruction tuning. In NeurIPS, 2023.
+[28] Qin Liu, Zhenlin Xu, Gedas Bertasius, and Marc Nietham-
+mer. SimpleClick: Interactive image segmentation with sim-
+ple vision transformers. In ICCV, 2023.
+[29] Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao
+Zhang, Jie Yang, Chunyuan Li, Jianwei Yang, Hang Su, Jun
+Zhu, and Lei Zhang.
+Grounding DINO: Marrying DINO
+with grounded pre-training for open-set object detection. In
+ECCV, 2024.
+[30] Ming Y. Lu, Bowen Chen, Drew F. K. Williamson, Richard J.
+Chen, Ivy Liang, Tong Ding, et al. A visual-language foun-
+dation model for computational pathology. Nature Medicine,
+30:863–874, 2024.
+[31] Ming Y. Lu, Bowen Chen, Drew F. K. Williamson, Richard J.
+Chen, Melissa Zhao, Aaron K. Chow, et al. A multimodal
+generative AI copilot for human pathology.
+Nature, 634:
+466–473, 2024.
+[32] Jun Ma, Yuting He, Feifei Li, Lin Han, Chenyu You, and
+Bo Wang.
+Segment anything in medical images.
+Nature
+Communications, 15:654, 2024.
+[33] Aman Madaan, Niket Tandon, Prakhar Gupta, Skyler Halli-
+nan, Luyu Gao, Sarah Wiegreffe, et al. Self-refine: Iterative
+refinement with self-feedback. In NeurIPS, 2023.
+[34] Amirreza Mahbod et al. CryoNuSeg: A dataset for nuclei
+instance segmentation of cryosectioned H&E-stained histo-
+logical images. Computers in Biology and Medicine, 132,
+2021.
+9
+
+
+[35] Amirreza Mahbod et al. NuInsSeg: A fully annotated dataset
+for nuclei instance segmentation in H&E-stained histological
+images. Scientific Data, 11, 2024.
+[36] Hussein Naji, Lucas Sancere, Adrian Simon, Reinhard
+B¨uttner, Marie-Lisa Eich, Philipp Lohneis, and Katarzyna
+Bozek. HoLy-Net: Segmentation of histological images of
+diffuse large B-cell lymphoma. Computers in Biology and
+Medicine, 2024.
+[37] Hanoona Rasheed, Muhammad Maaz, Sahal Shaji, Abdel-
+rahman Shaker, Salman Khan, Hisham Cholakkal, Rao M.
+Anwer, Eric Xing, Ming-Hsuan Yang, and Fahad S. Khan.
+GLaMM: Pixel grounding large multimodal model.
+In
+CVPR, 2024.
+[38] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang
+Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman
+R¨adle, Chloe Rolland, Laura Gustafson, et al. Sam 2: Seg-
+ment anything in images and videos. In ICLR, 2025.
+[39] Zhongwei Ren, Zhicheng Huang, Yunchao Wei, Yao Zhao,
+Dongmei Fu, Jiashi Feng, and Xiaojie Jin. PixelLM: Pixel
+reasoning with large multimodal model. In CVPR, 2024.
+[40] Olaf Ronneberger, Philipp Fischer, and Thomas Brox. U-net:
+Convolutional networks for biomedical image segmentation.
+In MICCAI, 2015.
+[41] St´ephane Ross and J. Andrew Bagnell. Reinforcement and
+imitation learning via interactive no-regret learning. arXiv
+preprint arXiv:1406.5979, 2014.
+[42] St´ephane Ross, Geoffrey J. Gordon, and J. Andrew Bagnell.
+A reduction of imitation learning and structured prediction
+to no-regret online learning. In AISTATS, 2011.
+[43] Roberto Salgado, Carsten Denkert, Sandra Demaria, Nicolas
+Sirtaine, Frederick Klauschen, Giancarlo Pruneri, et al. The
+evaluation of tumor-infiltrating lymphocytes (TILs) in breast
+cancer: recommendations by an international TILs working
+group 2014. Annals of Oncology, 26(2):259–271, 2015.
+[44] Timo Schick, Jane Dwivedi-Yu, Roberto Dess`ı, Roberta
+Raileanu, Maria Lomeli, Eric Hambro, Luke Zettlemoyer,
+Nicola Cancedda, and Thomas Scialom. Toolformer: Lan-
+guage models can teach themselves to use tools. In NeurIPS,
+2023.
+[45] Uwe Schmidt, Martin Weigert, Coleman Broaddus, and
+Gene Myers. Cell detection with star-convex polygons. In
+MICCAI, 2018.
+[46] Mark Schuiveling, Hong Liu, Daniel Eek, Gerben Breimer,
+Karijn Suijkerbuijk, Willeke Blokx, and Mitko Veta. A novel
+dataset for nuclei and tissue segmentation in melanoma with
+baseline nuclei segmentation and tissue segmentation bench-
+marks. GigaScience, 14:giaf011, 2025.
+[47] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao
+Song, et al. Deepseekmath: Pushing the limits of mathemat-
+ical reasoning in open language models. arXiv:2402.03300,
+2024.
+[48] Korsuk Sirinukunwattana, Josien P. W. Pluim, Hao Chen,
+et al. Gland segmentation in colon histology images: The
+glas challenge contest.
+Medical Image Analysis, 35:489–
+502, 2017.
+[49] Konstantin Sofiiuk, Ilya A. Petrov, and Anton Konushin. Re-
+viving iterative training with mask guidance for interactive
+segmentation. In ICIP, 2022.
+[50] Carsen Stringer, Tim Wang, Michalis Michaelos, and Mar-
+ius Pachitariu. Cellpose: a generalist algorithm for cellular
+segmentation. Nature Methods, 18(1):100–106, 2021.
+[51] D´ıdac Sur´ıs, Sachit Menon, and Carl Vondrick. ViperGPT:
+Visual inference via python execution for reasoning.
+In
+ICCV, 2023.
+[52] Gladys Tyen, Hassan Mansoor, Victor C˘arbune, Peter Chen,
+and Tony Mak. LLMs cannot find reasoning errors, but can
+correct them given the error location. In Findings of the As-
+sociation for Computational Linguistics (ACL), 2024.
+[53] Yonghuang Wu, Zhenyang Liang, Wenwen Zeng, Xuan Xie,
+and Jinhua Yu. Prompt group-aware training for robust text-
+guided nuclei segmentation.
+In MICCAI, pages 418–427,
+2026.
+[54] Jianwei Yang, Reuben Tan, Qianhui Wu, Ruijie Zheng,
+Baolin Peng, Yongyuan Liang, et al. Magma: A foundation
+model for multimodal AI agents. In CVPR, 2025.
+[55] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran,
+Karthik Narasimhan, and Yuan Cao.
+ReAct: Synergizing
+reasoning and acting in language models. In ICLR, 2023.
+[56] Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah Goodman.
+Star: Bootstrapping reasoning with reasoning. In NeurIPS,
+2022.
+[57] Theodore Zhao et al. A foundation model for joint segmenta-
+tion, detection and recognition of biomedical objects across
+nine modalities. Nature Methods, 2025.
+[58] Yaowei Zheng, Richong Zhang, Junhao Zhang, Yanhan Ye,
+and Zheyan Luo. Llamafactory: Unified efficient fine-tuning
+of 100+ language models. In ACL (System Demonstrations),
+2024.
+[59] Muzhi Zhu, Yuzhuo Tian, Hao Chen, Chunluan Zhou, Qing-
+pei Guo, Yang Liu, Ming Yang, and Chunhua Shen. Sega-
+gent: Exploring pixel understanding capabilities in mllms by
+imitating human annotator trajectories. In CVPR, 2025.
+[60] Xueyan Zou, Jianwei Yang, Hao Zhang, Feng Li, Linjie Li,
+Jianfeng Wang, Lijuan Wang, Jianfeng Gao, and Yong Jae
+Lee. Segment everything everywhere all at once. In NeurIPS,
+2023.
+10

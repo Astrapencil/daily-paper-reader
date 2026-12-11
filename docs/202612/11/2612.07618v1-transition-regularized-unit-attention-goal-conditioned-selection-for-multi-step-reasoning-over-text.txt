@@ -1,0 +1,671 @@
+Title: Transition-Regularized Unit Attention: Goal-Conditioned Selection for Multi-Step Reasoning over Text
+
+URL Source: https://arxiv.org/pdf/2612.07618v1
+
+Published Time: Mon, 07 Dec 2026 03:09:29 GMT
+
+Number of Pages: 17
+
+Markdown Content:
+# Transition-Regularized Unit Attention: Goal-Conditioned Selection for Multi-Step Reasoning over Text 
+
+# Yao Wang 1,2,3,4 , Katsumi Inoue 5, Weiqun Wang 1,2 , Kun Gao 3,4 ∗
+
+> 1
+
+University of Chinese Academy of Sciences, Beijing 100049, China 
+
+> 2
+
+Institute of Automation, Chinese Academy of Sciences, Beijing 100190, China 
+
+> 3
+
+Zhongguancun Academy, Beijing 100094, China 
+
+> 4
+
+Zhongguancun Institute of Artificial Intelligence, Beijing 100094, China 
+
+> 5
+
+National Institute of Informatics, Tokyo 101-8430, Japan wangyao2025@ia.ac.cn, inoue@nii.ac.jp, weiqun.wang@ia.ac.cn, kungao@pku.edu.cn 
+
+Abstract 
+
+Beyond surface-level comprehension, reliable multi-step rea-soning over text is central to advanced language understand-ing: models must compose nonlocal evidence to derive con-clusions. Yet models may exploit reasoning shortcuts, match-ing salient local patterns rather than selecting the entities, facts, rules, or propositions required by a query. Pretrained Transformer encoders preserve the natural-language input in-terface, but content-based attention and final-label supervi-sion can leave intermediate unit selection weakly constrained; graph and proof systems provide stronger control but re-quire structures absent from standard text tasks. We propose Transition-Regularized Unit Attention (TRUA), an end-to-end framework that models intermediate selection as a goal-conditioned transition distribution over text-grounded units, regularized by ordered reasoning paths or unordered evidence sets under one objective. We instantiate this framework with a two-branch unit-attention core separating inter-unit aggrega-tion from query-guided step selection. Across entity-path and proposition-reasoning benchmarks, TRUA improves length generalization, aligns selection with reference transitions or evidence, transfers its supervision gains across attention cores, and more often retrieves all premises required by multi-step proofs than matched content attention. These results are con-sistent with reduced reliance on reasoning shortcuts and po-sition TRUA as a practical route toward evidence-grounded reasoning without graph or proof structures as model inputs. 
+
+# 1 Introduction 
+
+Large language models show broad task generality via in-context learning (Brown et al. 2020), yet reliable multi-step reasoning over text remains a bottleneck across out-of-distribution deduction (Saparov et al. 2023), systematic logical patterns (Parmar et al. 2024), compositional general-ization (Dziri et al. 2023), and multi-path inference (Khalid, Nourollah, and Schockaert 2025). Fluent answer prediction does not ensure that a model composes distributed facts, rules, or propositions whose consequences are not locally stated. We study multi-step reasoning over text : answering a query by selecting and composing text-grounded reasoning units (entities, facts, rules, or propositions) through inter-mediate inference steps. Unlike local classification, relevant 
+
+> ∗
+
+Corresponding author. 
+
+Figure 1: A reasoning shortcut: complete reasoning follows the P2/P4/P5 blocking chain to No, whereas a shortcut stops at the local P1/P3 entry cue (Yes). units may be separated by distractors, intermediate conclu-sions may themselves serve as evidence, and which units matter changes with the query. Under final-label supervision alone, learned computation often breaks when chain length or premise combinations shift (Lake and Baroni 2018; Key-sers et al. 2020), leaving models vulnerable to reasoning shortcuts that match locally salient cues instead of all query-required evidence (Jiang and Bansal 2019; Geirhos et al. 2020; Ho et al. 2022). Figure 1 makes this failure concrete. P1 and P3 establish only that Alice’s active badge permits entry to the Robotics Lab; they do not establish that she may use it. P5 additionally 1arXiv:2612.07618v1 [cs.CL] 4 Dec 2026 requires handling the robot, and P2 and P4 show that her missing safety training blocks that condition, so the complete derivation yields No. A shortcut stops at the local badge-entry cue and predicts an unsupported Yes. The challenge is to compose every query-decisive unit, including a blocking condition that overturns a locally plausible answer. Existing approaches face a structural dilemma between input generality and intermediate control. Pretrained text encoders preserve the natural-language interface (Vaswani et al. 2017; Devlin et al. 2019), yet content compatibility and final-label training leave intermediate selection weakly con-strained. Prompted chains externalize steps (Wei et al. 2022), but generated rationales need not reflect the model’s deci-sion process (Turpin et al. 2023). Graph, proof, and neural-symbolic systems impose explicit operations (Veličković et al. 2018; Sanyal, Singh, and Ren 2022; Sun et al. 2024), yet require structural inputs such as graph edges or proof states that ordinary text tasks do not provide. Relational attention offers a middle route by combining question-conditioned control with dedicated relational operations (Hudson and Manning 2018; Altabaa et al. 2024; Altabaa and Lafferty 2025), but answer-only training still leaves intermediate selection unconstrained and vulnerable to locally predic-tive cues. Addressing this dilemma requires retaining text grounding, injecting the reasoning goal into attention scor-ing, and allowing that selection distribution to be directly supervised. The remaining question is not only whether units are re-lated, but which unit should be attended to next for the rea-soning goal. To bridge this gap without requiring graph or proof inputs, we make intermediate unit selection an explicit, trainable distribution that feeds directly into representation updates. We introduce Transition-Regularized Unit Attention (TRUA), where lightweight task adapters ground candidate units and a shared unit-attention core separates inter-unit aggregation from query-guided step selection. Aggregation exchanges context through learned pair interactions, while selection injects the reasoning goal into the attention query to steer which unit is attended next. Whenever path or evidence annotations are available during training, they regularize this same selection distribution; at inference, the model operates solely on text. Our contributions are threefold. First, we formulate multi-step selection over text as a goal-conditioned transition dis-tribution over text-grounded units, regularized by ordered paths or unordered evidence sets under one objective and in-stantiated with a two-branch unit-attention core. Second, we decouple this shared core and objective from lightweight task adapters, covering both entity-path and proposition-evidence reasoning without structural inputs. Third, across four en-coders and three benchmarks, we isolate where the gains arise: unit modeling and transition regularization drive length transfer and selection alignment across attention cores, re-main effective under sparse labels and distractors, and reveal that cores with similar answer accuracy can still diverge in multi-premise retrieval. Code and reproduction scripts are available at https://github.com/JavisOS/TRUA-AAAI27. 
+
+# 2 Related Work 
+
+Reasoning shortcuts. Shortcuts arise from annotation ar-tifacts (Jia and Liang 2017; Gururangan et al. 2018) and lexical or multi-hop cues (Niven and Kao 2019; Jiang and Bansal 2019). Recent work tests plausible distractors (Bhuiya, Schlegel, and Winkler 2024), filters co-occurrence cues (Yang et al. 2025), or applies counterfactual interven-tion (Liu et al. 2026). In neuro-symbolic learning, unin-tended concept assignments can likewise satisfy symbolic constraints (Marconato et al. 2023; Takemura, Inoue, and Nishino 2026). 
+
+Text-input neural methods. Pretrained encoders retain the natural-language interface (Liu et al. 2019; Warner et al. 2025); entity abstractions aid length extrapolation when en-tity types are given (Gontier, Reddy, and Pal 2022). Alterna-tive neural mechanisms track intermediate states directly: Breakpoint Transformers (Richardson et al. 2022) super-vise intermediate proposition truth beliefs at selected context points, and RECKONING (Chen et al. 2023) folds context knowledge into model parameters via bi-level adaptation. Prompted approaches instead externalize steps through free-form chains (Wei et al. 2022), evidence chains (Wu et al. 2024), or search (Wang, Zhao, and Ren 2025). 
+
+Structured and relational mechanisms. Structured sys-tems operate over graphs or proofs via message passing (Kipf and Welling 2017; Veličković et al. 2018; Han et al. 2025), goal-conditioned rule search (Minervini et al. 2020; Lu et al. 2022; Khalid and Schockaert 2025), or neural-symbolic proving (Rocktäschel and Riedel 2017; Sanyal, Singh, and Ren 2022; Sun et al. 2024). Relational archi-tectures embed such operations inside the encoder: MAC (Hudson and Manning 2018), Edge Transformers (Bergen, O’Donnell, and Bahdanau 2021), Abstractors/RCA (Altabaa et al. 2024), and DAT (Altabaa and Lafferty 2025). 
+
+Positioning. TRUA differs from these lines along three axes. Unlike graph and proof systems, graphs and proofs serve solely as optional training labels and never as inputs. Unlike Breakpoint Transformers (supervising intermediate beliefs) and RECKONING (folding context into weights), TRUA supervises which text unit is selected next under a single transition objective covering ordered paths and un-ordered evidence. Unlike token-level supervised attention (Mi, Wang, and Ittycheriah 2016) or auxiliary supporting-fact classifiers (Yang et al. 2018), the supervised inter-unit distribution directly updates unit states and drives readout. Following Jain and Wallace (2019) and Wiegreffe and Pinter (2019), we read selection metrics as behavioral alignment and coverage rather than causal proof. 
+
+# 3 Methodology 
+
+Framework and task representation. As shown in Fig-ure 2, TRUA comprises a task adapter A, a shared unit-attention core, and an adapter-specific head HA. Given input x = (c, q ) and label y, A maps x to unit states 
+
+U = [u1; . . . ; uN ] ∈ RN ×d, a binary validity mask 
+
+M ∈ {0, 1}N ×N , and a goal vector g ∈ Rd. Each ui
+
+2Figure 2: TRUA maps text to grounded units via a task adapter and applies a shared two-branch unit-attention core to produce updated unit states and a goal-conditioned selection matrix. In panel (2b), the two deep teal cells show query-guided selection from one source unit: goal A favors u2 and goal B favors u4. Orange dashed arrows denote optional training supervision (never inputs). represents a text-grounded reasoning unit (an entity men-tion or candidate sentence). The mask M removes only padding and adapter-invalid pairs; all valid pairs, including entity self-pairs, are kept, and M encodes no story edges, proofs, or reasoning structure. The shared core produces updated states U ′ ∈ RN ×d and a row-normalized selec-tion matrix As = [ asij ] ∈ [0 , 1] N ×N over valid destinations 
+
+Vi = {j : Mij = 1 }, and HA(U ′, A s, x ) outputs answer logits z. Algorithm 1 summarizes the forward pass and train-ing step. We instantiate two adapters under the same core equa-tions (Table 1; Appendix A). For ordered chains over iden-tifiable entities, the entity adapter treats grounded entities as units and uses the queried destination entity as g. For fact- or rule-based evidence without a canonical entity path, the proposition adapter encodes candidate sentences as units and encodes q as both g and a prepended query anchor whose row in As pools all valid sentences (excluding the anchor it-self). Training annotations are derived deterministically from benchmark metadata (official story graphs in CLUTRR, and proof or trace strings in ProofWriter and RuleTaker, includ-ing failure traces for False RuleTaker training examples) and are never used at inference. 
+
+Shared unit-attention core. Our core instantiation is a sin-gle layer with two parallel branches: an aggregation branch a
+
+and a selection branch s. Aggregation gathers context across units, while selection emphasizes destinations relevant to the current goal; both messages update the unit states. For each valid pair (i, j ) with Mij = 1 , a lightweight inter-action module weights R learned latent interaction channels 
+
+pij and modulates the projected destination values: 
+
+pij = softmax(MLP int ([ ui; uj ; ui ⊙ uj ])) ,
+
+evbij = ( W bV uj ) ⊙ (1 + p⊤ 
+
+> ij
+
+Γ) + p⊤ 
+
+> ij
+
+B, b ∈ { a, s },
+
+with shared scale and shift banks Γ, B ∈ RR×d and branch-specific value projections W aV , W sV . Because pij depends on both ui and uj , a destination’s value can vary across sources. While evbij specifies what information uj provides to ui, the attention score determines its weight. Each branch combines content compatibility with learned interaction biases ba, b s ∈
+
+RR, and branch s additionally injects the projected goal WGg
+
+into the source query: 
+
+Saij = ⟨W aQui, W aK uj ⟩√d + p⊤ 
+
+> ij
+
+ba,Ssij = ⟨W sQui + WGg, W sK uj ⟩√d + p⊤ 
+
+> ij
+
+bs.
+
+To see how the goal affects selection, hold unit states fixed across two goal vectors g and ¯g:
+
+Ssij (g) − Ssij (¯ g) = ⟨WG(g − ¯g), W sK uj ⟩√d .
+
+Because W sK uj varies with j, changing the goal shifts des-tination scores by different amounts and can alter their nor-malized weights. Source and interaction terms remain in Ssij ,so the goal guides rather than replaces content matching. 3After masking invalid pairs and row-normalizing abi: =softmax( Sbi:), each branch forms a message mbi =P 
+
+> j
+
+abij evbij , and one residual update produces u′ 
+
+> i
+
+=LayerNorm( ui + Dropout( mai + msi )) . This separation al-lows a unit to provide useful context through branch a without being the destination most relevant to the goal in branch s.The core runs in a single parallel pass without iterative hop stacking. 
+
+Transition regularization and learning. Training com-bines answer prediction with optional supervision of As. Let 
+
+I be the set of supervised source rows and ti: the adapter-constructed target distribution over valid destinations Vi.When I̸ = ∅,
+
+Lsel = − 1
+
+|I| 
+
+X
+
+> i∈I
+
+X
+
+> j∈V i
+
+tij log asij ,
+
+and Lsel = 0 otherwise. The two adapters construct ti: ac-cording to their supervision structure. For an ordered path 
+
+τ = ( r0, . . . , r T ), each nonfinal path unit targets its suc-cessor: I = {r0, . . . , r T −1} and trtj = I[j = rt+1 ]. For an unordered evidence set E, only the query anchor row is supervised with a uniform distribution over E: I = {anc }
+
+and tanc ,j = I[j ∈ E]/|E|. Thus paths preserve step order whereas evidence sets do not, yet both supervise the same ma-trix As, which feeds back into u′ 
+
+> i
+
+and (for proposition tasks) into sentence pooling. Combining answer cross-entropy LA
+
+> ans
+
+with optional edge-relation classification Ledge on consecu-tive entity-path pairs gives 
+
+L = LA 
+
+> ans
+
++ λsel Lsel + λedge Ledge ,
+
+where unavailable auxiliary terms are set to zero. With N grounded units, the dense core takes O(N d 2 +
+
+N 2(d2 + Rd )) time and O(N 2(d + R) + N d ) activation memory, running after text is compressed into entities or sen-tences. Excluding the encoder and adapter heads, the shared core adds O(d2 + Rd ) parameters; a new adapter specifies only (U, g, M ), targets, and readout (Appendices B–C). 
+
+Algorithm 1 Transition-Regularized Unit Attention 
+
+Require: Example (x, y ), task adapter A, optional annota-tions ξ
+
+Ensure: Answer logits z and selection matrix As 
+
+> 1:
+
+(U, g, M ) ← A (x) 
+
+> 2:
+
+Infer pij and evaij , evsij for all (i, j ) with Mij = 1  
+
+> 3:
+
+Compute masked Sa, S s(g); row-normalize to Aa, A s 
+
+> 4:
+
+mbi ← P  
+
+> j:Mij =1
+
+abij evbij for b ∈ { a, s } 
+
+> 5:
+
+u′ 
+
+> i
+
+← LayerNorm( ui + Dropout( mai + msi ))  
+
+> 6:
+
+z ← H A(U ′, A s, x ) 
+
+> 7:
+
+Build targets from ξ; compute LA 
+
+> ans
+
+and available 
+
+Lsel , Ledge  
+
+> 8:
+
+L ← L A 
+
+> ans
+
++ λsel Lsel + λedge Ledge  
+
+> 9:
+
+Update parameters with L; return z, A s          
+
+> Role Entity adapter Proposition adapter Unit Entity mention Candidate sentence Goal Destination entity Representation of query q
+> Supervised rows Nonfinal path units Query anchor row Target Next unit (one-hot) Evidence set (uniform) Readout Global + endpoints Global + As-weighted pool
+
+Table 1: Units, goals, supervision targets, and readout for the two benchmark adapters sharing the same core equations. 
+
+# 4 Experiments 
+
+4.1 Experimental Setup 
+
+We evaluate entity-path reasoning on CLUTRR (Sinha et al. 2019), and proposition-evidence reasoning on three-way ProofWriter OWA (Tafjord, Dalvi, and Clark 2021) and binary RuleTaker (Clark, Tafjord, and Richardson 2020). CLUTRR trains on official task lengths 2–3 and tests on lengths 2–10, selecting checkpoints on held-out lengths 4– 10 of an independent development split. Because official task length and derived shortest-path length differ on part of the test set, we report official length as our primary grouping and verify consistency by derived path length. ProofWriter trains on depths 0–2 and tests on held-out depth-3 (D3) and depth-5 (D5) configurations. RuleTaker trains on question depth (QDep) 1–2 and evaluates through QDep 5; we report both the standard seen-depth dev selection and an indepen-dent, theory-disjoint QDep 3–5 dev selection aligned with CLUTRR. We pair TRUA with BERT (Devlin et al. 2019), RoBERTa (Liu et al. 2019), DeBERTa-v3 (He, Gao, and Chen 2023), and ModernBERT (Warner et al. 2025). Vanilla FT 
+
+uses a global first-token classifier. On CLUTRR, Vanilla FT, answer-only DAT, and TRUA all share the same original-plus-renamed entity-view answer loss. We distin-guish answer-only DAT (a two-layer DAT core with FFN adapted to our units under answer supervision alone) from 
+
+matched DAT , which adds the same query access, readout, and intermediate supervision as TRUA. Matched content re-places the TRUA core with conventional content attention under the identical adapter, query anchor, readout, and aux-iliary loss. Controlled runs use 10 epochs and seeds 0/1/42, reporting sample standard deviations across three seeds (not confidence intervals). Transition@1 and Evidence@1 mea-sure top-1 agreement with the next path unit and reference evidence, respectively (Appendices D–E). 
+
+4.2 Results Across Tasks and Backbones 
+
+TRUA consistently improves CLUTRR length transfer across all four encoders (Table 2). Relative to Vanilla FT, held-out 4–10 accuracy rises by 5.7 to 19 .6 pp across BERT, RoBERTa, DeBERTa-v3, and ModernBERT, and grouping DeBERTa-v3 by derived path length yields a consistent gain (61 .8% vs. 51 .6% ). TRUA also improves overall RuleTaker accuracy on all four backbones under seen-depth selection. On ProofWriter, answer accuracy stays on par with Vanilla FT across backbones (higher on RoBERTa and Modern-4CLUTRR ProofWriter D3 ProofWriter D5 RuleTaker Backbone Method A H4–10 T@1 A E@1 A E@1 A E@1 BERT Vanilla FT .348 .266 – .911 † – .799 † – .892 –BERT TRUA .390 .323 .463 .926 † .860 † .819 † .847 † .895 .884                                                                                 
+
+> RoBERTa Vanilla FT .413 .356 –.944 –.826 –.545 –RoBERTa TRUA .584 .552 .495 .960 .867 .844 .857 .943 .896
+> DeBERTa-v3 Vanilla FT .567 .529 –.910 –.775 –.800 –DeBERTa-v3 TRUA .682 .663 .498 .897 .873 .772 .863 .889 .880
+> DeBERTa-v3 DAT (ans.-only) .609 .576 .170 .906 .256 .772 .218 .729 .234
+> ModernBERT Vanilla FT .387 .323 –.889 –.756 –.884 –ModernBERT TRUA .547 .508 .513 .903 .839 .768 .829 .893 .872
+> ModernBERT DAT (ans.-only) .438 .382 .169 .888 .226 .752 .206 .794 .331
+
+Table 2: Controlled three-seed means across backbones and tasks (A: overall accuracy; H4–10: held-out CLUTRR lengths 4–10; T@1: Transition@1; E@1: Evidence@1; RuleTaker uses seen-depth dev selection here). Bold marks the highest mean per backbone and metric. †BERT ProofWriter uses the retrained paired batch matching Table 6 (initial batch: Vanilla FT/TRUA 
+
+.935 /. 932 at D3 and .833 /. 823 at D5, within run-to-run SD; Appendix G reports both batches and SDs). BERT, and within seed variance on BERT and DeBERTa-v3), while adding a reference-aligned evidence distribution (82 .9–87 .3% Evidence@1). Against answer-only DAT, TRUA delivers clear gains on held-out CLUTRR and RuleTaker with both DeBERTa-v3 and ModernBERT, alongside large improvements in Transi-tion@1 and Evidence@1. 
+
+4.3 Comparison with External Reasoning Systems 
+
+Table 3 separates verified matched test sets from unranked contextual references, ranking systems only on identical test examples and label spaces (Appendix F). Because TRUA outputs answers and selection weights without generating proofs, its proof-accuracy cells show dashes. On CLUTRR, under identical test splits, training lengths 2–3, and development selection, TRUA outperforms abackbone-matched DeBERTa-v3 CREST-style control (Liu et al. 2026) on every seed, gaining +6 .9 pp on held-out lengths 4–10 and +7 .9 pp on lengths 6–10. Among contex-tual references, Edge Transformer (Bergen, O’Donnell, and Bahdanau 2021), which consumes structured story edges, and zero-shot Gemini 3.1 Pro (Google DeepMind 2026) score higher overall, while base-sized TRUA exceeds RAT and stays close to GPT-5.2 (OpenAI 2025). On ProofWriter OWA D3, RoBERTa TRUA reaches 
+
+96 .0% , exceeding the official CodeLlama-13B-Instruct LoGiPT pipeline at 87 .2% (Feng et al. 2024). Vanilla FT encoders also exceed LoGiPT-Instruct, reflecting fine-tuned encoder strength rather than a core-specific advantage, while locally trained FaiRR (Sanyal, Singh, and Ren 2022) pro-vides a proof-generating reference. On the three-way GFaiR split, TRUA reaches 99 .3% , matching the ceiling already ap-proached by standard fine-tuned encoders (e.g., RoBERTa 
+
+98 .9% in Sun et al. 2024). IBR (Qu et al. 2022) and NL-ProofS (Yang, Deng, and Chen 2022) appear separately as contextual references on distinct test populations. 
+
+Figure 3: TRUA exceeds Vanilla FT and answer-only DAT at every held-out CLUTRR length (4–10). DeBERTa-v3 accu-racy by official task length (train 2–3, held out 4–10; shading: three-seed SD). 
+
+4.4 Length Transfer, Framework Attribution, and Robustness 
+
+TRUA exceeds Vanilla FT and answer-only DAT at every held-out CLUTRR length from 4 to 10 (Figure 3). To separate the effect of the framework from the choice of attention core, Table 4 pairs objective decomposition on the single-layer TRUA core with a 2 × 2 core ×supervision comparison against the two-layer DAT core. Two conclusions follow from Table 4. First, intermediate supervision lifts both cores on every seed, pushing held-out accuracy from 59 .9% to 66 .3% on TRUA and from 57 .6% 
+
+to 67 .1% on DAT while raising Transition@1 to roughly 
+
+50% . Because the two cores perform within seed SD un-der matched supervision, length-transfer and alignment gains originate from the framework and transfer across cores. Even without intermediate labels, answer-only TRUA beats Vanilla 5Method Setting / test population Overall / Ans. Long / Proof                                          
+
+> CLUTRR — verified matched test set (1,146 ex., 21 labels, train 2–3, identical dev selection)
+> CREST-style (Liu et al. 2026) DeBERTa-v3 rerun, train 2–3 .638 ±.040 .500 ±.058
+> TRUA DeBERTa-v3, train 2–3 .682 ±.023 .579 ±.033
+> Edge Transf. / RAT (Bergen, O’Donnell, and Bahdanau 2021) Context (unranked): graph / relation-aware models
+> .806 /.551 .684 /.347
+> GPT-5.2 / Gemini 3.1 Pro (OpenAI 2025; Google DeepMind 2026) Context (unranked): zero-shot API on raw text
+> .698 /.801 .639 /.783
+> ProofWriter OWA D3 — verified matched test set (20,346 three-way ex.)
+> LoGiPT (Feng et al. 2024) CodeLlama-13B-Instruct, two-stage, train D0–3
+> .872 –
+> TRUA RoBERTa, train D0–2 .960 ±.019 –FaiRR (Sanyal, Singh, and Ren 2022) Context (unranked): local official pipeline, train D0–3
+> .984 .972
+> GFaiR split ( ruletaker_3ext_sat , verified matched 25,785 three-way ex.; in-distribution)
+> GFaiR (Sun et al. 2024) Local official pipeline / paper-reported .916 /.981 .909 /.980
+> TRUA DeBERTa-v3, three-way .993 ±.002 –
+> Additional proposition references (distinct test populations; unranked)
+> IBR (Qu et al. 2022) RuleTaker orig. D5 (20,181 ex.) .994 .937
+> NLProofS (Yang, Deng, and Chen 2022) Author preds., OWA D3ext (26,370 ex.) .993 .992
+
+Table 3: External comparisons separating verified matched test sets (bolded) from contextual references (unranked). Columns report overall (2–10) and long-chain (6–10) accuracy on CLUTRR, and answer / proof accuracy on proposition tasks. Proof-accuracy cells show dashes for TRUA, which outputs answers and selection weights without generating proofs (Appendix F).                      
+
+> Core / Supervision Overall H4–10 T@1
+> TRUA core (1-layer, 195.45M params)
+> Answer only .624 ±.033 .599 ±.037 .195 ±.009
+> Answer + transition .669 ±.020 .647 ±.024 .491 ±.026
+> Answer + edge .681 ±.040 .661 ±.044 .146 ±.026
+> Answer + trans. + edge .682 ±.023 .663 ±.027 .498 ±.007
+> DAT core (2-layer w/ FFN; 198.04M / 199.82M params)
+> Answer only .609 ±.053 .576 ±.064 .170 ±.013
+> Answer + trans. + edge .692 ±.013 .671 ±.012 .500 ±.027
+
+Table 4: CLUTRR objective decomposition and core ×supervision matrix (DeBERTa-v3, seeds 0/1/42; full-test T@1). Path and edge supervision lift both cores for all seeds. FT on every seed, reflecting the value of entity-unit model-ing. Second, within TRUA, Answer + transition and Answer + edge largely overlap in held-out accuracy, whereas tran-sition regularization is what drives selection alignment and extends directly to proposition tasks. 
+
+Partial supervision and official distractors. Intermediate labels are not required on every training story (Table 5). Supervising only 10% of CLUTRR stories keeps held-out accuracy within 1.6 pp and Transition@1 within 0.8 pp of full supervision while retaining entity-unit grounding. On CLUTRR’s official distractor suites (evaluated with clean-trained models), TRUA and matched content preserve clean-level accuracy under irrelevant facts and outperform Vanilla FT on every seed under both irrelevant and disconnected distractors, whereas Vanilla FT drops sharply.                         
+
+> (a) Official distractor sets (lengths 2–3)
+> Method Clean Supp. Irrel. Discon. Vanilla .724 ±.046 .705 ±.063 .657 ±.098 .575 ±.011
+> Content .795 ±.007 .763 ±.019 .809 ±.018 .676 ±.027
+> TRUA .806 ±.028 .755 ±.036 .819 ±.013 .696 ±.029
+> (b) Partial path+edge labels (TRUA, same rerun batch)
+> Label fraction Held-out 4–10 Acc Held-out T@1 10% (1,009) .633 ±.017 .459 ±.003
+> 30% (3,028) .642 ±.013 .464 ±.013
+> 100% (full) .648 ±.027 .467 ±.024
+
+Table 5: CLUTRR DeBERTa-v3 distractor robust-ness (Vanilla: Vanilla FT; Content: matched content; 146/139/138/138 ex. across distinct test sets) and partial-label efficiency (three-seed mean ±SD). 
+
+4.5 Proposition Reasoning and Complete-Support Coverage 
+
+Under matched proposition supervision for BERT on ProofWriter ( λsel = 1 ), conventional content attention, the single-layer TRUA core, and the two-layer matched DAT core all achieve answer accuracy within 1 pp at D3 and D5, well inside run-to-run seed SD (Table 6). Because each control swaps the full core architecture, this comparison evaluates complete cores instead of isolating a single branch. Evidence@1 checks only whether the single top-ranked sentence belongs to the reference proof, whereas multi-step proofs require multiple premises simultaneously. We therefore evaluate Complete-support@k , the fraction of deep ProofWriter examples whose top-k selected sentences con-6Core D3 A D3 E@1 D5 A D5 E@1 CS@10 ‡               
+
+> Content .924 .936 .817 .922 .622 ±.030
+> TRUA .926 .860 .819 .847 .670 ±.009
+> Matched DAT .920 .983 .809 .973 .764 ±.014
+
+Table 6: Matched BERT/ProofWriter cores achieve similar accuracy yet diverge in complete-support coverage ( λsel = 1 ;params: Content 116.57M, TRUA 1-layer 118.56M, Matched DAT 2-layer w/ FFN 122.48M; SDs in Appendix G). 
+
+> ‡
+
+CS@10 on the 8,498-example D3–5 T/F subset. 
+
+Figure 4: TRUA outperforms matched content on Complete-support@k across k = 5 –15 on every seed, while matched DAT reaches the highest coverage (BERT/ProofWriter depth 3–5 T/F subset, 8,498 examples). Top: three-seed mean ±SD (saturated at 100% for k ≥ 25 ); bottom: paired TRUA minus matched content (seeds S0/S1/S42 and mean). tain every premise of at least one reference proof. This metric captures premise retrieval rather than formal proof validity. In Figure 4, matched content ranks a single premise first more often, yet TRUA retrieves complete premise sets more often on every seed across k = 5 –15 (67 .0% vs. 62 .2% at 
+
+k = 10 ), while matched DAT achieves the highest coverage (76 .4% ). We hypothesize that pairwise interaction model-ing beyond content compatibility helps group co-required premises, though isolating this effect remains open. 
+
+RuleTaker depth selection. Checkpoint selection strongly affects RuleTaker depth extrapolation (Appendix G). On DeBERTa-v3 trained on QDep 1–2, seen-depth dev selec-tion degrades sharply at held-out depths, whereas selecting every method on an independent, theory-disjoint QDep 3–5 dev split lifts TRUA to 88 .4% pooled over QDep 3–5. Under this protocol, TRUA beats answer-only DAT and Vanilla FT on every seed (one Vanilla FT seed collapses to all-True )while staying within 0.8 pp of matched content. 
+
+4.6 Reference Alignment, Interventions, and Cost 
+
+Transition regularization aligns unit selection far above chance and answer-only baselines (Appendix G). Across benchmarks, DeBERTa-v3 TRUA gains 35 .0–67 .2 pp over a uniform selector and 32 .8–64 .5 pp over answer-only DAT, with comparable gains on ModernBERT. By contrast, a premise-deletion intervention on ProofWriter does not separate architectures (Appendix G): TRUA, matched content, and Vanilla FT all predict 
+
+Unknown on roughly 91% of decisive deletions and pass both edits at nearly identical rates ( ≈ 89% ). Overhead is modest relative to matched unit attention. On CLUTRR, single-layer TRUA adds 0.8% parameters, 7.4% 
+
+training time, and 1.1% test time over content attention, with 
+
+10 .75 vs. 10 .72 GiB peak memory. On proposition tasks, it uses fewer parameters than two-layer DAT at similar speed. 
+
+# 5 Discussion and Limitations 
+
+Our controlled comparisons resolve the dilemma raised in the introduction and locate where TRUA’s gains originate. Length transfer, distractor stability, and selection alignment stem primarily from grounding text into reasoning units and regularizing a goal-conditioned transition distribution, and these gains transfer across single-layer TRUA and two-layer DAT cores. On entity paths, path and edge losses both aid accuracy, while transition regularization aligns selection and extends directly to unordered evidence. When answer accu-racy is close across cores, complete-support coverage still distinguishes how architectures assemble multi-premise evi-dence. Three boundaries qualify these results. First, TRUA re-lies on a task adapter and metadata-derived training labels; ambiguous units and automatic unit discovery remain open. Second, our selection metrics measure behavioral alignment and premise retrieval rather than causal reliance or formal proof validity. Third, our benchmarks are controlled logi-cal tasks, and dense unit attention scales quadratically in N ;sparse selection and open-domain reading remain open. 
+
+# 6 Conclusion 
+
+We introduced TRUA, a framework that formulates multi-step selection over text as a goal-conditioned transition dis-tribution over text-grounded units, regularized by ordered paths or unordered evidence sets under a single objective. Across four encoders and three benchmarks, TRUA improves length generalization on CLUTRR and aligns intermediate selection with reference transitions or evidence. Controlled studies show that these gains transfer across attention cores, persist under 10% intermediate labeling and irrelevant dis-tractors, and improve complete-premise retrieval on deep proofs over matched content attention. These results are con-sistent with reduced reliance on reasoning shortcuts and es-tablish goal-conditioned transition regularization as a practi-cal route toward evidence-grounded reasoning directly over text. 7Acknowledgments 
+
+This work was supported by the Zhongguancun Academy (Nos. C20250504 and XTS0006), the National Natural Sci-ence Foundation of China (No. 62606049), and the Ministry of Science and Technology of China (No. 2026ZD0127901). This work was also supported by JST CREST Grant Num-ber JPMJCR22D3 and JSPS KAKENHI Grant Number JP25K03190. 
+
+# References 
+
+Altabaa, A.; and Lafferty, J. 2025. Disentangling and Inte-grating Relational and Sensory Information in Transformer Architectures. In Proceedings of ICML .Altabaa, A.; Webb, T. W.; Cohen, J. D.; and Lafferty, J. 2024. Abstractors and Relational Cross-Attention: An Inductive Bias for Explicit Relational Reasoning in Transformers. In 
+
+Proceedings of ICLR .Bergen, L.; O’Donnell, T. J.; and Bahdanau, D. 2021. Sys-tematic Generalization with Edge Transformers. In Advances in Neural Information Processing Systems .Bhuiya, N.; Schlegel, V.; and Winkler, S. 2024. Seemingly Plausible Distractors in Multi-Hop Reasoning: Are Large Language Models Attentive Readers? In Proceedings of EMNLP , 2514–2528. Brown, T. B.; Mann, B.; Ryder, N.; Subbiah, M.; Kaplan, J.; Dhariwal, P.; Neelakantan, A.; Shyam, P.; Sastry, G.; Askell, A.; Agarwal, S.; Herbert-Voss, A.; Krueger, G.; Henighan, T.; Child, R.; Ramesh, A.; Ziegler, D. M.; Wu, J.; Winter, C.; Hesse, C.; Chen, M.; Sigler, E.; Litwin, M.; Gray, S.; Chess, B.; Clark, J.; Berner, C.; McCandlish, S.; Radford, A.; Sutskever, I.; and Amodei, D. 2020. Language Models are Few-Shot Learners. In Advances in Neural Information Processing Systems , volume 33, 1877–1901. Chen, Z.; Weiss, G.; Mitchell, E.; Celikyilmaz, A.; and Bosselut, A. 2023. RECKONING: Reasoning through Dy-namic Knowledge Encoding. In Advances in Neural Infor-mation Processing Systems , volume 36. Clark, P.; Tafjord, O.; and Richardson, K. 2020. Transformers as Soft Reasoners over Language. In Proceedings of the Twenty-Ninth International Joint Conference on Artificial Intelligence .Devlin, J.; Chang, M.-W.; Lee, K.; and Toutanova, K. 2019. BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. In Proceedings of NAACL-HLT .Dziri, N.; Lu, X.; Sclar, M.; Li, X. L.; Jiang, L.; Lin, B. Y.; Welleck, S.; West, P.; Bhagavatula, C.; Le Bras, R.; Hwang, J. D.; Sanyal, S.; Ren, X.; Ettinger, A.; Harchaoui, Z.; and Choi, Y. 2023. Faith and Fate: Limits of Transformers on Compositionality. In Advances in Neural Information Pro-cessing Systems , volume 36. Feng, J.; Xu, R.; Hao, J.; Sharma, H.; Shen, Y.; Zhao, D.; and Chen, W. 2024. Language Models Can Be Deductive Solvers. In Findings of NAACL , 4026–4042. Geirhos, R.; Jacobsen, J.-H.; Michaelis, C.; Zemel, R.; Bren-del, W.; Bethge, M.; and Wichmann, F. A. 2020. Shortcut Learning in Deep Neural Networks. Nature Machine Intelli-gence , 2: 665–673. Gontier, N.; Reddy, S.; and Pal, C. 2022. Does Entity Abstrac-tion Help Generative Transformers Reason? Transactions on Machine Learning Research .Google DeepMind. 2026. Gemini 3.1 Pro Model Card. Gururangan, S.; Swayamdipta, S.; Levy, O.; Schwartz, R.; Bowman, S. R.; and Smith, N. A. 2018. Annotation Arti-facts in Natural Language Inference Data. In Proceedings of NAACL-HLT , 107–112. Han, H.; Xie, Y.; Liu, H.; Tang, X.; Nag, S.; Headden, W.; Li, Y.; Luo, C.; Ji, S.; He, Q.; and Tang, J. 2025. Reasoning with Graphs: Structuring Implicit Knowledge to Enhance LLMs Reasoning. In Findings of ACL , 25698–25714. He, P.; Gao, J.; and Chen, W. 2023. DeBERTaV3: Im-proving DeBERTa Using ELECTRA-Style Pre-Training with Gradient-Disentangled Embedding Sharing. In Proceedings of ICLR .Ho, X.; Meissner, J. M.; Sugawara, S.; and Aizawa, A. 2022. A Survey on Measuring and Mitigating Reasoning Shortcuts in Machine Reading Comprehension. arXiv:2209.01824. Hudson, D. A.; and Manning, C. D. 2018. Compositional Attention Networks for Machine Reasoning. In Proceedings of ICLR .Jain, S.; and Wallace, B. C. 2019. Attention is not Explana-tion. In Proceedings of NAACL-HLT .Jia, R.; and Liang, P. 2017. Adversarial Examples for Eval-uating Reading Comprehension Systems. In Proceedings of EMNLP , 2021–2031. Jiang, Y.; and Bansal, M. 2019. Avoiding Reasoning Short-cuts: Adversarial Evaluation, Training, and Model Develop-ment for Multi-Hop QA. In Proceedings of ACL , 2726–2736. Keysers, D.; Schärli, N.; Scales, N.; Buisman, H.; Furrer, D.; Kashubin, S.; Momchev, N.; Sinopalnikov, D.; Stafiniak, L.; Tihon, T.; Tsarkov, D.; Wang, X.; van Zee, M.; and Bous-quet, O. 2020. Measuring Compositional Generalization: A Comprehensive Method on Realistic Data. In Proceedings of ICLR .Khalid, I.; Nourollah, A. M.; and Schockaert, S. 2025. Large Language and Reasoning Models Are Shallow Disjunctive Reasoners. In Proceedings of ACL , 8843–8869. Khalid, I.; and Schockaert, S. 2025. Systematic Relational Reasoning with Epistemic Graph Neural Networks. In Pro-ceedings of ICLR .Kipf, T. N.; and Welling, M. 2017. Semi-Supervised Classi-fication with Graph Convolutional Networks. In Proceedings of ICLR .Lake, B. M.; and Baroni, M. 2018. Generalization without Systematicity: On the Compositional Skills of Sequence-to-Sequence Recurrent Networks. In Proceedings of ICML .Liu, Y.; Ott, M.; Goyal, N.; Du, J.; Joshi, M.; Chen, D.; Levy, O.; Lewis, M.; Zettlemoyer, L.; and Stoyanov, V. 2019. RoBERTa: A Robustly Optimized BERT Pretraining Ap-proach. arXiv:1907.11692. Liu, Z.; Shao, W.; E., S.; and Cao, X. 2026. CREST: A Causal Framework for Mitigating Shortcut Learning in Lan-guage Models through Counterfactual Reasoning. Informa-tion Processing & Management , 63(2): 104418. 8Lu, S.; Liu, B.; Mills, K. G.; Jui, S.; and Niu, D. 2022. R5: Rule Discovery with Reinforced and Recurrent Relational Reasoning. In Proceedings of ICLR .Marconato, E.; Teso, S.; Vergari, A.; and Passerini, A. 2023. Not All Neuro-Symbolic Concepts Are Created Equal: Anal-ysis and Mitigation of Reasoning Shortcuts. In Advances in Neural Information Processing Systems , volume 36. Mi, H.; Wang, Z.; and Ittycheriah, A. 2016. Supervised Attentions for Neural Machine Translation. In Proceedings of EMNLP .Minervini, P.; Riedel, S.; Stenetorp, P.; Grefenstette, E.; and Rocktäschel, T. 2020. Learning Reasoning Strategies in End-to-End Differentiable Proving. In Proceedings of ICML ,volume 119, 6938–6949. Niven, T.; and Kao, H.-Y. 2019. Probing Neural Network Comprehension of Natural Language Arguments. In Pro-ceedings of ACL , 4658–4664. OpenAI. 2025. Update to GPT-5 System Card: GPT-5.2. Parmar, M.; Patel, N.; Varshney, N.; Nakamura, M.; Luo, M.; Mashetty, S.; Mitra, A.; and Baral, C. 2024. LogicBench: Towards Systematic Evaluation of Logical Reasoning Ability of Large Language Models. In Proceedings of ACL , 13679– 13707. Qu, H.; Cao, Y.; Gao, J.; Ding, L.; and Xu, R. 2022. Inter-pretable Proof Generation via Iterative Backward Reasoning. In Proceedings of NAACL-HLT , 2968–2981. Richardson, K.; Tamari, R.; Sultan, O.; Tsarfaty, R.; Shahaf, D.; and Sabharwal, A. 2022. Breakpoint Transformers for Modeling and Tracking Intermediate Beliefs. In Proceedings of EMNLP .Rocktäschel, T.; and Riedel, S. 2017. End-to-End Differen-tiable Proving. In Advances in Neural Information Process-ing Systems .Sanyal, S.; Singh, H.; and Ren, X. 2022. FaiRR: Faithful and Robust Deductive Reasoning over Natural Language. In 
+
+Proceedings of ACL , 1075–1093. Saparov, A.; Pang, R. Y.; Padmakumar, V.; Joshi, N.; Kazemi, S. M.; Kim, N.; and He, H. 2023. Testing the General Deduc-tive Reasoning Capacity of Large Language Models Using OOD Examples. In Advances in Neural Information Pro-cessing Systems .Sinha, K.; Sodhani, S.; Dong, J.; Pineau, J.; and Hamil-ton, W. L. 2019. CLUTRR: A Diagnostic Benchmark for Inductive Reasoning from Text. In Proceedings of EMNLP-IJCNLP .Sun, Z.; Ding, X.; Du, L.; Cai, B.; Gao, J.; Liu, T.; and Qin, B. 2024. Towards Generalizable and Faithful Logic Reasoning over Natural Language via Resolution Refutation. In Proceedings of LREC-COLING , 16527–16538. Tafjord, O.; Dalvi, B.; and Clark, P. 2021. ProofWriter: Generating Implications, Proofs, and Abductive Statements over Natural Language. In Findings of ACL-IJCNLP , 3621– 3634. Takemura, A.; Inoue, K.; and Nishino, M. 2026. Constraint-Based Analysis of Reasoning Shortcuts in Neurosymbolic Learning. In Proceedings of the International Conference on Principles of Knowledge Representation and Reasoning ,1132–1142. Turpin, M.; Michael, J.; Perez, E.; and Bowman, S. R. 2023. Language Models Don’t Always Say What They Think: Un-faithful Explanations in Chain-of-Thought Prompting. In 
+
+Advances in Neural Information Processing Systems , vol-ume 36. Vaswani, A.; Shazeer, N.; Parmar, N.; Uszkoreit, J.; Jones, L.; Gomez, A. N.; Kaiser, Ł.; and Polosukhin, I. 2017. At-tention Is All You Need. In Advances in Neural Information Processing Systems .Veličković, P.; Cucurull, G.; Casanova, A.; Romero, A.; Liò, P.; and Bengio, Y. 2018. Graph Attention Networks. In 
+
+Proceedings of ICLR .Wang, S.; Zhao, E.; and Ren, X. 2025. Stepwise Informative-ness Search for Improving LLM Reasoning. In Proceedings of EMNLP , 25280–25298. Warner, B.; Chaffin, A.; Clavié, B.; Weller, O.; Hallström, O.; Taghadouini, S.; Gallagher, A.; Biswas, R.; Ladhak, F.; Aarsen, T.; Adams, G. T.; Howard, J.; and Poli, I. 2025. Smarter, Better, Faster, Longer: A Modern Bidirectional En-coder for Fast, Memory Efficient, and Long Context Fine-tuning and Inference. In Proceedings of ACL , 2526–2547. Wei, J.; Wang, X.; Schuurmans, D.; Bosma, M.; Xia, F.; Chi, E.; Le, Q. V.; and Zhou, D. 2022. Chain-of-Thought Prompting Elicits Reasoning in Large Language Models. In 
+
+Advances in Neural Information Processing Systems .Wiegreffe, S.; and Pinter, Y. 2019. Attention is not not Explanation. In Proceedings of EMNLP-IJCNLP , 11–20. Wu, Y.; Han, X.; Song, W.; Cheng, M.; and Li, F. 2024. MindMap: Constructing Evidence Chains for Multi-Step Reasoning in Large Language Models. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 38, 19270–19278. Yang, K.; Deng, J.; and Chen, D. 2022. Generating Natural Language Proofs with Verifier-Guided Search. In Proceed-ings of EMNLP , 89–105. Yang, S.; Kassner, N.; Gribovskaya, E.; Riedel, S.; and Geva, M. 2025. Do Large Language Models Perform Latent Multi-Hop Reasoning without Exploiting Shortcuts? In Findings of ACL , 3971–3992. Yang, Z.; Qi, P.; Zhang, S.; Bengio, Y.; Cohen, W. W.; Salakhutdinov, R.; and Manning, C. D. 2018. HotpotQA: A Dataset for Diverse, Explainable Multi-Hop Question An-swering. In Proceedings of EMNLP .9A Task Adapters and Prediction Heads 
+
+The shared unit-attention core operates on unit states U , a binary validity mask M , and a goal vector g in a single parallel layer without iterative hop stacking. Each adapter supplies task semantics: how text is grounded into units, how g and M are constructed, which rows and targets re-ceive supervision, and how answer logits are read out. In all experiments, M removes only padding and adapter-invalid pairs, including excluding the proposition query anchor as a sentence-readout destination. All valid entity pairs, including self-pairs, are kept, and M encodes no story edges, proofs, or reasoning structure. 
+
+Entity adapter. For CLUTRR, the encoder jointly repre-sents the story and relation query. For each entity, the adapter locates its first textual occurrence in the story and averages the subword token states overlapping that character span. The query supplies source- and destination-entity indices, and the destination unit defines the goal vector g. Atten-tion scores every valid source–destination pair (including self-pairs); transition supervision is applied only to nonfi-nal path-source rows. The answer head sums logits from the global first-token representation and from updated endpoint features [u′
+
+> sub
+
+; u′
+
+> obj
+
+; u′ 
+
+> sub
+
+⊙ u′
+
+> obj
+
+]. One shortest valid path between query endpoints is derived deterministically from released story-edge metadata; consecutive path units define transition targets and their relation labels define optional edge targets. Story graphs are never supplied as model inputs. 
+
+Proposition adapter. For ProofWriter and RuleTaker, each candidate context sentence is encoded separately into a proposition unit via its first-token state and a linear pro-jection. The separately encoded query supplies g and a query anchor unit prepended before the sentence units. Its row in 
+
+As provides normalized selection weights over valid candi-date sentences (excluding the anchor itself). The answer head pools all valid updated sentence units using these weights, concatenates the pooled vector with a global context–query representation, and passes the result to a classification MLP. Reference evidence sets are extracted deterministically from official proof or failure-trace strings (including 7,699 failed-trace training examples for False RuleTaker questions) and are used solely as optional training targets. Figure 5 summarizes how the two benchmark-specific adapters instantiate the shared interface. 
+
+# B Supervision Targets, Objectives, and Core Controls 
+
+Let As denote the masked, row-normalized selection matrix. For an adapter-derived reference path τ = ( r0, . . . , r T ), the entity-path instance of Lsel is 
+
+Ltrans = − 1
+
+T 
+
+> T−1
+
+X
+
+> t=0
+
+log Asrt,r t+1 .
+
+When relation labels ℓ0, . . . , ℓ T −1 are available, a separate classifier predicts each relation from [u′ 
+
+> rt
+
+; u′ 
+
+> rt+1
+
+; u′ 
+
+> rt
+
+⊙u′ 
+
+> rt+1
+
+]
+
+with mean cross-entropy Ledge . On CLUTRR, all controlled models (Vanilla FT, answer-only DAT, matched content, and TRUA) train with an original-plus-renamed entity-view an-swer loss: 
+
+Lent ans = 12
+
+CE( z, y ) + CE( ez, y ),
+
+where z and ez are logits for the original and entity-renamed views. The full entity-path objective is Lent =
+
+Lent ans + λtrans Ltrans + λedge Ledge with (λtrans , λ edge ) = (λsel , λ edge ) = (1 , 1) in the full model (auxiliary losses com-puted on the original view). For a proposition example with nonempty reference evi-dence set E, the proposition instance of Lsel is 
+
+Lev = − 1
+
+|E|
+
+X
+
+> j∈E
+
+log As 
+
+> anc ,j
+
+,
+
+and examples with empty E contribute zero. Proposition models optimize Lprop = CE( z, y ) + λev Lev with λev =
+
+λsel = 1 .
+
+Matched DAT and content controls. The DAT core used in both answer-only and matched controls is a two-layer Dual Attention Transformer (Altabaa and Lafferty 2025), where each layer contains dual attention (4 self-attention heads and 4 relational-attention heads), residual connections, Layer-Norm, and a 768 → 1536 → 768 GELU FFN. To supervise or evaluate unit selection on DAT, we average the 4 self-attention heads and 4 relational-attention heads from the final (second) layer, take their equal-weight mean, apply clamped log-probabilities under M , and row-normalize via softmax. Both Ltrans (or Lev ) and Transition@1 (or Evidence@1) evaluate this exact same distribution. On CLUTRR, answer-only DAT injects query information through projected end-point features rather than TRUA’s destination-entity goal vector. On ProofWriter, matched DAT retains the identi-cal sentence adapter, query anchor, readout pooling, and 
+
+λsel = 1 while adding projected query features internally to unit states. Because swapping the core replaces a single-layer TRUA core with a two-layer FFN-equipped DAT core, these controls compare full core architectures instead of isolating a single branch. 
+
+# C Computational Complexity 
+
+Let N be the number of grounded units, d the hidden dimension, and R the number of latent interaction chan-nels. Separate from the pretrained encoder, linear projec-tions cost O(N d 2), the pairwise interaction MLP costs 
+
+O(N 2(d2 + dR )) , and value modulation plus weighted aggregation cost O(N 2(Rd + d)) , giving dominant time complexity O(N d 2 + N 2(d2 + Rd )) , activation memory 
+
+O(N 2(d + R) + N d ), and O(d2 + Rd ) core parameters. Ordinary content unit attention costs O(N d 2 + N 2d); the additional factor stems from pairwise latent-channel infer-ence over N compressed units. 
+
+# D Dataset and Split Details 
+
+Table 7 summarizes all primary and diagnostic evaluation splits. On CLUTRR, we use the official data_089907f8 
+
+configuration ( gen_train23_test2to10 ; 10,094 train rows at lengths 2–3; 1,146 test rows at lengths 2–10, of 10 Figure 5: The two benchmark-specific adapter instantiations sharing the single-layer unit-attention core. Solid arrows show forward computation; lower notes indicate optional metadata-derived training targets (never model inputs). which 1,003 are held-out lengths 4–10). Checkpoint se-lection uses 903 held-out (lengths 4–10) examples from 1,045 deduplicated examples in the independently generated 
+
+data_db9b8f04 configuration, with zero content overlap against train or test. Official task length and derived shortest-path length match on all training examples but differ on 433 of 1,146 test examples. We report official task length as the primary grouping and also verify derived path lengths 4–10 (838 test examples: DeBERTa-v3 TRUA 61 .77% vs. Vanilla FT 51 .59% ). For robustness, we evaluate clean-trained mod-els on CLUTRR’s official distractor suites (lengths 2–3: clean 146, supporting 139, irrelevant 138, disconnected 138 exam-ples; distinct populations across conditions). For label effi-ciency, we retain path and edge supervision on random 10% 
+
+(1,009 rows) or 30% (3,028 rows) subsets of training stories while keeping answer labels and entity-unit grounding on all rows. ProofWriter V2020.12.3 OWA is three-way ( False ,
+
+True , Unknown ), trained on depths 0–2 (209,598 train / 30,352 dev) and tested on depth-3 (20,346) and depth-5 (20,030). Complete-support@k is evaluated on all 8,498 
+
+True /False test examples across 2,353 contexts whose actual proof depths lie in 3–5. These examples have 4–25 candidate sentences (median 18) and minimum reference support sizes of 3–11 (median 5), covering 11,675 refer-ence proofs of size 3–12. Premise-deletion interventions use 2,491 logically verified pairs across 1,551 contexts, deleting one decisive premise (turning the gold label to Unknown )and one irrelevant premise. RuleTaker V2020.2.5.0 is binary, trained on question depth (QDep) 1–2 (63,796 train) and tested on QDep 1–5 (44,091 total; QDep 3/4/5 = 5,575/2,245/2,025, pooled 9,845). We evaluate two checkpoint-selection protocols: (i) the origi-nal seen-depth development split (9,091 QDep 1–2 exam-ples) and (ii) an independent, theory-disjoint QDep 3–5 development split aligned with CLUTRR’s held-out selec-tion protocol. Separately, the external GFaiR comparison uses the three-way ruletaker_3ext_sat benchmark (89,918 train / 13,286 dev / 25,785 test; zero context overlap; 
+
+False /True /Unknown test counts 7,181/7,181/11,423) and is not comparable to the binary RuleTaker depth-extrapolation split. 
+
+# E Training and Compute Details 
+
+Table 8 lists the training hyperparameters. All controlled runs use seeds 0, 1, and 42 (model init seed s, data-order seed 
+
+s + 271 ,828 , optimization seed s + 314 ,159 ) and 10 epochs with development-only selection (earlier epoch breaks ex-act ties). On CLUTRR, selection uses pooled accuracy on lengths 4–10 of data_db9b8f04 (without Transition@1 tie-breaking). On ProofWriter and RuleTaker, selection ranks by development answer accuracy, breaking exact ties by Ev-idence@1. All runs prohibit input truncation; zero trunca-tions were recorded. Experiments ran on NVIDIA A100-SXM4-80GB GPUs under Ubuntu 22.04.5 LTS, Python 3.10.12, PyTorch 2.9.1+cu128, and Transformers 4.57.4. Code, configurations, and reproduction scripts are available at https://github.com/JavisOS/TRUA-AAAI27. 11 Dataset Split used Evaluation signal Role in the paper CLUTRR (main) 10,094 train (L2–3); 1,045 indep. dev (903 at L4–10); 1,146 test (L2–10) Accuracy by task length; Transition@1 on derived paths Length extrapolation, core ×supervision 2×2, partial labels CLUTRR (distractors) Official L2–3 clean, supporting, irrelevant, disconnected (146/139/138/138 ex.) Answer accuracy (clean-trained models) Behavioral robustness to irrelevant and disconnected facts ProofWriter OWA 209,598 train / 30,352 dev (D0–2); 20,346 D3 and 20,030 D5 test Three-way accuracy; Evidence@1; CS@k (8,498 deep T/F ex.) Held-out depth config., complete-support coverage, deletion test RuleTaker (binary) 63,796 train (QDep 1–2); 9,091 seen-depth or indep. QDep 3–5 dev; 44,091 test Binary accuracy (QDep 1–5, pooled 3–5) and Evidence@1 Dual model-selection evaluation across depths 1–5 GFaiR split (3-way) ruletaker_3ext_sat : 89,918 train / 13,286 dev / 25,785 test Three-way accuracy; Evidence@1 (14,039 annotated ex.) Matched in-distribution external comparison vs. GFaiR 
+
+Table 7: Dataset, split, and evaluation summary. Transition@1, Evidence@1, and Complete-support@k (CS@k) measure behavioral selection alignment and premise coverage rather than proof validity. 
+
+Setting Entity-path experiments Proposition experiments Backbones bert-base-uncased ; roberta-base ;
+
+deberta-v3-base ; ModernBERT-base 
+
+Same four base encoders (full fine-tuning) Training views Original + consistent entity-renamed view (all models) Original context–query example Optimizer AdamW, β = (0 .9, 0.999) , ϵ = 10 −8, wd 0.01 AdamW, β = (0 .9, 0.999) , ϵ = 10 −8, wd 10 −4
+
+Epochs; lr; batch 10; constant 2 × 10 −5; train/eval 16/32 10; constant 2 × 10 −5; train/eval 16/16 Limits Max 512 tokens; all grounded entities; dense pairs Max 512 tokens; ≤ 32 sentences (96 tok/sent, 64 tok/query) Channels; dropout; λ R = 21 ; dropout 0.1; (λtrans , λ edge ) = (1 , 1) R = 8 ; dropout 0.1; λev = 1 
+
+Model selection Indep. dev pooled Acc on L4–10 (earliest epoch tie-break) Official or indep. QDep 3–5 dev Acc (E@1 tie-break) Random seeds 0, 1, 42 0, 1, 42 
+
+Table 8: Training and model-selection settings for controlled experiments. 
+
+# F External-System Evaluations 
+
+Table 9 documents all external comparisons reported in the main text. Systems are ranked only when verified to use identical test examples and label definitions: 
+
+• CLUTRR (matched vs. CREST-style) : We reran CREST-style (Liu et al. 2026) with DeBERTa-v3-base on train lengths 2–3 under the identical 1,146-example test set, 21-class schema, and data_db9b8f04 L4– 10 dev-selection rule (selected epochs 8/10/9). TRUA (main train 2–3 run) beats CREST-style on ev-ery seed: overall +7 .07 /+2 .79 /+3 .32 pp, held-out 4–10 +10 .67 /+4 .69 /+5 .38 pp, and lengths 6–10 
+
++12 .83 /+4 .85 /+5 .95 pp. Table 10 reports per-length ac-curacy from length 2 through 10 (including seen lengths 2–3, where CREST-style scores 94 .64 ±2.02% vs. TRUA 
+
+81 .35 ± 3.52% ). 
+
+• ProofWriter OWA D3 (matched vs. LoGiPT) : We evaluated official two-stage LoGiPT (Feng et al. 2024) with CodeLlama-13B-Instruct (trained on D0–3) on all 20,346 three-way D3 examples. It achieves 17,735/20,346 (87 .17% ) with a 100% parse rate and zero truncations, after a sanity check reproducing 81 .5% on LoGiPT’s 600-example benchmark (vs. 81 .67% reported for In-struct). Both TRUA ( 89 .7–96 .0% ) and Vanilla FT ( 88 .9–
+
+94 .4% ) exceed LoGiPT-Instruct, reflecting fine-tuned en-coder strength rather than a core-specific advantage. 
+
+• GFaiR split (matched 3-way) : Because authors did not release GFaiR weights, we trained the offi-cial GFaiR pipeline locally on the 25,785-example 
+
+ruletaker_3ext_sat split (23 ,613 /25 ,785 =91 .58% answer, 90 .86% full-proof). We also in-clude the GFaiR paper’s score on the same split (98 .1% answer, 98 .0% full-proof; Sun et al. 2024). Three-seed three-way DeBERTa-v3 TRUA reaches 
+
+99 .44 /99 .04 /99 .29% (mean 99 .26 ± 0.20% ; class means 
+
+False /True /Unknown : 99 .79 /99 .91 /98 .52% ; Evi-dence@1 85 .16 ± 1.58% over 14,039 annotated exam-ples; selected epochs 10/9/9). Because standard encoders already near ceiling on this in-distribution split (e.g., RoBERTa 98 .9% in Sun et al. 2024), this comparison confirms parity at ceiling. 
+
+• Contextual references : FaiRR (Sanyal, Singh, and Ren 2022) uses a locally trained official pipeline checkpoint covering D0–3 on the 20,346 D3 OWA test set ( 98 .4% 
+
+12 answer, 97 .2% proof). IBR (Qu et al. 2022) is evaluated on RuleTaker original depth-5 (20,181 examples; 99 .4% 
+
+answer, 93 .7% full-proof). NLProofS (Yang, Deng, and Chen 2022) values ( 99 .29% answer, 99 .20% proof) rescore author-released predictions on ProofWriter OWA depth-3ext (26,370 examples, calibrated on dev only). 
+
+# G Full Results, Diagnostics, and Interventions 
+
+Tables 12 and 13 expand the main controlled matrix with three-seed sample SDs and matched content controls, in-cluding both BERT/ProofWriter training batches explicitly (original batch and retrained supervision-matched batch with Vanilla FT, matched content, TRUA, and matched DAT). Figures 6 and 8 and Table 14 detail the CLUTRR objec-tive decomposition, ProofWriter DeBERTa-v3 profiles, and uniform-selector baselines. 
+
+RuleTaker dual model-selection protocols. Figure 7 and Table 11 report DeBERTa-v3 RuleTaker accuracy across QDep 1–5 under both model-selection protocols (training always on QDep 1–2). Under seen-depth QDep 1–2 dev selection, TRUA and unanchored content drop sharply at QDep 3–5 ( 64 .2/45 .6/37 .5% for TRUA). Under indepen-dent, theory-disjoint QDep 3–5 dev selection, TRUA reaches 
+
+88 .39 ±3.93% pooled over the 9,845 QDep 3–5 examples. On every seed, it beats both answer-only DAT ( 83 .87 ± 4.04% ;paired seed differences +3 .92 /+4 .45 /+5 .19 pp) and Vanilla FT ( 73 .95 ± 20 .48% , where seed 1 collapses to all-True ;paired differences +6 .28 /+33 .61 /+3 .41 pp). On this same pooled metric, matched content reaches 89 .13 ± 3.78% 
+
+(−0.60 /−0.90 /−0.74 pp vs. TRUA). 
+
+Premise-deletion intervention diagnostic. Table 15 re-ports the BERT/ProofWriter premise-deletion diagnostic on 2,491 logically verified pairs (1,551 contexts). On each pair, deleting one decisive premise changes the gold label to 
+
+Unknown , whereas deleting one irrelevant premise pre-serves the original label. Across shared-correct subsets, both pairs of models pass both edits at nearly identical rates, and all models predict Unknown on ≈ 91% of decisive dele-tions; this intervention does not differentiate architectures. 
+
+Class-wise ProofWriter breakdown and computational cost. Table 16 breaks down DeBERTa-v3 ProofWriter ac-curacy by label class at D3 and D5. All three methods reach near-ceiling accuracy on Unknown (≥ 99 .3% ) and perform closely on True and False , confirming that the small over-all accuracy gap is uniform across classes rather than driven by class collapse. Table 17 summarizes parameter counts, training and test wall-clock times, throughput, and peak GPU memory across all benchmarks and cores, showing that the single-layer TRUA core adds minimal overhead over matched content and uses fewer parameters than two-layer DAT. 13 Dataset System Implementation, training, and test population Recorded metrics CLUTRR CREST-style (Liu et al. 2026) DeBERTa-v3 rerun, train L2–3 (orig./renamed/reversed views), same L4–10 dev rule, 1,146 test ex. (seeds 0/1/42) Overall, H4–10, L6–10, per-length CLUTRR TRUA DeBERTa-v3 main run, train L2–3, identical 1,146 test ex. and dev rule (seeds 0/1/42) Overall, H4–10, L6–10, per-length CLUTRR Edge Transf.; RAT (Bergen, O’Donnell, and Bahdanau 2021) Released implementations using structured story edges (context; unranked) Overall and L6–10 accuracy CLUTRR GPT-5.2; Gemini 3.1 Pro Zero-shot API, temp. 0, raw text, 1,146 test ex. (800 / 918 correct; context) Overall and L6–10 accuracy ProofWriter D3 LoGiPT (Feng et al. 2024) Official two-stage CodeLlama-13B-Instruct, train D0–3, all 20,346 3-way D3 ex. (100% parsed) Three-way answer accuracy ProofWriter D3 TRUA; FaiRR (Sanyal, Singh, and Ren 2022) TRUA RoBERTa (train D0–2, 3 seeds); FaiRR local official pipeline (train D0–3; context) Answer (and FaiRR proof) accuracy GFaiR split GFaiR (Sun et al. 2024); TRUA Official 25,785-ex. 3-way ruletaker_3ext_sat ;GFaiR local checkpoint + paper-reported; TRUA DeBERTa-v3 (3 seeds) Three-way answer (and GFaiR proof) Distinct splits IBR (Qu et al. 2022); NLProofS (Yang, Deng, and Chen 2022) Context: IBR on RuleTaker orig. D5 (20,181 ex.); NLProofS author preds. on OWA D3ext (26,370 ex.) Answer and proof accuracy 
+
+Table 9: Implementation, training scope, and test-population provenance for external comparisons in the main text. 
+
+Method (DeBERTa-v3, train 2–3) 
+
+T 2 T 3 T 4 T 5 T 6 T 7 T 8 T 9 T 10 CREST-style (matched rerun) 
+
+.991 ±.015 .930 ±.031 .786 ±.020 .730 ±.051 .576 ±.080 .500 ±.049 .438 ±.073 .538 ±.063 .473 ±.043 
+
+TRUA (main experiment) 
+
+.956 ±.040 .762 ±.034 .849 ±.026 .770 ±.015 .704 ±.051 .602 ±.040 .544 ±.030 .597 ±.017 .465 ±.041 
+
+Table 10: Per-length CLUTRR accuracy (official task lengths T = 2 –10 ; three-seed mean ±SD) comparing backbone- and protocol-matched CREST-style against main TRUA. Both train on lengths 2–3 and select checkpoints on data_db9b8f04 
+
+L4–10. 
+
+Selection protocol Method (DeBERTa-v3) QDep 1 QDep 2 QDep 3 QDep 4 QDep 5 Pooled 3–5 / All Seen-depth dev Vanilla FT .840 ±.262 .825 ±.273 .753 ±.227 .627 ±.144 .525 ±.110 .677 ±.173 / .800 
+
+(QDep 1–2) DAT (ans.-only) .711 ±.244 .777 ±.178 .748 ±.048 .677 ±.127 .701 ±.235 .722 ±.050 / .729 
+
+Content (unanchored) .992 ±.003 .986 ±.002 .842 ±.046 .536 ±.085 .396 ±.070 .681 ±.059 / .921 
+
+TRUA .993 ±.001 .979 ±.006 .642 ±.105 .456 ±.150 .375 ±.151 .545 ±.123 / .889 
+
+Indep. deep dev Vanilla FT ∗ .815 ±.241 .775 ±.231 .749 ±.213 .727 ±.194 .728 ±.200 .740 ±.205 / .788 
+
+(QDep 3–5) DAT (ans.-only) .904 ±.108 .886 ±.088 .865 ±.057 .818 ±.041 .789 ±.060 .839 ±.040 / .885 
+
+Matched content .979 ±.011 .952 ±.026 .930 ±.015 .860 ±.071 .819 ±.138 .891 ±.038 / .953 
+
+TRUA .979 ±.003 .937 ±.035 .905 ±.035 .860 ±.059 .853 ±.036 .884 ±.039 / .948 
+
+Table 11: RuleTaker DeBERTa-v3 per-depth accuracy under both model-selection protocols (three-seed mean ±SD; test counts QDep 3/4/5 = 5,575/2,245/2,025, pooled 9,845, overall 44,091). ∗Under QDep 3–5 dev selection, Vanilla FT seed 1 predicts 
+
+True on all test items (retained in mean/SD); TRUA beats both Vanilla FT and answer-only DAT on pooled 3–5 for every seed. 14 (a) Objective decomposition       
+
+> add transition regularization add edge supervision
+> 0.10.20.30.40.50.58 0.60.62 0.64 0.66 0.68
+> Answer only Answer + transition Answer + edge TRUA
+> Transition@1 Held-out 4–10 accuracy
+
+(b) Seed-paired gains over answer-only        
+
+> Seeds: 0142 three-seed mean
+> Overall Held-out 4–10 Transition@1 00.10.20.3
+> +0.058 +0.065 +0.302
+> TRUA  − answer only
+
+Figure 6: Transition regularization specifically drives Transition@1 alignment while path and edge losses overlap on held-out CLUTRR accuracy (DeBERTa-v3, three-seed runs). (a) Objective decomposition across held-out 4–10 accuracy and Transition@1. (b) Seed-paired gains of full TRUA over answer-only unit attention (open diamonds: three-seed means). 
+
+Figure 7: Independent held-out depth selection lifts TRUA and matched content sharply on RuleTaker QDep 3–5 while exposing seed instability in Vanilla FT (DeBERTa-v3, trained on QDep 1–2; shading: three-seed sample SD). (a) Seen-depth dev selection (QDep 1–2 dev; content control is unanchored). (b) Independent theory-disjoint QDep 3–5 dev selection (content control is matched and query-anchored; Vanilla FT seed 1 collapses to all-True ). 
+
+(a) CLUTRR objectives by length (b) ProofWriter DeBERTa-v3 (c) Selection vs. uniform 
+
+Figure 8: Additional DeBERTa-v3 diagnostics (three-seed means and sample SD). (a) CLUTRR objective variants across official task lengths. (b) ProofWriter accuracy and Evidence@1 across D3/D5. (c) Reference-aligned selection compared with answer-only DAT and a per-example uniform selector over valid destinations. 15 Backbone Method Overall accuracy Held-out 4–10 Transition@1 BERT Vanilla FT .348 ±.025 .266 ±.030 –BERT Matched content .403 ±.019 .343 ±.021 .481 ±.010 
+
+BERT TRUA .390 ±.011 .323 ±.012 .463 ±.012 
+
+RoBERTa Vanilla FT .413 ±.035 .356 ±.043 –RoBERTa Matched content .586 ±.020 .555 ±.026 .484 ±.004 
+
+RoBERTa TRUA .584 ±.024 .552 ±.025 .495 ±.010 
+
+DeBERTa-v3 Vanilla FT .567 ±.025 .529 ±.030 –DeBERTa-v3 Matched content .684 ±.036 .664 ±.042 .504 ±.002 
+
+DeBERTa-v3 TRUA .682 ±.023 .663 ±.027 .498 ±.007 
+
+DeBERTa-v3 DAT (ans.-only) .609 ±.053 .576 ±.064 .170 ±.013 
+
+DeBERTa-v3 Matched DAT (2L) .692 ±.013 .671 ±.012 .500 ±.027 
+
+ModernBERT Vanilla FT .387 ±.071 .323 ±.082 –ModernBERT TRUA .547 ±.022 .508 ±.025 .513 ±.013 
+
+ModernBERT DAT (ans.-only) .438 ±.018 .382 ±.021 .169 ±.022 
+
+Table 12: Complete CLUTRR controlled matrix (three-seed mean ±sample SD). Held-out 4–10 is the micro-average over lengths 4–10 (1,003 examples); Transition@1 is evaluated on all 1,146 test examples. 
+
+Backbone / Batch Method ProofWriter D3 ProofWriter D5 RuleTaker (seen-depth dev) BERT (retrained paired) Vanilla FT .911 ±.009 / – .799 ±.017 / – –BERT (retrained paired) Matched content .924 ±.022 / .936 ±.018 .817 ±.035 / .922 ±.017 –BERT (retrained paired) TRUA .926 ±.022 / .860 ±.009 .819 ±.038 / .847 ±.008 –BERT (retrained paired) Matched DAT (2L, λsel = 1 ) .920 ±.013 / .983 ±.003 .809 ±.020 / .973 ±.004 –BERT (initial batch) Vanilla FT .935 ±.019 / – .833 ±.033 / – .892 ±.017 / – BERT (initial batch) Content (unanchored) .919 ±.007 / .423 ±.004 .808 ±.012 / .352 ±.015 .901 ±.010 / .488 ±.005 
+
+BERT (initial batch) TRUA .932 ±.023 / .858 ±.006 .823 ±.032 / .849 ±.008 .895 ±.014 / .884 ±.002 
+
+RoBERTa Vanilla FT .944 ±.010 / – .826 ±.005 / – .545 ±.038 / – RoBERTa Content (unanchored) .935 ±.014 / .415 ±.006 .809 ±.006 / .323 ±.020 .765 ±.139 / .486 ±.005 
+
+RoBERTa TRUA .960 ±.019 / .867 ±.004 .844 ±.029 / .857 ±.010 .943 ±.021 / .896 ±.005 
+
+DeBERTa-v3 Vanilla FT .910 ±.035 / – .775 ±.033 / – .800 ±.241 / – DeBERTa-v3 TRUA .897 ±.010 / .873 ±.006 .772 ±.012 / .863 ±.012 .889 ±.028 / .880 ±.007 
+
+DeBERTa-v3 DAT (ans.-only) .906 ±.019 / .256 ±.047 .772 ±.021 / .218 ±.070 .729 ±.162 / .234 ±.017 
+
+ModernBERT Vanilla FT .889 ±.022 / – .756 ±.020 / – .884 ±.014 / – ModernBERT TRUA .903 ±.029 / .839 ±.003 .768 ±.017 / .829 ±.006 .893 ±.006 / .872 ±.015 
+
+ModernBERT DAT (ans.-only) .888 ±.020 / .226 ±.064 .752 ±.020 / .206 ±.116 .794 ±.120 / .331 ±.125 
+
+Table 13: Complete proposition matrix (answer accuracy / Evidence@1, three-seed mean ±sample SD). Both BERT/ProofWriter training batches are listed separately to preserve strict within-batch comparability. 
+
+Objective (TRUA core) T 2 T 3 T 4 T 5 T 6 T 7 T 8 T 9 T 10 Answer only .930 ±.015 .759 ±.011 .756 ±.037 .686 ±.066 .573 ±.042 .542 ±.093 .500 ±.012 .549 ±.041 .485 ±.024 
+
+Answer + transition .982 ±.015 .768 ±.024 .814 ±.021 .749 ±.033 .679 ±.024 .625 ±.012 .504 ±.047 .577 ±.042 .476 ±.019 
+
+Answer + edge .965 ±.030 .775 ±.029 .854 ±.008 .751 ±.022 .651 ±.117 .627 ±.067 .518 ±.063 .599 ±.032 .510 ±.038 
+
+Answer + trans. + edge .956 ±.040 .762 ±.034 .849 ±.026 .770 ±.015 .704 ±.051 .602 ±.040 .544 ±.030 .597 ±.017 .465 ±.041 
+
+Table 14: Validation-selected CLUTRR accuracy by official task length T for the objective decomposition (DeBERTa-v3, three-seed mean ±SD). 16 Paired comparison (common-correct) Seed counts ( 0/1/42 ) Model 1 Model 2 Diff. (pp) 95% CI (pp) TRUA vs. Matched content 1,734 / 1,699 / 1,953 88 .52 ±0.44% 88 .37 ±0.73% +0 .15 ±0.44 [−0.55 , +0 .86] 
+
+TRUA vs. Vanilla FT 1,733 / 1,650 / 1,807 89 .72% 90 .10% −0.37 [−1.05 , +0 .28] 
+
+Table 15: BERT/ProofWriter premise-deletion intervention over 2,491 verified pairs (1,551 contexts). Columns report the rate of answering both decisive- and irrelevant-premise deletions correctly on each pair’s common original-correct subset (paired context-cluster bootstrap 95% CI conditional on fixed checkpoints). Under decisive deletion, TRUA and Vanilla FT predict 
+
+Unknown at 90 .99% and 91 .72% , respectively. 
+
+Depth Method (DeBERTa-v3) False True Unknown Macro D3 Vanilla FT .834 ±.070 .845 ±.057 .998 ±.000 .892 ±.042 
+
+D3 TRUA .815 ±.023 .819 ±.017 .996 ±.002 .877 ±.012 
+
+D3 DAT (ans.-only) .828 ±.042 .839 ±.027 .995 ±.002 .887 ±.023 
+
+D5 Vanilla FT .600 ±.066 .613 ±.051 .997 ±.000 .737 ±.039 
+
+D5 TRUA .597 ±.026 .605 ±.022 .996 ±.002 .733 ±.014 
+
+D5 DAT (ans.-only) .593 ±.045 .617 ±.036 .993 ±.003 .734 ±.025 
+
+Table 16: Class-wise ProofWriter DeBERTa-v3 answer accuracy (three-seed mean ±SD; Macro is the unweighted mean across classes). 
+
+Task (Backbone) Method Params. (M) Train (h) Test (s) Train ex./s Peak GiB CLUTRR (DeBERTa-v3) Vanilla FT 183.85 0.30 6.2 93.4 10.58 CLUTRR (DeBERTa-v3) Matched content 193.92 0.34 6.5 83.6 10.72 CLUTRR (DeBERTa-v3) TRUA (1-layer core) 195.45 0.36 6.6 77.8 10.75 CLUTRR (DeBERTa-v3) DAT (2L, ans.-only) 198.04 0.32 6.7 88.4 10.83 CLUTRR (DeBERTa-v3) Matched DAT (2L) 199.82 – – – –ProofWriter (BERT) Vanilla FT 110.08 5.17 136.8 112.7 4.18 ProofWriter (BERT) Matched content 116.57 12.24 310.0 47.6 8.61 ProofWriter (BERT) TRUA (1-layer core) 118.56 12.38 308.0 47.0 9.02 ProofWriter (BERT) Matched DAT (2L, λsel = 1 ) 122.48 12.52 325.2 46.5 8.76 ProofWriter (DeBERTa-v3) Vanilla FT 184.42 6.92 158.4 84.1 9.70 ProofWriter (DeBERTa-v3) TRUA (1-layer core) 192.91 19.90 477.1 29.3 29.51 ProofWriter (DeBERTa-v3) DAT (2L, ans.-only) 196.83 19.99 476.8 29.1 29.23 RuleTaker (DeBERTa-v3) Vanilla FT 184.42 2.16 172.5 82.2 9.62 RuleTaker (DeBERTa-v3) TRUA (1-layer core) 192.91 6.20 506.5 28.6 30.16 RuleTaker (DeBERTa-v3) DAT (2L, ans.-only) 196.83 6.23 509.9 28.4 29.88 
+
+Table 17: Measured parameter counts and runtime (DeBERTa-v3 rows averaged over seeds 0/1/42; BERT ProofWriter rows from seed 0 of the matched rerun batch; CLUTRR DAT+supervision adds 1.79M parameters for the edge head). 17

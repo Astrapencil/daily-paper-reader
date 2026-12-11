@@ -1,0 +1,383 @@
+Title: Conditional Walk-Jump Sampling: Predictor-Free Guidance for Antibody Design
+
+URL Source: https://arxiv.org/pdf/2612.14017v1
+
+Published Time: Thu, 10 Dec 2026 01:32:16 GMT
+
+Number of Pages: 19
+
+Markdown Content:
+Conditional Walk-Jump Sampling 
+
+# Conditional Walk-Jump Sampling: Predictor-Free Guidance for Antibody Design 
+
+Taylor Joren 1,* , Sarah A. Robinson 1, Homa MohammadiPeyhani 1, Sai Pooja Mahajan 1,Edith Lee 1, Stephen Lillington 2, †, Qixin Bei 3, Saeed Saremi 1, Jae Hyeon Lee 1, Richard Bonneau 1, Isidro H¨ otzel 2, Vladimir Gligorijevi´ c1, Simon Kelow 1, Nathan C. Frey 1, ‡
+
+> 1
+
+Prescient Design, Genentech 
+
+> 2
+
+Antibody Engineering, Genentech 
+
+> 3
+
+Proteomic & Genomic Technologies, Genentech 
+
+> *
+
+Corresponding author: joren.taylor@gene.com 
+
+Abstract: Controllable generation in discrete sequence spaces remains a significant challenge, particularly when navigating sparse, high-dimensional manifolds without the computational over-head of external classifiers. While continuous diffusion models successfully employ predictor-free guidance to steer generation, adapting this steering mechanism to discrete, non-autoregressive frameworks presents distinct modeling challenges. We introduce Conditional Walk-Jump Sampling (cWJS), a method that adapts predictor-free guidance to the discrete domain by incorporating context into both the Langevin “walk” and the denoising “jump” of discrete Walk-Jump Sampling. cWJS uses a joint conditional and unconditional score function, allowing it to steer the sampling trajectory toward user-specified contexts—defined by categorical or numerical properties—without relying on external predictors. We validate this approach on antibody design, conditioning on V-gene context classes and joint contexts defined by V-gene assignment, J-gene assignment, and CDR3 length. We demonstrate that cWJS can be trained on 86 million sequences and evaluate controllability on selected contexts from repertoires containing thousands of distinct context classes. Empirically, we find that in local data regimes, increasing the guidance weight w can improve sample diversity and fidelity to the target class, with increases in nearest-training-sequence distance in selected experiments. When conditioned on SARS-CoV-2 binding-enriched V-gene pairs, cWJS generates more candidates within five sequence edits of known binders than when conditioned on binding-depleted pairs, demonstrating steerable exploration of discrete sequence landscapes. 
+
+# 1. Introduction 
+
+Generative modeling has achieved remarkable success in continuous domains, where techniques such as classifier-free guidance [8] allow for the control of sample attributes without the need for external predictors. However, controlling generation in discrete sequence spaces—such as biological sequences or natural language—remains challenging. Autoregressive models provide control but generate tokens sequentially, while diffusion-based approaches can require many iterative updates. Predictor-based guidance additionally requires an auxiliary model [4]. Discrete Walk-Jump Sampling (dWJS) [6] recently proposed a non-autoregressive framework that combines smoothed Langevin MCMC (the “walk”) with a single-step denoising projection (the “jump”). While dWJS generates high-quality unconditional samples, it lacks native control over a requested sequence subclass and a mechanism for conditional diversification . When trained on data with many modes without explicit conditioning, an unconditional model does not distinguish which mode the user wishes to sample. In scientific applications like antibody design, this can be counterproductive if sampled sequences fail to match a requested V-gene class or other context constraints. 
+
+> †. Current address: Edison Scientific.
+> ‡. Current address: Anthropic.
+
+1arXiv:2612.14017v1 [cs.LG] 8 Dec 2026 Joren et al. 
+
+Figure 1: Overview of Conditional Walk-Jump Sampling (cWJS). (a) Antibody discovery often begins with B-cell receptor (BCR) repertoires from immunized animals. (b) Sequences are grouped into context classes using V-gene assignment, alone or in combination with J-gene assignment and CDR3 length. These properties serve as the context c for conditioning. 
+
+(c) The cWJS framework. A discrete sequence x is smoothed to continuous space y.Conditional and unconditional score estimates share the same score-network parameters and are combined using predictor-free guidance during both the Langevin “walk” and the denoising “jump.” The optional EBM is a separate model whose negative energy gradient supplies the walk direction. A single-step denoising map followed by position-wise decoding produces a discrete sequence ˆ x.In this work, we introduce Conditional Walk-Jump Sampling (cWJS) , a predictor-free framework for controllable discrete sequence generation. Our approach enables steerable sampling by learning conditional and unconditional score estimates within a single network. We inject context directly into the generative process, using a guidance scale w to steer both the Langevin dynamics and the final denoising step toward a target context c [Figure 1]. Unlike predictor-based guidance [4, 9], cWJS unifies generation and context control, avoiding the overhead of training separate guidance predictors. We validate cWJS on the challenging problem of antibody design. We use V-gene context classes , defined by a shared V-gene assignment, and extend conditioning to heavy-/light-chain V-gene pairs and combinations of V-gene assignment, J-gene assignment, and CDR3 length [12]. These sequence annotations serve as conditioning labels, requiring the model to navigate a sparse sequence space (20 120 possible sequences for a 120-residue variable domain) while satisfying multiple context constraints. Our main contributions are: 1. A formulation of dWJS with predictor-free guidance for steered generation towards desired sequence subclasses, combining non-autoregressive sampling with integrated context control. 
+
+> 2Conditional Walk-Jump Sampling
+
+2. We observe that in local data regimes, increasing guidance weight w can improve context fidelity and observed sample uniqueness. In selected experiments, nearest-training-sequence distance also increases with guidance. 3. Large-scale training of generative protein sequence models on up to 86 million sequences, with evaluation on selected contexts from repertoires containing thousands of context classes. 
+
+# 2. Background 
+
+2.1 Discrete Walk-Jump Sampling (dWJS) 
+
+Discrete Walk-Jump Sampling (dWJS) [6] is a non-autoregressive generative framework that combines sampling at a fixed noise level with a single-step denoising map. It operates in three stages: 
+
+(1) Add Noise. To circumvent the difficulty of defining gradients on discrete variables, a discrete one-hot sequence x ∈ { 0, 1}L×V is mapped to a continuous variable y by adding Gaussian noise 
+
+y = x + ε, where ε ∼ N (0 , σ 2I). This defines a smooth density in the continuous ambient space, enabling score-based sampling. 
+
+(2) The Walk. The model approximately samples from the smoothed density via Langevin MCMC. Starting from an initial continuous state y0, the state is updated iteratively using either a learned score function sϕ or an energy function fθ. For K steps, an overdamped Langevin update using a score model is: 
+
+yk+1 = yk + δ2
+
+2 sϕ(yk) + δη k. (1) Alternatively, when using an energy-based model, the update uses the gradient of the model fθ with respect to the input y:
+
+yk+1 = yk − δ2
+
+2 ∇y fθ (yk) + δη k, (2) where δ controls the update scale, with effective time step δ2, and ηk ∼ N (0 , I ) [17]. 
+
+(3) The Jump. After K noisy steps, the continuous denoised estimate is mapped to a discrete sequence by position-wise decoding. The denoising map is based on the least-squares estimator from Neural Empirical Bayes [18]: ˆx = argmax AA (︁ yK + σ2sϕ(yK ))︁ . (3) Because the “walk” and “jump” are decoupled, dWJS allows for non-autoregressive generation with a single denoising step after the iterative walk. 
+
+2.2 Predictor-Free Guidance 
+
+Predictor-based guidance steers generative models towards specific class labels using auxiliary classifiers, which adds computational overhead [4]. Predictor-free guidance (or classifier-free guidance) eliminates this need by training a single model to estimate both a conditional score sϕ(y, c ) and an unconditional score sϕ(y, ∅) [8]. During inference, the scores are linearly combined using a guidance weight w to steer the sampling trajectory: ˜sϕ(y, c ) = (1 + w)sϕ(y, c ) − ws ϕ(y, ∅). (4) Increasing w strengthens the conditional correction relative to the unconditional score, allowing control over the empirical fidelity–diversity trade-off without external predictors. 
+
+2.3 Antibody Sequence Design 
+
+Antibodies are proteins composed of heavy and light chains, whose variable domains are denoted 
+
+VH and VL. Their function and specificity are influenced by three hypervariable complementarity-determining regions (CDRs) in each variable domain that can make contact with an antigen. While 
+
+> 3Joren et al.
+
+an individual variable domain is relatively short ( L ≈ 120), the theoretical combinatorial space is vast (20 L), yet functional antibodies occupy a much smaller portion of this space. High-throughput B-cell receptor (BCR) sequencing provides massive datasets of antibody se-quences [14]. For conditional generation, sequences with a shared V-gene assignment form a V-gene context class . Joint context classes are defined by heavy-/light-chain V-gene pairs or by combinations of V-gene assignment, J-gene assignment, and CDR3 length [12]. Standard lead optimization seeks 
+
+conditional diversification : generating variants that respect desired constraints while exploring se-quence and fitness landscapes [16]. For simplicity, we refer to the sequenced BCR variable regions as antibody sequences. 
+
+# 3. Related Work 
+
+3.1 Autoregressive Models and Antibody Language Models 
+
+Autoregressive protein language models can be conditioned using control tags [11]. Supervised fine-tuning of pre-trained antibody language models improves antigen-specificity prediction [20]. Amin et al. [2] combine a language model trained on clonal families (CloneLM) with Bayesian optimization ( CloneBO ) to propose antibody sequences informed by experimental measurements. Their approach uses sequential generation and an additional optimization loop. 
+
+3.2 Non-Autoregressive and Discrete Diffusion 
+
+To address the sequential generation of autoregressive models, non-autoregressive frameworks like discrete diffusion have gained traction. EvoDiff [1] applies diffusion-based methods to protein sequence generation. Discrete Walk-Jump Sampling (dWJS) [6] instead combines a fixed-noise Langevin walk with a single-step denoising “jump,” and has demonstrated experimental success in antibody generation. Standard dWJS, however, lacks a native mechanism for conditioning on a requested sequence context. Graph DiT [10] extends discrete diffusion to molecular graphs, embedding mixed categorical and continuous conditions directly into the denoiser. 
+
+3.3 Guidance Strategies for Controlled Generation 
+
+Controlling generative models typically falls into two categories: predictor-based and predictor-free. 
+
+Classifier guidance [4] steers sampling using gradients from an auxiliary classifier, but this requires training a separate robust predictor and computing its gradients during sampling. In the discrete domain, gradient-guided dWJS (gg-dWJS) [9] injects predictor gradients into the Langevin walk for property optimization, but similarly depends on an external differentiable model. 
+
+Position of this work. 
+
+cWJS combines dWJS’s single-step denoising jump with integrated conditioning and predictor-free guidance. We evaluate this formulation in single-repertoire and pan-repertoire settings, including training a 14M-parameter model on 86 million sequences. The contribution is the integration of context guidance into both the walk and the jump, together with an empirical analysis of controllability and diversity across the evaluated contexts. 
+
+# 4. Method: Conditional Walk-Jump Sampling 
+
+4.1 Problem Formulation 
+
+We consider a dataset of discrete sequences x ∈ X (e.g., proteins, molecules), where a context vector c
+
+describes the properties of each sequence. Our goal is to generate diverse, high-fidelity sequences that 
+
+> 4Conditional Walk-Jump Sampling
+
+adhere to a specific target context ct. While standard dWJS learns an unconditional density p(x), we aim to learn conditional score estimates associated with p(x | ct) and use them for guided generation, avoiding the computational overhead of training and evaluating separate guidance classifiers. 
+
+4.2 Predictor-Free Guidance for Discrete Space 
+
+We introduce Conditional Walk-Jump Sampling (cWJS) , which adapts predictor-free guidance [8] to the discrete walk-jump framework. Unlike classifier guidance, which requires gradients from a separately trained auxiliary model, cWJS learns both conditional and unconditional score estimates within a single network. We train a score network sϕ(y, c) to estimate the score of the smoothed density ∇y log pσ (y|c). During training, we randomly drop the context c (replacing it with a null token ∅) with probability 
+
+puncond (set to 0.2). This effectively trains the model to estimate the unconditional score sϕ(y, ∅) ≈∇y log pσ (y) alongside the conditional score. During sampling, we linearly combine these estimates to form a guided score s(w) 
+
+> ϕ
+
+:
+
+s(w) 
+
+> ϕ
+
+(y, c) = (1 + w)sϕ(y, c) − ws ϕ(y, ∅), (5) where w is the guidance scale. Rearranging terms highlights how this amplifies the conditioning signal: 
+
+s(w) 
+
+> ϕ
+
+(y, c) = sϕ(y, c) + w (sϕ(y, c) − sϕ(y, ∅)) 
+
+⏞ ⏟⏟ ⏞
+
+> approximate implicit classifier gradient
+
+. (6) For exact scores, the conditional-minus-unconditional difference equals ∇y log pσ (c | y) by Bayes’ rule; with learned scores this interpretation is approximate [8]. Increasing w strengthens this correction in both the Langevin “walk” and the denoising “jump.” Under our guidance convention, w = 0 corresponds to conditional sampling and w = −1 to unconditional sampling. Values between −1 and 0 interpolate between these settings, whereas values below −1 reverse the conditional correction. In the exact-score limit, the guided field is the score of 
+
+qw(y | c) ∝ pσ (y | c)1+ wpσ (y)−w,
+
+when this density is normalizable. Guidance therefore changes the sampling target. 
+
+4.3 Network Architectures and Conditioning 
+
+We adapt the architectures used in standard dWJS—specifically ByteNet (dilated convolutions) for the score model and SeqCNN for the energy model—to accept additional context. 
+
+Context Embedding. The context c includes both categorical and numerical variables. We one-hot encode and project categorical variables, while discretizing numerical variables using clustering encoding [10]. We then concatenate and project these embeddings to a latent dimension. 
+
+Conditioning Mechanism. Following Du et al. [5], we incorporate the context embedding into the network using a gain-and-bias modulation mechanism. We split the context vector to modulate the intermediate feature maps of the noisy sequence y, supplying conditioning information throughout the network (see Figure 1). 
+
+4.4 Training Objectives Score-Based Model. We train the score model sϕ(y, c) using a denoising objective derived from Neural Empirical Bayes [18]. Unlike standard diffusion models that require weighting across a noise schedule, dWJS employs a single noise level σ. The objective is to minimize the squared error between 
+
+> 5Joren et al.
+
+the clean sequence x and the denoised estimate ˆ xϕ:
+
+L(ϕ) = E(x, c)∼pdata , ε, b [︂⃦⃦ x −(︁ y + σ2sϕ(y, ˜︁ c))︁⃦⃦ 2
+
+> F
+
+]︂ , (7) where y = x + ε, ε ∼ N (0 , σ 2I), and b ∼ Bernoulli( puncond ) is sampled independently of ( x, c) and ε.We set ˜︁ c = ∅ when b = 1 and ˜︁ c = c otherwise. The denoiser ˆ xϕ(y, ˜︁ c) = y + σ2sϕ(y, ˜︁ c) approximates the corresponding posterior mean under this squared-error objective. Explicitly averaging over context masking trains both conditional and unconditional denoising, as described in Section 4.2. 
+
+Energy-Based Model (Optional). When employing an EBM Eθ(y, c) to guide the walk, we train it using an augmented contrastive objective. The loss minimizes the energy of positive samples ( ypos , cpos ) and maximizes the energy of negative samples. In addition to sampler-generated negatives, we include positive sequences paired with mismatched contexts (e.g., a correct sequence with an incorrect class label), as detailed in Appendix A.3. These mismatched-context pairs provide an additional contrastive component. 
+
+4.5 Sampling with Context Guidance 
+
+Generation can be initialized randomly, using y0 ∼ N (0 , σ 2I), or from a training-sequence seed represented in the continuous sampling space. The cross-subclass initialization experiments reported here use training points from different V-gene context classes, while the requested target context remains fixed during sampling. Starting from y0, we run K steps of guided Langevin dynamics (the “walk”): 
+
+yk+1 = yk + δ2
+
+2 s(w) 
+
+> ϕ
+
+(yk, ct) + δη k, (8) where s(w) 
+
+> ϕ
+
+uses the guided formulation (Eq. 5) and ηk ∼ N (0 , I ). Finally, we map back to the discrete space (the “jump”) using the same guided score: ˆx = argmax AA (︂ yK + σ2s(w) 
+
+> ϕ
+
+(yK , ct))︂ . (9) The guided score is used in both the walk and the jump. Position-wise decoding maps the resulting continuous representation to a discrete sequence. The unguided conditional denoiser has the posterior-mean interpretation mc(y) = y+σ2∇y log pσ (y |
+
+c) = E[X | Y = y, C = c] for exact scores under Gaussian corruption [18]. Writing m∅(y) for the unconditional denoiser, the corresponding guided map satisfies 
+
+m(w)(y, c) = (1 + w)mc(y) − wm ∅(y).
+
+For w > 0, this map extrapolates between the conditional and unconditional denoisers and can take values outside the probability simplex. We apply position-wise decoding to obtain a discrete sequence. 
+
+# 5. Experiments 
+
+We evaluate cWJS using two BCR repertoire datasets: (1) Rat Transmembrane (TM): 1.5 million heavy-chain sequences from rats immunized with a transmembrane antigen, annotated with V genes, J genes, and CDR3 lengths. This dataset comprises 122 V-gene context classes and 2,994 joint context classes defined by V-gene assignment, J-gene assignment, and CDR3 length. (2) Human SARS-CoV-2 (S): 167,537 paired-chain sequences from individuals vaccinated against the Spike (S) protein, annotated with heavy-chain and light-chain V genes. The S dataset contains 2,797 joint context classes defined by heavy-/light-chain V-gene pairs. 
+
+> 6Conditional Walk-Jump Sampling
+
+Figure 2: Generated sequence annotations closely match the requested V-gene context classes, illustrating controllable sampling. Left: deepNGS Navigator embeddings of the training set and generated sequences. Middle: generated sequences colored by the requested V-gene contexts. Right: generated sequences colored by V-gene assignments obtained independently with Absolve. 
+
+5.1 Experimental Setup 
+
+For each dataset, we train cWJS with the relevant context included. For sampling, we select context conditions covering a range of relative abundances in the training repertoire. Unless otherwise specified, given a target context ct, we generate 100 samples from each starting seed, where each seed is a representative sequence from a V-gene cluster in the training set. Training-sequence seeds are selected from different V-gene context classes, independently of the requested target context. Random initialization is also supported, as described in Section 4.5. We label both the training sequences and final samples using Absolve [7], a bioinformatics tool for antibody sequence annotation, to provide consistent sequence-annotation labels during training and evaluation. The trajectory analysis uses 1,000 samples per seed, as specified below. We evaluate cWJS across three metric categories: 
+
+• Fidelity: We measure fidelity through both the accuracy of individual and joint context conditions and the position-wise KL divergence, calculated as AA-Position-KL = 
+
+⌜⃓⃓ ⎷ 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+[DKL (Ti ∥ Si)] 2,
+
+where Ti and Si are the amino acid distributions of the context-matched training subset and generated samples at position i, respectively, and n is the number of evaluated sequence positions. Thus, the metric uses the training-to-generated direction, denoted KL(tr match, gen) in the figures, and aggregates position-wise divergences by their root-mean-square rather than their arithmetic mean. A context-matched comparison requires a nonempty training subset. 
+
+• Diversity: We quantify diversity as the ratio of unique sequences to the total number of valid samples. 
+
+• Nearest-training-sequence distance: We report the mean Levenshtein edit distance to the nearest training sequence as a measure of sequence dissimilarity. For the pan-repertoire experiment, the reference set is restricted to the context-matched training subset, as explicitly described below. 
+
+> 7Joren et al.
+
+5.2 Conditioning on V Genes 
+
+We first evaluate cWJS on single-variable conditioning using the V gene as the target context. We generate samples by fixing a target V gene and running 10 steps of Langevin MCMC prior to denoising. We selected nine V genes from the TM dataset as conditioning tokens, representing various levels of abundance and proximity to other V genes. We visualize the generated sequences using deepNGS Navigator [13] in Figure 2. The assigned labels of the samples closely match the target V-gene context (e.g., IGHV2-6) and match the target gene family (e.g., IGHV2-X) in these experiments. Mismatches may arise from similarity between neighboring V genes within the same family and ambiguity in their assignment; Absolve’s annotation limitations are discussed in Appendix A.2. Closely related V genes can share substantial sequence similarity [3]. Mismatches also occur when conditioning on V genes highly represented in the training set (e.g., IGHV2-12), suggesting that annotation ambiguity, in addition to representation, may affect measured conditioning accuracy. 
+
+Figure 3: Guidance improves fidelity and observed diversity in the evaluated contexts. 
+
+We sweep the guidance weight w ∈ [0 , 4] for cWJS trained on the Human SARS-CoV-2 dataset. Each line represents a heavy-/light-chain V-gene conditioning pair. From left to right: accuracy , the fraction of samples matching the requested joint context; sequence uniqueness , the fraction of unique generated sequences; light-chain uniqueness , the fraction of unique generated light-chain sequences; and AA-Position-KL , the root-mean-square position-wise divergence from the context-matched training distribution to the generated distribution (lower is better). Increasing guidance generally improves context accuracy and light-chain uniqueness and reduces KL divergence. Sequence uniqueness is high for most contexts, although individual trends are not monotonic. 
+
+5.3 Multi-Context Conditioning 
+
+We next examine the ability of cWJS to consider multiple categorical and numerical contexts simultaneously. For the paired-chain SARS-CoV-2 dataset, we condition on both heavy- and light-chain V-gene assignments and consider ten different context combinations found in the training repertoire. With the TM dataset, the context is the heavy-chain V gene, J gene, and CDR3 length (numerical, range 5–24). We choose fifteen such context combinations: twelve spanning different representation levels in the training repertoire and three not found in the training repertoire to assess generalization to unseen context combinations. Figure 3 shows results for the S dataset. As the guidance level w increases, the accuracy of samples matching the target context generally increases and AA-Position-KL decreases, indicating improved agreement with the requested annotations and position-wise amino acid distributions. Sequence uniqueness is high for most contexts, and light-chain uniqueness generally increases with guidance. The TM results in Figure 7 additionally report nearest-training-sequence distance, with responses varying across contexts. 
+
+> 8Conditional Walk-Jump Sampling
+
+The concurrent improvements in fidelity and observed diversity in these local conditioning regimes differ from the typical fidelity–diversity trade-off reported for classifier-free guidance [8]. We hypothesize that this behavior involves the interaction between conditional and unconditional score estimates in multimodal discrete sequence spaces. One possible explanation is that finite-capacity score estimation and short sampling trajectories limit within-context exploration. Guidance may alter both trajectory dynamics and the final denoising map in ways that increase observed uniqueness. An exact unconditional score is a state-dependent mixture of conditional scores. 
+
+5.4 Baselines 
+
+We evaluate cWJS against three baselines: unconditional dWJS trained only on sequences from a target context, unconditional dWJS trained on all context classes, and a 14M-parameter conditional autoregressive Transformer. The latter conditions individual paired sequences on heavy- and light-chain V-gene control tags, as detailed in Appendix A.5. Table 1 shows that cWJS at w = 4 .0 achieves higher context accuracy and lower distributional divergence than these baselines, while matching the single-context dWJS baseline’s uniqueness at the displayed precision and exceeding the other baselines’ uniqueness. Table 1: Comparison on ten heavy-/light-chain V-gene contexts from the SARS-CoV-2 dataset. Values are means ± standard deviations across contexts. Accuracy measures joint-context agreement; uniqueness is the fraction of unique valid samples. AA-Position-KL is the root-mean-square position-wise divergence DKL (Ti∥Si) from the context-matched training distribution to the generated distribution. The conditional autoregressive Transformer is described in Appendix A.5. 
+
+Method Accuracy ↑ Uniqueness ↑ AA-Position-KL ↓
+
+cWJS w = 4 .0 (ours) 0.99 ± 0.02 1.00 ± 0.01 0.49 ± 0.17 
+
+cWJS w = 0 .1 (ours) 0.89 ± 0.07 0.97 ± 0.06 0.60 ± 0.04 Unconditional dWJS (single context) 0.40 ± 0.30 1.00 ± 0.00 2.27 ± 0.63 Unconditional dWJS (all contexts) 0.08 ± 0.25 0.77 ± 0.32 4.48 ± 6.67 Conditional AR Transformer (14M) 0.70 ± 0.45 0.86 ± 0.19 1.92 ± 0.79 
+
+5.5 Sampling from Binding-Enriched Contexts 
+
+To demonstrate practical utility, we use 15,538 paired-chain sequences with binding labels for the S protein [19]. We identify the five heavy-/light-chain V-gene pairs most enriched and five least enriched among S binders, using these for conditioning. For each context, we sample 7,200 sequences and compare them by Levenshtein edit distance to known S binders from CoV-AbDab [15]. Binding labels are used to select the V-gene conditioning contexts. Conditioning on binding-enriched V-gene pairs produces more samples close in sequence space to database-listed SARS-CoV-2 binders than conditioning on binding-depleted pairs (Table 2). Among 36,000 generated samples per group, 2,444 versus 238 are within five heavy-chain Levenshtein edits of a database binder. When both chains are considered, the corresponding counts are 147 versus 0. These results indicate enrichment for sequence neighborhoods associated with known binders. Levenshtein edits can include substitutions, insertions, and deletions, and the reported thresholds include exact matches if present. 
+
+> 9Joren et al.
+
+Figure 4: V-gene annotations of sampled sequences ( N = 1 ,000 per starting seed) during ten steps of Langevin MCMC with w = 1, targeting IGHV5-10. Each intermediate state is denoised and annotated with Absolve. The target V gene is outlined, and the fraction of final samples assigned to each V-gene class is shown on the right. 
+
+5.6 Evaluating Sampling Trajectories 
+
+To better understand behavior during the course of sampling, we analyze sampling trajectories by examining intermediate states during Langevin MCMC. For each state, we denoise the sample to clean sequence space and annotate it with its V gene. For a given target V gene, we sample 1,000 sequences per starting seed and track their V gene annotations across ten Langevin steps (Figure 4). From seeds drawn from different V-gene context classes, most samples acquire the target V-gene annotation within 1–3 steps, with subsequent exploration of nearby genes within the target family (e.g., IGHV2-X when conditioned on IGHV2-63). Target-label attainment is slower when related V genes exist in the training repertoire. In some cases, sequences receive a closely related but incorrect V-gene label, potentially reflecting ambiguity between V-gene assignments. Across the nine contexts assessed using the TM dataset, (79 .7 ± 33 .9)% of samples are assigned to the target context at the end of sampling, with six contexts showing approximately 99% target assignment. Table 2: Counts of generated samples near known SARS-CoV-2 binders in CoV-AbDab, out of 36,000 samples per group (five contexts and 7,200 samples per context). Binding-enriched conditioning produces more nearby samples than binding-depleted conditioning. HC only: Levenshtein edit distance evaluated using the heavy chain; HC+LC: distance evaluated using both chains. The thresholds include exact matches if present.                
+
+> Minimum edit distance to CoV-AbDab binders
+> Binding-enriched contexts (HC only) Binding-depleted contexts (HC only) Binding-enriched contexts (HC+LC) Binding-depleted contexts (HC+LC)
+> ≤52444 238 147 0
+> ≤3255 260
+> ≤12000
+
+5.7 Pan-Repertoire Training and Sampling 
+
+Given the controllability observed on selected contexts defined by V-gene assignment, J-gene assign-ment, and CDR3 length, we further test the ability of conditional WJS to scale to more contexts and more data across a diverse set of BCR repertoire datasets. We introduce a pan-repertoire experiment 
+
+> 10 Conditional Walk-Jump Sampling
+
+in which we train a single score-based cWJS model on 86 million sequences. This avoids managing separate models for each local repertoire. To enable local sampling from our pan-repertoire model, we add two additional context variables— a repertoire identifier (RID) and chain type (heavy or light)—during training and sampling. We train a 14M-parameter score-based cWJS model on 86 million sequences. Sampling is then possible by specifying the RID, chain type, V gene, J gene, and CDR3 length. We widen the guidance sweep to 
+
+w ∈ [−2, 10] to examine behavior at high and negative guidance weights. As described in Section 4.2, 
+
+w = 0 is conditional sampling, w = −1 is unconditional sampling, −1 < w < 0 interpolates between them, and w < −1 reverses the conditional correction. Figure 5 shows AA-Position-KL, sample uniqueness, and nearest context-matched training distance under different conditioning contexts. For this experiment, designs sampled with target context ct
+
+are compared with the corresponding context-matched subset of the training set. We report the mean Levenshtein distance to the nearest sequence in that subset and interpret it alongside context fidelity. Within the sweep from w = −2 to w = 10, uniqueness decreases at intermediate guidance levels and recovers at higher positive guidance, while nearest context-matched training distance generally increases from its low-guidance minimum. Negative guidance values also produce high uniqueness and large distances. AA-Position-KL generally decreases at low positive guidance and increases again for some contexts at higher guidance. This differs from the single-repertoire results, where fidelity and observed diversity more often improve together as guidance increases. Stratifying by context representation reveals that high-representation contexts generally have lower AA-Position-KL, but also lower uniqueness at intermediate guidance and smaller nearest context-matched training distances than less-represented contexts (Figure 5). These patterns reveal a representation-dependent trade-off between distributional agreement, uniqueness, and distance from context-matched training sequences. We hypothesize that context-dependent score-estimation quality and the interaction between conditional and unconditional score fields contribute to these differences. 
+
+# 6. Discussion 
+
+We introduced conditional walk-jump sampling (cWJS), a non-autoregressive generator that combines predictor-free guidance with discrete walk-jump dynamics to steer antibody sequence design toward user-specified contexts, including V/J genes, CDR3 length, repertoire ID, and chain type. In the evaluated single-repertoire settings (rat transmembrane and human anti-SARS-CoV-2), increasing the guidance weight w can improve fidelity and observed diversity together, with increases in nearest-training-sequence distance in selected experiments. This differs from the fidelity–diversity trade-off commonly reported for classifier-free guidance [8]. We hypothesize that local score-field interactions contribute to this behavior. Analysis of intermediate Langevin trajectories shows that most samples acquire the target V-gene annotation within 1–3 steps, while a smaller fraction explores nearby V genes within the same family. Conditioning on V-gene pairs enriched among SARS-CoV-2 binders yields more sequences within five edits of known CoV-AbDab binders than conditioning on binding-depleted pairs. This illustrates controllable exploration of sequence neighborhoods associated with known binders. When scaling to a single 14M-parameter model trained on 86 million sequences across nine repertoires, we observe a second regime in which uniqueness recovers at higher positive guidance and nearest context-matched training distance increases, while distributional agreement varies with context representation and guidance. The representation-stratified results suggest that score-estimation quality may contribute to these differences. 
+
+Limitations. Performance varies across context classes and with their representation in the training data. Our evaluation focuses on context accuracy, sequence-distribution statistics, and proximity 
+
+> 11 Joren et al.
+
+Figure 5: Pan-repertoire cWJS performance over w ∈ [−2, 10] . The top row shows individual evaluated contexts; the bottom row aggregates by training representation (high, medium, low). Left: AA-Position-KL, measured in the training-to-generated direction, generally decreases at low positive guidance and increases again for some contexts at higher guidance. Middle: uniqueness decreases at intermediate guidance and recovers at higher guidance. Right: nearest context-matched training distance generally increases from its low-guidance minimum. High-representation contexts have lower KL divergence but also lower uniqueness at intermediate guidance and smaller context-matched distances. These differences illustrate a context-dependent trade-off. to known binders. Experimental characterization of generated candidates and further analysis of guidance-dependent diversity are important directions for future work. 
+
+# Impact Statement 
+
+The primary societal impact of this work lies in its application to therapeutic drug discovery and protein engineering, as demonstrated through our experiments in antibody design. This creates the potential to accelerate the treatment of disease and the advancement of human health. Operationally, this framework may be useful in workflows that benefit from non-autoregressive sampling of sequences with fine-grained control over V-gene classes and other sequence properties. It avoids the need for a separate guidance predictor. As with other generative models for biological sequences, there is potential for misuse. Our experiments concern antibody variable-region sequences. Risk mitigation should include screening of generated sequences, appropriate review of training-data composition, and transparency about intended applications and model limitations. 
+
+# References 
+
+[1] Alamdari, S., Thakkar, N., van den Berg, R., Tenenholtz, N., Strome, R., Moses, A. M., Lu, A. X., Fusi, N., Amini, A. P., and Yang, K. K. Protein generation with evolutionary diffusion: sequence is all you need. bioRxiv , 2024. doi: 10.1101/2023.09.11.556673. URL 
+
+> 12 Conditional Walk-Jump Sampling
+
+https://www.biorxiv.org/content/early/2024/11/04/2023.09.11.556673 .[2] Amin, A., Gruver, N., Kuang, Y., Li, Y., Elliott, H., McCarter, C., Raghu, A., Greenside, P., and Wilson, A. G. Bayesian Optimization of Antibodies Informed by a Generative Model of Evolving Sequences. In The Thirteenth International Conference on Learning Representa-tions , 2025. URL https://proceedings.iclr.cc/paper_files/paper/2025/hash/ 6cdd4ce9330025967dd1ed0bed3010f5-Abstract-Conference.html .[3] Bentley, D. L. and Rabbitts, T. H. Evolution of immunoglobulin V genes: Evidence indicating that recently duplicated human V κ sequences have diverged by gene conversion. Cell , 32(1): 181–189, January 1983. ISSN 0092-8674. doi: 10.1016/0092-8674(83)90508-1. URL https: //www.sciencedirect.com/science/article/pii/0092867483905081 .[4] Dhariwal, P. and Nichol, A. Diffusion Models Beat GANs on Image Synthesis. In 
+
+Advances in Neural Information Processing Systems , volume 34, pp. 8780–8794. Cur-ran Associates, Inc., 2021. URL https://papers.nips.cc/paper/2021/hash/ 49ad23d1ec9fa4bd8d77d02681df5cfa-Abstract.html .[5] Du, Y., Li, S., and Mordatch, I. Compositional Visual Generation with Energy Based Models. In Advances in Neural Information Processing Systems , volume 33, pp. 6637–6647. Curran Associates, Inc., 2020. URL https://proceedings.neurips.cc/paper_files/paper/ 2020/hash/49856ed476ad01fcff881d57e161d73f-Abstract.html .[6] Frey, N. C., Berenberg, D., Zadorozhny, K., Kleinhenz, J., Lafrance-Vanasse, J., Hotzel, I., Wu, Y., Ra, S., Bonneau, R., Cho, K., Loukas, A., Gligorijevic, V., and Saremi, S. Protein Discovery with Discrete Walk-Jump Sampling. In The Twelfth International Conference on Learning Rep-resentations , 2024. URL https://proceedings.iclr.cc/paper_files/paper/2024/ hash/78b6beab44f92adc74ac1fdb212ac3a0-Abstract-Conference.html .[7] Genentech. Absolve: Antibody variable domain sequence analysis. https://github.com/ Genentech/Absolve , 2018. [8] Ho, J. and Salimans, T. Classifier-Free Diffusion Guidance, July 2022. URL http://arxiv. org/abs/2207.12598 . arXiv:2207.12598 [cs]. [9] Ikram, Z., Liu, D., and Rahman, M. S. Gradient-guided discrete walk-jump sampling for biological sequence generation. Transactions on Machine Learning Research , September 2024. ISSN 2835-8856. URL https://openreview.net/forum?id=fFVuo4SPfT .[10] Liu, G., Xu, J., Luo, T., and Jiang, M. Graph Diffusion Transformers for Multi-Conditional Molecular Generation. In Advances in Neural Information Pro-cessing Systems , volume 37. Curran Associates, Inc., 2024. doi: 10.52202/ 079017-0260. URL https://proceedings.neurips.cc/paper_files/paper/2024/ hash/0f6931a9e339a012a9909306d7c758b4-Abstract-Conference.html .[11] Madani, A., McCann, B., Naik, N., et al. ProGen: Language modeling for protein generation. 
+
+bioRxiv , 2020. doi: 10.1101/2020.03.07.982272. Preprint. [12] Mhanna, V., Bashour, H., Lˆ e Qu´ y, K., Barennes, P., Rawat, P., Greiff, V., and Mariotti-Ferrandiz, E. Adaptive immune receptor repertoire analysis. Nature Reviews Methods Primers , 4:6, January 2024. ISSN 2662-8449. doi: 10.1038/s43586-023-00284-1. URL https://www.nature.com/ articles/s43586-023-00284-1 .[13] MohammadiPeyhani, H., Lee, E., Bonneau, R., Gligorijevic, V., and Lee, J. H. deepNGS navigator: exploring antibody NGS datasets using deep contrastive learning. Bioinformatics , 41 
+
+> 13 Joren et al.
+
+(9):btaf414, 2025. doi: 10.1093/bioinformatics/btaf414. URL https://doi.org/10.1093/ bioinformatics/btaf414 .[14] Olsen, T. H., Boyles, F., and Deane, C. M. Observed Antibody Space: A diverse database of cleaned, annotated, and translated unpaired and paired antibody sequences. Protein Science: A Publication of the Protein Society , 31(1):141–146, January 2022. ISSN 1469-896X. doi: 10.1002/pro.4205. [15] Raybould, M. I. J., Kovaltsuk, A., Marks, C., and Deane, C. M. CoV-AbDab: the coronavirus antibody database. Bioinformatics (Oxford, England) , 37(5):734–735, May 2021. ISSN 1367-4811. doi: 10.1093/bioinformatics/btaa739. [16] Romero, P. A. and Arnold, F. H. Exploring protein fitness landscapes by directed evolution. 
+
+Nature Reviews Molecular Cell Biology , 10(12):866–876, December 2009. ISSN 1471-0080. doi: 10.1038/nrm2805. URL https://www.nature.com/articles/nrm2805 .[17] Sachs, M., Leimkuhler, B., and Danos, V. Langevin Dynamics with Variable Coefficients and Nonconservative Forces: From Stationary States to Numerical Methods. Entropy , 19(12):647, 2017. doi: 10.3390/e19120647. URL https://www.mdpi.com/1099-4300/19/12/647 .[18] Saremi, S. and Hyv¨ arinen, A. Neural Empirical Bayes. Journal of Machine Learning Research , 20 (181):1–23, 2019. ISSN 1533-7928. URL http://jmlr.org/papers/v20/19-216.html .[19] Wang, M., Patsenker, J., Li, H., Kluger, Y., and Kleinstein, S. H. Language model-based B cell receptor sequence embeddings can effectively encode receptor specificity. Nucleic Acids Research ,52(2):548–557, 2024. doi: 10.1093/nar/gkad1128. URL https://doi.org/10.1093/nar/ gkad1128 .[20] Wang, M., Patsenker, J., Li, H., Kluger, Y., and Kleinstein, S. H. Supervised fine-tuning of pre-trained antibody language models improves antigen specificity prediction. PLOS Computational Biology , 21(3):e1012153, March 2025. doi: 10.1371/journal.pcbi.1012153. URL https://doi. org/10.1371/journal.pcbi.1012153 .
+
+> 14 Conditional Walk-Jump Sampling
+
+# Appendix A. Additional Methods and Results 
+
+A.1 Training and Optimization Details 
+
+The cWJS models and baseline dWJS models were trained using the AdamW optimizer with an initial learning rate of 2 × 10 −4 and a weight decay of 1 × 10 −2. The learning rate was decayed by 1% after each epoch. We employed a fixed noise level of σ = 0 .5 for these training runs to balance smoothing and retention of sequence identity. Antibody sequences are one-hot encoded and corrupted with Gaussian noise at this level. Sampling takes ten Langevin MCMC steps [17] with σ = 0 .5 and 
+
+δ = 0 .5. The conditional autoregressive Transformer uses the separate training settings reported in Appendix A.5. 
+
+A.2 Labeling designs for evaluation 
+
+We use Absolve for annotating sequence designs for model evaluation. Absolve is a command-line tool for antibody variable-domain sequence annotation [7]. The tool annotates single- or paired-chain antibody sequences with open reading frames (ORFs), framework and CDR regions, Kabat numbering, germline assignments, and somatic hypermutations based on a set of reference germline sequences. Absolve is used to annotate both the training BCR sequences and generated sequences with germline assignments, though its annotations are not perfect, especially when sequences have similar edit distances to two distinct germline sequences. These sequence annotations provide the conditioning labels used in training and evaluation. 
+
+A.3 Augmenting Negative Data for EBM Training 
+
+The optional EBM uses an augmented contrastive objective: 
+
+LEBM (θ) = E(ypos ,cpos )∼D pos [Eθ (ypos , cpos )] 
+
+− E(yneg ,cneg )∼D neg [Eθ (yneg , cneg )] .
+
+Here Dpos contains matched noisy-sequence/context pairs, whereas Dneg combines sampler-generated pairs with the mismatched-context negatives described below. The mismatched-context pairs provide additional contrastive negatives. To encourage a smoother energy landscape and distinguish matching from mismatched contexts, three negatives are sampled for each positive, each in a different way. The first comes from Langevin MCMC using the current EBM, whose walk direction is the negative energy gradient, following the sampling-based contrastive approach of Frey et al. [6]. Additional negatives pair ypos with incorrect context labels: ( ypos , crand ) uses a randomly drawn incorrect context, and ( ypos , cfamily ) uses a related but still incorrect context. In V-gene conditioning, cfamily is from the same gene family but a different gene (e.g., IGHV2-5 instead of IGHV2-11). 
+
+> 15 Joren et al.
+
+Figure 6: Sequence logo plots of the full training set (top), the subset of training data labeled as IGHV2-63 (middle), and the generated samples from cWJS with IGHV2-63 conditioning (bottom). 
+
+> 16 Conditional Walk-Jump Sampling
+
+Figure 7: Multi-context conditioning on V-gene assignment, J-gene assignment, and CDR3 length in the TM dataset, including context combinations absent from training. The fidelity panels report V-gene, V-gene-family, J-gene, CDR3-length, and joint annotation accu-racy. The remaining panels show sample uniqueness, position-wise KL divergence, and nearest-training-sequence edit distance. Performance and the response to guidance vary substantially across target contexts. 
+
+> 17 Joren et al.
+
+A.4 Conditioning on the Number of Somatic Hypermutations 
+
+We additionally evaluate conditioning on the number of somatic hypermutations (SHMs) as a numerical context variable. For each target count, we compare the annotated SHM count of generated sequences with the requested count. Accuracy is the fraction within three SHMs of the target, and root-mean-square error (RMSE) measures deviation from that target. Figure 8 shows that higher target counts remain difficult: guidance reduces RMSE for several high-SHM targets, but their accuracy remains low. 
+
+Figure 8: Accuracy and RMSE of generated sequences conditioned on different target numbers of somatic hypermutations (SHMs). Accuracy is the fraction with an annotated count within three SHMs of the target; RMSE is the root-mean-square deviation from the target count. Guidance reduces RMSE for several high-SHM targets, while accuracy for the highest targets remains low. 
+
+A.5 Conditional Autoregressive Transformer (14M) Implementation 
+
+To compare cWJS with a causal language model of comparable parameter count, we implemented a 14M-parameter conditional autoregressive Transformer. The model conditions individual paired heavy-/light-chain sequences on V-gene control tags. 
+
+Architecture & Training. The model is a decoder-only Transformer trained on the paired SARS-CoV-2 repertoire. We prepend control tags for the heavy- and light-chain V genes to the sequence: 
+
+<cls> <v heavy> <v light> <heavy seq> <delimiter> <light seq> <eos> 
+
+The line break is for presentation only; the tokens form one input sequence. The model was optimized with AdamW ( η = 1 × 10 −4, batch size 8) for up to 50 epochs, with early stopping based on perplexity on a 10% held-out validation set. 
+
+> 18 Conditional Walk-Jump Sampling
+
+Sampling. We generate sequences using nucleus sampling ( p = 0 .9, T = 1 .0). For each heavy-/light-chain V-gene pair in the baseline comparison, we draw 1,000 samples, label them with Absolve, and compute the same evaluation metrics as for cWJS. 
+
+> (a) V-gene annotation trajectories when conditioned on IGHV6-5 and the final fraction of samples assigned to each V gene. This rapid target-label attainment is the most common pattern observed in the TM experiments.
+> (b) The target V gene is IGHV2-63; after ten steps, 98.8% of samples are assigned to IGHV2-63 and 1.2% to other genes in the IGHV2 family.
+> (c) Only 18.6% of samples are assigned to the target V gene (IGHV5-29), while 61.5% are assigned to a nearby V gene, IGHV5-7.
+
+Figure 9: Additional V-gene annotation trajectories, with 1,000 samples per starting seed. (a) Rapid target-label attainment, the most common pattern observed. (b) Slower, near-complete target assignment with exploration of nearby V genes. (c) Incomplete target assignment, with 61.5% of final samples assigned to a nearby V gene rather than the target.

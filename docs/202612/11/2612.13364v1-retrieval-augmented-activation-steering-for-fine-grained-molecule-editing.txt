@@ -1,0 +1,946 @@
+Title: Retrieval-Augmented Activation Steering for Fine-Grained Molecule Editing
+
+URL Source: https://arxiv.org/pdf/2612.13364v1
+
+Published Time: Wed, 09 Dec 2026 03:39:55 GMT
+
+Number of Pages: 16
+
+Markdown Content:
+# Retrieval-Augmented Activation Steering for Fine-Grained Molecule Editing 
+
+Yan Sun, Bochen Dong, Lianghong Chen, Pingzhao Hu ∗
+
+Western University London, Ontario, Canada phu49@uwo.ca 
+
+Abstract 
+
+Molecular property optimization aims to improve selected properties of a lead molecule while preserving its desir-able structural characteristics. Recent advances in molecu-lar optimization and editing have improved the ability to generate molecules with desired properties, but accurately controlling the magnitude of property changes while pre-serving the input structure remains challenging. We propose 
+
+RASE (Retrieval-Augmented Activation Steering for Molec-ular Editing), a framework for query-specific quantitative con-trol over a frozen molecular editor. For each editing query, 
+
+RASE retrieves relevant molecular editing pairs and uses them to adapt a lightweight variational steering module. A molecule-dependent representation and an explicit property-change condition are combined to generate a query-specific steering vector, which is injected into an intermediate hid-den layer of the frozen backbone. This design enables explicit control over both the direction and magnitude of property changes without updating the molecular editor, and further supports compositional multi-property editing. Experiments on the Molecular Editing with Guided Action (MEGA) bench-mark show that RASE provides effective quantitative property control while maintaining high molecular validity and struc-tural similarity. 
+
+Code — https://github.com/syan1992/RASE 
+
+Introduction 
+
+Lead optimization is a critical stage of drug discovery that aims to improve molecular properties, including potency, se-lectivity, and ADMET (absorption, distribution, metabolism, excretion, and toxicity), through iterative chemical modifica-tions while preserving desirable pharmacological and struc-tural characteristics (Ashenden 2021). In practical medici-nal chemistry, this process is not simply a matter of maxi-mizing an individual property. Instead, compounds must be progressively guided toward project-specific and lower-risk regions of molecular property space while balancing biolog-ical activity, physicochemical properties, and developability considerations (Leeson and Young 2015). Starting from an existing lead molecule is therefore particularly valuable, as 
+
+> ∗
+
+Corresponding author. Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. Molecule Editing LLM 
+
+> (Layer 1-L)
+> Hidden states at layer L
+> Molecule Editing LLM
+> (Layer L-End)
+> Molecule Editing LLM
+> (Layer 1-L)
+> Hidden states at layer L
+> Query-specific steering vector
+> Steering vector
+
++    
+
+> Molecule Editing LLM
+> (Layer L-End)
+> Frozen model
+> Direction satisfied,
+> magnitude uncontrolled
+> Direction and
+> magnitude satisfied
+> CCN(CC)S(=O)(=O)c1c
+> cc(F)c(C(=O)Nc2ccc(C(
+> CN(OC)C)=O)cc2)c1
+> CCN(CC)S(=O)(=O)c1nnc
+> (-c2ccc(F)c(C(=O)Nc3ccc
+> (C(C)=O)cc3)c2)c(=O)n1N
+> △HBA = +2.0 △HBA = +5.0
+> User Prompt: Can you make molecule CCN(CC)S(=O)(=O)c1ccc(F)c(C(=O)
+> Nc2ccc(C(C)=O)cc2)c1 with more hydrogen bond acceptors? The output molecule should be similar to the input molecule.
+> Frozen Editing LLM
+> without steering
+> RASE-Steered Editing LLM
+> with query-specific steering
+> Quantitative target
+> △HBA = +5.0
+
+Figure 1: Illustration of fine-grained molecular property edit-ing with RASE . A frozen molecular editing model typically receives only a directional property instruction and there-fore cannot explicitly control the magnitude of the resulting property change. RASE augments the frozen editor with a query-specific steering vector conditioned on the requested quantitative change, enabling control over both the direction and magnitude of molecular property editing. it allows favorable substructures and previously established pharmacological characteristics to be retained during opti-mization (Zhang et al. 2024). Accordingly, a central problem in molecular optimization is how to translate a desired prop-erty objective into an effective structural modification of the current lead molecule while maintaining molecular validity and structural similarity. Existing molecular optimization methods incorporate property objectives through different optimization and edit-ing paradigms. Reinforcement learning-based methods, such as GCPN (You et al. 2018), GraphAF (Shi et al. 2020), and REINVENT4 (Loeffler et al. 2024), guide molecular optimization using predefined reward functions. More re-cently, LLM-based molecular editors formulate molecular arXiv:2612.13364v1 [q-bio.BM] 8 Dec 2026 optimization as instruction-following over an input molecule. DrugAssist (Ye et al. 2025) supports directional, threshold-based, and range-constrained instructions and iteratively re-fines its outputs using retrieved examples and property feed-back, whereas MEGA (Molecular Editing with Guided Ac-tion) (Fernandez et al. 2025) demonstrates that a pretrained molecular language model can directly modify an input molecule according to a property instruction. Despite these advances, fine-grained molecular property editing remains challenging. Reinforcement learning-based methods can optimize quantitative objectives but typically require repeated molecular sampling, reward evaluation, and task-specific policy optimization. Instruction-based molecu-lar editors directly modify an input molecule according to property instructions but lack an explicit continuous mecha-nism for controlling the magnitude of property changes. Con-sequently, accurately matching a requested property change while maintaining molecular validity and structural similar-ity remains challenging. This perspective motivates the use of activation steering as a complementary control mechanism for molecular edit-ing. Activation steering modifies the behavior of a pretrained model by intervening in its intermediate hidden representa-tions while keeping the backbone parameters frozen (Zou et al. 2023; Turner et al. 2023; Rimsky et al. 2024). Such in-terventions provide a lightweight and adjustable alternative to parameter fine-tuning and can be applied or removed with-out modifying the underlying model (Xu et al. 2025). This is particularly suitable for molecular editing, where mod-els such as MEGA have already learned general chemical modification patterns, and the remaining problem is to adapt these capabilities to a specific molecule and quantitative ob-jective. However, conventional activation steering often re-lies on global or task-level directions shared across inputs, although recent studies have begun to explore semantics-adaptive and input-dependent steering vectors (Wang, Yang, and Peng 2024; Sun et al. 2025). Fine-grained molecular property editing instead requires a query-specific steering vector, since the appropriate intervention depends jointly on the molecular structure, the property being optimized, and the requested direction and magnitude of change. Motivated by this observation, we propose RASE 
+
+(Retrieval-Augmented Activation Steering for Molecular 
+
+Editing). As illustrated in Figure 1, RASE augments a frozen molecular editor with a query-specific steering vector condi-tioned on the desired quantitative property change, enabling explicit control over both the direction and magnitude of molecular editing. Given an input molecule and a desired property change, RASE retrieves editing pairs that are sim-ilar in both molecular structure and property-change pattern and uses them to perform lightweight adaptation of a varia-tional steering module. The input molecule is encoded into a molecule-dependent latent representation, while the desired property change is mapped into a shared property condition space and incorporated through feature-wise modulation dur-ing steering-vector generation. The resulting steering vector is injected into an intermediate layer of the frozen back-bone to modulate molecular generation toward the specified quantitative objective. By representing multiple property ob-jectives as linear combinations in the shared condition space, 
+
+RASE further supports compositional multi-property editing using only single-property training examples. Our main contributions are summarized as follows: 
+
+• We formulate quantitative molecular property editing as a query-specific activation steering problem over a frozen molecular editor. 
+
+• We propose RASE , which retrieves relevant molecular editing pairs and adapts a lightweight variational module to generate property-conditioned, query-specific steering vectors for single- and multi-property editing. 
+
+• Experiments on the MEGA benchmark show that RASE 
+
+improves quantitative property control while maintaining high molecular validity and structural similarity. 
+
+Related Work 
+
+Molecular Editing. Molecular editing aims to optimize selected molecular properties by modifying an existing molecule while preserving its structural identity. Earlier work formulated molecular optimization as molecule-to-molecule translation or learned localized transformations from matched molecular pairs (Jin et al. 2018; He et al. 2021). Recent approaches increasingly formulate molecular editing as instruction- or condition-guided generation. Dru-gAssist performs optimization via natural-language instruc-tions and supports directional, threshold-based, and range-constrained objectives (Ye et al. 2025). MEGA provides large-scale parent–child editing pairs annotated with prop-erty objectives and fragment edit actions, enabling pretrained models to learn general molecular editing behaviors (Fernan-dez et al. 2025). Meanwhile, REINVENT4 performs iterative molecular optimization through reinforcement learning with task-specific scoring functions (Loeffler et al. 2024). These methods optimize molecular properties through model train-ing, instruction conditioning, or reinforcement learning. In contrast, RASE adapts a frozen molecular editor at inference time using retrieved editing pairs and activation steering. 
+
+Activation Steering. Activation steering controls pre-trained models by intervening in their intermediate rep-resentations during the forward pass without updating the backbone parameters. Prior work has shown that model be-havior can be manipulated through directions in hidden-representation space (Zou et al. 2023; Turner et al. 2023; Rimsky et al. 2024). More recent studies further explore input-dependent and dynamically generated steering inter-ventions (Wang, Yang, and Peng 2024; Sun et al. 2025; Xu et al. 2025). In molecular generation, SpaRE (Li et al. 2026) leverages sparse, chemically interpretable features to control local molecular structures and global physicochemical prop-erties. Unlike SpaRE’s concept-based manipulation, RASE learns steering distributions from retrieved molecular editing pairs through query-specific adaptation, explicitly condition-ing on the source molecule and desired numerical property changes while keeping the molecular editor frozen. {input_smiles}                    
+
+> (a) Query-Specific Retrieval
+> Input Molecule A
+> User Input
+> input_smiles:
+> CCc1ccc(NC(=O)c2cccc(Cl)c2)cc1
+> property: HBA
+> target_delta: +2.0
+> {target_delta}
+> Frozen
+> Molecular LLM
+> (layers L:32)
+> property condition vector c i
+> Frozen
+> Molecular LLM
+> (layers 1:L)
+> Can you make molecule
+> Aiwith more hydrogen
+> bond acceptors? The
+> output molecule should
+> be similar to the input
+> molecule.
+> △yi
+> hAi
+> Latent
+> Variable z
+> Variational
+> Encoder Variational
+> Decoder v
+> steering vector
+> (c) Inference-Time Activation Steering
+> Can you make molecule
+> {input_smiles} with more
+> hydrogen bond acceptors?
+> The output molecule
+> should be similar to the
+> input molecule.
+> Frozen
+> Molecular LLM
+> (layers L:32) hq
+> property condition vector c q{target_delta}
+> Latent
+> Variable z
+> Variational
+> Encoder Variational
+> Decoder
+> sample steering vector
+> candidate edited molecules
+> Frozen
+> Molecular LLM
+> (layers 1:L)
+> CCCc1ccc(NC(=O)c2cccc(Cl)c2)cc1
+> CCc1ccc(NC(=O)c2cccc(Br)c2)cc1
+> CCc1ccc(NC(=O)c2cccc(C)c2)cc1
+> ...
+> ...
+> (b) Learning Query-Specific Steering Vectors
+> reconstruct
+> retrieved edit B i
+> Molecular Editing Database
+> Target Change
+> Retrieval
+> Module
+> Retrieved
+> Editing Pairs
+> B2
+> △y1
+> △y2A2
+> Ai
+> A1
+> Bi
+> B1
+> △yi
+> ...
+> Retrieved
+> Editing Pairs
+> B2
+> △y1
+> △y2A2
+> Ai
+> A1
+> Bi
+> B1
+> △yi
+> ...
+
+Figure 2: Overview of RASE . (a) For each editing query, structurally similar editing pairs with relevant property changes are retrieved from the molecular editing database. (b) The retrieved pairs provide local supervision for adapting a lightweight variational steering module while the molecular editing backbone remains frozen. (c) At inference time, the adapted module generates query-specific steering vectors conditioned on the input molecule and requested property change, which are injected into an intermediate hidden layer to produce candidate edited molecules. 
+
+Method 
+
+Problem Formulation 
+
+Let x denote an input molecule and ∆y ∈ Rm denote the desired changes in m molecular properties. Given a molec-ular property evaluator f (·) ∈ Rm, the goal is to generate an edited molecule x′ whose property change matches the requested objective while preserving structural similarity: 
+
+min  
+
+> x′
+
+∥f (x′) − f (x) − ∆y∥1
+
+s.t. Sim( x, x ′) ≥ τ. (1) Here, Sim( ·, ·) measures molecular similarity, and τ is the minimum similarity threshold. For each editing query 
+
+q = ( x, ∆y), RASE learns a query-specific intervention in the intermediate representations of the molecular editing backbone MΘ, while keeping backbone parameters Θ frozen. Figure 2 presents the overall framework. RASE first re-trieves molecular editing pairs relevant to the input molecule and requested property change. These pairs are used to adapt a lightweight variational steering module for the current query. At inference time, the adapted module produces query-specific steering vectors that are injected into an intermediate layer of the frozen molecular editor to guide candidate gen-eration toward the requested quantitative objective. 
+
+Query-Specific Retrieval for Local Adaptation 
+
+RASE retrieves molecular editing examples that are rele-vant to both the query molecule and the requested property change. We define the editing database as 
+
+D = {ri}Ni=1 , ri =  xs 
+
+> i
+
+, x t 
+
+> i
+
+, ∆yi
+
+ , (2) where xs 
+
+> i
+
+and xt 
+
+> i
+
+are the source and target molecules of the 
+
+i-th editing pair, and 
+
+∆yi = f  xt
+
+> i
+
+ − f (xs 
+
+> i
+
+) (3) is the observed property change. For a query q = ( x, ∆y), RASE excludes editing pairs with identical source SMILES to the query and selects the 
+
+K most relevant pairs based on source-molecule similarity and property-change proximity: 
+
+Rq = Retrieve K (q; D) . (4) The retrieved set Rq provides local supervision for adapt-ing the query-specific steering module. The detailed retrieval and ranking procedure is provided in Appendix A.1. 
+
+Learning Query-Specific Steering Vectors 
+
+Given the retrieved set Rq , RASE adapts a lightweight vari-ational steering module while keeping the molecular editing backbone frozen. For each retrieved pair, the module pre-dicts a property-conditioned hidden-state residual from the source-molecule representation, using the corresponding tar-get molecule as generation supervision. 
+
+Property Condition Encoding. We represent the re-quested property change using a shared condition mapping constructed from the molecular editing training set. Given a signed property-change vector ∆y ∈ Rm, the corresponding condition is 
+
+c = W ∆y, (5) where W is a fixed property-condition matrix shared across all queries. During adaptation, ci is computed from the observed property change ∆yi of each retrieved pair, whereas at inference, cq is computed from the requested change ∆yq . Details of the construction of W are provided in Appendix A.2. 
+
+Conditional Variational Steering. Inspired by varia-tional autoencoders (VAEs) and their conditional exten-sions (Kingma and Welling 2013; Sohn, Lee, and Yan 2015), we parameterize the steering module as a variational latent model with explicit property conditioning. This formulation enables sampling multiple query-specific steering vectors at inference. For each retrieved source molecule xsi , we extract the hidden representations at Transformer layer l and obtain a molecule-level representation by mean pooling over all to-ken positions: 
+
+hi = Pool  M 1: l 
+
+> Θ
+
+(xs 
+
+> i
+
+) . (6) A variational encoder maps hi to a latent distribution, 
+
+qϕ (zi | hi) = N  μi, diag  σ2
+
+> i
+
+ , (7) from which zi is sampled using the reparameterization trick. The encoder receives only the molecular representa-tion hi, while the property objective is introduced through feature-wise linear modulation (FiLM) (Perez et al. 2018): 
+
+ezi = zi ⊙ [1 + tanh ( Gγ (ci))] + Gβ (ci) , (8) where Gγ and Gβ are learned projections. The modulated representation is decoded into a steering vector: 
+
+vi = Dψ (ezi) ∈ Rdh . (9) 
+
+Query-Specific Adaptation Objective. For each retrieved pair ri = ( xs 
+
+> i
+
+, x t 
+
+> i
+
+, ∆yi), the steering vector is broadcast across all token positions at layer l:
+
+eH(l) 
+
+> i
+
+= H(l) 
+
+> i
+
++ 1Ti v⊤ 
+
+> i
+
+, (10) where 1Ti is a length-Ti vector of ones. The modified representations are then propagated through the remaining frozen layers: 
+
+Oi = M l+1: L
+
+> Θ
+
+ eH(l)
+
+> i
+
+
+
+, (11) where L denotes the total number of Transformer layers and Oi parameterizes the autoregressive output distribution. Using the retrieved target molecules as supervision, we op-timize the steering module with an autoregressive generation loss and a variational regularization term: 
+
+Ladapt = X
+
+> ri∈R q
+
+Lgen 
+
+ xt 
+
+> i
+
+; Oi
+
+
+
++ λKL 
+
+X
+
+> ri∈R q
+
+DKL [qϕ (zi | hi) ∥N (0, I )] .
+
+(12) Here, Lgen is the autoregressive cross-entropy loss over the target molecular tokens. All retrieved pairs jointly adapt the steering-module parameters (ϕ, ψ, G γ , G β ), while the backbone parameters Θ remain frozen. 
+
+Inference-Time Activation Steering 
+
+After query-specific adaptation, the query molecule x is en-coded by the frozen molecular editor, and its requested prop-erty change ∆yq is mapped to the corresponding condition. The adapted variational encoder then samples S latent rep-resentations: 
+
+z(s) 
+
+> q
+
+∼ qϕ∗ (z | hq ) , s = 1 , . . . , S, (13) where ϕ∗ denotes the query-adapted encoder parameters. Each latent sample is modulated by the property condition and decoded into a query-specific steering vector v(s) 
+
+> q
+
+.For multi-property queries, editing pairs for the complete objective are retrieved when available, and separately for each property otherwise. Each retrieved pair supervises the steering module with both its property-specific conditions and the joint condition over the queried properties. At in-ference, the property-specific conditions are applied sequen-tially through FiLM. Details are provided in Appendix A.3. Each steering vector is injected at layer l of the frozen molecular editor to generate one candidate molecule ˆx(s).Invalid candidates are discarded, and the rest are ranked by a property-matching cost that penalizes deviation from the requested change and changes in wrong directions: 
+
+ˆx∗ = arg min 
+
+> s: ˆ x(s)∈X valid
+
+dmatch 
+
+
+
+ˆx(s)
+
+. (14) If no candidate meets every objective, a second adaptation round is run on the residual and the better of the two rounds is returned. The complete definition of dmatch (·) is provided in Appendix A.4. 
+
+Experiment 
+
+Experimental Settings 
+
+Datasets. We evaluate RASE on the MEGA molecu-lar editing dataset (Fernandez et al. 2025), which con-tains 522,058 successful parent–child editing pairs derived from 4,105 unique parent molecules and 367,954 unique edited molecules. Each pair represents a successful property-directed molecular edit generated through a single fragment-level insertion, deletion, or replacement. MEGA is divided into official 90/10 training and validation splits. We evaluate all 14 editing tasks, including eight single-property tasks and six multi-property tasks. For each single-property task, we evaluate 500 parent molecules from the validation split, while 100 parent molecules are evaluated for each multi-property task. The official training split is used to construct the retrieval database and the shared property basis, and no validation pairs are included in the retrieval database. Detailed task definitions and per-task dataset statistics are provided in Appendix A.5. 
+
+Implementation Details. RASE uses the frozen MEGA-GRPO (Llama-3 8B) backbone with steering vectors injected at layer 16. The steering module has a latent dimension of 256 and an MLP hidden dimension of 512. By default, we retrieve K = 10 editing pairs (per property for independent retrieval) and adapt the steering module for E = 15 epochs using AdamW with a learning rate of 3 × 10 −4. The KL weight is linearly increased to 0.1 over the first five epochs. Unless otherwise specified, we use a candidate budget of 
+
+S = 5 and a random seed of 42. Budget-matched compar-isons use the same candidate selection criterion. Additional implementation details are provided in Appendix A.6. 
+
+Baseline Methods. We compare RASE with three repre-sentative molecular optimization methods. MEGA-GRPO is obtained by post-training MEGA-SFT with Group Relative Policy Optimization on the MEGA dataset (Fernandez et al. 2025). For budget-matched com-parisons, MEGA-GRPO uses sampling-based decoding to generate S candidates per query. 
+
+DrugAssist is an instruction-based molecular editing model (Ye et al. 2025). As its instruction format supports threshold-based rather than exact quantitative editing, we adapt each MEGA request to the closest supported instruc-tion by requiring the target property to change by at least the specified amount, following the strict setting in the original paper. 
+
+REINVENT4 is a reinforcement-learning-based molecu-lar optimization framework (Loeffler et al. 2024). We use its Mol2Mol molecular optimization model (Tibo et al. 2024) and, for each input molecule, construct a task-specific scoring function that encourages the generated molecule to reach the desired quantitative property target while preserving struc-tural similarity to the input molecule. Implementation details for RASE , baseline configura-tions, hyperparameter settings, candidate-generation bud-gets, and evaluation protocols are provided in Appendix A.6. 
+
+Evaluation Metrics 
+
+We evaluate molecular editing performance in terms of chemical validity, property controllability, structural preser-vation, and overall editing success. 
+
+Direction Accuracy. For each target property, Direction Accuracy measures the fraction of valid outputs that change the property in the requested direction. For multi-objective editing, we report All Direction Accuracy (All Dir Acc), de-fined as the fraction of valid outputs that satisfy the requested directions of all properties simultaneously. 
+
+Property Error. For each property, we compute the ab-solute error between the achieved property change and the target property change: 
+
+ei = ∆pred  
+
+> i
+
+− ∆target  
+
+> i
+
+, (15) where ∆target  
+
+> i
+
+and ∆pred  
+
+> i
+
+denote the target and achieved property changes, respectively. 
+
+Success Rate. A generated molecule is considered suc-cessful if it is chemically valid, all target properties sat-isfy their target directions, each property error is below its property-specific threshold, and the Tanimoto similarity to the input molecule is at least 0.4. Following editing set-tings in previous molecular optimization benchmarks, we use property-specific thresholds of 0.5 for LogP, 0.1 for QED, 10 for TPSA, and 1 for both HBA and HBD. 
+
+Main Results 
+
+Single-Property Editing Comparison with MEGA-GRPO. To assess the contri-bution of query-specific retrieval and activation steering, we compare RASE with MEGA-GRPO under matched candi-date budgets and selection criteria. As shown in Table 1, RASE improves the average success rate from 69.25% to 79.63%, achieving higher success rates on seven of eight 
+
+MAE ↓ Success (%) ↑
+
+Task MEGA RASE MEGA RASE 101 LogP ↓ 0.6279 0.2614 58.0 74.6 
+
+102 LogP ↑ 0.5725 0.2463 58.0 76.8 
+
+103 QED ↑ 0.0688 0.0598 73.0 73.0 104 QED ↓ 0.0874 0.0644 66.0 76.8 
+
+105 TPSA ↓ 5.8120 3.3450 77.2 78.4 
+
+106 TPSA ↑ 13.394 4.8690 54.4 78.0 
+
+107 HBA ↑ 0.7434 0.4653 77.6 83.6 
+
+108 HBD ↑ 0.4980 0.1576 89.8 95.8 
+
+Average – – 69.25 79.63 
+
+Table 1: Comparison between RASE and MEGA-GRPO (MEGA) on eight single-property editing tasks under matched candidate budgets ( S = 5 ). Bold values indicate superior performance. 65 75 85 95 100             
+
+> Fixed-change target coverage (%)
+> 0510 15 20 25
+> RASE success gain (pp)
+> 101 102 103 104 105 106 107 108
+> Spearman ρ= −0.874 Exact p= 0.0072
+> Funnel width ∝ success rate
+> 0.1 0.075 0.05 0.03 0.02
+> Success tolerance
+> 73.0% 73.0% 61.2% 63.0% 45.4% 51.6% 32.4% 39.2% 24.4% 31.2%
+> MEGA-GRPO RASE
+> (a) Coverage vs. Success Gain (b) Overlaid Tolerance Funnels
+
+Figure 3: Analysis of quantitative editing performance with RASE. (a) Success gains versus fixed-change target coverage across eight tasks. (b) Comparison of success rates under increasingly strict tolerances on Task 103 (QED ↑). tasks and lower MAE on all eight tasks. Complete results across all four metrics are provided in Appendix A.7. To understand these performance differences, we analyze fixed-change target coverage, defined as the maximum frac-tion of target changes that can be satisfied by a single fixed property change. As shown in Fig. 3(a), the success gains achieved by RASE are negatively correlated with target cov-erage across the eight tasks (Spearman ρ = −0.874 , exact 
+
+p = 0 .0072 ). This suggests that query-specific steering pro-vides greater benefits when a single fixed change cannot adequately cover the requested targets. For Task 103 (QED ↑), with 98.8% target coverage, both methods achieve 73.0% success at the default tolerance of 0.1. However, RASE maintains higher success rates under stricter tolerances (Fig. 3(b)), achieving 31.2% versus 24.4% at a tolerance of 0.02. This demonstrates finer control over property-change magnitudes beyond what is reflected by the default success criterion. 
+
+Comparison with DrugAssist. As shown in Fig. 4, RASE achieves better directional and quantitative control across the four shared single-property tasks, improving the average success rate from 51.6% to 82.4%. The largest gap appears on QED increase, where success rises from 23.4% to 73.5%. These results highlight the effectiveness of RASE under the 20 40 60 80 100   
+
+> 103 QED↑ 104 QED↓ 107 HBA↑ 108 HBD↑
+> A. Success Rate (%)
+> 20 40 60 80 100
+> 103 QED↑ 104 QED↓ 107 HBA↑ 108 HBD↑
+> B. Direction Accuracy (%)
+> 01
+> Mean Absolute Error (MAE) 103 QED↑ 104 QED↓ 107 HBA↑ 108 HBD↑
+> 0.2487 0.1506 1.2941 0.7358 0.0598 0.0644 0.4653 0.1576
+> C. MAE (Lower is Better)
+> RASE (Ours) DrugAssist
+
+Figure 4: Comparison of RASE and DrugAssist on four shared single-property tasks in terms of success rate, di-rection accuracy, and property-change MAE. 1 5 10 15 20 25      
+
+> RL optimization step
+> 55 60 65 70 75 80
+> Constrained success (%)
+> (a) Success
+> REINVENT4 (RL) RASE (79.6%) 1510 15 20 25
+> RL optimization step
+> 0.0 0.2 0.4 0.6 0.8 1.0 1.2
+> Normalized MAE
+> (b) Property error
+> REINVENT4 (RL) RASE (0.463)
+
+Figure 5: Comparison of RASE with the REINVENT4 op-timization trajectory over 25 reinforcement-learning steps, averaged across the eight single-property tasks. fine-grained quantitative editing protocol. 
+
+Comparison with REINVENT4. REINVENT4 generates 800 candidates per query through 25 policy updates with a batch size of 32. As shown in Fig. 5, REINVENT4 improves progressively through iterative optimization, whereas RASE achieves competitive quantitative property control with a sin-gle query-specific adaptation and only five candidates. REIN-VENT4 requires several optimization steps to match RASE on many tasks and remains below RASE on some tasks even after 25 steps. These results demonstrate that RASE achieves competitive editing performance with a substantially smaller candidate budget than iterative RL. Per-task trajectories are provided in Appendix A.7. Representative editing examples across the eight single-property tasks are provided in Appendix A.8. 
+
+Multi-Property Editing In-Distribution Dual-Property Combinations. We eval-uate RASE on the six dual-property tasks in MEGA (Tasks 201–206) using joint retrieval. As shown in Fig. 6, RASE outperforms MEGA-GRPO on five of six tasks under matched candidate budgets, increasing the average success rate from 44.3% to 66.5%. The gains on Tasks 201, 203, and 206 are statistically significant (paired exact McNemar test, p < 0.0001 ). Under its larger candidate budget, REIN-VENT4 achieves an average success rate of 70.2%. Each method outperforms the other on three tasks, with RASE showing clear advantages on Tasks 201 and 203. Detailed results are provided in Appendix A.9. 
+
+Compositional Editing of Unseen Property Combina-tions. We evaluate compositional generalization to unseen 201 LogP   
+
+> HBA
+> 202 LogP
+> HBA
+> 203 LogP
+> HBD
+> 204 LogP
+> HBD
+> 205 LogP
+> TPSA
+> 206 LogP
+> TPSA
+> 025 50 75 100
+> Success Rate (%)
+> 41 50 40 70 39 26 75 90 66 81 45 64
+> 81* 61 78* 69 48 62*
+> * p < 0.05 vs. MEGA-GRPO@5 (paired exact McNemar)
+> MEGA-GRPO@5 REINVENT4@800 RASE@5
+
+Figure 6: Comparison of success rates across the six dual-property editing tasks. 
+
+Objective MEGA REINVENT4 RASE LogP ↓+HBA ↑
+
++HBD ↑ 42.0 63.0 60.0 LogP ↓+QED ↑
+
++HBA ↑+HBD ↑ 1.0 22.0 9.0 
+
+Table 2: Comparison of success rates (%) on unseen three-and four-property combinations. three- and four-property combinations using retrieved single-property editing examples. As shown in Table 2, RASE im-proves success from 42.0% to 60.0% on the three-property objective, approaching REINVENT4 (63.0%). On the four-property objective, RASE improves success from 1.0% to 9.0%, but remains below REINVENT4 (22.0%). These re-sults demonstrate the potential of compositional steering for unseen property combinations, while highlighting challenges in satisfying complex objectives. 
+
+Ablation and Further Analysis 
+
+Effect of Latent Sampling. We investigate the contribu-tion of latent sampling by varying the candidate budget S
+
+on Tasks 102 and 107, each with 500 evaluation molecules. Both RASE and MEGA-GRPO use identical candidate bud-gets and selection criteria. As shown in Fig. 7, at S = 1 ,RASE achieves comparable success on Task 102 (48.2% ver-sus 44.0%) but underperforms on Task 107 (51.0% versus 74.2%). Increasing S from 1 to 10 improves the success rate of RASE by 36.4 and 39.0 percentage points on the two tasks, respectively, compared with 17.8 and 4.2 points for MEGA-GRPO. On Task 107, MAE decreases from 0.95 to 0.31 for RASE, compared with 0.85 to 0.70 for MEGA-GRPO. These results suggest that sampling from the learned steering distribution enables exploration of diverse query-specific interventions, producing candidate edits with dif-ferent property-change magnitudes. Increasing the sampling 0.0 0.2 0.4 0.6 0.8              
+
+> MAE (LogP units)  ↓
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> MAE (HBA count)  ↓
+> 13510
+> Candidates per query ( S)
+> 40 50 60 70 80 90
+> Success rate (%)
+> Task 102 (LogP ↑)
+> Selected (S=5)
+> 13510
+> Candidates per query ( S)
+> Task 107 (HBA ↑)
+> Selected (S=5)
+> MEGA-GRPO, success RASE, success MEGA-GRPO, MAE RASE, MAE
+
+Figure 7: Effect of the number of sampled steering vectors on Task 102 (LogP ↑) and Task 107 (HBA ↑). 
+
+Setting Dir. ↑ MAE ↓ Succ. ↑
+
+(a) Structural Similarity (Task 102) 
+
+w/o Sim. 95.92 0.3690 69.0 w Sim. 94.79 0.2971 75.0 
+
+(b) Property Conditioning (Task 101) 
+
+w/o Cond. 95.8 0.268 72.0 w Cond. 95.9 0.234 86.0 
+
+Table 3: Ablation studies on structural similarity in retrieval and explicit property conditioning. budget therefore improves the likelihood of satisfying the requested quantitative objectives. 
+
+Effect of Structural Similarity in Retrieval. We evalu-ate the contribution of structural similarity to query-specific retrieval on Task 102. The ablated variant selects editing pairs using only property-change proximity, while all other settings remain unchanged. As shown in Table 3(a), incor-porating structural similarity improves success from 69.0% to 75.0% and reduces MAE from 0.3690 to 0.2971, with lit-tle change in direction accuracy. This suggests that structural similarity helps retrieve transformations that better match the requested magnitude and local chemical context. 
+
+Effect of Property Conditioning. We evaluate the con-tribution of explicit property conditioning on Task 101 by comparing the standard model with a zero-condition vari-ant ( c = 0), while keeping retrieval and adaptation settings fixed. As shown in Table 3(b), removing the property con-dition reduces success from 86.0% to 72.0% and increases MAE from 0.234 to 0.268, with little effect on direction ac-curacy. These results suggest that retrieval provides guidance on the editing direction, while explicit conditioning improves control over the property-change magnitude. 
+
+Generalization to Unseen Target Magnitudes. We eval-uate whether RASE can generalize beyond the property-change magnitudes observed in retrieved examples. On Task 101 (100 evaluation molecules), we set the target mag-nitude to |∆y| = 2 .0 while restricting retrieved pairs to 
+
+|∆yi| ≤ 1.5. We compare this setting with an in-distribution reference ( |∆y| = 0 .8) under different candidate budgets. As shown in Table 4, the out-of-distribution target sub-stantially reduces success under the same candidate budget 
+
+Setting S Dir. ↑ MAE ↓ Succ. ↑
+
+ID ( |∆y| = 0 .8) 5 98.0 0.306 86.0 OOD ( |∆y| = 2 .0)5 93.3 0.809 32.0 10 100.0 0.521 52.0 30 100.0 0.270 70.0 50 100.0 0.157 78.0 
+
+Table 4: Generalization to target magnitudes beyond the range of retrieved examples on Task 101 (LogP ↓). (S = 5 ). Increasing S to 50 recovers success to 78.0% and reduces MAE to 0.157, suggesting that the learned steering distribution can support property-change magnitudes beyond retrieved examples given sufficient candidate exploration. 
+
+Generalization to Out-of-Distribution Molecules. We evaluate LogP reduction on 200 molecules from the GSK3 β/JNK3 kinase inhibitor dataset (Jin, Barzilay, and Jaakkola 2020). Among these molecules, 94.9% have scaf-folds absent from the retrieval corpus, and 88.0% have nearest-neighbor Tanimoto similarities below 0.4, compared with 37.6% for in-distribution molecules. Under the same candidate budget ( S = 5 ) and selection criterion, RASE im-proves success from 53.0% to 66.5% and reduces MAE from 0.629 to 0.338 compared with MEGA-GRPO. These results suggest that retrieval-guided activation steering remains ef-fective under substantial structural distribution shifts. 
+
+Editing of Computationally Expensive Properties. To investigate the applicability of RASE beyond conventional molecular descriptors, we evaluate quantitative editing of the HOMO–LUMO energy gap computed using GFN2-xTB (Bannwarth, Ehlert, and Grimme 2019). On 500 evalu-ation molecules under a matched candidate budget ( S = 5 ), RASE improves success from 23.0% to 30.0% over MEGA-GRPO and reduces MAE from 0.857 to 0.674 eV, corre-sponding to a relative error reduction of 21.4%. These results suggest that RASE can generalize to computationally expen-sive molecular properties without prior training on property-specific data. Additional analyses are provided in Appendix A.10. 
+
+Conclusion 
+
+We introduced RASE , a retrieval-augmented activation steering framework for fine-grained molecular editing. Query-specific variational steering enables quantitative con-trol over property-change magnitudes without updating the pretrained molecular editor. Experiments demonstrate im-proved editing accuracy and success, along with compet-itive performance relative to iterative reinforcement learn-ing with substantially fewer candidates. RASE also shows potential for generalizing to unseen property objectives. The effectiveness of RASE depends on retrieval relevance, while query-specific adaptation introduces computational overhead. Structural similarity does not guarantee scaffold preservation. Future work will improve adaptation efficiency and incorporate chemical constraints for structural preserva-tion and multi-property control. Acknowledgments 
+
+This work was supported in part by the Canada Research Chairs Tier II Program (CRC-2021-00482), the Canadian In-stitutes of Health Research (PJT 190272, PJT 204042, CFA-205059), the Natural Sciences and Engineering Research Council of Canada (RGPIN-2026-07632, ALLRP 602759-24), the New Frontiers in Research Fund–Exploration (NFRFE-2025-01310), and the Canada Foundation for In-novation John R. Evans Leaders Fund program (#43481). 
+
+References 
+
+Ashenden, S. K. 2021. Chapter 6 - Lead optimization. In Ashenden, S. K., ed., The Era of Artificial Intelligence, Ma-chine Learning, and Data Science in the Pharmaceutical In-dustry , 103–117. Academic Press. ISBN 978-0-12-820045-2. Bannwarth, C.; Ehlert, S.; and Grimme, S. 2019. GFN2-xTB—An Accurate and Broadly Parametrized Self-Consistent Tight-Binding Quantum Chemical Method with Multipole Electrostatics and Density-Dependent Dispersion Contributions. Journal of Chemical Theory and Computa-tion , 15(3): 1652–1671. Fernandez, N.; Illouz, M.; Pinto, L.; Yang, E.; and Amadou Boubacar, H. 2025. MEGA: A Large-Scale Molec-ular Editing Dataset for Guided-Action Optimization. Under review at International Conference on Learning Represen-tations .He, J.; You, H.; Sandström, E.; Nittinger, E.; Bjerrum, E. J.; Tyrchan, C.; Czechtizky, W.; and Engkvist, O. 2021. Molec-ular optimization by capturing chemist’s intuition using deep neural networks. Journal of cheminformatics , 13(1): 26. Jin, W.; Barzilay, R.; and Jaakkola, T. 2020. Multi-Objective Molecule Generation using Interpretable Substructures. In 
+
+Proceedings of the 37th International Conference on Ma-chine Learning , volume 119, 4849–4859. PMLR. Jin, W.; Yang, K.; Barzilay, R.; and Jaakkola, T. 2018. Learn-ing multimodal graph-to-graph translation for molecular op-timization. arXiv preprint arXiv:1812.01070 .Kingma, D. P.; and Welling, M. 2013. Auto-encoding varia-tional bayes. arXiv preprint arXiv:1312.6114 .Leeson, P. D.; and Young, R. J. 2015. Molecular property design: does everyone get it? Li, Z.; Sun, X.; Lin, W.; and Chen, C. W. 2026. Controllable Molecule Generation via Sparse Representation Editing: An Interpretability-Driven Perspective. In Forty-third Interna-tional Conference on Machine Learning .Loeffler, H. H.; He, J.; Tibo, A.; Janet, J. P.; Voronov, A.; Mervin, L. H.; and Engkvist, O. 2024. Reinvent 4: Modern AI–driven generative molecule design. Journal of Chemin-formatics , 16(1): 20. Perez, E.; Strub, F.; de Vries, H.; Dumoulin, V.; and Courville, A. C. 2018. FiLM: Visual Reasoning with a Gen-eral Conditioning Layer. In AAAI .Rimsky, N.; Gabrieli, N.; Schulz, J.; Tong, M.; Hubinger, E.; and Turner, A. 2024. Steering llama 2 via contrastive acti-vation addition. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , 15504–15522. Shi, C.; Xu, M.; Zhu, Z.; Zhang, W.; Zhang, M.; and Tang, J. 2020. Graphaf: a flow-based autoregressive model for molec-ular graph generation. arXiv preprint arXiv:2001.09382 .Sohn, K.; Lee, H.; and Yan, X. 2015. Learning structured out-put representation using deep conditional generative models. 
+
+Advances in neural information processing systems , 28. Sun, J.; Baskaran, S.; Wu, Z.; Sklar, M.; Potts, C.; and Geiger, A. 2025. Hypersteer: Activation steering at scale with hy-pernetworks. arXiv preprint arXiv:2506.03292 .Tibo, A.; He, J.; Janet, J. P.; Nittinger, E.; and Engkvist, O. 2024. Exhaustive local chemical space exploration using a transformer model. Nature Communications , 15(1): 7315. Turner, A. M.; Thiergart, L.; Leech, G.; Udell, D.; Vazquez, J. J.; Mini, U.; and MacDiarmid, M. 2023. Steering lan-guage models with activation engineering. arXiv preprint arXiv:2308.10248 .Wang, W.; Yang, J.; and Peng, W. 2024. Semantics-adaptive activation intervention for llms via dynamic steering vectors. 
+
+arXiv preprint arXiv:2410.12299 .Xu, Z.; Wang, S.; Xu, K.; Xu, H.; Wang, M.; Deng, X.; Yao, Y.; Zheng, G.; Chen, H.; and Zhang, N. 2025. Easyedit2: An easy-to-use steering framework for editing large language models. In Proceedings of the 2025 Conference on Em-pirical Methods in Natural Language Processing: System Demonstrations , 522–535. Ye, G.; Cai, X.; Lai, H.; Wang, X.; Huang, J.; Wang, L.; Liu, W.; and Zeng, X. 2025. Drugassist: A large language model for molecule optimization. Briefings in Bioinformat-ics , 26(1): bbae693. You, J.; Liu, B.; Ying, Z.; Pande, V.; and Leskovec, J. 2018. Graph convolutional policy network for goal-directed molec-ular graph generation. Advances in neural information pro-cessing systems , 31. Zhang, O.; Lin, H.; Zhang, H.; Zhao, H.; Huang, Y.; Hsieh, C.-Y.; Pan, P.; and Hou, T. 2024. Deep lead optimization: leveraging generative AI for structural modification. Journal of the American Chemical Society , 146(46): 31357–31370. Zou, A.; Phan, L.; Chen, S.; Campbell, J.; Guo, P.; Ren, R.; Pan, A.; Yin, X.; Mazeika, M.; Dombrowski, A.-K.; et al. 2023. Representation engineering: A top-down approach to ai transparency. arXiv preprint arXiv:2310.01405 .Appendix 
+
+A.1 Retrieval Implementation Details 
+
+For an editing query q = ( x, {∆yk}k∈K ), RASE retrieves training editing pairs that are similar to the query in both property change and molecular structure. 
+
+Retrieval Database For a single-property query, retrieval is performed within the corresponding single-property task database. For a multi-property query whose objective combination appears in the training set, retrieval is performed within the corre-sponding multi-property task database. For an unseen multi-property combination, retrieval is performed independently from the corresponding single-property task databases. The retrieved pairs are then combined to form the local adaptation set under the composed multi-property condition. We denote the database used for query q by Dq . For independent multi-property retrieval, the procedure below is applied separately to each single-property database. 
+
+Retrieval Scoring Each editing pair is represented as 
+
+ri =  xs 
+
+> i
+
+, x t 
+
+> i
+
+, {∆yi,k }k∈K 
+
+ , (A.1) where xs 
+
+> i
+
+and xt 
+
+> i
+
+are the source and target molecules and ∆yi,k is the observed change in property k.We first prefilter candidates according to their property-change distance: 
+
+d∆(q, r i) = X
+
+> k∈K
+
+|∆yk − ∆yi,k | . (A.2) The Kpre pairs with the smallest distances form the candidate set 
+
+Pq = TopK Kpre 
+
+> ri∈D q
+
+[−d∆(q, r i)] . (A.3) Within Pq , the property-change distance is normalized separately for each target property: 
+
+ed∆(q, r i) = X
+
+> k∈K
+
+|∆yk − ∆yi,k |
+
+max rj ∈P q |∆yk − ∆yj,k | + ϵ . (A.4) This normalization prevents properties with larger numerical scales from dominating the retrieval score. Structural similarity is measured using the Tanimoto similarity between Morgan fingerprints of the query molecule and the retrieved source molecule: 
+
+sstr (q, r i) = Tanimoto (FP( x), FP( xs 
+
+> i
+
+)) . (A.5) The final retrieval distance is 
+
+dret (q, r i) = ed∆(q, r i) + λstr (1 − sstr (q, r i)) . (A.6) The K pairs with the smallest retrieval distances are selected for query-specific adaptation: 
+
+Rq = TopK Kri∈P q
+
+[−dret (q, r i)] . (A.7) 
+
+A.2 Property Basis Construction Details 
+
+Data and Molecular Features The shared property basis is constructed using all unique source and target molecules from the official MEGA training split. Each molecule is represented by an 82-dimensional RDKit descriptor vector consisting of descriptors from the Chi , Kappa , HallKierAlpha , PEOE_VSA , SMR_VSA , SlogP_VSA , EState , and BertzCT 
+
+families. The five target properties (LogP, QED, TPSA, HBA, and HBD) are computed using RDKit, yielding the descriptor matrix E ∈ RNbasis ×82 and property matrix P ∈ RNbasis ×5.
+
+PLS-Based Property Basis For each property j, we fit an independent one-component partial least squares (PLS) regression model from E to P:,j . The first PLS component defines the descriptor-space direction uj , which is normalized as 
+
+wj = uj
+
+∥uj ∥2 + ϵ . (A.8) Stacking the normalized directions yields the shared property basis 
+
+W = [ wLogP , wQED , wTPSA , wHBA , wHBD ] ∈ R82 ×5. (A.9) A.3 Multi-Property Composition 
+
+For multi-property editing, the retrieval strategy depends on whether editing examples are available for the complete target property combination. 
+
+Joint retrieval. When a corresponding multi-property retrieval database is available, RASE directly retrieves editing pairs based on source-molecule similarity and property-change proximity across all target properties. 
+
+Independent retrieval. For unseen property combinations, RASE retrieves editing pairs independently from the corresponding single-property task databases. The retrieved sets are merged, with duplicate source molecules removed, to form a shared adaptation set. 
+
+Query-specific adaptation. Regardless of the retrieval strategy, for each retrieved editing pair ri, we compute the observed property changes ∆yi,j k across all target properties. Both individual property conditions 
+
+c(k) 
+
+> i
+
+= wjk ∆yi,j k (A.10) and a joint condition 
+
+cjoint  
+
+> i
+
+=
+
+> |K|
+
+X
+
+> k=1
+
+wjk ∆yi,j k (A.11) are constructed for each retrieved pair and treated as separate training samples. All training samples jointly adapt the same steering module using the objective in Equation (12). 
+
+Multi-property inference. During inference, the requested property-specific conditions 
+
+c(k) 
+
+> q
+
+= wjk ∆yq,j k (A.12) are applied sequentially through FiLM. Starting from the sampled latent representation 
+
+ez(s, 0)  
+
+> q
+
+= z(s) 
+
+> q
+
+, (A.13) the latent representation is recursively updated as 
+
+ez(s,k ) 
+
+> q
+
+= ez(s,k −1)  
+
+> q
+
+⊙
+
+h
+
+1 + tanh 
+
+
+
+Gγ (c(k) 
+
+> q
+
+)
+
+i 
+
++ Gβ (c(k) 
+
+> q
+
+).
+
+(A.14) After all target properties have been applied, the final latent representation ez(s, |K| ) 
+
+> q
+
+is decoded into the steering vector. The generated candidates are jointly evaluated against all requested property changes. If further refinement is performed, a new steering module is adapted using retrieved editing pairs associated with the unsatisfied objectives. The remaining signed property changes are combined into a joint condition and applied through a single FiLM modulation in the second round. 
+
+A.4 Candidate Scoring and Selection 
+
+For a valid candidate ˆx(s), let δ(s) 
+
+> j
+
+= pj (ˆ x(s))−pj (x) denote the achieved change in property j, where pj (·) is the corresponding RDKit property evaluator. Candidates are ranked using 
+
+dmatch = X
+
+> j∈K
+
+δ(s) 
+
+> j
+
+− ∆yj + λdir 
+
+
+
+1 − ⊮(s)dir 
+
+
+
+, (A.15) where ⊮(s)dir equals 1 only if all target properties change in the requested directions. Throughout all experiments, we use 
+
+λdir = 1000 . The candidate with the smallest dmatch is selected as the final prediction. Candidates that cannot be parsed by RDKit or whose target properties cannot be evaluated are discarded before ranking. The selected candidate is considered successful if it is chemically valid, satisfies the requested direction for every target property, and fulfills 
+
+|pj (ˆ x∗) − pj (x) − ∆yj | ≤ τj , ∀j ∈ K , Tanimoto(FP( x), FP(ˆ x∗)) ≥ τtan . (A.16) We use τtan = 0 .4 and property-specific thresholds of 0.5 (LogP), 0.1 (QED), 10.0 (TPSA), and 1.0 (HBA/HBD). Morgan fingerprints are computed with radius 2 and 2048 bits. Single-property tasks Multi-property tasks ID Objective # Pairs ID Objective # Pairs                                          
+
+> 101 LogP ↓43,463 201 LogP ↓+HBA ↑41,005 102 LogP ↑43,443 202 LogP ↑+HBA ↑40,933 103 QED ↑17,774 203 LogP ↓+HBD ↑41,005 104 QED ↓42,793 204 LogP ↑+HBD ↑39,978 105 TPSA ↓27,401 205 LogP ↓+TPSA ↓20,243 106 TPSA ↑41,005 206 LogP ↓+TPSA ↑41,005 107 HBA ↑41,005 ———108 HBD ↑41,005 ———
+> Total 522,058
+
+Table A.1: MEGA task definitions and numbers of successful editing pairs. Arrows indicate the desired direction of property change. 
+
+A.5 MEGA Dataset Statistics 
+
+MEGA contains 522,058 successful molecular editing pairs covering 14 optimization tasks. Tasks 101–108 correspond to single-property editing, whereas Tasks 201–206 involve simultaneous optimization of two molecular properties. The evaluated properties are LogP, QED, TPSA, HBA, and HBD. Each editing pair consists of a parent molecule, an edited child molecule, a natural-language editing instruction, an edit-operation label (Insert, Delete, or Replace), and the corresponding property changes. Throughout this work, only the official training split is used to construct the retrieval database and the shared property basis, while parent molecules from the validation split are used for evaluation. Table A.1 summarizes the optimization objective and the number of successful editing pairs for each task. 
+
+A.6 Implementation Details 
+
+RASE Implementation Variational steering module architecture. The steering module consists of a variational encoder and a FiLM-conditioned decoder. 
+
+Encoder. The encoder maps the pooled hidden representation hi ∈ Rdh through an MLP with two hidden layers, followed by independent linear heads that predict the latent mean μ and log-variance log σ2. The latent representation is sampled using the standard reparameterization trick. 
+
+Decoder. The decoder applies the FiLM conditioning defined in Equation (8). Two independent linear projections, Gγ and 
+
+Gβ , map the property condition to the multiplicative and additive modulation parameters, respectively. The modulated latent representation is then mapped to the steering vector through an MLP with two hidden layers. The detailed architecture is summarized in Table A.2. Table A.2: Architecture of the variational steering module. Component Configuration Encoder MLP ( 4096 → 512 → 512 )Latent dimension 256 Latent heads Linear ( 512 → 256 ) for μ and log σ2
+
+Property condition 82-dimensional PLS basis vector FiLM layers Two Linear ( 82 → 256 ) layers for Gγ and Gβ
+
+Decoder MLP ( 256 → 512 → 512 → 4096 )
+
+Training details. For each query, a new steering module is initialized and adapted using the retrieved editing pairs. The complete model configuration, optimization settings, retrieval parameters, and generation settings are summarized in Table A.3. 
+
+Inference details. Each sampled latent representation produces a steering vector used for candidate generation. Candidates are generated using greedy decoding with a maximum generation length of 64 tokens and ranked according to the property-matching score described in Appendix A.4. Table A.3: Default model and experimental settings used in RASE. Setting Value 
+
+Backbone and steering module 
+
+Backbone model MEGA-GRPO (Llama-3 8B) Injection layer 16 Latent dimension 256 MLP hidden dimension 512 
+
+Query-specific adaptation 
+
+Optimizer AdamW Learning rate 3 × 10 −4
+
+Weight decay 10 −2
+
+KL weight 0.1 KL warmup epochs 5Gradient clipping norm 1.0 Adaptation epochs ( E) 15 
+
+Retrieval 
+
+Retrieved pairs ( K) 10 Prefilter size 500 Structure weight 1.0 Fingerprint radius 2Fingerprint size 2048 bits 
+
+Generation and candidate selection 
+
+Latent samples ( S) 5Maximum generation length 64 tokens Decoding strategy Greedy decoding Direction penalty 1000 Tanimoto threshold 0.4 Random seed 42 On a single NVIDIA H100 GPU, the average end-to-end inference time is approximately 36 seconds per query, including retrieval ( ∼0.1 s), query-specific adaptation ( ∼23 s), and candidate generation ( ∼13 s). 
+
+DrugAssist Baseline Setting Following the strict setting of DrugAssist, we convert each quantitative editing request into a threshold-based instruction. For example, for a QED increase task with ∆QED = 0 .20 , the input prompt is:   
+
+> How can we modify the molecule [SMILES] to increase its QED value by at least 0.20 compared to the pre-optimized value while keeping it similar to the input molecule?
+
+The template is adapted to each task by replacing the property name, editing direction, and target change. We evaluate DrugAssist on four supported MEGA tasks: QED ( ↑ / ↓), HBA ( ↑), and HBD ( ↑). The generated molecules are evaluated using the same property-specific success criteria as RASE. 
+
+REINVENT4 Baseline Setting We use the released pretrained Mol2Mol prior and construct one reward component for each target property, with target values identical to those used by RASE. For multi-property tasks, individual property rewards are aggregated using the geometric mean. We employ the Direct Augmented Posterior (DAP) learning strategy with σ = 128 and a learning rate of 10 −4, together with the PenalizeSameSmiles diversity filter. Under the best-of-800 setting, the five highest-reward unique candidates across all optimization steps are retained for evaluation. Following the same success criterion as RASE, an editing query is considered successful if at least one of the five candidates satisfies all success requirements. 
+
+A.7 Detailed Single-Property Editing Results 
+
+Comparison with MEGA-GRPO Table A.4 reports the complete evaluation results of MEGA-GRPO and RASE across the eight single-property editing tasks, including molecular validity, direction accuracy, property-change MAE, and editing success rate. Task MEGA-GRPO RASE (Ours) 
+
+Valid. ↑ Dir. ↑ MAE ↓ Succ. ↑ Valid. ↑ Dir. ↑ MAE ↓ Succ. ↑
+
+101 LogP ↓ 98.2 98.6 0.6279 58.0 98.2 97.4 0.2614 74.6 
+
+102 LogP ↑ 98.6 96.75 0.5725 58.0 97.2 95.5 0.2463 76.8 
+
+103 QED ↑ 98.8 88.7 0.0688 73.0 99.2 91.1 0.0598 73.0 104 QED ↓ 97.2 97.3 0.0874 66.0 98.0 96.7 0.0644 76.8 
+
+105 TPSA ↓ 98.4 94.7 5.812 77.2 98.4 95.1 3.345 78.4 
+
+106 TPSA ↑ 94.8 99.8 13.394 54.4 96.6 96.9 4.869 78.0 
+
+107 HBA ↑ 98.2 99.8 0.7434 77.6 95.0 97.7 0.4653 83.6 
+
+108 HBD ↑ 97.6 99.2 0.4980 89.8 99.0 99.8 0.1576 95.8 
+
+Average 97.7 96.8 – 69.25 97.7 96.3 – 79.63 
+
+Table A.4: Complete evaluation results of RASE and MEGA-GRPO on eight single-property molecular editing tasks under matched candidate budgets ( S = 5 ). Validity, direction accuracy, and success rate are reported as percentages. Bold values indicate superior performance. 
+
+Per-Task REINVENT4 Optimization Curves To complement the average results reported in the main text, we examine the per-task optimization trajectories of REINVENT4 over 25 reinforcement-learning steps. Property-change MAE is normalized by the corresponding property-specific success tolerance to enable comparison across molecular properties. RL step                              
+
+> 020 40 60 80 100
+> Success (%)
+> 101 LogP ↓
+> RL step
+> 020 40 60 80 100
+> Success (%)
+> 102 LogP ↑
+> RL step
+> 020 40 60 80 100
+> Success (%)
+> 103 QED ↑
+> RL step
+> 020 40 60 80 100
+> Success (%)
+> 104 QED ↓
+> 1510 15 20 25
+> RL step
+> 020 40 60 80 100
+> Success (%)
+> 105 TPSA ↓
+> 1510 15 20 25
+> RL step
+> 020 40 60 80 100
+> Success (%)
+> 106 TPSA ↑
+> 1510 15 20 25
+> RL step
+> 020 40 60 80 100
+> Success (%)
+> 107 HBA ↑
+> 1510 15 20 25
+> RL step
+> 020 40 60 80 100
+> Success (%)
+> 108 HBD ↑
+> REINVENT4 RASE
+
+Figure A.1: Per-task constrained success rate of REINVENT4 during reinforcement learning optimization. Dashed lines indicate the corresponding performance of RASE. Figure A.1 shows that the optimization behavior varies substantially across tasks. REINVENT4 rapidly surpasses RASE on Tasks 102, 104, and 106, while reaching comparable success on Task 105 after sufficient optimization. In contrast, Tasks 101, 107, and 108 remain below RASE throughout the optimization process. Task 103 exhibits a non-monotonic trajectory: its success rate initially reaches the level of RASE but subsequently declines. These results indicate that continued reward optimization does not necessarily improve constrained editing success. Figure A.2 shows that normalized MAE decreases steadily on nearly all tasks. REINVENT4 ultimately achieves lower normalized MAE than RASE on Tasks 102, 103, 104, and 107, and approaches the performance of RASE on Task 106. However, it remains less accurate on Tasks 101, 105, and 108 after 25 optimization steps. Together, these results highlight the distinction between quantitative property matching and constrained editing success. Although iterative reinforcement learning generally reduces property error, improvements in MAE do not necessarily translate into higher success rates under additional direction and structural similarity constraints. RASE achieves competitive constrained RL step                              
+
+> 0.00 0.25 0.50 0.75 1.00 1.25 1.50 1.75
+> Normalized MAE
+> 101 LogP ↓
+> RL step
+> 0.0 0.2 0.4 0.6 0.8
+> Normalized MAE
+> 102 LogP ↑
+> RL step
+> 0.0 0.2 0.4 0.6 0.8
+> Normalized MAE
+> 103 QED ↑
+> RL step
+> 0.0 0.2 0.4 0.6 0.8
+> Normalized MAE
+> 104 QED ↓
+> 1510 15 20 25
+> RL step
+> 0.0 0.2 0.4 0.6 0.8 1.0 1.2
+> Normalized MAE
+> 105 TPSA ↓
+> 1510 15 20 25
+> RL step
+> 0.0 0.2 0.4 0.6 0.8 1.0 1.2
+> Normalized MAE
+> 106 TPSA ↑
+> 1510 15 20 25
+> RL step
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Normalized MAE
+> 107 HBA ↑
+> 1510 15 20 25
+> RL step
+> 0.00 0.25 0.50 0.75 1.00 1.25 1.50
+> Normalized MAE
+> 108 HBD ↑
+> REINVENT4 RASE
+
+Figure A.2: Per-task normalized property-change MAE of REINVENT4 during reinforcement learning optimization. Dashed lines indicate the corresponding MAE achieved by RASE. Lower values are better. 
+
+Success Rate (%) ↑ All-Direction Acc. (%) ↑
+
+Task MEGA-GRPO REINVENT4 RASE MEGA-GRPO REINVENT4 RASE 201 LogP ↓+HBA ↑ 41.0 75.0 81.0 ∗ 98.0 89.9 97.0 202 LogP ↑+HBA ↑ 50.0 90.0 61.0 93.8 100.0 93.8 203 LogP ↓+HBD ↑ 40.0 66.0 78.0 ∗ 100.0 98.0 99.0 204 LogP ↑+HBD ↑ 70.0 81.0 69.0 99.0 96.9 98.0 205 LogP ↓+TPSA ↓ 39.0 45.0 48.0 88.9 68.4 97.0 
+
+206 LogP ↓+TPSA ↑ 26.0 64.0 62.0 ∗ 99.0 89.5 98.0 Average 44.3 70.2 66.5 96.5 90.4 97.1 
+
+Table A.5: Per-task results on the six dual-property editing tasks. ∗ denotes p < 0.05 against MEGA-GRPO under a paired exact McNemar test. editing performance with substantially fewer generated candidates and without iterative policy updates. 
+
+A.8 Qualitative Analysis 
+
+Figure A.3 presents representative editing examples for all eight single-property tasks. Across all tasks, the generated molecules preserve the overall scaffold and remain highly similar to the input molecules. The edited structures are also chemically meaningful and consistent with the desired optimization objectives. For example, in Task 107 (HBA ↑), the generated molecule increases the hydrogen-bond acceptor count from 6 to 10 by introducing an oxygen-rich polar fragment that contributes multiple additional acceptor atoms. Likewise, in Task 106 (TPSA ↑), the generated molecule introduces additional polar oxygen- and nitrogen-containing functional groups, increasing the topological polar surface area from 62.94 to 89.24. In both cases, the structural modifications directly affect the molecular motifs responsible for the target properties, rather than introducing arbitrary scaffold changes. These examples suggest that retrieval-guided adaptation learns chemically meaningful editing rules, enabling property-specific structural modifications while preserving the structural identity of the input molecule. 
+
+A.9 Detailed Multi-Property Editing Results 
+
+Table A.5 reports per-task success rates and all-direction accuracy on the six dual-property editing tasks. Figure A.3: Representative molecular editing examples for the eight single-property tasks in the MEGA benchmark. For each task, the input molecule ( Before ) and the edited molecule generated by RASE ( After ) are shown together with the corresponding property values before and after editing. Across diverse molecular properties, RASE consistently performs localized, chemically meaningful modifications that achieve the desired property changes while preserving the overall molecular scaffold. 
+
+A.10 Additional Ablation and Analysis 
+
+Effect of Steering Mechanisms To assess the contribution of variational activation steering, we compare RASE with three alternative approaches under matched candidate budgets and selection criteria. 
+
+Retrieval-matched prompting. This approach incorporates the same retrieved editing pairs as RASE into the input prompt as in-context examples, without learning or injecting steering vectors. On Task 106 (TPSA ↑), with 500 evaluation molecules and 
+
+S = 5 , retrieval-matched prompting achieves 47.6% success, compared with 54.4% for MEGA-GRPO and 78.0% for RASE. 
+
+Zero-learning local editing. This approach constructs a local molecular neighborhood using predefined graph-editing rules, including atom replacement, substituent addition, atom deletion, and bond-order modification. After removing invalid molecules and duplicates, candidates are randomly sampled and ranked using the same selection criterion as RASE, without retrieval or model adaptation. On Task 102 (LogP ↑), with 500 evaluation molecules and S = 5 , this approach achieves 65.0% success, compared with 58.0% for MEGA-GRPO and 76.8% for RASE. 
+
+Deterministic MLP Steering. This approach replaces the variational encoder with a deterministic MLP while retaining the FiLM-conditioned decoder. The module is optimized using the generation loss without KL regularization, under identical retrieval and adaptation settings. At inference, candidate diversity is obtained through token-level sampling with a fixed query-specific steering vector. On Task 102, deterministic steering achieves 70.0% success at S = 5 , compared with 76.8% for RASE (paired p = 0 .002 ). At S = 10 , it achieves 74.2%, compared with 61.8% for MEGA-GRPO and 84.6% for RASE. These results support the contribution of variational activation steering beyond retrieval-based prompting, rule-based editing, and deterministic steering. 
+
+Structural Preservation and Novelty. Across the eight single-property tasks, RASE achieves a mean molecular novelty of 84.4% and a Bemis–Murcko scaffold retention rate of 32.7%, compared with 89.4% and 62.2% for MEGA-GRPO, respectively. These results reveal a trade-off between quantitative property control and strict structural preservation. The lower novelty may reflect the influence of retrieved transformations, although most generated molecules remain novel. Additional scaffold-aware constraints may be beneficial when preservation of the molecular core is required. Table A.6: Effect of K on Task 107 (HBA ↑), E = 15 fixed. 
+
+K DirAcc (%) MAE Success (%) 5 96.8 0.579 81.0 10 95.0 0.440 88.0 20 99.0 0.204 92.0 
+
+50 99.0 0.172 91.0 Table A.7: Effect of E on Task 107 (HBA ↑), K = 10 fixed. 
+
+E DirAcc (%) MAE Success (%) 5 98.9 0.634 78.0 10 100.0 0.485 84.0 15 96.8 0.355 83.0 30 99.0 0.296 88.0 Hyperparameter Sensitivity Number of retrieved pairs ( K). Table A.6 reports results for K ∈ { 5, 10 , 20 , 50 } with E = 15 fixed. Performance improves consistently from K = 5 to K = 20 , with success rate rising from 81% to 92% and MAE decreasing from 0.579 to 0.204. Gains diminish beyond K = 20 . We adopt K = 10 as the default to balance retrieval diversity against computational cost. 
+
+Number of adaptation epochs ( E). Table A.7 reports results for E ∈ { 5, 10 , 15 , 30 } with K = 10 fixed. MAE decreases monotonically with more epochs while success rate improves from 78% at E = 5 to 88% at E = 30 . We adopt E = 15 as the default, which achieves a favorable trade-off between adaptation quality and wall-clock time.
