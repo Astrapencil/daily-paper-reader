@@ -1,0 +1,1377 @@
+Title: Structure-preserving and controllable molecular editing with reward-trained diffusion bridges
+
+URL Source: https://arxiv.org/pdf/2612.16251v1
+
+Published Time: Fri, 11 Dec 2026 02:13:14 GMT
+
+Number of Pages: 35
+
+Markdown Content:
+# Structure-preserving and controllable molecular editing with reward-trained diffusion bridges 
+
+## Yuanxin Zhuang 1, Dazhong Shen 2,* , Yang Ji 3, Ying Sun 3,* , and Hui Xiong 1,4,* 
+
+> 1
+
+The Thrust of Artificial Intelligence, The Hong Kong University of Science and Technology (Guangzhou), Guangzhou, China. 
+
+> 2
+
+College of Computer Science and Technology, Nanjing University of Aeronautics and Astronautics, Nanjing, China 
+
+> 3
+
+The 63rd Research Institute, National University of Defense Technology, Nanjing, China 
+
+> 4
+
+The Department of Computer Science and Engineering, The Hong Kong University of Science and Technology, Hong Kong, China 
+
+> *
+
+The corresponding authors (dazh.shen@gmail.com, sunying@nudt.edu.cn, xionghui@ust.hk). 
+
+## ABSTRACT 
+
+Chemists modify bioactive molecules to improve physicochemical properties or synthetic accessibility while retaining structural features required by the task. We introduce BridgeRL, an instruction-guided editor that progressively modifies source graphs through a discrete diffusion bridge. Source restoration allows proposed edits to be revised. Candidate rewards directly supervise only atom and bond changes, while retained structure provides context. Within a trained preference model, adjusting objective weights balances property improvement and structural retention, supporting close-analogue optimization or broader structural exploration without retraining for each preference. On single-property MolEdit-Instruct tasks, BridgeRL achieved 67.05% success under joint property and structural requirements, compared with 44.67% for the strongest baseline. For onvansertib scaffold replacement, BridgeRL generated nearly twice as many distinct qualifying scaffolds as TransPharmer. In lead optimization, BridgeRL produced analogues with lower mean predicted AMES mutagenicity scores than DeepBioisostere. BridgeRL supports prioritizing substituent changes and replacement cores for synthesis and testing as property needs evolve. 
+
+## 1 Introduction 
+
+Chemists often modify molecules with known biological activity to improve properties such as solubility, metabolic stability or synthetic accessibility 1, 2 . The starting molecule provides a reference for interpreting new candidates through accumulated activity data, structure–activity relationships and synthetic experience. Some tasks call for close analogues that preserve much of the original structure, whereas others involve scaffold replacement while retaining key pharmacophore features 3, 4 .Computational molecular editing aims to generate candidates for these tasks from a starting molecule and a design instruction. A useful edit must satisfy the requested property conditions while retaining the source features required by the design task. Existing molecular editing methods differ in how they modify and retain source structure. Explicit local editing methods, such as Modof 5, use rules or learned operations to modify selected atoms, bonds or fragments while preserving the remainder. The transformations explored depend on the permitted operations and, in some methods, the available fragment sets. Modifi-cations at separate sites are typically assembled from successive local edits. Other approaches decode complete candidates through latent-space optimization 6, molecular graph translation 7 or instruction-conditioned generation 8, 9 . These models learn transformations from molecular data and can propose coordinated changes across multiple regions of a molecule 1. However, conditioning a generative editor on a source molecule does not ensure that the source structure is directly carried forward during generation. Molecular editing begins with a known structure that contains features worth retaining. For a known chemical series, unnecessary structural changes can alter the arrangement of functional groups relevant to binding and complicate interpretation using established structure–activity relationships, even when a property score improves. Training on source–target molecule pairs teaches editors to reconstruct target molecules. This reconstruction objective does not directly use feedback on whether generated candidates meet the requested property conditions. Some editors therefore use candidate evaluations for reward-based fine-tuning, encouraging better-performing outputs and discouraging poorer ones 10 .However, a candidate with a relatively low score may still retain source structure that is useful for the task. Applying negative feedback to every atom and bond prediction can also discourage predictions of unchanged source atoms and bonds. Here we introduce BridgeRL, an instruction-guided molecular editor for improving molecular properties while controlling the extent of structural change from a starting molecule. Generation starts from the source graph and progressively updates atom and bond types through a discrete diffusion bridge 11 to produce an edited candidate. During paired pretraining, the model learns to reconstruct complete target molecules from intermediate graphs. Each atom or bond type in an intermediate 1arXiv:2612.16251v1 [cs.LG] 10 Dec 2026 graph comes from either the source or the target molecule. During generation, model-predicted atom and bond types can revert to their source values and be predicted again as the surrounding structure changes. Weighted bridge policy optimization (WBPO) then learns from candidates generated by the model without requiring paired target molecules during fine-tuning. During candidate reconstruction, WBPO restricts direct reward supervision to proposed atom and bond changes. Retained structure provides context for predicting these changes. To accommodate different design priorities, preference-conditioned WBPO (PC-WBPO) incorporates objective weights into generation and candidate evaluation. Within a trained preference model, adjusting these weights changes the balance among properties or between property improvement and structural retention without retraining. Higher retention weights favour close analogues for optimization within an established chemical series, whereas greater emphasis on property improvement supports broader exploration when local changes offer insufficient gains. Across four settings on MolEdit-Instruct 10 and C-MuMOInstruct 9, BridgeRL achieved the highest mean success rate under joint property and structural requirements. On single-property MolEdit-Instruct tasks, the success rate at Morgan fingerprint Tanimoto similarity ≥ 0.65 was 67.05%, compared with 44.67% for the strongest baseline. Single-property fine-tuning improved editing success over pretraining on previously unseen combinations of familiar property objectives. In a separate evaluation, BridgeRL achieved higher success than competing methods on unfamiliar molecular scaffolds. Such transfer supports continued lead optimization as experimental findings change the required property profile or similar property requirements arise in a different chemical series. We evaluated two computational applications with different retention requirements. After task-specific fine-tuning, BridgeRL generated nearly twice as many distinct qualifying replacement scaffolds for the PLK1 inhibitor onvansertib 12 as TransPharmer 4.Among selected carboxamide-containing candidates, BridgeRL recovered the reference Lys82 hydrogen bond more frequently than TransPharmer in docking. For lead optimization, candidates were matched on gains in the quantitative estimate of drug-likeness (QED) 13 , reductions in synthetic accessibility score 14 and docking scores. BridgeRL candidates had lower mean predicted AMES mutagenicity scores than DeepBioisostere 2 candidates at comparable property gains and docking scores. Preference weights also altered the amount of added polarity and the frequency of formal-charge changes. Together, these results provide a computational basis for prioritizing substituent changes and replacement cores for synthesis and testing. By presenting alternative chemical strategies under different property and retention priorities, BridgeRL provides design options for evaluating substituent effects within a lead series and exploring replacement cores when broader structural change is needed. 
+
+## 2 Results 
+
+2.1 BridgeRL supports property improvement with controllable structural retention 
+
+BridgeRL edits a starting molecular graph according to property instructions, such as increasing QED while reducing calculated logP (Fig. 1a). The source graph provides a structural reference throughout generation, and re-source sampling restores selected atom and bond types so that proposed changes can be revised as the surrounding structure evolves (Methods, Sections 4.1 and 4.4). To improve property attainment and structural retention beyond paired pretraining, we use evaluations of generated candidates as reward feedback. Weighted bridge policy optimization (WBPO) directs reward feedback to proposed atom and bond changes, while retained source structure provides the context for predicting those changes (Fig. 1b). Fine-tuning uses generated candidates and requires no paired target molecules (Methods, Section 4.5). Close-analogue optimization and broader structural exploration place different demands on property improvement and source retention. Preference-conditioned WBPO (PC-WBPO) makes these priorities adjustable by incorporating objective weights into generation, reconstruction and candidate ranking. Within a trained preference model, these weights control the balance among its specified objectives without retraining for each setting (Methods, Section 4.6). 
+
+2.2 BridgeRL generates more edits meeting property and structural requirements 
+
+Across four settings on MolEdit-Instruct and C-MuMOInstruct, BridgeRL achieved the highest mean joint success among fourteen learned baselines and retrieval and local-edit controls (Table 1). This ranking held under both fingerprint and maximum common substructure similarity criteria. At Tanimoto similarity ≥ 0.65, single-property success reached 67.05%, compared with 44.67% for the strongest baseline, ChatMol. Multi-property success reached 42.56%, compared with 29.63% for Prompt-MolOpt. The multi-property advantage covered joint requests with two, three and four objectives (Extended Data Fig. 1b,c). On C-MuMOInstruct, which specifies change magnitudes and maintenance tolerances, BridgeRL also led in both in-distribution (IND) and out-of-distribution (OOD) groups (Table 1). The OOD results extended this advantage to complete property combinations excluded from pretraining and fine-tuning. Structural retention helped property improvements translate into qualifying edits. On the single-property benchmark, most property-successful BridgeRL outputs also met the similarity requirement (Fig. 2e), and its joint-success advantage persisted 
+
+> 2/35
+
+## a
+
+Instruction S
+
+QED↑ LogP↓ 
+
+Source Gsrc 
+
+Absorbing diffusion 
+
+t = 2000 t = 800 t = 100 t = 0 
+
+Re-source bridge 
+
+Step 0 
+
+G0
+
+Step 7 
+
+G7
+
+Step 8 
+
+G8
+
+Step 25 
+
+G25 
+
+Re-source sampling  
+
+> Source
+
+Gsrc 
+
+> Re-source
+
+Step 7    
+
+> abcd
+
+V 7 E7                    
+
+> aC
+> aa0100
+> bN
+> bb1000
+> cO
+> cc0002
+> dO
+> dd0020
+
+Step 8    
+
+> abcd
+
+V 8 E8                      
+
+> aC
+> aa0100
+> bN
+> bb1010
+> cC
+> cc0102
+> dO
+> dd0020
+> 0 none 1 single 2 double
+> Absorbing state Local modification Removed bond
+
+## b c
+
+Instruction S
+
+QED↑ LogP↓ 
+
+Source Gsrc 
+
+> S1
+
+Candidates ^Gi Reward 
+
+Ri
+
+Weight ^AiA
+
+1.742 +0.690 
+
+> Reinforce
+> B
+
+0.282 −0.770 
+
+> Suppress
+> C
+
+1.131 +0.079 
+
+> Reinforce
+
+Reconstruction training Reconstruction targets 
+
+> C1
+> Source S1
+
+Gsrc 
+
+> Candidate C1
+
+^Gi
+
+> Mixed state
+
+~
+
+Git
+
+> Target C1
+
+^Gi
+
++ 
+
+> Sample
+
+^Ai > 0 
+
+ℓi 
+
+> Source
+
+Gsrc Instruction S: QED ↑  
+
+> Structure QED gain
+> Weights: SIM, QED
+> Structure priority
+
+λ = (1, 0) 
+
+Similarity 0.87 
+
+ΔQED +0.015  
+
+> Equal weights
+> λ= ( 12 ,12 )
+
+Similarity 0.80 
+
+ΔQED +0.079 
+
+> QED priority
+
+λ = (0, 1) 
+
+Similarity 0.68 
+
+ΔQED +0.385 
+
+Rank-based preference learning    
+
+> Rank each objective
+> High → low
+> SIM 123
+
+ΔQED 3 2 1
+
+λ = (0.65, 0.35) 
+
+∑
+
+^Ai   
+
+> pref
+> 1+0.300
+> 20.000
+> 3−0.300
+> Reconstruct
+
+ℓi (λ) 
+
+λ  
+
+> 123
+> —
+
+Figure 1. Source structures guide generation, reward learning and preference control. a , Absorbing diffusion starts from masks, whereas the bridge model starts from the source graph. V and E denote atom and bond categories. Re-source sampling restores selected positions to their source categories for revision in later steps. Orange marks modified regions, and dashed orange lines denote removed bonds. b, Subtracting the group mean reward from each candidate reward Ri gives the signed advantage ˆ Ai. Reconstruction supervises positions where the source and candidate categories differ and the sampled state still carries the source category. c, At inference, adjusting the preference weights λ balances source similarity and QED gain (top). The lower schematic illustrates how objective ranks are combined under a given preference to obtain reconstruction weights. During training, all candidates within a source–instruction group share the same λ for generation, ranking and reconstruction. 
+
+3/35 across the intermediate similarity thresholds examined (Fig. 2f). Selected examples of QED increase, logP decrease and SA-score decrease illustrate property improvement with higher source similarity in the displayed BridgeRL outputs than in the three comparators (Extended Data Fig. 2f–h). On C-MuMOInstruct, BridgeRL retained a larger share of property-successful outputs within the required structural neighbourhood, supplying more qualifying candidates for subsequent analogue optimization (Extended Data Fig. 1d,h). 
+
+Table 1. BridgeRL has the highest mean joint success across four benchmark settings. Each task uses 500 inputs and one output per method and request. Values are equally weighted task means ± sample standard deviations across tasks, with n
+
+denoting the number of tasks. Validity and both joint success metrics are reported in %. Validity requires a chemically valid, connected molecule. Joint success additionally requires structural change, fulfilment of all property conditions, and either Tanimoto similarity ≥ 0.65 (Tan .65 ) or maximum common substructure (MCS) similarity ≥ 0.60 (MCS 0.6). Fr´ echet ChemNet Distance (FCD) compares property-successful outputs with their sources without similarity filtering. FCD is averaged over evaluable tasks; a dash denotes none and † denotes one. Bold marks the highest joint success or lowest FCD. IND and OOD denote in-distribution and out-of-distribution task groups. 
+
+Method MolEdit-Instruct (Single, n=20) MolEdit-Instruct (Multi, n=18) C-MuMOInstruct (IND, n=5) C-MuMOInstruct (OOD, n=5) Valid ↑ Tan .65 ↑ MCS 0.6 ↑ FCD ↓ Valid ↑ Tan .65 ↑ MCS 0.6 ↑ FCD ↓ Valid ↑ Tan .65 ↑ MCS 0.6 ↑ FCD ↓ Valid ↑ Tan .65 ↑ MCS 0.6 ↑ FCD ↓
+
+Retrieval and local-edit controls 
+
+Nearest neighbour 100.00 ±0.00 3.21 ±1.46 18.20 ±7.19 10.11 ±2.69 100.00 ±0.00 2.47 ±0.95 13.26 ±4.80 11.64 ±2.33 100.00 ±0.00 0.36 ±0.50 2.16 ±1.90 24.17 ±3.98 100.00 ±0.00 0.24 ±0.26 2.24 ±2.42 25.44 ±6.79 
+
+Random local edit 100.00 ±0.00 32.43 ±29 .04 33.77 ±30 .45 3.80 ±1.20 100.00 ±0.00 3.33 ±2.33 3.59 ±2.49 5.82 ±0.81 100.00 ±0.00 0.28 ±0.27 0.32 ±0.30 – 100.00 ±0.00 0.64 ±0.92 0.64 ±0.88 6.49 †
+
+Latent-space optimization 
+
+JT-VAE 98.07 ±0.31 2.79 ±1.69 9.96 ±4.84 7.54 ±1.51 98.19 ±0.29 2.39 ±1.34 6.46 ±3.40 11.53 ±2.75 99.04 ±0.78 0.04 ±0.09 0.68 ±0.89 29.01 ±6.47 99.24 ±0.36 0.00 ±0.00 0.24 ±0.43 23.49 †
+
+MoleculeSTM 88.13 ±1.10 8.52 ±5.87 11.52 ±8.35 10.37 ±4.03 87.88 ±1.24 8.03 ±3.73 11.09 ±5.29 10.10 ±1.95 80.80 ±1.89 0.52 ±0.56 0.76 ±0.70 27.18 ±1.86 82.64 ±3.03 0.44 ±0.54 0.64 ±0.71 26.26 ±0.27 
+
+Fragment-based editing 
+
+Modof 98.16 ±0.08 22.71 ±15 .57 38.96 ±19 .05 10.69 ±3.09 98.16 ±0.09 6.30 ±3.21 13.84 ±7.70 16.18 ±2.59 99.24 ±0.36 0.32 ±0.41 1.84 ±2.17 27.29 ±2.22 99.60 ±0.20 1.04 ±1.71 4.56 ±7.04 24.96 ±10 .33 
+
+Encoder–decoder models 
+
+REINVENT4 91.28 ±1.46 33.81 ±10 .60 43.43 ±12 .64 8.54 ±1.84 92.04 ±0.95 24.21 ±9.99 32.59 ±13 .19 10.85 ±3.24 93.76 ±0.48 2.16 ±2.04 5.00 ±5.13 20.28 ±3.78 93.92 ±0.89 1.68 ±1.66 4.16 ±4.25 19.67 ±1.27 
+
+BioT5 100.00 ±0.00 28.10 ±9.13 35.26 ±10 .92 16.57 ±7.15 100.00 ±0.00 18.48 ±8.09 22.54 ±10 .09 14.26 ±5.96 99.96 ±0.09 1.40 ±1.22 4.40 ±3.76 20.13 ±1.07 100.00 ±0.00 0.76 ±0.78 3.04 ±2.64 22.09 ±4.24 
+
+MolGen 100.00 ±0.00 11.72 ±12 .18 3.02 ±1.89 31.10 ±4.48 100.00 ±0.00 0.59 ±0.61 0.92 ±0.73 29.93 ±8.38 100.00 ±0.00 0.00 ±0.00 0.04 ±0.09 – 100.00 ±0.00 0.40 ±0.89 0.04 ±0.09 50.23 †
+
+Prompt-MolOpt 96.36 ±1.05 39.59 ±11 .82 42.48 ±12 .69 8.33 ±1.65 97.27 ±0.51 29.63 ±11 .11 33.90 ±12 .62 10.09 ±3.03 95.00 ±0.62 4.04 ±3.84 7.52 ±6.82 16.14 ±3.56 94.64 ±1.22 4.80 ±4.83 7.72 ±7.81 15.07 ±3.51 
+
+ChatMol 96.91 ±0.47 44.67 ±11 .24 47.33 ±12 .14 8.22 ±1.59 97.14 ±0.53 21.04 ±11 .63 22.96 ±12 .85 13.33 ±4.11 87.44 ±1.97 2.48 ±2.45 6.16 ±5.69 18.63 ±3.76 87.52 ±1.91 2.56 ±2.70 5.60 ±5.59 18.89 ±1.44 
+
+Decoder-only LLMs 
+
+DrugAssist 98.95 ±0.27 40.57 ±11 .49 43.64 ±13 .36 8.91 ±1.48 98.88 ±0.24 28.16 ±12 .47 31.00 ±13 .58 11.81 ±3.96 97.92 ±0.73 3.40 ±3.41 9.28 ±8.87 17.59 ±3.66 97.56 ±0.54 3.28 ±3.49 7.52 ±7.74 17.91 ±3.88 
+
+GeLLM 4O-C 94.76 ±0.86 33.02 ±10 .48 38.12 ±11 .60 8.63 ±2.00 93.29 ±0.76 21.16 ±8.86 25.43 ±10 .53 11.58 ±3.56 93.52 ±1.15 3.72 ±4.04 7.12 ±7.41 17.21 ±3.55 93.12 ±1.49 4.00 ±4.27 7.00 ±7.17 17.13 ±4.17 
+
+C-MORAL-GRPO 96.39 ±0.71 34.02 ±11 .36 38.21 ±12 .38 8.84 ±2.10 94.91 ±0.70 22.46 ±9.90 26.27 ±11 .49 11.43 ±3.56 94.04 ±1.65 4.00 ±4.37 7.96 ±8.16 16.10 ±3.92 93.52 ±1.60 4.20 ±4.60 6.84 ±6.98 17.08 ±4.89 
+
+ChatDrug 93.06 ±1.14 28.37 ±9.03 33.63 ±10 .07 15.31 ±6.97 92.44 ±0.97 14.08 ±6.68 16.27 ±7.60 12.63 ±3.60 80.12 ±1.51 1.28 ±1.42 3.72 ±3.48 22.96 ±3.73 78.88 ±1.74 1.28 ±1.45 4.00 ±4.13 21.17 ±4.79 
+
+AgentDrug 92.03 ±0.99 36.85 ±11 .42 41.98 ±11 .79 9.17 ±5.40 91.72 ±0.82 17.66 ±7.57 21.18 ±9.26 12.52 ±3.41 91.36 ±1.51 2.20 ±2.07 6.44 ±5.87 18.79 ±2.27 90.48 ±1.53 2.44 ±2.85 5.44 ±5.31 18.89 ±3.22 
+
+Diffusion models 
+
+MolEditRL 89.76 ±2.97 32.72 ±14 .09 39.34 ±16 .57 9.17 ±1.80 91.24 ±1.80 27.13 ±10 .59 31.40 ±11 .97 11.17 ±3.56 91.48 ±1.57 0.96 ±1.00 1.72 ±1.84 21.75 ±1.73 91.28 ±1.81 2.36 ±3.49 3.24 ±4.53 16.12 ±1.94 
+
+BridgeRL (pre-train) 81.60 ±4.17 37.44 ±13 .41 42.12 ±15 .62 8.99 ±1.65 82.34 ±2.22 25.04 ±11 .35 27.83 ±12 .78 12.44 ±4.07 78.56 ±1.35 2.36 ±2.30 6.40 ±6.10 17.19 ±3.24 79.56 ±4.41 2.28 ±2.62 5.56 ±5.96 19.65 ±4.81 
+
+BridgeRL (fine-tune) 95.91 ±1.34 67.05 ±14 .15 70.26 ±14 .90 6.47 ±0.99 96.77 ±0.55 42.56 ±14 .70 45.42 ±15 .86 8.17 ±2.42 98.64 ±0.33 5.96 ±6.13 9.32 ±9.49 14.12 ±3.40 97.76 ±0.65 7.80 ±8.15 9.84 ±10 .57 11.92 ±3.03 
+
+2.3 BridgeRL improves molecular properties within the source scaffold 
+
+BridgeRL achieved the highest yield of candidates satisfying both the requested property change and complete source-scaffold retention (Fig. 2h). Most of its property-successful outputs preserved the original ring systems and their connecting framework, supporting continued optimization within the starting molecular series. The logP-threshold analysis also showed that reduced calculated lipophilicity was compatible with retaining the original scaffold (Fig. 2i). BridgeRL and MolEditRL reached nearly identical calculated logP values through different structural changes (Fig. 2j). BridgeRL added a hydroxyl group and reduced alkyl branching on a peripheral side chain while retaining the thiophene and benzene rings and their connecting framework. MolEditRL removed the benzene ring and introduced a nitrile-containing substituent, whereas ChatMol changed scaffold connectivity. DrugAssist and REINVENT4 also retained the scaffold, but replaced peripheral groups with amide-containing or charged side chains. BridgeRL achieved the calculated lipophilicity reduction through a peripheral side-chain change, preserving the common aromatic core for comparing substituent modifications within the same molecular series. Within the same bridge generation process, WBPO raised single-property success from 37.44% before fine-tuning to 67.05%, compared with 41.22% using the MolEditRL 10 fine-tuning procedure, denoted MolEditRL-FT (Fig. 2a). WBPO also achieved higher joint success than DPO from the same pretrained bridge, and its gains over pretraining were reproduced across fine-tuning runs (Extended Data Fig. 2a–e). The supervision and candidate-weighting analyses linked improved editing success to learning proposed changes while retaining the source structure as prediction context (Fig. 2b,c). WBPO also improved joint success under a matched property-evaluation budget (Fig. 2d; Appendix 9.3). 
+
+4/35 Improved joint success was accompanied by greater continuity with the starting molecular graph throughout generation (Fig. 2g; Extended Data Fig. 3e; Appendix 10.3). 
+
+2.4 Editing capabilities transfer to new property combinations and unfamiliar scaffolds 
+
+BridgeRL reused editing capabilities learned from single-property tasks to address new combinations of familiar design requirements (Fig. 3a). Single-property WBPO improved success over pretraining on five of six joint requests absent from both paired pretraining and single-property reward fine-tuning. For QED increase with SA decrease and for simultaneous DRD2 and QED increases, the single-property model approached the performance of explicit multi-property training. The four-objective QED/SA/logP/molecular-weight request benefited from explicit joint training. This transfer supports continued lead optimization as QED or synthetic-accessibility requirements are added to a predicted activity objective. BridgeRL also supported property optimization on unfamiliar molecular scaffolds under the same source-similarity requirement (Fig. 3b). The external ChEMBL inputs shared neither parent structures nor Bemis–Murcko scaffolds with the training reference, which included generated fine-tuning candidates. BridgeRL achieved the highest success in every structural-distance group. In the most distant group, success was 40.7% for BridgeRL and 28.2% for the strongest baseline, ChatMol (Appendix 9.5). This transfer supports carrying established optimization goals into new chemical series while preserving a structural basis for comparing qualifying analogues within each series. The improvement in editing success persisted when the requested properties were evaluated with different prediction models (Fig. 3c). We rescored fixed outputs using predictors that had no role in rewards or candidate selection, testing whether the gains extended beyond the scoring functions used for fine-tuning. BridgeRL outperformed both the pretrained model and the strongest baseline in every activity, ADMET and retrosynthetic-accessibility comparison, supporting the property improvements across these computational assessments (Appendix 9.6). Repeated sampling broadened the coverage of editing requests receiving a qualifying candidate (Fig. 3d,e). Within ten attempts, BridgeRL provided at least one successful edit for 83.6% of requests, exceeding ChatDrug and REINVENT4 at the same budget. With similar mean numbers of distinct successful structures per request, BridgeRL covered more source– property requests than REINVENT4, providing optimization options for more combinations of starting molecules and design requirements (Fig. 3d,e; Appendix 9.7). 
+
+2.5 Preference control spans close-analogue optimization and broader structural exploration 
+
+Within the QED–similarity PC-WBPO model, objective weights adjusted the balance between property improvement and source retention without retraining for each preference (Fig. 4a,b). Increasing QED preference produced larger mean QED gains and lower source similarity among the selected candidates. Higher QED weights increased atom removal and the number of atom and bond edits, showing how the chosen priority translated into more extensive molecular changes (Fig. 4d,e). In the illustrated series, higher retention weights favoured local substituent changes that preserved the ring framework, whereas stronger QED preference produced candidates that removed the cyclohexyl substituent or the thiophene-containing group (Fig. 4e). Higher retention weights support substituent optimization within an established scaffold, whereas stronger property emphasis expands the options when more extensive structural redesign is acceptable. Sampling across preference weights improved the QED gains available under stricter source-similarity requirements at a fixed generation budget (Fig. 4c). Compared with the WBPO initialization, it provided a broader choice of QED gains at different allowable levels of structural change for most source molecules; mean hypervolume increased by 28.5% (Appendix 9.8). In the QED–SA–logP task, equal objective weights produced simultaneous mean QED gains, SA-score reductions and logP reductions, whereas prioritizing logP produced the largest decrease in calculated lipophilicity (Extended Data Fig. 4c). Reweighting supports a shift between balanced property improvement and focused reduction of lipophilicity as optimization priorities change. 
+
+2.6 BridgeRL expands core and substituent choices for lead optimization 
+
+BridgeRL generated more alternative cores for the PLK1 inhibitor onvansertib while meeting the pharmacophore and chem-ical screening requirements. After task-specific WBPO, it produced nearly twice as many distinct qualifying scaffolds as TransPharmer 4 at the same number of generation attempts (Fig. 5a). In the illustrated replacement, BridgeRL retained the carboxamide, hydroxyethyl and trifluoromethoxy groups and pre-served carboxamide placement for the reference Lys82 contact. TransPharmer retained the carboxamide but removed the trifluoromethoxy group and replaced the hydroxyethyl group with a methyl group (Fig. 5b). Although the two candidates had the same median Vina score, their carboxamides occupied different positions. The BridgeRL candidate recovered the hydrogen bond between the carboxamide oxygen and Lys82 in every docking run. In the TransPharmer candidate, the carboxamide moved away from Lys82 and lost this contact (Fig. 5c). 
+
+> 5/35
+
+a b c d
+
+e f g
+
+0 50 100 All single-property requests (%) 
+
+BridgeRL 
+
+ChatMol Modof DrugAssist REINVENT4 Prompt-MolOpt MolEditRL 
+
+54.0% 
+
+37.9% 35.5% 32.5% 32.2% 32.1% 26.5% 0 1 2 3Minimum logP reduction 020 40 60 
+
+> Succe ss + intact scaffold (% )
+
+hij
+
+Source 
+
+logP 4.43 
+
+BridgeRL 
+
+logP 2.76 
+
+ChatMol 
+
+logP 1.66 
+
+Modof 
+
+logP 8.36 
+
+DrugAssist 
+
+logP 2.13 
+
+REINVENT4 
+
+logP -1.41 
+
+Prompt-MolOpt 
+
+logP 4.43 
+
+MolEditRL 
+
+logP 2.75 
+
+Success: intact scaffold Success: connectivity edit Success: atom/bond-type edit Other outputs BridgeRL DrugAssist MolEditRL ChatMol REINVENT4 Modof Prompt-MolOpt 
+
+Source scaffold Selected edits      
+
+> NHONOH SOH NHONOH SNHONN+
+> HOO-
+> OH SONH Br Br Cl NOH SOHN NHONOH SNH 2
+> NH 2+
+> ONHOH NHONOH SNHONOH SNHONNOH S
+
+0 50 100 All single-property requests (%) 
+
+BridgeRL 
+
+ChatMol Modof DrugAssist REINVENT4 Prompt-MolOpt MolEditRL 
+
+54.0% 
+
+37.9% 35.5% 32.5% 32.2% 32.1% 26.5% 0 1 2 3Minimum logP reduction 020 40 60 Succe ss + intact scaffold (% ) 
+
+hij
+
+Source 
+
+logP 4.43 
+
+BridgeRL 
+
+logP 2.76 
+
+ChatMol 
+
+logP 1.66 
+
+Modof 
+
+logP 8.36 
+
+DrugAssist 
+
+logP 2.13 
+
+REINVENT4 
+
+logP -1.41 
+
+Prompt-MolOpt 
+
+logP 4.43 
+
+MolEditRL 
+
+logP 2.75 
+
+Success: intact scaffold Success: connectivity edit Success: atom/bond-type edit Other outputs BridgeRL DrugAssist MolEditRL ChatMol REINVENT4 Modof Prompt-MolOpt 
+
+Source scaffold Selected edits      
+
+> NHONOH SOH NHONOH SNHONN+
+> HOO-
+> OH SONH Br Br Cl NOH SOHN NHONOH SNH 2
+> NH 2+
+> ONHOH NHONOH SNHONOH SNHONNOH S
+
+0 50 100 All single-property requests (%) 
+
+BridgeRL 
+
+ChatMol Modof DrugAssist REINVENT4 Prompt-MolOpt MolEditRL 
+
+54.0% 
+
+37.9% 35.5% 32.5% 32.2% 32.1% 26.5% 0 1 2 3Minimum logP reduction 020 40 60 
+
+> Succe ss + intact scaffold (% )
+
+hij
+
+Source 
+
+logP 4.43 
+
+BridgeRL 
+
+logP 2.76 
+
+ChatMol 
+
+logP 1.66 
+
+Modof 
+
+logP 8.36 
+
+DrugAssist 
+
+logP 2.13 
+
+REINVENT4 
+
+logP -1.41 
+
+Prompt-MolOpt 
+
+logP 4.43 
+
+MolEditRL 
+
+logP 2.75 
+
+Success: intact scaffold Success: connectivity edit Success: atom/bond-type edit Other outputs BridgeRL DrugAssist MolEditRL ChatMol REINVENT4 Modof Prompt-MolOpt 
+
+Source scaffold Selected edits      
+
+> NHONOH SOH NHONOH SNHONN+
+> HOO-
+> OH SONH Br Br Cl NOH SOHN NHONOH SNH 2
+> NH 2+
+> ONHOH NHONOH SNHONOH SNHONNOH S
+
+Figure 2. Property improvement with source-scaffold retention. a , Editing success before and after fine-tuning with MolEditRL-FT or WBPO in absorbing diffusion and bridge models, averaged over increase and decrease tasks for each property. b, Reward-based candidate weighting rules (top) and their effects on editing success during WBPO training (bottom). 
+
+c, Test success when supervising positions whose current category differs from the final candidate (solid) or all encoded positions (dashed), using states from generation trajectories (left) or newly mixed source and candidate graphs (right). d, Gains in editing success over pretraining for MolEditRL-FT and WBPO under the same property-evaluation budget. Gains are expressed in percentage points (pp). e, Generated outputs grouped by validity, structural change, property attainment and source similarity. f, Editing success under increasingly strict similarity requirements (top), and QED gain versus similarity to the source molecule (bottom). g, Fractions of source atoms and bonds kept unchanged throughout generation (top) and of repeated predictions choosing their original categories (bottom), before and after WBPO. h, Single-property outputs grouped by property attainment and retention or alteration of the source scaffold. i, Editing success with complete source-scaffold retention under increasingly strict logP-reduction requirements. j, Molecular edits for the same source molecule and logP-decrease instruction. Teal marks the source scaffold, and orange marks selected edits. 
+
+6/35 a b 
+
+> cde
+
+Figure 3. Editing across new property combinations and chemical series. a , Joint editing success for pretrained, single-property WBPO and multi-property WBPO models; only the last was trained on these combinations. b, Molecular size, distance from the training reference and editing success for external inputs sharing neither parent structures nor Bemis–Murcko scaffolds with the reference. c, Fixed outputs rescored using predictors excluded from rewards and candidate selection. d,Fraction of source–property requests receiving at least one successful edit as the generation budget increases. e, Distinct successful structures per request among ten generation attempts, including requests with zero successes; symbols mark means. Success requires valid, connected and structurally changed molecules meeting all property conditions and source Tanimoto similarity ≥ 0.65.    
+
+> 7/35 abc
+> de
+
+Figure 4. Preference weights tune property improvement and the scope of structural change. A QED–similarity model is evaluated on 500 held-out sources; the two weights sum to one. a,b , Per-source QED gains and their means (a), and mean QED gain versus mean source Tanimoto similarity (b), using the highest-QED-gain valid, connected candidate among three per source and preference. c, Mean maximum QED gain available at each similarity threshold for PC-WBPO and WBPO at the same generation budget. Hypervolume (HV) summarizes coverage of QED-gain and source-similarity options; bars classify coverage changes by source. d, Edit-type frequencies and counts among valid candidates; types can overlap and count symbols mark medians. Asterisks denote attachment sites and ∅ denotes absence. e, Alternative candidates from one source at different preferences, with edited regions coloured. 
+
+> 8/35
+
+The selected candidate set supported this difference in contact retention. Among molecules containing a carboxamide, a larger fraction of BridgeRL candidates recovered its Lys82 hydrogen bond in every docking run. Across all selected candidates, BridgeRL also more frequently maintained contacts with all four reference residues in every run (Fig. 5d). Its median carboxamide oxygen-to-Lys82 distance was closer to the crystal reference (Extended Data Fig. 5b). For IIP0942 and IIP0943, BridgeRL yielded more qualifying scaffolds on average when equal numbers of candidates ranked by pharmacophore similarity were evaluated against docking-contact and molecular-geometry criteria, supporting the prioritization of replacement cores (Extended Data Fig. 5a). In lead optimization, BridgeRL and DeepBioisostere 2 achieved similar property gains by changing different side chains (Fig. 5e). Both illustrated candidates retained the furan scaffold, increased QED, reduced SA and obtained the same reported Vina score. BridgeRL replaced the side chain containing a carboxylic acid with an alkyl group and retained the phosphate-containing substituent. DeepBioisostere replaced the phosphate-containing substituent with a chain containing a thioamide, introducing a new thiocarbonyl structural alert. The BridgeRL edit met the same property goals at a different site, retaining the phosphate-containing substituent without introducing the thiocarbonyl alert. Across candidates with matched QED gains, SA reductions and docking scores, BridgeRL also had a lower mean predicted mutagenicity score. Relative to the starting molecules, the mean AMES score decreased for BridgeRL and increased for DeepBioisostere (Fig. 5f). This difference remained when the comparison was restricted to candidate pairs with similar molecular size, logP and similarity to the same starting molecule (Extended Data Fig. 5f). BridgeRL therefore supplied analogues with a more favourable AMES prediction at comparable property gains and degrees of structural change. BridgeRL extended analogue generation to starting structures without an eligible replacement site under DeepBioisostere’s fragmentation rules (Extended Data Fig. 5c). Successful edits for these additional inputs increased the overall coverage of starting compounds for property-directed optimization. Preference weighting selected different structural modifications for lowering calculated logP. Relative to logP-only op-timization, equal weighting of QED, SA and logP reduced the frequencies of changes in total formal charge and positively charged amidinium additions while improving all three properties on average (Fig. 5g). The weights therefore provided a choice between a larger calculated logP reduction and joint property gains with fewer charge-altering edits. The PLK1 preference experiment showed a related choice between retaining predicted activity and improving predicted solubility. Increasing the activity weight retained more of the predicted PLK1 activity while maintaining a positive mean predicted solubility gain (Extended Data Fig. 5d). In the two training runs shown, candidates then had smaller increases in polar surface area and hydrogen-bond donor count, together with a smaller decrease in logP (Extended Data Fig. 5e). The activity–solubility preference thus adjusted polar modification within the retained source scaffold, supporting analogue selection as priorities shift between predicted activity retention and solubility improvement.     
+
+> 9/35 abc
+> de
+> fg
+
+Figure 5. Alternative cores and substituent choices for lead optimization. a , Distinct replacement scaffolds meeting pharmacophore and chemical requirements as generation attempts increase. b, Onvansertib and representative replacements; purple marks fused cores and orange marks carboxamides. c, Docked carboxamide placement relative to Lys82 compared with the crystal reference. d, Carboxamide retention and reference-contact recovery. Columns denote candidates and colour intensity denotes the number of docking runs recovering each contact. Lys82 percentages use carboxamide-containing candidates; “All four” uses all selected candidates and requires contacts with all four reference residues in the same pose. Both percentages require recovery in every run. e, Matched edits with comparable property gains and Vina scores. Orange marks edited regions; red marks a new structural alert. f, Source-relative changes in predicted AMES scores after matching QED gains, SA reductions and docking scores. Points denote per-source means and the star denotes the overall mean. g, Property changes (top) and frequencies of total formal charge changes and positively charged amidinium additions (bottom) under different QED, SA and logP preferences. 
+
+> 10/35
+
+## 3 Discussion 
+
+BridgeRL can support the choice of edit sites and replacement groups in lead optimization by providing chemically different ways to achieve similar property gains. In the illustrated side-chain comparison, BridgeRL preserved the phosphate-containing substituent, whereas DeepBioisostere replaced it with a thioamide-containing side chain and introduced a thiocarbonyl alert. At matched property gains and docking scores, BridgeRL candidates had lower mean predicted AMES mutagenicity scores than DeepBioisostere candidates. This difference persisted after further matching for molecular size, logP and source similarity. The onvansertib comparison illustrates how core replacement can reposition a retained hydrogen-bonding group. Both illustrated candidates retained the carboxamide and had the same median Vina score. In docking, the BridgeRL candidate recovered the reference Lys82 hydrogen bond. The carboxamide in the TransPharmer candidate was displaced, and this contact was lost. Together, these comparisons link the choice of edit site to predicted mutagenicity and the choice of replacement core to the spatial presentation of retained binding groups. BridgeRL provides alternatives for improving properties while preserving selected structural features, supporting candidate prioritization that considers both chemical composition and predicted interaction geometry. Adjustable retention is especially useful when an active series needs further physicochemical optimization. Close analogues preserve a common framework for interpreting changes through existing structure–activity relationships, whereas early exploration or insufficient gains from local edits call for a broader search. Within a trained preference model, objective weights can be adjusted without retraining to control how property improvements are pursued, including changes in polarity and charge. Giving equal weight to QED, SA and logP reduced formal-charge changes and amidinium additions compared with prioritizing logP alone. In the PLK1 experiment, increasing the activity weight favoured retention of predicted activity while maintaining a positive mean predicted solubility gain and limiting increases in molecular polarity. In models with a structural retention objective, increasing its weight shifts sampling towards closer analogues when proposed changes are too extensive. Sampling across preferences therefore provides substituent variants for testing how changes in polarity and charge affect solubility and activity within an active chemical series. Optimization must also adapt as experimental findings change the combination of properties that needs attention and similar property problems arise in other chemical series. Editing capabilities learned from single-property tasks transferred to new combinations of familiar objectives, while a separate evaluation demonstrated optimization on unfamiliar scaffolds. By reusing learned editing capabilities as property priorities and chemical series change, BridgeRL supports continued molecular optimization without requiring paired editing examples for every new combination of familiar objectives. The resulting candidate sets support iterative design–make–test cycles, in which activity and physicochemical measurements inform subsequent editing objectives and preference weights. 
+
+## 4 Methods 
+
+Molecular editing requires improving the requested properties while retaining source features needed for the task. BridgeRL uses the source graph as the starting state of generation and the reference for reward learning. Its diffusion bridge allows proposed atom and bond categories to return to their source values and be predicted again as the surrounding graph changes. Paired pretraining teaches reconstruction of complete targets, including categories to retain and those to replace. Weighted bridge policy optimization (WBPO) then uses candidate rewards to supervise reconstruction of proposed changes. Preference-conditioned WBPO (PC-WBPO) adds objective weights to generation and candidate scoring, allowing users to adjust tradeoffs within a trained model. 
+
+4.1 Discrete diffusion bridge for molecular editing 
+
+The bridge starts from the source graph and progressively proposes atom and bond categories under an editing instruction. The source graph remains a separate conditioning input throughout generation. For paired pretraining, a reference process connects each source and target through intermediate graphs containing their categories (Fig. 1a). We represent each molecule as a graph G = ( V, E) with N encoded node positions. Node and bond categories are one-hot vectors encoding elements and formal charges, and connectivity and bond types, respectively. Special categories allow the molecular size to change (Appendix 7). For a training triple (Gsrc , Gtgt , S), where S is the editing instruction, we define the reference process over t ∈ { 0, . . . , T }, with T denoting the number of bridge steps. At each time t, we independently sample a binary indicator vzt for each node or bond variable z. The current category is the source category when vzt = 0 and the target category when vzt = 1, giving 
+
+vzt ∼ Bernoulli (1 − ¯αt ), zt = ( 1 − vzt )zsrc + vzt ztgt . (1) Here, zsrc and ztgt are the corresponding one-hot category vectors, and ¯ αt is the probability of selecting the source category. 
+
+> 11/35
+
+We use the schedule ¯ αt = 1 − (t/T )3, so the reference process starts at G0 = Gsrc and ends at GT = Gtgt . The expected fraction of positions with vzt = 1 increases as (t/T )3. Even where source and target categories coincide, the indicator distinguishes a category supplied by the source from one supplied by the target. Indicators are redrawn independently at each step, allowing a position to return to its source category and later receive its target category again. Training states are constructed directly from Eq. (1) at a sampled time. During generation, the source molecule and instruction are given, and model predictions supply proposed categories. A transition from vzt = 0 to vzt+1 = 1 writes a prediction, consecutive indicators of one retain the current category, and vzt+1 = 0 restores the source category. 
+
+4.2 Structure-aware bridge network 
+
+Predicting an edit requires both the starting structure and the changes proposed so far. The source graph provides a stable structural reference, while the current graph describes the evolving candidate. A shared RoBERTa encoder 15 processes instruction tokens, source nodes and current nodes together, using structural attention 10, 16 to incorporate bonds. Current node representations encode atom categories and binary indicators vt , while current atom-pair representations encode bond categories and their indicators. At each bridge step, source bonds supply an attention bias that remains fixed across encoder layers. Current bond representations are updated across layers to incorporate information from the surrounding atoms. Their initialization combines the bond category with its indicator: 
+
+Bsrc  
+
+> i j
+
+= ψE (Esrc  
+
+> i j
+
+), B(0) 
+
+> i j
+
+= ψE (Eti j ) + ψv(vEt,i j ). (2) Here, ψE is the shared bond encoder and ψv embeds the bond indicator. Both return H components for H attention heads. Each component is added to the corresponding attention score within its graph block before softmax normalization. Node indicators are embedded and added to the current node representations. At encoder layer ℓ, let A(ℓ) 
+
+> i j
+
+contain the attention scores for current positions i and j across heads, including structural bias and before softmax normalization. A learned projection and residual connection update the current pair representation: ˜︁ 
+
+B(ℓ+1) 
+
+> i j
+
+= LN [︂ B(ℓ) 
+
+> i j
+
++ fℓ(︂ A(ℓ)
+
+> i j
+
+)︂]︂ , B(ℓ+1) 
+
+> i j
+
+=˜︁ B(ℓ+1) 
+
+> i j
+
++˜︁ B(ℓ+1)
+
+> ji
+
+2 . (3) Here, fℓ is a learned linear projection across head components, with dropout during training, and LN denotes layer normalization. Symmetrization gives both directions of an undirected bond the same representation. The updated B(ℓ+1) supplies the structural bias for the next layer. Bond representations thus guide information exchange between atoms, and the resulting attention scores refine those representations. The final current node and pair representations predict categorical probabilities for target atoms and bonds, respectively, giving ( ˆpV , ˆpE ) = φθ (Gt , Gsrc , S, vt ). We denote the prediction at position z by ˆ pt 
+
+> θ,z
+
+. Under the reference process, the source, instruction, indicators and revealed categories determine the conditional target distribution independently of time (Appendix 5.3). The network therefore uses the indicators without a separate time embedding. Time controls their sampling schedule. 
+
+4.3 Bridge pretraining 
+
+Paired pretraining teaches reconstruction of the complete target molecule. For each training triple, we sample t uniformly from 
+
+{0, . . . , T − 1} and construct (Gt , vt ) using Eq. (1). At each sampled state, the reconstruction loss supervises all positions with 
+
+vt = 0, including those whose target category matches the source and those whose category changes. For a target graph G⋆ and a binary supervision mask m = ( mV , mE ), the reconstruction loss is 
+
+ℓθ (G⋆; Gt , vt , m) = ∑i mVi CE (V ⋆ 
+
+> i
+
+, ˆpV,i)
+
+max (1, ∑i mVi ) + ∑i< j mEi j CE (E⋆
+
+> i j
+
+, ˆpE,i j )
+
+max (1, ∑i< j mEi j ) . (4) Here, CE (z, ˆp) = − log ˆ p(z) is the cross-entropy loss, and m = 1 selects a position for supervision. The source and instruction conditions are omitted from the loss notation. Node and bond losses are averaged separately and combined with equal weight. Pretraining uses G⋆ = Gtgt and m = 1 − vt :
+
+Lbridge (θ ) = E[︁ ℓθ (Gtgt ; Gt , vt , 1 − vt )]︁ . (5) The expectation covers training examples, times and indicators, with one intermediate state sampled per example at each update. Graph boundary and padding categories are included to supervise changes in molecular size. Appendix 5.4 relates these reconstruction terms to target-graph likelihood. 
+
+> 12/35
+
+4.4 Re-source sampling 
+
+Re-source sampling allows a proposed category to return to its source value and be predicted again from the updated graph (Fig. 1a). This lets the model revise a proposal after observing changes elsewhere in the graph. Starting from G0 = Gsrc and 
+
+v0 = 0, we draw ˆ zt ∼ Cat ( ˆpt 
+
+> θ,z
+
+) and a new indicator vzt+1 ∼ Bernoulli (1 − ¯αt+1) for each modeled variable. New indicators are independent of previous draws and other positions. The update is 
+
+zt+1 =
+
+⎧⎪⎪⎨⎪⎪⎩
+
+zsrc , vzt+1 = 0,
+
+ˆzt , vzt = 0, vzt+1 = 1,
+
+zt , vzt = 1, vzt+1 = 1.
+
+(6) A zero indicator restores the source category. A transition from zero to one writes a sampled prediction, while consecutive ones retain the current category. All predictions use the graph at the beginning of the step, so restored positions can receive new predictions only in later steps. At t = T , the restoration probability is zero and all indicators are one. Every terminal category therefore comes from a model prediction, including categories that match the source. The terminal graph is then decoded into a molecule. Replacing sampled predictions with known target categories gives the reference process whose intermediate states follow Eq. (1) (Appendix 5.2). Appendix 5.5 derives the relation between indicator transition probabilities that preserves these reference-state distributions as restoration strength changes. 
+
+4.5 Weighted bridge policy optimization 
+
+WBPO fine-tunes the pretrained editor using rewards for its own generated candidates, without paired target molecules (Fig. 1b). It separates candidate scoring from the choice of positions receiving direct reward supervision. A low-scoring candidate can retain source categories that remain useful for the task. WBPO therefore directs reward-weighted reconstruction to the candidate’s proposed changes, while retained categories provide prediction context. For each source and instruction, the model independently generates K candidates. A candidate with reward Ri receives advantage ˆ Ai = Ri − 1 
+
+> K
+
+∑Kj=1 R j, which measures its reward relative to the group mean. Each candidate ˆ Gi then becomes a reconstruction target paired with Gsrc .Reconstruction uses the node and bond arrays returned by generation, retaining their original position indices. The source and candidate therefore share fixed node positions and bond-matrix entries. We define proposed changes as category differences at these encoded positions. For each group, we sample a reconstruction time t uniformly from {0, . . . , T − 1} and draw independent indicators for each candidate. Equation (1) constructs a fresh intermediate state ˜ Gti from the source and candidate. Direct reward supervision selects positions where source and candidate categories differ and the current indicator is zero: 
+
+medit  
+
+> i
+
+= ( 1 − vt,i) ⊙ 1[Gsrc ̸ = ˆGi], ℓedit  
+
+> i
+
+= ℓθ ( ˆGi; ˜ Gti , vt,i, medit  
+
+> i
+
+). (7) The factor 1 − vt,i selects positions awaiting prediction, and 1[Gsrc ̸ = ˆGi] selects proposed category changes at the same encoded node or bond positions. Their product restricts direct reward supervision to proposed changes that have yet to be supplied in the reconstruction state. Retained categories contribute context to prediction. Node and bond losses are averaged separately as in Eq. (4). For a batch of B candidate groups, we minimize the advantage-weighted edit-reconstruction objective 
+
+LWBPO = 1max (1, Bact )
+
+> B
+
+# ∑
+
+> g=1
+
+1
+
+K
+
+> K
+
+# ∑
+
+> i=1
+
+ˆAg,iℓedit  
+
+> g,i
+
+, (8) where Bact counts groups containing at least one nonzero advantage. The same scalar advantage weights all selected positions in a candidate. Positive advantages encourage the candidate categories at selected edit positions, and negative advantages suppress those predictions. Candidates and advantages are held fixed during differentiation, so gradients act through the reconstruction loss. The updated bridge generates the next candidate groups. 
+
+4.6 Preference-conditioned multi-objective optimization 
+
+PC-WBPO uses the same preference weights to guide candidate generation and evaluate candidates during training (Fig. 1c). It retains the bridge transitions and WBPO edit-reconstruction rule, allowing user priorities to control the proposed changes and their reward feedback. 
+
+> 13/35
+
+For M objectives, the preference vector λ = ( λ1, . . . , λM ) has λm ≥ 0 and ∑Mm=1 λm = 1. Each component specifies the relative importance of a molecular property or structural retention. A learned embedding of λ is added to the instruction, source graph and current graph representations, giving 
+
+( ˆpV , ˆpE ) = φθ (Gt , Gsrc , S, vt , λ ). (9) At each training update, we sample a preference vector for each source–instruction group and use it for that group’s K candidates. Scores are oriented so that larger values indicate more desirable outcomes. To combine objectives with different units and ranges, we rank eligible candidates separately on each objective and map their ranks to a common scale. Writing the resulting scores as qi,m, we compute 
+
+ui(λ ) = 
+
+> M
+
+# ∑
+
+> m=1
+
+λmqi,m, ˆApref  
+
+> i
+
+= ui(λ ) − 1
+
+K
+
+> K
+
+# ∑
+
+> j=1
+
+u j(λ ). (10) The score ui combines the objective ranks under the sampled preference; ˆ Apref  
+
+> i
+
+subtracts its group mean. Appendix 8.3 specifies candidate eligibility, tie handling and rank normalization. PC-WBPO starts from the selected single-property WBPO model. A frozen copy of this initialization provides reference predictions for Kullback–Leibler (KL) regularization. Both models evaluate the same bridge states, with the current model additionally receiving the preference. At selected edit positions, we compute DKL (pz 
+
+> θ
+
+∥pz
+
+> ref
+
+) between their categorical predictions. Node and bond divergences are averaged separately and summed to give Dg,i for candidate i in group g. The position-selection rules are detailed in Appendix 8.4. The objective combines preference-weighted edit reconstruction with this regularization: 
+
+LPC-WBPO (θ ) = 1
+
+K max (1, Bact )
+
+> B
+
+# ∑
+
+> g=1
+> K
+
+# ∑
+
+> i=1
+
+ˆApref  
+
+> g,i
+
+ℓedit  
+
+> g,i
+
+(θ ; λg) + β
+
+BK 
+
+> B
+
+# ∑
+
+> g=1
+> K
+
+# ∑
+
+> i=1
+
+Dg,i. (11) Here, ℓedit  
+
+> g,i
+
+is evaluated with the preference used for candidate generation, and Bact counts groups containing at least one nonzero preference advantage. The fixed coefficient β controls regularization. The KL term is averaged over all candidates without advantage weighting, including groups with zero advantages. Training samples preferences emphasizing individual objectives as well as mixtures and jointly updates the preference embedding and bridge network. At inference, users choose λ for the desired objective tradeoff and keep it unchanged over the generation steps of each candidate. A trained preference model can therefore accommodate different priorities among its modeled objectives without retraining for each choice. 
+
+4.7 Datasets and data splits 
+
+Bridge pretraining uses source molecule–instruction–target molecule examples. WBPO fine-tuning requires only source molecules and instructions, with generated candidates evaluated against the requested property conditions. MolEdit-Instruct 10 provides 3,829,094 single-property editing examples for pretraining. We separately fine-tune the single-property and multi-property models from this pretrained bridge, so multi-property editing requires no multi-property paired pretraining data. Evaluation comprises 20 tasks that increase or decrease ten individual properties related to biological activity, drug likeness, synthetic accessibility and physicochemical characteristics, together with 18 tasks combining two to four objectives. Each task is evaluated on 500 source molecules, giving 10,000 single-property and 9,000 multi-property test requests. C-MuMOInstruct 9 specifies improvement or maintenance requirements for ten properties. We pretrain a dedicated bridge on 762,031 paired editing examples and then apply WBPO using 40,000 source molecule–instruction examples. Pretraining and fine-tuning exclude the five complete out-of-distribution (OOD) property combinations and larger combinations containing them, while permitting their proper subsets. The test set contains five in-distribution (IND) and five OOD groups, each with 500 source molecule–instruction examples, for 5,000 requests in total. Property lists, fine-tuning sample counts and data construction are detailed in Appendix 6. 
+
+4.8 Task reward 
+
+For property-editing benchmarks, WBPO rewards instruction fulfilment and structural similarity to the source. Chemically invalid, disconnected or structurally unchanged candidates receive −2. Structural change is assessed relative to the source after removing stereochemistry. For valid, connected and changed candidates, the base reward is the Morgan fingerprint Tanimoto similarity to the source. Satisfying every requested property condition adds 0 .5 when similarity is below 0 .65, or 1 when similarity is at least 0 .65. 
+
+> 14/35
+
+The similarity term provides graded feedback before all property conditions are met, while the completion bonuses favor edits that satisfy the instruction and retain source structure. Property conditions and scoring functions are specified in Appendix 8. 
+
+4.9 Evaluation metrics 
+
+Validity is the fraction of all test requests yielding a chemically valid, connected molecule. An output is valid if RDKit 17 can parse and sanitize its SMILES and its graph contains exactly one connected component. Empty outputs, invalid structures and disconnected fragments are counted as invalid. Property success requires a valid output that differs structurally from the source, ignoring stereochemistry, and satisfies every requested property condition. Physicochemical descriptors are computed with RDKit, biological activity scores with Therapeutics Data Commons oracles 18 , and ADMET endpoints with ADMET-AI 19 . Conditions include the requested directions of change and, for C-MuMOInstruct, the specified change thresholds and maintenance tolerances (Appendix 8). All success rates use all test requests as the denominator, including invalid and unchanged outputs. Similarity-constrained editing success additionally requires structural similarity to the source. Tanimoto similarity between Morgan fingerprints measures overlap in local structural features 20 , and maximum common substructure (MCS) similarity measures the extent of the shared molecular subgraph 21 . Table 1 reports Tan .65 and MCS 0.6 at thresholds of 0 .65 and 0 .60, respectively. Validity and success rates are averaged equally across tasks and reported with sample standard deviations across tasks. Threshold sweeps evaluate sensitivity to the structural preservation requirement. The Fr´ echet ChemNet Distance (FCD) 22 measures distributional differences in ChemNet feature space between property-successful outputs and their corresponding source molecules, without a similarity threshold. We include tasks with at least ten usable successful outputs and report the mean and sample standard deviation across eligible tasks. Detailed metric definitions are provided in Appendix 9, together with protocols for generalization, alternative predictors, multiple candidates, preference control and scaffold replacement. Baseline adaptations and model-selection details are provided in Appendix 6.2, and implementation and optimization settings in Appendix 7. 
+
+4.10 Use of AI tools 
+
+We used large language model tools to improve the language and readability of the manuscript and to assist in identifying code errors. The authors take full responsibility for the final manuscript and code. 
+
+## Data Availability 
+
+The MolEdit-Instruct dataset is publicly available at https://huggingface.co/datasets/FanSiLeC/MolEdit -Instruct , and the C-MuMOInstruct dataset is publicly available at https://huggingface.co/datasets/Ning Lab/C-MuMOInstruct .
+
+## Author contributions 
+
+Y.Z. conceived the study, developed the BridgeRL framework, implemented the model and algorithms, performed the exper-iments, analysed the results and wrote the first draft. D.S. contributed to the study design, method development, analysis of results and manuscript writing. Y.J. contributed to molecular evaluation, chemical analysis and drug case studies. Y.S. supervised the research and contributed to the interpretation of results and manuscript writing. H.X. oversaw the project and provided scientific guidance. All authors discussed the results, revised the manuscript and approved the final version. 
+
+## Competing interests 
+
+The authors declare no competing interests. 
+
+## Acknowledgements 
+
+This work was supported in part by the National Natural Science Foundation of China (Grant Nos. 92370204 and 62406141), in part by the Key-Area Special Project of Guangdong Provincial Ordinary Universities (Grant No. 2024ZDZX1007), in part by the National Key R&D Program of China (Grant No. 2023YFF0725001), and in part by Guangdong Provincial Key Laboratory of Frontier Basic Science for All-domain Intelligence (Grant No. 2026B1212010006). 
+
+> 15/35
+
+## Ethics Statement 
+
+This study was entirely computational and used publicly available molecular datasets. It did not involve human participants, human individual-level data, human biological materials, or animal experiments. Therefore, institutional ethics approval and informed consent were not required. 
+
+## References 
+
+1. Jiazhen He, Eva Nittinger, Christian Tyrchan, Werngard Czechtizky, Atanas Patronov, Esben Jannik Bjerrum, and Ola Engkvist. Transformer-based molecular optimization beyond matched molecular pairs. Journal of Cheminformatics ,14(1):18, 2022. 
+
+2. Hyeongwoo Kim, Seokhyun Moon, Wonho Zhung, Shinwoo Kim, Jaechang Lim, and Woo Youn Kim. Autonomous bioisosteric replacement for multi-property optimization in drug design. Nature Communications , 17:9113, 2026. 
+
+3. Nikolaus Stiefl, Ian A. Watson, Knut Baumann, and Andrea Zaliani. ErG: 2D pharmacophore descriptions for scaffold hopping. Journal of Chemical Information and Modeling , 46(1):208–220, 2006. 
+
+4. Weixin Xie, Jianhang Zhang, Qin Xie, Chaojun Gong, Yuhao Ren, Jin Xie, Qi Sun, Youjun Xu, Luhua Lai, and Jianfeng Pei. Accelerating discovery of bioactive ligands with pharmacophore-informed generative models. Nature Communications ,16(1):2391, 2025. 
+
+5. Ziqi Chen, Martin Renqiang Min, Srinivasan Parthasarathy, and Xia Ning. A deep generative model for molecule optimization via one fragment modification. Nature Machine Intelligence , 3(12):1040–1049, 2021. 
+
+6. Wengong Jin, Regina Barzilay, and Tommi Jaakkola. Junction tree variational autoencoder for molecular graph generation. In Proceedings of the 35th International Conference on Machine Learning , volume 80 of Proceedings of Machine Learning Research , pages 2323–2332. PMLR, 2018. 
+
+7. Wengong Jin, Regina Barzilay, and Tommi Jaakkola. Hierarchical generation of molecular graphs using structural motifs. In Proceedings of the 37th International Conference on Machine Learning , volume 119 of Proceedings of Machine Learning Research , pages 4839–4848. PMLR, 2020. 
+
+8. Geyan Ye, Xibao Cai, Houtim Lai, Xing Wang, Junhong Huang, Longyue Wang, Wei Liu, and Xiangxiang Zeng. DrugAssist: a large language model for molecule optimization. Briefings in Bioinformatics , 26(1):bbae693, 2025. 
+
+9. Vishal Dey, Xiao Hu, and Xia Ning. Large language models for controllable multi-property multi-objective molecule optimization. In Christos Christodoulopoulos, Tanmoy Chakraborty, Carolyn Rose, and Violet Peng, editors, Findings of the Association for Computational Linguistics: EMNLP 2025 , pages 20996–21023, Suzhou, China, November 2025. Association for Computational Linguistics. 
+
+10. Yuanxin Zhuang, Dazhong Shen, and Ying Sun. MolEditRL: Structure-preserving molecular editing via discrete diffusion and reinforcement learning. In The Fourteenth International Conference on Learning Representations , 2026. 
+
+11. Ilia Igashov, Arne Schneuing, Marwin Segler, Michael Bronstein, and Bruno Correia. RetroBridge: Modeling retrosynthesis with Markov bridges. In International Conference on Learning Representations , volume 2024, pages 39622–39640, 2024. 
+
+12. Italo Beria et al. NMS-P937, a 4,5-dihydro-1H-pyrazolo[4,3-h]quinazoline derivative as potent and selective polo-like kinase 1 inhibitor. Bioorganic & Medicinal Chemistry Letters , 21(10):2969–2974, 2011. 
+
+13. G. Richard Bickerton, Gaia V. Paolini, J´ er´ emy Besnard, Sorel Muresan, and Andrew L. Hopkins. Quantifying the chemical beauty of drugs. Nature Chemistry , 4(2):90–98, 2012. 
+
+14. Peter Ertl and Ansgar Schuffenhauer. Estimation of synthetic accessibility score of drug-like molecules based on molecular complexity and fragment contributions. Journal of Cheminformatics , 1:8, 2009. 
+
+15. Yinhan Liu, Myle Ott, Naman Goyal, Jingfei Du, Mandar Joshi, Danqi Chen, Omer Levy, Mike Lewis, Luke Zettlemoyer, and Veselin Stoyanov. Roberta: A robustly optimized bert pretraining approach. arXiv preprint arXiv:1907.11692 , 2019. 
+
+16. Chengxuan Ying, Tianle Cai, Shengjie Luo, Shuxin Zheng, Guolin Ke, Di He, Yanming Shen, and Tie-Yan Liu. Do transformers really perform badly for graph representation? In Advances in Neural Information Processing Systems ,volume 34, 2021. 
+
+17. Greg Landrum, Paolo Tosco, Brian Kelley, et al. RDKit: 2023.09.6 release. Zenodo, https://doi.org/10.5281/ zenodo.10793672 , 2024. 
+
+18. Kexin Huang, Tianfan Fu, Wenhao Gao, Yue Zhao, Yusuf Roohani, Jure Leskovec, Connor Coley, Cao Xiao, Jimeng Sun, and Marinka Zitnik. Therapeutics data commons: Machine learning datasets and tasks for drug discovery and development. In Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks , volume 1, 2021. 
+
+> 16/35
+
+19. Kyle Swanson, Parker Walther, Jeremy Leitz, Souhrid Mukherjee, Joseph C Wu, Rabindra V Shivnaraine, and James Zou. Admet-ai: a machine learning admet platform for evaluation of large-scale chemical libraries. Bioinformatics ,40(7):btae416, 2024. 
+
+20. David Rogers and Mathew Hahn. Extended-connectivity fingerprints. Journal of Chemical Information and Modeling ,50(5):742–754, 2010. 
+
+21. Yiqun Cao, Tao Jiang, and Thomas Girke. A maximum common substructure-based algorithm for searching and predicting drug-like compounds. Bioinformatics , 24(13):i366–i374, 2008. 
+
+22. Kristina Preuer, Philipp Renz, Thomas Unterthiner, Sepp Hochreiter, and G¨ unter Klambauer. Fr´ echet ChemNet distance: A metric for generative models for molecules in drug discovery. Journal of Chemical Information and Modeling , 58(9):1736– 1741, 2018. 
+
+23. Guanghan Wang, Yair Schiff, Subham Sahoo, and Volodymyr Kuleshov. Remasking discrete diffusion models with inference-time scaling. In D. Belgrave, C. Zhang, H. Lin, R. Pascanu, P. Koniusz, M. Ghassemi, and N. Chen, editors, 
+
+Advances in Neural Information Processing Systems , volume 38, Main Conference, pages 147282–147339. Curran Associates, Inc., 2025. 
+
+24. Shengchao Liu, Weili Nie, Chengpeng Wang, Jiarui Lu, Zhuoran Qiao, Ling Liu, Jian Tang, Chaowei Xiao, and Animashree Anandkumar. Multi-modal molecule structure–text model for text-based retrieval and editing. Nature Machine Intelligence ,5(12):1447–1457, 2023. 
+
+25. Hannes H Loeffler, Jiazhen He, Alessandro Tibo, Jon Paul Janet, Alexey Voronov, Lewis H Mervin, and Ola Engkvist. Reinvent 4: Modern ai–driven generative molecule design. Journal of Cheminformatics , 16(1):20, 2024. 
+
+26. Qizhi Pei, Wei Zhang, Jinhua Zhu, Kehan Wu, Kaiyuan Gao, Lijun Wu, Yingce Xia, and Rui Yan. Biot5: Enriching cross-modal integration in biology with chemical knowledge and natural language associations. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing , pages 1102–1123, 2023. 
+
+27. Yin Fang, Ningyu Zhang, Zhuo Chen, Lingbing Guo, Xiaohui Fan, and Huajun Chen. Domain-agnostic molecular generation with chemical feedback. In International Conference on Learning Representations , volume 2024, pages 53993–54018, 2024. 
+
+28. Zhenxing Wu, Odin Zhang, Xiaorui Wang, Li Fu, Huifeng Zhao, Jike Wang, Hongyan Du, Dejun Jiang, Yafeng Deng, Dongsheng Cao, et al. Leveraging language model for advanced multiproperty molecular optimization via prompt engineering. Nature Machine Intelligence , 6(11):1359–1369, 2024. 
+
+29. Zheni Zeng, Bangchen Yin, Shipeng Wang, Jiarui Liu, Cheng Yang, Haishen Yao, Xingzhi Sun, Maosong Sun, Guotong Xie, and Zhiyuan Liu. Chatmol: interactive molecular discovery with natural language. Bioinformatics , 40(9):btae534, 2024. 
+
+30. Shengchao Liu, Jiongxiao Wang, Yijin Yang, Chengpeng Wang, Ling Liu, Hongyu Guo, and Chaowei Xiao. Conversational drug editing using retrieval and domain feedback. In The twelfth international conference on learning representations ,2024. 
+
+31. Khiem Le, Ting Hua, and Nitesh V. Chawla. AgentDrug: Utilizing large language models in an agentic workflow for zero-shot molecular editing. In Findings of the Association for Computational Linguistics: EMNLP 2025 , pages 24448–24458. Association for Computational Linguistics, 2025. 
+
+32. Xinyu Xu, Olivier Mailhot, Galen J. Correy, Xi-Ping Huang, Joao M. Braz, Da Shi, Karthik Srinivasan, Kara Zielinski, Yuliia Holota, Yuliia Kuziv, Christos Iliopoulos-Tsoutsouvas, Nathan D. Levinzon, Yagmur U. Doruk, Moira M. Rachman, Morgan E. Diolaiti, Maisie G. V. Stevens, Fangyu Liu, Katie L. Holland, Harald H¨ ubner, Jing Wang, Yujin Wu, Alan Ashworth, Alexandros Makriyannis, Yuqi Zhang, Yurii S. Moroz, Peter Gmeiner, Robert Abel, Aashish Manglik, Allan I. Basbaum, Bryan L. Roth, James S. Fraser, and Brian K. Shoichet. Development of a random background to understand ligand optimization. Nature , 658(8138):1341–1349, 2026. 
+
+33. Daniil Polykovskiy, Alexander Zhebrak, Benjamin Sanchez-Lengeling, Sergey Golovanov, Oktai Tatanov, Stanislav Belyaev, Rauf Kurbanov, Aleksey Artamonov, Vladimir Aladinskiy, Mark Veselov, Artur Kadurin, Simon Johansson, Hong-ming Chen, Sergey Nikolenko, Al´ an Aspuru-Guzik, and Alex Zhavoronkov. Molecular sets (MOSES): A benchmarking platform for molecular generation models. Frontiers in Pharmacology , 11:565644, 2020. 
+
+34. Rafael Rafailov, Archit Sharma, Eric Mitchell, Christopher D. Manning, Stefano Ermon, and Chelsea Finn. Direct preference optimization: Your language model is secretly a reward model. In Advances in Neural Information Processing Systems , volume 36, pages 53728–53741, 2023. 
+
+> 17/35
+
+35. Arne Schneuing, Ilia Igashov, Adrian Dobbelstein, Thomas Castiglione, Michael Bronstein, and Bruno Correia. Multi-domain distribution learning for de novo drug design. In International Conference on Learning Representations , volume 2025, pages 84997–85033, 2025. 
+
+36. ChEMBL. ChEMBL database, release 37. EMBL-EBI, https://doi.org/10.6019/CHEMBL.database.37 ,2026. 
+
+37. Huan Yee Koh, Anh T. N. Nguyen, Shirui Pan, Lauren T. May, and Geoffrey I. Webb. Physicochemical graph neural network for learning protein–ligand interaction fingerprints from sequence data. Nature Machine Intelligence , 6:673–687, 2024. 
+
+38. Thibaud Southiratn, Bonil Koo, Yijingxiu Lu, and Sun Kim. CombiMOTS: Combinatorial multi-objective tree search for dual-target molecule generation. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 56650–56691. PMLR, 2025. 
+
+39. Yoochan Myung, Alex G. C. de S´ a, and David B. Ascher. Deep-PK: deep learning for small molecule pharmacokinetic and toxicity prediction. Nucleic Acids Research , 52(W1):W469–W475, 2024. 
+
+40. Abdul Karim, Matthew Lee, Thomas Balle, and Abdul Sattar. CardioTox net: a robust predictor for hERG channel blockade based on deep learning meta-feature ensembles. Journal of Cheminformatics , 13:60, 2021. 
+
+41. Amol Thakkar, Veronika Chadimov´ a, Esben Jannik Bjerrum, Ola Engkvist, and Jean-Louis Reymond. Retrosynthetic accessibility score (RAscore) – rapid machine learned synthesizability classification from AI driven retrosynthetic planning. 
+
+Chemical Science , 12:3339–3349, 2021. 
+
+42. Murat Cihan Sorkun, Abhishek Khetan, and S¨ uleyman Er. AqSolDB, a curated reference set of aqueous solubility and 2D descriptors for a diverse set of compounds. Scientific Data , 6:143, 2019. 
+
+43. Guy W. Bemis and Mark A. Murcko. The properties of known drugs. 1. molecular frameworks. Journal of Medicinal Chemistry , 39(15):2887–2893, 1996. 
+
+44. AkshatKumar Nigam, Robert Pollice, Mario Krenn, Gabriel dos Passos Gomes, and Al´ an Aspuru-Guzik. Beyond generative models: superfast traversal, optimization, novelty, exploration and discovery (STONED) algorithm for molecules using SELFIES. Chemical Science , 12:7079–7090, 2021. 
+
+45. Jerome Eberhardt, Diogo Santos-Martins, Andreas F. Tillack, and Stefano Forli. AutoDock Vina 1.2.0: New docking methods, expanded force field, and Python bindings. Journal of Chemical Information and Modeling , 61(8):3891–3898, 2021. 
+
+46. Philipp Schake, Sarah Naomi Bolz, Katja Linnemann, and Michael Schroeder. PLIP 2025: introducing protein–protein interactions to the protein–ligand interaction profiler. Nucleic Acids Research , 53(W1):W463–W465, 2025. 
+
+47. Andrew T. McNutt, Paul Francoeur, Rishal Aggarwal, Tomohide Masuda, Rocco Meli, Matthew Ragoza, Jocelyn Sunseri, and David Ryan Koes. GNINA 1.0: molecular docking with deep learning. Journal of Cheminformatics , 13:43, 2021. 
+
+48. Martin Buttenschoen, Garrett M. Morris, and Charlotte M. Deane. PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences. Chemical Science , 15(9):3130–3139, 2024. 
+
+49. Wonho Zhung, Hyeongwoo Kim, and Woo Youn Kim. 3D molecular generative framework for interaction-guided drug design. Nature Communications , 15:2688, 2024. 
+
+50. Xingang Peng, Shitong Luo, Jiaqi Guan, Qi Xie, Jian Peng, and Jianzhu Ma. Pocket2Mol: Efficient molecular sampling based on 3D protein pockets. In Proceedings of the 39th International Conference on Machine Learning , volume 162 of 
+
+Proceedings of Machine Learning Research , pages 17644–17655. PMLR, 2022. 
+
+51. Jiaqi Guan, Wesley Wei Qian, Xingang Peng, Yufeng Su, Jian Peng, and Jianzhu Ma. 3D equivariant diffusion for target-aware molecule generation and affinity prediction. In The Eleventh International Conference on Learning Representations ,2023. 
+
+52. Jiaqi Guan, Xiangxin Zhou, Yuwei Yang, Yu Bao, Jian Peng, Jianzhu Ma, Qiang Liu, Liang Wang, and Quanquan Gu. DecompDiff: Diffusion models with decomposed priors for structure-based drug design. In Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pages 11827–11846. PMLR, 2023. 
+
+53. Jun Hyeong Kim, Seonghwan Kim, Seokhyun Moon, Hyeongwoo Kim, Jeheon Woo, and Woo Youn Kim. Discrete diffusion schr¨ odinger bridge matching for graph transformation. In International Conference on Learning Representations ,volume 2025, pages 13831–13877, 2025. 
+
+> 18/35
+
+54. Itai Gat, Tal Remez, Neta Shaul, Felix Kreuk, Ricky T. Q. Chen, Gabriel Synnaeve, Yossi Adi, and Yaron Lipman. Discrete flow matching. In Advances in Neural Information Processing Systems , volume 37, pages 133345–133385, 2024. 
+
+55. Yijing Liu, Chao Du, Tianyu Pang, Chongxuan Li, Min Lin, and Wei Chen. Graph diffusion policy optimization. Advances in Neural Information Processing Systems , 37:9585–9611, 2024. 
+
+56. Rui Gao, Youngseung Jeon, Swastik Roy, Morteza Ziyadi, and Xiang Anthony Chen. C-MORAL: Controllable multi-objective molecular optimization with reinforcement alignment for LLMs. arXiv preprint arXiv:2604.23061 , 2026. 
+
+57. Xiaohang Tang, Rares Dolga, Sangwoong Yoon, and Ilija Bogunovic. wd1: Weighted policy optimization for reasoning in diffusion language models. In International Conference on Learning Representations , volume 2026, pages 150357–150385, 2026. 
+
+58. Moksh Jain, Sharath Chandra Raparthy, Alex Hern´ andez-Garc´ ıa, Jarrid Rector-Brooks, Yoshua Bengio, Santiago Miret, and Emmanuel Bengio. Multi-objective GFlowNets. In Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pages 14631–14653. PMLR, 2023. 
+
+## Appendix 5 Diffusion bridge process and pretraining objective 
+
+The source graph provides the initial state and the categories restored during bridge generation. A reference process uses the same update rules and supplies the known target category whenever generation would write a model prediction. Its intermediate states follow the source–target mixture used for pretraining, so they can be sampled directly at any time. Comparing the reference and model transitions relates categorical reconstruction losses to a lower bound on the target graph’s log-likelihood. 
+
+5.1 Intermediate states and reference process 
+
+For a training example, write x = Gsrc for the source graph, y = Gtgt for the target graph and S for the instruction. Each position 
+
+z ∈ Z represents a modeled node or an entry in the upper triangle of the bond matrix. Its source, target and current categories are xz, yz and Gtz, respectively. We represent these categories as one-hot vectors in algebraic expressions. Thus, xz and yz
+
+correspond to zsrc and ztgt in Eq. (1). Each position has a binary indicator vzt . In the reference process, vzt = 0 assigns the source category xz, and vzt = 1 assigns the target category yz. The graph and indicators together form the state Ht = ( Gt , vt ). When xz = yz, the indicator still distinguishes whether the category was supplied by the source or the target. The reference process starts from H0 = ( x, 0) and follows Eq. (6). A transition from vzt = 0 to vzt+1 = 1 writes yz. If vzt+1 = 0, the position receives xz; if both indicators are one, it retains its current category. During generation, each 0 → 1 transition instead draws a category from ˆ pt 
+
+> θ,z
+
+. The source graph and instruction remain fixed conditions in both processes. 
+
+5.2 Direct sampling of training states 
+
+An intermediate training state can be drawn directly from the source and target arrays without simulating earlier steps. The state has the same distribution as the reference process at the sampled time. To establish this correspondence, suppose that Gtz = ( 1 − vzt )xz + vzt yz. At the next step, vzt+1 = 0 assigns xz. When vzt+1 = 1, a previous indicator of zero causes the process to write yz, and a previous indicator of one causes it to retain yz. Thus, 
+
+Gt+1 
+
+> z
+
+= ( 1 − vzt+1)xz + vzt+1yz.
+
+The relation holds at initialization and after every update. Because the indicators are drawn independently with Pr (vzt = 1) = 
+
+1 − ¯αt , this is exactly the source–target mixture in Eq. (1). We denote its distribution at time t by pt (Ht | x, y).The schedule starts at ¯ α0 = 1 and ends at ¯ αT = 0. The reference process therefore starts at x and reaches y with probability one, including trajectories that restore source categories at intermediate steps. Pretraining draws a time and the corresponding mixture, then supervises target predictions at positions with vzt = 0. 
+
+5.3 Binary indicators and time conditioning 
+
+The indicators identify the positions that reveal target information, including those whose source and target categories coincide. Under the reference process, the source, instruction, indicators and revealed categories determine the conditional distribution of possible targets independently of sampling time. Let Y ∼ pdata (· | x, S) denote a possible training target. Time is sampled independently of the example, and indicators are sampled independently of Y at that time. For a possible reference state H = ( G, v), each position with vz = 1 requires Yz = Gz.
+
+> 19/35
+
+Positions with vz = 0 contain the fixed source categories and impose no constraint on Y . Every compatible target has the same probability pt (v) of producing the indicator pattern. This common factor cancels when Bayes’ rule is normalized: 
+
+p(Y | G, v, x, S,t) ∝ pdata (Y | x, S) ∏ 
+
+> z:vz=1
+
+1{Yz = Gz}. (12) The posterior is independent of t, which supports conditioning the predictor on binary indicators without a separate time embedding. Time determines the proportion of revealed positions through the sampling schedule. 
+
+5.4 From reconstruction loss to a likelihood bound 
+
+Under the default independent indicator redraw in Eq. (6), the KL divergence between reference and model transitions equals a weighted categorical reconstruction loss. Summing the expected transition divergences over a trajectory gives an upper bound on the negative log-probability of generating the target graph. At a fixed reference state Ht , consider the joint distribution of the category and binary indicator at position z after the next update. We denote the reference distribution by pz(· | Ht ) and the model distribution by qθ ,z(· | Ht ), with fixed conditions (x, S)
+
+and reference target y omitted from the notation. The model makes its predictions with dropout disabled, as during generation. Restoring the source category or retaining the current category gives the same outcome in both processes. When vzt = 0, the next indicator is one with probability 1 − ¯αt+1. On this transition, the reference process writes yz, to which the model assigns probability ˆ pt 
+
+> θ,z
+
+(yz). The conditional KL divergence is therefore the cross entropy − log ˆ pt 
+
+> θ,z
+
+(yz). Weighting it by the transition probability gives 
+
+DKL (︁ pz⃦⃦ qθ ,z)︁ = ( 1 − vzt )( 1 − ¯αt+1) CE (yz, ˆpt 
+
+> θ,z
+
+). (13) The factor 1 − vzt selects positions with a current indicator of zero, and 1 − ¯αt+1 weights their prediction loss by the probability that the next indicator is one. Including the next indicator in the transition state makes the expression apply also where xz = yz.Let Py and Qθ be the distributions of complete reference and model trajectories. Updates are independent across positions conditional on the current state, so their KL contributions add. By the chain rule, the KL divergence between complete trajectories is the sum of the expected transition divergences over time. Both processes start at (x, 0), and the reference process ends at y with probability one. The KL divergence between their final-graph distributions is therefore − log qθ (y | x, S). This cannot exceed the divergence between complete trajectories, so 
+
+− log qθ (y | x, S) ≤ DKL (Py∥Qθ )= 
+
+> T−1
+
+# ∑
+
+> t=0
+
+EHt ∼pt (·| x,y)[︄ (1 − ¯αt+1) ∑
+
+> z∈Z
+
+(1 − vzt ) CE (yz, ˆpt 
+
+> θ,z
+
+)]︄ . (14) Here, qθ (y | x, S) is the probability of generating the complete encoded target graph with its specified atom order. The negative of the right-hand side is an evidence lower bound (ELBO) on its log-likelihood. To estimate the sum, we sample a time uniformly from {0, . . . , T − 1} and draw a reference state at that time. Multiplying the sampled loss term by T gives an unbiased estimate. The bound in Eq. (14) concerns reconstruction of the complete encoded target under the default generation rule. The implemented pretraining objective in Eq. (5) retains these categorical reconstruction terms, omits the transition-probability weights, and averages node and bond cross-entropies separately with equal weight to balance the two prediction tasks. WBPO and PC-WBPO reuse the reference-state construction with generated candidates as targets, then optimize signed, advantage-weighted edit-reconstruction objectives (Eqs. (8) and (11)). 
+
+5.5 Source restoration and marginal consistency 
+
+Discrete remasking masks previously generated categories again so that the corresponding positions can be predicted anew 23 .Re-source sampling restores source categories so that the corresponding positions can be predicted again in later steps. The restoration frequency can be varied while preserving the reference-state distribution at each time. Let bt = 1 − ¯αt = Pr (vzt = 1),and define the conditional indicator transition probabilities rt = Pr (vzt+1 = 0 | vzt = 1) and ut = Pr (vzt+1 = 1 | vzt = 0). A next indicator of one arises either by retaining a current one or by changing a current zero. Hence, 
+
+bt+1 = bt (1 − rt ) + ( 1 − bt )ut , ut = bt+1 − (1 − rt )bt
+
+1 − bt
+
+, t < T. (15) With transitions sampled independently across positions, this relation preserves the indicator marginals. The reference update still assigns xz when vzt = 0 and yz when vzt = 1, so the full state at each time retains the distribution in Eq. (1). 
+
+> 20/35
+
+The default Re-source sampler sets rt = ¯αt+1 = 1 − bt+1, giving ut = bt+1. The probability of vzt+1 = 1 is then bt+1 for either value of vzt , recovering the independent redraw in Eq. (6). To vary restoration strength, we set rt = ρ ¯αt+1 with ρ ∈ [0, 1] and obtain ut from Eq. (15), as specified in Appendix 7.4. At 
+
+ρ = 1, sampling uses the default independent redraw. At ρ = 0, rt = 0 and ut = ( bt+1 − bt )/(1 − bt ), so a position retains its category once its indicator becomes one. Intermediate values permit source restoration at a reduced rate. 
+
+## 6 Datasets and comparison protocols 
+
+6.1 Pretraining, fine-tuning and evaluation data 
+
+MolEdit-Instruct 10 evaluates changes in biological activity (DRD2, GSK3 β and JNK3), drug-likeness (QED), synthetic accessibility (SA) and physicochemical properties: logP, molecular weight (MW), hydrogen-bond acceptor and donor counts (HBA and HBD), and rotatable-bond count (RB). Multi-property tasks also cover blood–brain barrier penetration (BBBP), intestinal absorption (HIA), hERG inhibition, drug-induced liver injury (DILI) and mutagenicity. Each task uses 500 source molecules, with the same sources used across all single-property tasks. The single-property and multi-property editors start from the same pretrained bridge. Separate WBPO fine-tuning uses 200,000 single-property and 180,000 multi-property source–instruction examples. Both editors learn from source molecules and instructions without paired targets. C-MuMOInstruct 9 combines PAMPA membrane permeability, BBBP, carcinogenicity, DRD2, hERG, HIA, liver toxicity, mutagenicity, penalized logP and QED. Instructions specify which properties to improve and which to maintain. The IND groups are BPQ, ELQ, ACEP, BDPQ and DHMQ; the OOD groups are CDE, ABMP, BCMQ, BDEQ and HLMPQ. Each group contains 500 source–instruction examples. A dedicated bridge is pretrained and fine-tuned on the splits described in Methods. Both stages exclude the five complete OOD combinations and any larger combinations containing them, while allowing their proper subsets. This split evaluates transfer to unseen combinations of learned property objectives. For both benchmarks, test source molecules do not overlap with BridgeRL pretraining sources, pretraining targets or WBPO fine-tuning inputs when compared using canonical SMILES retaining stereochemical annotations. 
+
+6.2 Model selection and baseline implementation 
+
+We train one shared instruction-conditioned BridgeRL model for each benchmark setting: single-property MolEdit-Instruct, multi-property MolEdit-Instruct and C-MuMOInstruct. Each model learns from the pooled tasks in its setting. Checkpoints are selected by task-averaged Tan .65 success on an independent validation set of 500 examples, with equal weight for each task. Validation sources are separate from WBPO fine-tuning inputs and final test sources. The selected checkpoint is used for every task and metric in its setting, including both IND and OOD evaluation. Tan .65 is defined in Appendix 9.1. The QED/similarity model in Fig. 4 also selects its checkpoint by task-averaged Tan .65 on an independent validation set of 500 examples. The learned baselines cover latent-space optimization, fragment editing, molecular language modelling and diffusion generation. JT-VAE 6 and MoleculeSTM 24 adapt their property predictors or molecular representations on the corresponding training data, then optimize in latent space and decode molecules. Modof 5 performs property-conditioned fragment editing, and REINVENT4 25 uses a property-conditioned Mol2Mol model. BioT5 26 , MolGen 27 , Prompt-MolOpt 28 and ChatMol 29 are adapted on the corresponding training data using their respective molecular representations and generation procedures. DrugAssist 8 and GeLLM 4O-C 9 start from released models. These two methods, together with ChatDrug 30 and AgentDrug 31 , use LoRA fine-tuning. ChatDrug and AgentDrug use supervised single-output adaptations and are evaluated without iterative feedback. For BioT5, ChatMol and the four LoRA-adapted methods, supervised checkpoints are selected by target-token prediction loss on validation data. C-MORAL-GRPO applies group-relative policy optimization to the corresponding supervised GeLLM 4O model. MolEd-itRL 10 fine-tunes a source-conditioned absorbing diffusion model separately for each benchmark setting. Its checkpoint is selected by equally weighted mean Tan .65 across tasks on an independent validation set of 500 examples. The nearest-neighbour control retrieves the most similar molecule from a chemically valid, deduplicated training library. The two MolEdit-Instruct settings share the source and target molecules from the single-property training data. C-MuMOInstruct uses its corresponding training data. We exclude the source itself and select the highest Morgan-fingerprint Tanimoto similarity, using the fingerprint settings in Appendix 8.1. Selection depends on structural similarity alone. The random local-edit control extends positional analogue scanning 32 with reverse transformations. Each candidate contains one local change: replacing a carbon-bound hydrogen with methyl, hydroxyl, fluorine, chlorine or bromine; replacing aromatic CH with N; or applying a reverse operation. We retain chemically valid, connected candidates with the source molecule’s total 
+
+> 21/35
+
+formal charge. After canonical-SMILES deduplication, we sample one candidate uniformly for each source. This gives an instruction-independent control based on local structural changes. Each method returns one output per shared test request. Outputs are scored directly using the common validity, editing and similarity criteria in Appendix 9.1, without property-based selection. Table 1 reports equally weighted task means and sample standard deviations across tasks. 
+
+## 7 Implementation and training 
+
+7.1 Encoding and decoding 
+
+We parse and kekulize molecules with RDKit 17 . Each source and target follows its own input SMILES atom order. Pretraining states combine categories at these encoded positions. During WBPO and PC-WBPO, generated arrays retain their position indices, and edit masks compare candidate and source categories at the same positions. Molecules use 126 node positions and a symmetric bond array. Node categories describe elements and formal charges, with special tokens for graph ends, separators and padding. Bond categories represent no bond, single, double, triple and aromatic bonds, and padding. Sampling and reconstruction use the upper triangle; categories and indicators are copied to the lower triangle, and the diagonal contains no bonds. The decoder converts positions before the first graph-end token into atoms, giving at most 125 atoms, then adds the predicted bonds. We check the atom tokens and graph boundary, then sanitize the decoded molecule with RDKit. 
+
+7.2 Network architecture 
+
+The encoder uses 12 layers, 12 attention heads, a hidden size of 768 and a feed-forward size of 3,072. Instructions and graphs share a vocabulary. The outputs predict node and bond categories. The preference adapter maps objective weights to the encoder’s hidden dimension through two linear layers with a SiLU activation. Its output layer is initialized to zero, so preference conditioning is learned from an initially zero embedding. 
+
+7.3 Training settings 
+
+These settings cover the benchmarks and the preference experiments in Fig. 4 and Extended Data Fig. 4. The PLK1 activity– solubility experiment is described in Appendix 9.8. All models use AdamW with weight decay 0.01. Both pretrained bridges start from RoBERTa and train for 30 epochs with a batch size of 128 examples per worker, dropout 0.1 and a learning rate of 5 × 10 −5 after linear warm-up. WBPO and PC-WBPO each use eight source–instruction groups per update, with 16 candidates per group. Reconstruction edit masks include graph-end, separator and padding positions. WBPO uses a learning rate of 5 × 10 −6, dropout 0.1 and 10,000 updates. Checkpoints are selected as described in Appendix 6.2. PC-WBPO starts from the selected single-property WBPO model. It trains for up to 10,000 updates with a learning rate of 10 −6, zero dropout and KL coefficient β = 0.03. A frozen copy of the starting model provides the reference predictions for the KL term in Appendix 8.4. Dropout is disabled during candidate generation and evaluation. 
+
+7.4 Sampling settings 
+
+The default BridgeRL sampler uses 25 generation steps and the cubic schedule in Methods. The absorbing models in Fig. 2a,e,f use 80 denoising steps. Node and bond proposals are sampled from the predicted categorical distributions. The restoration strength ρ ∈ [0, 1] controls how often a proposed category returns to its source value. Define rt = Pr (vzt+1 =
+
+0 | vzt = 1) and ut = Pr (vzt+1 = 1 | vzt = 0). Their transition probabilities are 
+
+rt = ρ ¯αt+1, ut = ¯αt − ¯αt+1 + ( 1 − ¯αt )rt
+
+¯αt
+
+, 0 ≤ t < T. (16) We use ρ = 1 by default, which gives the independent indicator redraw in Methods. Changing ρ preserves the reference-state distribution at each time (Appendix 5.5). Restoration returns bridge positions to source categories and absorbing positions to mask categories. The matched-step comparison in Extended Data Fig. 3d is described in Appendix 9.3. 
+
+7.5 Scaffold-replacement fine-tuning 
+
+Scaffold-replacement WBPO starts from the single-property pretrained bridge. It uses a learning rate of 5 × 10 −6, eight source groups per update and 16 candidates per group, with the default sampler in Appendix 7.4. Training first emphasizes core replacement and pharmacophore retention, then adds graded chemical-filter feedback. Onvansertib and the published PLK1 reference compounds are excluded from the task-specific fine-tuning inputs. The reward and evaluation protocol are given in Appendices 8.5 and 9.9. 
+
+> 22/35
+
+## 8 Reward functions and preference optimization 
+
+8.1 WBPO task reward 
+
+WBPO rewards candidates that satisfy the instruction and retain the source structure. Let E contain valid, connected candidates that differ structurally from the source when stereochemistry is ignored. For candidate i ∈ E, si is its Tanimoto similarity to the source, calculated using 2,048-bit Morgan fingerprints with radius 2 and no chirality encoding 20 . Ji equals one when all requested property conditions are met. The reward is 
+
+Ri =
+
+⎧⎪⎪⎪⎪⎨⎪⎪⎪⎪⎩
+
+−2, i /∈ E,
+
+si, i ∈ E, Ji = 0,
+
+si + 0.5, i ∈ E, Ji = 1, si < 0.65 ,
+
+si + 1, i ∈ E, Ji = 1, si ≥ 0.65 .
+
+(17) The similarity term provides feedback during editing. The two bonuses reward complete instruction fulfilment and structural retention. For each group of K candidates, the reconstruction weight is ˆ Ai = Ri − K−1 ∑Kj=1 R j, with all candidates included in the group mean. 
+
+8.2 Property evaluation and success criteria 
+
+MolEdit-Instruct evaluates property changes relative to the source. An increase requires a strictly larger value, and a decrease requires a strictly smaller value. A multi-property instruction succeeds when every requested change is achieved. For C-MuMOInstruct, let ∆ f = f ( ˆGi) − f (Gsrc ). Increase, decrease and maintenance require ∆ f ≥ δ f , ∆ f ≤ − δ f and 
+
+|∆ f | ≤ δ f , respectively. The thresholds are: • 0.1 for PAMPA permeability, BBBP, carcinogenicity, HIA, liver toxicity, mutagenicity and QED; • 0.2 for DRD2 and hERG; • 1.0 for penalized logP (PLOGP). 
+
+Ji equals one when all requested conditions are met. RDKit provides hydrogen-bond counts, rotatable-bond count, molecular weight, logP, QED and the SA score 14 . Molecular-weight rewards use exact molecular weight. PLOGP combines separately standardized logP, negative SA and macrocycle-penalty terms. TDC oracles score DRD2, GSK3 β and JNK3 18 . ADMET-AI predicts membrane permeability, blood–brain barrier penetration, carcinogenicity, hERG, intestinal absorption, hepatotoxicity and mutagenicity 19 . All scoring functions remain fixed during generator training. 
+
+8.3 Preference sampling and candidate ranking 
+
+PC-WBPO uses preference weights to balance task objectives, including molecular property changes and structural retention. For M objectives, λ = ( λ1, . . . , λM ), with λc ≥ 0 and ∑Mc=1 λc = 1. Each source–instruction group uses the same sampled preference for candidate generation and reconstruction. Training covers individual objectives and mixtures of objectives. In Fig. 4 and Extended Data Fig. 4, candidates are scored by their within-group ranks on each objective. The three-objective experiments train separate models for two tasks: increasing QED while reducing SA and logP, and increasing predicted DRD2 activity and QED while reducing SA. Each task uses 10,000 source–instruction examples. Sampled preferences cover individual objectives, pairs of objectives and all three objectives. All candidates in E are ranked on each objective. Property changes are ranked in the requested direction, and structural retention is ranked by similarity. Let m = |E|. For objective c, Wi,c and Li,c count the eligible candidates that candidate i
+
+outperforms and trails, respectively. Its rank score is 
+
+qi,c = Wi,c − Li,c
+
+max (m − 1, 1) , i ∈ E. (18) Scores range from −1 to 1, with larger values indicating better performance. Ties count as neither wins nor losses. A sole eligible candidate receives zero; ineligible candidates receive −2 on every objective. Preference weights combine these scores, and subtracting the mean over all K candidates gives the advantage: 
+
+> 23/35
+
+ui =
+
+> M
+
+# ∑
+
+> c=1
+
+λcqi,c, ˆApref  
+
+> i
+
+= ui − 1
+
+K
+
+> K
+
+# ∑
+
+> j=1
+
+u j. (19) The advantage weights the edit-reconstruction loss. It reinforces edited categories in candidates above the group mean and suppresses those in candidates below it. 
+
+8.4 KL regularization 
+
+PC-WBPO uses a frozen copy of its initial WBPO model as the reference. The two models receive the same source graph, instruction, intermediate graph and bridge indicators. The current model also receives the sampled preference. We compare their category predictions at the edit positions selected by Eq. (7): positions where source and candidate categories differ and the current indicator is zero. Node positions are restricted to the atoms and graph-end positions covered by either graph. Bond positions are restricted to atom pairs covered by either graph, with each undirected pair counted once. For each graph, the atom region ends before its first graph-end token; if none is present, it includes all modeled positions. These selected positions form RVg,i and REg,i.At each selected position z, pz 
+
+> θ
+
+and pz 
+
+> ref
+
+denote the current and reference category distributions. For dzg,i = DKL (pz 
+
+> θ
+
+∥pz
+
+> ref
+
+),the candidate-level penalty is 
+
+Dg,i =
+
+∑z∈RVg,i dzg,i
+
+max (1, |RVg,i|) + ∑z∈REg,i dzg,i
+
+max (1, |REg,i|) . (20) Thus, node and bond divergences are averaged separately and then added. An empty set contributes zero. The training objective adds β (BK )−1 ∑Bg=1 ∑Ki=1 Dg,i, with β = 0.03 and equal weight for every candidate. The bridge network and preference embedding are updated jointly; the reference remains fixed. 
+
+8.5 Scaffold-replacement reward 
+
+The reward prioritizes core replacement while preserving the pharmacophore and meeting chemical filters. Invalid, disconnected, unchanged or pharmacophore-unscorable candidates receive −2. For the remaining candidates, define: • p: ErG pharmacophore similarity to the source 3;• C = 1: the candidate has a changed, nonempty Bemis–Murcko scaffold and does not contain the complete source scaffold as a substructure; • P = 1: p ≥ 0.85; • F = 1: all chemical filters in Appendix 9.9 are passed. For molecular weight, logP, hydrogen-bond donor count and acceptor count, each filter score is one up to its upper limit and equals the limit divided by the observed value above it. Let q be the equal-weight average of the MOSES-filter indicator 33 and the mean of these four scores. With b = ( p + q)/2, 
+
+R =
+
+⎧⎪⎪⎨⎪⎪⎩
+
+0.5b, C = 0,
+
+0.6 + 0.4b, C = 1, PF = 0,
+
+1 + b, CPF = 1.
+
+This reward gives priority to core replacement and gives the largest reward when pharmacophore and chemical-filter requirements are also met. Within each tier, b provides graded feedback. 
+
+## 9 Evaluation protocols and statistical analysis 
+
+9.1 Evaluation metrics 
+
+All validity and success rates use every generated output as the denominator. Validity requires a single connected molecule that RDKit can parse and sanitize. Property success additionally requires the output to differ structurally from the source, ignoring 
+
+> 24/35
+
+stereochemistry, and to satisfy every requested property condition. An output is considered unchanged if its canonical SMILES matches that of the source after stereochemistry has been removed from both molecules. Tan .65 adds a Morgan-fingerprint Tanimoto similarity threshold of 0.65, using the settings in Appendix 8. MCS 0.6 requires property success and MCS similarity ≥ 0.60. MCS similarity is the number of matched atoms divided by the larger molecule’s atom count. Matching preserves elements, bond orders and complete rings, with ring atoms matched to ring atoms. Searches that exceed 10 seconds do not meet the MCS constraint. FCD compares the ChemNet distributions of property-successful outputs and their corresponding sources, without a similarity threshold 22 . FCD is reported for tasks with at least ten usable successful outputs and a finite score. Table 1 reports equally weighted task means and sample standard deviations; FCD uses only these eligible tasks. 
+
+9.2 Scaffold retention and property-change thresholds 
+
+Figure 2h–j uses the saved single-property benchmark outputs from seven methods. We extract each source molecule’s Bemis–Murcko scaffold with RDKit and classify property-successful outputs into three groups. The first retains the complete source scaffold with the same atom and bond types. The second retains scaffold connectivity but changes atom or bond types. The third changes scaffold connectivity. Matching ignores stereochemistry. This analysis uses scaffold containment without an additional fingerprint or MCS threshold, and reports each group’s share of all test requests. For Fig. 2 i, logP reduction is source logP minus candidate logP. We apply minimum reductions from 0 to 3 to the same outputs and require complete source-scaffold retention. A zero threshold still requires a positive reduction. Figure 2j compares saved outputs for the same source and instruction, with logP recalculated using RDKit. Orange marks candidate atoms outside the selected MCS mapping to the source. 
+
+9.3 Optimization and sampling experiments 
+
+Figures 2a,e,f compare absorbing diffusion and bridge models before and after MolEditRL-FT or WBPO fine-tuning. All models use the same 500 sources and 20 single-property tasks. Fine-tuned checkpoints are selected by the highest task-averaged Tan .65 on an independent validation set. Generation uses 80 steps for absorbing diffusion and 25 for the bridge. Panel a averages the increase and decrease tasks for each property. Panel e separates invalid outputs, unchanged outputs, unmet property conditions, property success below the similarity threshold and joint success at Tanimoto similarity ≥ 0.65. Panel f varies the similarity threshold on the same outputs and shows normalized distributions of valid QED-increase outputs. Figure 2b compares equal weights, positive-only advantages, negative-only advantages, softmax weights and full signed advantages. Bridge initialization, training data, input order and other training settings are fixed. Every variant uses freshly sampled source–candidate states and supervises proposed changes awaiting prediction. Training success is calculated from the candidates generated before each update; curves show trailing means. Figure 2c varies the reconstruction state and supervision positions while keeping other training settings fixed. States come from generation trajectories or fresh source–candidate mixtures. Supervision covers all encoded positions or only positions whose current category differs from the candidate. In fresh mixtures, the latter selects source–candidate differences with a zero indicator, as in Eq. (7). Figure 2d compares MolEditRL-FT and WBPO on pretrained absorbing and bridge models using a common budget of 200,000 molecule–property evaluations. Each run completes the scoring batch that reaches this budget. The count includes source, candidate and cross-property scoring, with duplicates within a batch counted once. Test evaluation is separate from the training budget. Results show the change in test success from each model’s pretrained baseline. Extended Data Fig. 3d compares validation-selected WBPO checkpoints at 5, 10, 25 and 50 generation steps. At each step count, restoration strength ρ varies from 0 to 1 and temperature is fixed at 1. Each setting generates four candidates for each of 2,000 source–instruction inputs. Success uses all attempts as the denominator. Generation time is measured after warmup on an exclusive NVIDIA RTX A6000, using GPU synchronization, FP16 mixed precision and ρ = 1. Each batch contains 16 inputs with four candidates per input. The reported time is total batched generation time divided by the number of candidates. It covers generation only; model loading, preprocessing, decoding and property scoring are outside the timed interval. 
+
+9.4 Fine-tuning comparisons and editing examples 
+
+Extended Data Fig. 2a–c compares the pretrained bridge with DPO and WBPO fine-tuning on the same single-property test requests. Each model generates one output per request using 25 steps and ρ = 1. Success follows Appendix 9.1. DPO 34 uses categorical bridge reconstruction following the Markov-bridge formulation of Schneuing et al. 35 . The pretrained bridge supplies fixed preference pairs from candidates generated for each source–instruction input. Ranking uses property attainment and source similarity. Each preferred candidate meets the property requirements, and each pair has a reward gap of at least 0.05. The loss combines pairwise logistic preference learning with reconstruction of the preferred candidate. A frozen pretrained bridge supplies the reference scores. 
+
+> 25/35
+
+DPO and WBPO checkpoints are selected by joint success on independent validation sets whose source molecules are separate from training and test sources. The WBPO checkpoint is the one used in Table 1. DPO trains on fixed offline pairs, while WBPO generates new candidates during training. The runs use different training and property-evaluation budgets. Extended Data Fig. 2d,e evaluates two independent WBPO fine-tuning runs from the same pretrained checkpoint, using the settings in Appendix 7.3. Training success is measured on candidates generated before each update. Faint traces show raw rates and emphasized curves show trailing means. Test evaluation uses the same sampling setup for both runs at regular checkpoints. Test points are unsmoothed and share the pretrained baseline. Extended Data Fig. 2f–h compares saved examples for QED increase, logP decrease and SA-score decrease. For each shared source and instruction, all four displayed methods produced a valid, structurally changed output with the requested property improvement. 
+
+9.5 Compositional and structural generalization 
+
+Figure 3a tests six combinations of familiar property-editing objectives. These joint instructions are absent from single-property pretraining and single-property WBPO, while their individual objectives are included in single-property fine-tuning. We compare the pretrained bridge and single-property WBPO with multi-property WBPO, which is trained on the joint instructions. Checkpoint selection follows Appendix 6.2. Each model uses the same 500 sources, with three independent single-output sampling repeats per task. Success includes all attempts. Figure 3b evaluates 7,651 external molecules from ChEMBL 37 36 , including larger structures than typical benchmark inputs. The reference set contains pretraining sources and targets, single-property fine-tuning inputs and valid candidates generated through the selected single-property WBPO checkpoint. External molecules sharing a parent structure or Bemis–Murcko scaffold with this reference are excluded. Structural distance is d = 1 − max j Tan (G, G j), measured by Morgan-fingerprint Tanimoto similarity to the nearest reference molecule. The near, intermediate and distant groups use d ≤ 0.3, 0 .3 < d ≤ 0.6 and d > 0.6. The distant group also undergoes an MCS screen. For each input, we retrieve nearest reference neighbours using two Morgan fingerprint settings and an RDKit path fingerprint. An input is excluded if an MCS with any retrieved neighbour covers at least 80% of the smaller molecule, or if a comparison remains unresolved. All methods use the same inputs and groups. Each molecule receives one candidate for increasing DRD2, GSK3 β , JNK3 and QED, and for decreasing SA and logP. Results weight these six tasks equally. REINVENT4 uses native multinomial sampling at temperature 1.3. The 95% confidence intervals in Fig. 3a,b use paired bootstrap resampling of source molecules, keeping all task and method results together for each source. 
+
+9.6 Evaluation with alternative property predictors 
+
+Figure 3c evaluates fixed outputs with alternative predictors excluded from reward computation and candidate selection. Each method uses the same 500 sources per task and one output per source. When multiple candidates are recorded, we use the first generated candidate. Activity is rescored with PSICHIC binding-affinity predictions 37 and the released GSK3 β and JNK3 models from CombiMOTS 38 . Deep-PK 39 evaluates BBBP, hERG, DILI, HIA and Ames mutagenicity. Additional hERG tests use random-forest and logistic-regression classifiers trained on the TDC hERG Karim dataset 18, 40 . Their training data exclude identities and scaffolds present in the reward-predictor training data. These classifiers use Morgan fingerprints, are selected by validation AUROC and are fixed before output evaluation. Properties defined by molecular composition or fixed scoring rules retain their original functions 13, 17 . SA-decrease outputs are also assessed for increased RAscore 41 . Sources and outputs are scored with the same predictor, and QED or SA conditions in multi-property tasks retain their original definitions. Success requires a valid, connected and changed output, source Tanimoto similarity of at least 0.65, and all requested property changes under the applicable scoring functions. Activity-increase and activity-decrease tasks are weighted equally. All test requests contribute to the success-rate denominator. 
+
+9.7 Success coverage with multiple candidates 
+
+Figures 3d,e measure success coverage as the candidate budget increases. Each method generates ten candidates for each of the 500 sources in 20 single-property tasks. At budget k, a request succeeds if its first k candidates contain at least one successful edit under the Tan .65 criterion in Appendix 9.1. Coverage is calculated over all 10,000 requests, and every generation attempt counts toward the budget. We also count distinct successful structures per request after RDKit canonicalization without stereochemistry. Requests with no successful structure contribute zero. The 95% confidence intervals for mean counts use paired bootstrap resampling by source, retaining all tasks, methods and candidate sequences for each sampled source. 
+
+> 26/35
+
+9.8 Preference control and candidate coverage 
+
+QED and source similarity. Figure 4 uses 500 sources excluded from preference training and checkpoint selection. We test five evenly spaced QED weights from zero to one, assigning the remaining weight to source similarity. Each source receives three candidates per weight under the default sampling settings (Appendix 7.4). Panels a,b use the valid, connected candidate with the largest QED gain, including unchanged outputs and negative gains. Sources without a valid candidate contribute to validity statistics only. Panel c compares PC-WBPO with its WBPO initialization at fifteen candidates per source. Candidates contribute if their QED gain is nonnegative and source Tanimoto similarity s is at least 0.65. Hypervolume is the union area of rectangles from the origin to (∆QED , (s − 0.65 )/0.35 ). The mean frontier gives the largest available QED gain at each similarity threshold, averaged across sources. Sources without eligible candidates contribute zero. Paired source-level bootstrapping provides the pointwise intervals in panel a and the 95% joint-density contours in panel b. Panel d summarizes atom and bond additions, deletions and category changes among valid candidates at encoded graph positions; edit types can co-occur. Panel e shows the outputs for one source across preferences. Three-objective preferences. Figure 5g uses the QED–SA–logP model from Extended Data Fig. 4. It compares three settings: logP only, equal QED and SA weights, and equal weights for all three objectives. Each source contributes one candidate per setting. Comparisons use the same 447 sources with valid candidates at every setting, including unchanged outputs. We measure source-relative property changes, total formal-charge changes and increases in positively charged amidinium groups. PLK1 activity and solubility. Extended Data Fig. 5d,e evaluates preference control over predicted PLK1 pIC 50 and aqueous logS (log 10 molar solubility). The predictors are random-forest ensembles using molecular fingerprints and physicochemical descriptors. PLK1 data come from curated ChEMBL 37 biochemical measurements 36 , and solubility data come from AqSolDB 42 .We deduplicate molecular identities and split training, validation and test sets by Bemis–Murcko scaffold 43 . Reference-compound scaffolds are reserved. PLK1 validation and test scaffolds are also excluded from solubility-predictor training. Task-specific fine-tuning starts from the single-property WBPO model. Preference weights combine scores for changes in predicted PLK1 activity and solubility. Eligible candidates must be valid, connected and changed, retain the source scaffold, and have source Tanimoto similarity of at least 0.65. Predicted pIC 50 must be at least max (6, pIC 50 ,source − 0.5), and predicted logS must be at least log Ssource − 0.5. We select checkpoints by preference responses and weighted utility on the validation set. Evaluation uses 75 test sources, five activity weights and 100 generation attempts per source and weight. Property comparisons use the same 65 sources with eligible candidates under every preference in both independent training runs. All eligible generations contribute to their source mean; source means are then weighted equally. Extended Data Fig. 5d,e reports the two runs separately. Panel d shows predicted activity and solubility changes. Panel e shows changes in logP, topological polar surface area and hydrogen-bond donor count. 
+
+9.9 Scaffold replacement and docking evaluation 
+
+Scaffold generation. Figure 5a–d uses the onvansertib/PLK1 case from TransPharmer 4. BridgeRL is fine-tuned with the instruction “Change the scaffold and preserve the pharmacophore” (Appendices 7.5 and 8.5). We select the checkpoint by the number of qualifying candidates on an independent validation set. BridgeRL, TransPharmer, random local edits 32 , STONED 44 and STONED-focused 4 each undergo three independent runs of 10,000 generation attempts. Every attempt counts toward this budget. All methods share the same standardization and screening rules. A qualifying molecule must be valid, connected and changed; have ErG similarity ≥ 0.85 3; pass MOSES filters 33 ; and exclude the published onvansertib core. Molecular weight, logP, HBD and HBA must not exceed 1,000 Da, 5, 5 and 10, respectively. Figure 5a also requires removal of the source core connectivity after atom and bond types are made generic. We count distinct qualifying Bemis–Murcko scaffolds within each run 43 .Docking-contact analysis. Before docking, we rank qualifying candidates by ErG similarity, break ties by Tanimoto similarity, and select representatives of the ten leading scaffolds from each run. Pooling and deduplication yield 19 BridgeRL and 29 TransPharmer candidates. Each candidate undergoes three AutoDock Vina runs against PLK1 structure 2YAC 12, 45 . PLIP 46 evaluates hydrogen bonds and salt bridges in the lowest-scoring pose from each run. Figure 5d records carboxamide retention and two contact endpoints. The Lys82 endpoint requires a hydrogen bond between the carboxamide oxygen and Lys82 N ζ ; its denominator is the set of carboxamide-containing candidates. The four-residue endpoint requires contacts with Lys82, Cys133, Glu140 and Asp194 in the same pose; its denominator is all selected candidates. Each endpoint counts as recovered only when it is met in all three runs. Extended Data Fig. 5b reports each candidate’s median carboxamide oxygen-to-Lys82 distance across the runs. Evaluation across reference compounds. Extended Data Fig. 5a compares onvansertib, IIP0942 and IIP0943. Each method generates three pools of 10,000 attempts per reference. Candidates must pass the shared chemical and pharmacophore filters 
+
+> 27/35
+
+and exclude the complete source scaffold. Onvansertib candidates must also exclude its published core. We rank candidates by ErG similarity and evaluate up to fifty distinct scaffolds per pool. GNINA 47 uses pH 7.4 protonation and a docking box around the crystal ligand. Each candidate undergoes three runs, each evaluated using the highest-CNNscore pose across protonation states. A scaffold qualifies when every run recovers a Cys133 hydrogen bond, forms polar contacts with at least two of the four reference residues, and passes PoseBusters geometry checks 48 .Evaluation failures count as unsuccessful. The left panel counts qualifying scaffolds under the common limit of fifty evaluated candidates. The right panel compares equal numbers of leading candidates, set by the smaller pool for each reference and run. Both panels use the same contact and geometry criteria. 
+
+9.10 Lead optimization evaluation 
+
+Success coverage. Extended Data Fig. 5c measures the fraction of starting molecules with at least one successful optimized candidate. The DeepBioisostere application benchmark 2 provides 1,057 valid, connected inputs: 860 meet DeepBioisostere’s fragmentation requirements, and 197 form the additional-input set. BridgeRL’s multi-property application model makes 100 generation attempts per input. DeepBioisostere’s released QED/SA model follows its official procedure to request up to 100 unique products per input. Both methods undergo three generation runs and use the same ligand-preparation and Vina-GPU docking procedure. A successful candidate must be valid, connected and changed, increase QED, reduce SA, and have an absolute source-relative Vina-score change below 1.36 kcal mol −1. We screen for QED and SA improvement before docking and process candidates in their returned order until success or pool exhaustion. Success coverage is reported for all inputs, shared inputs and additional inputs. Comparison at matched optimization gains. Figure 5e,f uses existing BridgeRL pools and the published DeepBioisostere pool. SA scores are recalculated with the same RDKit implementation for sources and candidates; QED gains use the published source values. For each source and BridgeRL run, we select the closest candidate pair within tolerances of 0.05 for QED gain, 0.20 for SA reduction and 0.50 kcal mol −1 for Vina score. Pair distance is the sum of differences normalized by these tolerances. The analysis contains 1,778 pairs from 632 inputs. Figure 5e shows a matched example. After generation, ADMET-AI 19 predicts AMES mutagenicity, liver injury and hERG blockade. We compare source-relative score changes and new BRENK alert types, defined as alerts present in the candidate but absent from its source. Figure 5f reports AMES. Extended Data Fig. 5f adds composition matching: candidates may differ by at most one heavy atom, 25 Da in molecular weight and 0.5 in logP. A further subset limits the difference in source Tanimoto similarity to 0.05. At each level, we average toxicity-score changes and new-alert frequencies across runs within each input, then weight inputs equally. Confidence intervals use bootstrap resampling clustered by canonical source identity. 
+
+## 10 Extended data analyses 
+
+10.1 Source retention improves joint success on C-MuMOInstruct 
+
+BridgeRL’s higher mean success reflected gains across most individual tasks (Extended Data Fig. 1a). On the multi-property benchmark, it exceeded the displayed comparators across all tested combinations of two to four objectives (Extended Data Fig. 1b,c). On C-MuMOInstruct, better source retention accounted for BridgeRL’s higher joint success than Prompt-MolOpt (Extended Data Fig. 1d,h). Prompt-MolOpt met all property conditions slightly more often in both IND and OOD groups, but more of these outputs failed the similarity requirement. BridgeRL’s smaller losses to similarity filtering outweighed this gap in property attainment. The DRD2 analysis separates improvement in the requested direction from attainment of a design specification (Extended Data Fig. 1e,f,g). All displayed methods failed the CDE task, which combines carcinogenicity, DRD2 and hERG requirements. Removing only the DRD2 condition when rescoring the same BridgeRL outputs yielded successful edits for 28.4% of requests, with all other property and similarity criteria unchanged. Strict change magnitudes still limited absolute success: many BridgeRL outputs increased the predicted DRD2 score but fell short of the required increase (Extended Data Fig. 1e,f,g). The analysis therefore identifies the target-score requirement that still prevents otherwise qualifying candidates from satisfying the full multi-property specification.       
+
+> 28/35 abcdefgh
+
+Extended Data Fig. 1. Task-level success and unmet editing requirements. a , BridgeRL success compared with the best result from the learned baselines, nearest-neighbour retrieval and the pretrained bridge for each task in Table 1. b, Success and reasons for failure on the multi-property benchmark. c, Joint success for individual multi-property instructions. d, Property attainment, losses to similarity filtering and joint success in in-distribution (IND) and out-of-distribution (OOD) C-MuMOInstruct tasks. e, Success on individual C-MuMOInstruct tasks. f, Success after rescoring the same outputs with one property requirement removed and all other criteria retained. g, Predicted DRD2 changes among valid, changed outputs in selected tasks, separating no improvement, insufficient improvement and attainment of the required increase. h, Contributions of differences in property attainment and similarity losses to BridgeRL’s joint-success gains. Similarity-filtering losses in d and the differences and gains in h are expressed in percentage points (pp). Task codes denote PAMPA permeability (A), BBBP (B), carcinogenicity (C), DRD2 (D), hERG (E or ERG), HIA (H), liver toxicity (L or LIVER), mutagenicity (M or MUT), penalized logP (P) and QED (Q). 
+
+> 29/35
+
+10.2 WBPO improves editing success under structural constraints 
+
+Compared with DPO, WBPO more often satisfied the property and source-similarity requirements together (Extended Data Fig. 2a–c). The gain extended across all evaluated properties and persisted over a range of similarity thresholds. Fewer invalid molecules and fewer valid edits missing the property requirement accounted for most of the increase in joint success. The improvement over pretraining was reproduced with different fine-tuning seeds (Extended Data Fig. 2d,e). Both runs increased training success and maintained higher test success than the pretrained model at every evaluated fine-tuning checkpoint, despite fluctuations during optimization. The selected molecular examples illustrate different relationships between property improvement and source retention (Extended Data Fig. 2f–h). In the examples of increasing QED and decreasing logP, BridgeRL made smaller property changes than the three comparators while retaining greater source similarity, illustrating a tradeoff between property gain and structural preservation. In the example of decreasing SA, it achieved both the largest score reduction and the highest similarity, showing that stronger property improvement can also accompany greater source retention. 0 20 40 60 80 100 
+
+> Success rate (%)
+> DRD2 HBA HBD logP MW QED RB SA GSK3β JNK3
+
+a Pretrained + DPO + WBPO 0.4 0.5 0.65 0.8 1.0 
+
+> Similarity threshold
+> 020 40 60 80 100
+> Test success rate (%)
+
+b           
+
+> 020 40 60 80 100
+> Outputs (%)
+> Pretrained + DPO + WBPO
+> 18.4 33.1 11.1 37.44 14.4 27.8 47.92 21.0 67.05
+
+c Invalid Unchanged Property not met Property met, sim. < 0.65 Success, sim. ≥ 0.65     
+
+> 02,500 5,000 7,500 10,000
+> Training steps
+> 050 100
+> Training success (%)
+
+d Seed 42 Seed 43 0 2,500 5,000 7,500 10,000 
+
+> Training steps
+> 020 40 60 80
+> Test success (%)
+
+e Before fine-tuning     
+
+> Source REINVENT4 MolEditRL ChatMol BridgeRL
+
+f Increase QED 
+
+> QED 0.458
+> Similarity 0.72
+> 0.709 (+0.251)
+> Similarity 0.64
+> 0.693 (+0.236)
+> Similarity 0.69
+> 0.753 (+0.295)
+> Similarity 0.75
+> 0.665 (+0.207)
+
+g Decrease logP 
+
+> logP 4.46
+> Similarity 0.70
+> 1.69 (-2.77)
+> Similarity 0.72
+> 1.96 (-2.50)
+> Similarity 0.70
+> 1.69 (-2.77)
+> Similarity 0.78
+> 2.17 (-2.28)
+
+h Decrease SA score  
+
+> SA 2.37
+> Similarity 0.68
+> 2.32 (-0.05)
+> Similarity 0.74
+> 2.03 (-0.34)
+> Similarity 0.75
+> 2.05 (-0.33)
+> Similarity 0.79
+> 1.92 (-0.45) Connectivity differences Similarity: Morgan Tanimoto
+
+Extended Data Fig. 2. WBPO improves editing success while retaining source structure. a–c , Comparison of the pretrained bridge and models fine-tuned with direct preference optimization (DPO) or weighted bridge policy optimization (WBPO). a, Joint success at Tanimoto similarity ≥ 0.65, averaged equally over increase and decrease tasks for each property. b,Dependence of joint success on the source-similarity requirement. The dotted line marks the default threshold. c, Joint success and failures due to invalidity, unchanged structures, unmet property requirements or insufficient similarity. d,e , Reproducibility of WBPO gains across fine-tuning seeds, shown by training ( d) and test ( e) success. Faint training traces show success at each update and emphasized curves show trailing means. Test points are unsmoothed, and the horizontal dotted line marks pretrained success. f–h , Property improvement and structural retention in selected examples of increasing QED ( f), decreasing logP ( g) and decreasing the synthetic accessibility (SA) score ( h). Each example compares REINVENT4, MolEditRL, ChatMol and BridgeRL for the same source and instruction. Labels report output property values, changes from the source in parentheses, and Morgan-fingerprint Tanimoto similarity. Gold highlights mark connectivity differences relative to the source, including retained attachment sites for deleted groups. Evaluation, training and example-selection protocols are described in Appendix 9.4. 
+
+10.3 WBPO preserves more source atoms and bonds throughout generation 
+
+WBPO increased final source-bond retention mainly by keeping more bonds unchanged throughout generation (Fig. 2g; Extended Data Fig. 3e). The fraction of bonds recovered after a change remained small and nearly unchanged. Source atoms 
+
+30/35 were also retained more often, and repeated predictions more frequently selected source categories even when first predictions and direct restoration steps were excluded. The logP-decrease example shows how property improvement can be achieved within the specified structural neighbourhood (Extended Data Fig. 3a,b). The fine-tuned bridge generated a candidate with lower calculated logP while meeting the source-similarity requirement ( ∆logP = −2.174; Tanimoto similarity = 0.845). Along this trajectory, it kept an atom category that had changed repeatedly before fine-tuning and recovered a source double bond after a transient change. The pretrained bridge and fine-tuned absorbing model also reduced logP, but their candidates fell outside the permitted structural neighbourhood, with Tanimoto similarities of 0.541 and 0.543, respectively. Much of the bridge’s final graph was already present early in generation and remained unchanged thereafter, with a larger stable fraction after WBPO (Extended Data Fig. 3c). Absorbing diffusion progressively resolved masks, with terminal prediction still able to revise sampled categories. Among paired valid outputs, the bridge had higher mean source similarity than absorbing diffusion both before and after fine-tuning, with a larger difference afterward (Extended Data Fig. 3f). Stronger restoration generally improved success across the tested step counts (Extended Data Fig. 3d). This operation returns bridge positions to source categories and absorbing positions to masks. At the default restoration strength ( ρ = 1), 25 bridge steps achieved nearly the success of 50 steps in about half the batched generation time. d
+
+Extended Data Fig. 3. WBPO increases continuous source retention while allowing local revision. a , Generation trajectories for decreasing logP, comparing bridge and absorbing models before and after fine-tuning. T denotes Tanimoto similarity and question marks denote masks. b, Changes at selected atom and bond positions along these trajectories. Abs., pre and FT denote absorbing diffusion, pretraining and fine-tuning. Bond labels 1 and 2 denote single and double bonds, and ∅
+
+denotes no displayed bond. c, Fractions of final atoms and bonds that remain unchanged from each generation step onward, among valid outputs. d, Effects of sampling steps and restoration strength on editing success, with generation time reported below. e, Source bonds kept unchanged throughout generation, recovered after a change, or changed in the final molecule. Bond retention also requires both endpoint atoms to be present and match their source categories. f, Source-similarity differences between paired valid outputs (bridge minus absorbing) before and after fine-tuning. 
+
+> 31/35
+
+10.4 Preference weights reveal tradeoffs among design objectives 
+
+Preference control extended beyond QED to donor-count increases and SA reduction, using a separately trained preference model for each task (Extended Data Fig. 4a,b). Stronger donor-count preference produced larger count increases, while stronger SA preference changed the mean response from a slight SA increase to an SA reduction at the cost of lower source similarity. When property objectives competed, changing their weights exposed the cost of each design priority (Extended Data Fig. 4c). Assigning all weight to logP increased its mean reduction but shifted the mean QED and SA responses from improvement to deterioration; equal weights produced intermediate responses. The DRD2/QED/SA example showed how different priorities translated into alternative edits to the same starting molecule (Extended Data Fig. 4d). Prioritizing QED and SA produced a candidate with higher QED and lower SA, whereas prioritizing DRD2 increased its predicted score together with a decrease in QED and little change in SA. These alternatives support candidate prioritization by making the tradeoff between gains in predicted DRD2 score and accompanying changes in QED and SA explicit. 
+
+Extended Data Fig. 4. Preference weights select different molecular-property profiles. a , Distribution of hydrogen-bond-donor (HBD) count increases as the HBD weight rises and the source-similarity weight decreases; diamonds mark means. b, Mean synthetic-accessibility (SA) score reduction versus mean source similarity as the SA weight increases, with the remaining weight assigned to similarity. c, Mean QED gains, SA-score reductions and calculated logP reductions when prioritizing QED and SA, weighting all objectives equally, or prioritizing logP. Positive values indicate changes in the requested direction. d, Alternative edits to one source prioritizing QED and SA or predicted DRD2 activity; values report predicted DRD2 scores, QED and SA scores, and colours mark edited regions. Each task uses a separately trained preference model; changing weights within that model requires no retraining. 
+
+> 32/35
+
+10.5 BridgeRL expands the range of starting molecules and adjusts property tradeoffs 
+
+The scaffold evaluation separated the total number of qualifying alternatives from the pass rate among the leading candidates (Extended Data Fig. 5a). Both methods used the same number of generation attempts, and candidates passing the initial filters were ranked by pharmacophore similarity. The left panel evaluated each method’s candidate pool up to a common limit and counted the scaffolds that passed the docking-contact and geometry checks. The right panel took the same number of leading candidates from each method and compared how many passed those checks. For IIP0942 and IIP0943, BridgeRL’s leading candidates had a higher mean pass rate. TransPharmer supplied more candidates that passed the initial filters and entered evaluation, so it obtained more qualifying scaffolds in total. The two findings describe different aspects of the workflow: BridgeRL produced a smaller set with a higher pass rate among the leading candidates, while TransPharmer obtained more qualifying alternatives from a larger pool. For onvansertib, BridgeRL supplied the larger pool and obtained more qualifying scaffolds overall. When equal numbers of leading candidates were evaluated, TransPharmer obtained slightly more qualifying scaffolds on average. The onvansertib distance analysis examined whether the contact difference in the illustrated pair also appeared across the selected candidates. For each molecule containing a carboxamide, we measured the distance from its oxygen to the Lys82 side-chain nitrogen across repeated docking runs (Extended Data Fig. 5b). BridgeRL had a lower group median distance, closer to the crystal reference. Together with its higher rate of Lys82 hydrogen-bond recovery in Fig. 5d, this result shows that BridgeRL more often retained the placement needed for this contact after changing the core. For lead optimization, we counted how many starting molecules received at least one candidate with increased QED, reduced SA and a docking-score change within the required range. The inputs came from the published DeepBioisostere benchmark 2 and covered multiple protein pockets and molecular generators 49–52 . We compared all inputs, inputs supported by both methods and additional inputs that DeepBioisostere could not process under its fragmentation rules (Extended Data Fig. 5c). DeepBioisostere succeeded more often on shared inputs. BridgeRL also optimized most of the additional inputs, giving it higher overall success. These additional molecules lacked an eligible fragment replacement, so editing their graphs directly allowed them to enter the optimization workflow. The PLK1 preference experiment used the same common inputs at each weight setting to examine what changed when predicted activity received more weight. In the two training runs shown, the mean predicted activity loss became smaller and the predicted solubility gain decreased while remaining positive (Extended Data Fig. 5d). The corresponding candidates had smaller increases in polar surface area and hydrogen-bond donor count, and their logP decreased less (Extended Data Fig. 5e). More emphasis on activity therefore produced a smaller increase in molecular polarity alongside the smaller solubility gain. BridgeRL used the preference weights to adjust the extent of these chemical changes. The toxicity comparison examined whether differences remained when the two methods achieved similar optimization results. Candidates from the same starting molecule were first matched on QED gain, SA reduction and docking score. We then restricted the pairs to candidates with similar molecular size and logP, followed by similar degrees of resemblance to the starting molecule (Extended Data Fig. 5f). Under the most restrictive comparison, the confidence intervals for differences in DILI, hERG and new BRENK alerts included zero. The AMES difference continued to favour BridgeRL, with its confidence interval below zero. BridgeRL’s lower mean predicted mutagenicity score therefore persisted when property gains, molecular size, lipophilicity and similarity to the starting structure were comparable.     
+
+> 33/35 abcdef
+
+Extended Data Fig. 5. Scaffold replacement and lead optimization across inputs and preferences. a , Qualifying replacement scaffolds for onvansertib, IIP0942 and IIP0943 under a common evaluation cap (left) or equal evaluation counts (right). Candidates are ranked by pharmacophore similarity and assessed against common screening, docking-contact and geometry requirements; each point denotes one of three independent generation runs. b, Carboxamide oxygen–Lys82 distances; each point is a selected carboxamide-containing candidate’s median across docking runs. The dashed line marks the crystal reference. c, Success across all inputs, shared inputs and inputs outside DeepBioisostere’s fragmentation scope. Success requires QED increase, SA reduction and a Vina-score change within the specified range (Appendix 9.10). d,e , Source-relative changes in predicted PLK1 activity and solubility (d), and in calculated logP, topological polar surface area (TPSA) and hydrogen-bond donor count (HBD) (e), as activity preference increases, averaged across 65 common sources. f, Mean differences (BridgeRL − DeepBioisostere) in predicted toxicity-score changes and new BRENK-alert rates, with progressively stricter matching of optimization gains, molecular composition and source similarity. 
+
+> 34/35
+
+## 11 Related work 
+
+11.1 Molecular editing from the source graph 
+
+Molecular editors differ in how they represent changes to a starting structure. Fragment-based methods such as Modof and DeepBioisostere organize optimization around fragment modifications and replacements 2, 5 . Modof composes larger transformations through repeated editing. Source-conditioned translation models 1 and instruction-tuned molecular models such as GeLLM4O-C 9 instead generate complete molecular representations from a source and a requested property change. BridgeRL represents editing as the evolution of the source graph itself, with atom and bond predictions supporting coordinated changes across graph positions. MolEditRL is the closest connection in instruction-guided graph generation: it reconstructs a target molecule from a fully masked graph, with the source molecule and instruction conditioning each denoising step 10 . BridgeRL initializes generation with the source graph, so positions awaiting prediction carry their source categories in the evolving molecule. Re-source sampling restores proposed atom or bond categories to their source values before they are predicted again from an updated graph. This makes structural continuity and revision of proposed changes explicit parts of the generation process. Discrete bridges provide the probabilistic foundation for such graph transformations. RetroBridge learns paired product-to-reactant transformations 11 , while discrete diffusion Schr¨ odinger bridge matching transports graphs between endpoint distributions and specifies molecular optimization targets through those distributions 53 . Discrete Flow Matching develops a general framework for categorical interpolation and corrector sampling 54 . BridgeRL uses source–target categorical interpolation with explicit indicators distinguishing source-supplied categories from predicted categories. Its source-restoring transitions turn this representation into a revisable editing process, and instruction conditioning specifies the requested transformation for each input molecule. This formulation links revisable graph generation to the source–candidate reconstruction used in reward learning. 
+
+11.2 Reward learning for proposed molecular changes 
+
+Reward learning connects the quality of generated molecules to model updates. Graph diffusion policy optimization estimates policy gradients through final-graph predictions 55 , and MolEditRL fine-tunes its editor by reconstructing generated candidates at selected trajectory steps 10 . Group-relative feedback is also used in C-MORAL-GRPO for molecular language models 56 and in wd1 for diffusion language models 57 . A candidate score summarizes the complete molecule, including proposed changes and retained source structure. WBPO separates candidate scoring from the selection of direct reconstruction targets. Each generated candidate is paired with its source to construct freshly sampled bridge states. The reconstruction loss selects encoded node and bond positions where the candidate differs from the source and the proposed category has yet to be supplied in the intermediate state. Candidate advantages then reinforce or suppress these unfinished changes, while retained source categories provide prediction context. Relative to MolEditRL’s reconstruction at selected generation steps, WBPO changes both the reconstruction states and the supervision targets: states are resampled from source–candidate pairs, and targets are selected by source-relative category differences. This ties candidate-level reward learning to the molecular changes being proposed and aligns the learning objective with the source-initialized generation process. 
+
+11.3 Preference control in molecular editing 
+
+Multi-objective generators express preferences through both training comparisons and explicit conditioning. DrugFlow aligns molecular generation using ranked candidate pairs under protein conditioning 35 . MOGFN-PC conditions a shared generative policy on preference vectors and learns different tradeoffs using corresponding scalarized rewards 58 . For molecular editing, these tradeoffs concern both the desired property changes and retention of the same starting structure. PC-WBPO makes this balance an input to a source-conditioned graph editor. PC-WBPO uses the same numerical objective weights to condition generation and evaluate the resulting candidates. Within each source–instruction group, candidates are ranked separately on each objective; the weights combine those ranks into a preference score and a group-relative advantage. Ranking places objectives with different units and ranges on a common comparison scale. Preference-weighted advantages then train the editor through WBPO’s reconstruction of unfinished source-relative changes. Thus, the requested preference governs both the graph changes proposed during generation and the changes reinforced during learning. A single trained model responds to different priorities for the same source molecule without retraining for each weight setting, connecting adjustable property–retention tradeoffs to a concrete molecular editing process.

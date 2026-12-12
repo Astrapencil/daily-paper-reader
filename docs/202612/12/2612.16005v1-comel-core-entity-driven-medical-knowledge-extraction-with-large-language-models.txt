@@ -1,0 +1,447 @@
+Title: CoMeL: Core Entity-Driven Medical Knowledge Extraction with Large Language Models
+
+URL Source: https://arxiv.org/pdf/2612.16005v1
+
+Published Time: Fri, 11 Dec 2026 01:46:23 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+# CoMeL: Core Entity-Driven Medical Knowledge Extraction with Large Language Models 
+
+Linkun Feng 1, Youwei Luo 1, Bijiang Wang 1, Yanhao Wang 1,2 , Panfeng Chen 1,Dan Ma 1, Huarong Xu 1, Mei Chen 1, Hui Li 1,
+
+> 1
+
+State Key Laboratory of Public Big Data, College of Computer Science and Technology, Guizhou University 
+
+> 2
+
+School of Data Science and Engineering, East China Normal University  
+
+> Correspondence: cse.huili@gzu.edu.cn
+
+Abstract 
+
+Constructing medical knowledge graphs (KGs) from textual corpora is important for clinical ap-plications. However, existing methods present two major limitations: (1) heavy reliance on manual annotation and (2) insufficient capa-bilities in identifying complex medical rela-tionships without specific training. In this pa-per, we propose CoMeL, a training-free frame-work that integrates the semantic understand-ing of large language models (LLMs) with core entity-driven subgraph expansion for medical knowledge extraction and validation. Specifi-cally, CoMeL performs entity-based iterative node expansion through multi-path relation re-trieval, adopts a progressive evaluation frame-work with ambiguous relation disambiguation, semantic consistency checking, and entity type validation to enhance factual accuracy, and col-laboratively utilizes LLMs with clustering for knowledge fusion. Experiments on three public medical datasets and a curated pediatric cor-pus show that CoMeL improves the average F1-score by 5.82% over baseline models for relation extraction, with a larger 11.51% gain on datasets with multiple relation types, vali-dating its effectiveness in medical knowledge extraction. Our code and data are published anonymously at https://anonymous.4open. science/r/CoMeL-anon-BF80/ .
+
+1 Introduction 
+
+Medical knowledge extraction is a fundamental problem with broad clinical applications (Cui et al., 2025). It involves identifying biomedical entities and their relationships from textual corpora, such as academic papers and clinical guidelines, to con-struct a knowledge graph (KG). Specifically, a KG is a semantic network of nodes (entities) and edges (relations), typically represented as a set of triples, each consisting of an entity pair and the relation be-tween them, capturing their interactions. As such, a primitive operation in KG construction is to es-tablish such triples. In the medical domain, large amounts of special-ized knowledge are still stored as unstructured text, leading to fragmented semantic associations and hindering downstream tasks. To address this issue, systematic studies have examined how to organize medical knowledge in graph structures, including PubMed (Roberts, 2001), DrugBank (Wishart et al., 2006), and UMLS (Bodenreider, 2004), which have improved the reliability of medical knowledge. Despite these efforts, structured knowledge ex-traction from medical corpora remains challeng-ing. Existing approaches still suffer from two ma-jor limitations. First, they rely heavily on manual annotation and predefined rules (Xu et al., 2020; Chandak et al., 2023), which restricts their general-izability across diverse clinical scenarios. Second, when no training data is available, they exhibit in-sufficient capability to extract complex semantic relations from content-rich, multifaceted medical texts. In particular, they perform poorly on factual accuracy, significantly undermining the reliability of the constructed KGs. Recent advances have sought to automate triple generation using large language models (LLMs) via prompting (Wei et al., 2023) and code generation (Bi et al., 2024), but these annotation-free approaches are still prone to knowledge omissions and factual errors. To circumvent the substantial costs associated with data annotation and to enhance the reliability of knowledge extraction using LLMs, we propose a framework called Core entity-driven Medical knowledge extraction with LLMs ( CoMeL ) in this paper. Generally, CoMeL requires no training and utilizes LLMs for automated knowledge extraction and KG construction from medical corpora. In summary, the main contributions of this paper include: • We propose a core entity-driven subgraph gen-eration method that enables efficient, adaptive construction of medical KGs. 1arXiv:2612.16005v1 [cs.CL] 10 Dec 2026 • We develop a three-stage progressive evalu-ation method, including ambiguous relation disambiguation, semantic consistency valida-tion, and entity type constraint verification, which significantly enhances the reliability of knowledge extraction. • We conducted extensive experiments across four datasets to demonstrate that CoMeL out-performs baseline models. In particular, it achieves an average F1-score improvement of 5.82% over baseline models for relation ex-traction, with a more notable 11.51% gain on datasets with multiple relation types. 
+
+2 Related Work 
+
+Initially, knowledge extraction predominantly re-lied on predefined rules and clustering algorithms (Etzioni et al., 2004; Yates et al., 2007), exhibiting critical limitations in adaptability and scalability. Then, semi-supervised learning and multimodal feature integration were introduced (Shinyama and Sekine, 2006; Liu et al., 2011), mitigating the re-liance on expert-crafted rules but introducing new challenges such as error propagation. Furthermore, deep learning models, e.g., CNNs, LSTMs, Trans-formers, and GNNs, revolutionized KG-related tasks such as named entity recognition (Huang et al., 2015; Ma and Hovy, 2016), entity classi-fication (Xu and Barbosa, 2018; Ren et al., 2016), entity linking (Ganea and Hofmann, 2017; Le and Titov, 2018), and relation extraction (Zeng et al., 2015; Zhou et al., 2016; Chen et al., 2025a,b). Al-though these methods have improved knowledge extraction performance, they still require expensive labeled training data and suffer from poor general-ization in open-domain scenarios. Recently, LLM-based paradigms have been pro-posed for KG construction. For example, QA4RE (Li et al., 2023) and ChatIE (Wei et al., 2023) re-formulated knowledge extraction as multi-turn con-versations. Carta et al. (2023) proposed an iterative multi-step prompting method for entity extraction, triple generation, and entity and predicate disam-biguation. EDC (Zhang and Soh, 2024) imple-mented a KG construction framework that encom-passes open information extraction, definition, and normalization. CodeKG (Bi et al., 2024) leveraged code generation prompts for knowledge acquisi-tion by translating natural language descriptions into structured representations via programmatic intermediate forms. These emerging paradigms eliminate the need to annotate large-scale datasets, thereby enabling automated construction. How-ever, they still struggle with significant knowledge gaps and factual errors, particularly in specialized domains such as biomedicine. More detailed discussions of relevant literature are provided in Appendix A. 
+
+3 Methodology 
+
+In this section, we propose the CoMeL framework to progressively construct KGs using a medical subject heading-centric subgraph expansion. As shown in Figure 1, the framework comprises two key components: (i) core entity-driven subgraph construction and (ii) a three-stage evaluation. To mitigate cross–text entity ambiguity, we further devise a knowledge fusion module to disambiguate entity mentions extracted from different documents, thereby reducing redundancy. 
+
+3.1 Subgraph Construction 
+
+We first propose a core entity-driven subgraph con-struction method that leverages LLMs. The method comprises three sub-procedures: core entity recog-nition (CER) and ranking, subgraph path retrieval, and tail entity completion. Specifically, it begins by identifying the core entities within the text through semantic analysis to determine the principal sub-ject of the description. These entities are then ranked using predefined importance evaluation met-rics. Based on the assigned weights, it dynamically determines subgraph expansion paths centered on high-ranking entities, thereby minimizing the ex-ploration of erroneous paths and enhancing the accuracy and efficiency of knowledge extraction. Finally, it decomposes complex knowledge extrac-tion tasks into sequential entity-relation completion problems, thereby enabling the direct construction of the desired subgraph from the text. 
+
+Core Entity Recognition and Ranking The raw medical text is preprocessed via hierarchical docu-ment segmentation, followed by core entity iden-tification using structured chain-of-thought (CoT) (Wei et al., 2022) prompt-based LLMs. However, at this stage, entities within the core entity set vary in importance. The most salient entity often en-gages in more complex relationships, necessitat-ing the exploration of a broader knowledge search space to enable comprehensive knowledge extrac-tion. In contrast, less central core entities typically involve simpler relational structures, warranting a 2Core Entity-Driven Subgraph Construction Three-Stage Evaluation Knowledge Fusion               
+
+> Medical Corpus LLM Core Entity Recognition
+> CER & Ranking
+> Ranking Evaluation Metrics ... ...
+> c1c2... ...
+> Subgraph Path Retrieval Tail Entity Completion c1c2... ... LLM & Embedding
+> c1c2... ...
+> c1
+> c2
+> ... ...
+> Stage 1: Ambiguous Relation Disambiguation LLM
+> Stage 2: Semantic Consistency Validation
+> Stage 3: Entity Type Constraint Verification LLM
+> LLM + Schema correct error
+> Entity Set Synonym Entity Set Clustering based on Cosine Similarity Validation
+> ... Medical Lexicon Embedding LLM no synonym has synonym
+
+Figure 1: The overall framework of CoMeL, where CER stands for core entity recognition, arrows of different colors represent different types of relationships, and circles of different colors denote different types of entities. 
+
+constrained search space to minimize the explo-ration of erroneous paths and prevent the introduc-tion of incorrect knowledge. Therefore, to quantify entity importance and determine appropriate sub-graph expansion paths for each entity, we design a multi-dimensional evaluation metric that jointly considers semantic saliency, contextual position, and frequency distribution. (I) Semantic Saliency: The semantic saliency score for the i-th core entity is defined as 
+
+Sce llm (i) = |C| − S_Idx (ci), (1) where |C| represents the length of the core entity set C, and S_Idx (ci) is the sorting index of the i-th core entity. The relative significance is obtained through normalization, i.e., 
+
+Rce llm (i) = Sce llm (i)∑︁  
+
+> |C|
+> k=1
+
+Sce llm (k) . (2) (II) Contextual Position: Building upon the ob-servation that key narrative entities typically appear in the initial segments of paragraphs and exhibit higher frequency distributions, we implement an in-verse weighting strategy to calculate the positional score for the i-th core entity: 
+
+Sce pos (i) = |T | − T_Idx (ci), (3) where |T | denotes the length of the text T and T_Idx (ci) represents the position of entity ci within the text. The normalized score is computed as 
+
+Rce pos (i) = Sce pos (i)∑︁  
+
+> |C|
+> k=1
+
+Sce pos (k) . (4) (III) Frequency Distribution: This metric quanti-fies the frequency Sce fre (i) of core entities within the text. Its normalization is given as: 
+
+Rce fre (i) = Sce fre (i)∑︁  
+
+> |C|
+> k=1
+
+Sce fre (k) . (5) The final scoring scheme is as follows: 
+
+Sce final (i) = α1Rce llm (i) + α2Rce pos (i) + α3Rce fre (i)
+
+RN ce (i) = ⌈Sce final (i)/S max · RN max ⌉ . (6) Here, Sce final (i) denotes the final score of the i-th core entity, RN ce (i) represents the subgraph path expansion count for the i-th entity, Smax indicates the maximum final score among all core entities, 
+
+RN max is the preset maximum subgraph path ex-pansion count, and ⌈·⌉ denotes the ceiling operator. The setting of weights α1, α 2, α 3 and its rationale are provided in Appendix B. 
+
+Subgraph Path Retrieval Based on the ranking results of core entities, we adopt a hybrid retrieval strategy that combines LLMs and an embedding model to filter optimal subgraph expansion paths 3from the predefined schema. The process com-prises two critical steps. First, it concatenates the text, subgraph path expansion count, predefined schema, and CoT prompts as input to the LLM. This process yields the top ⌈RN ce (i)⌉ expansion paths (relation types) for the i-th core entity ci from the LLM. Second, we retrieve the top ⌊RN ce (i)⌋
+
+expansion paths of ci from the embedding model with minimal semantic distance to the text via co-sine similarity in vector space. Finally, the combi-nation of LLM- and embedding-based expansion paths forms the set of subgraph paths EP ce (i).Through this dual-channel hybrid retrieval strategy, the potential relationships in the text are explored to the greatest extent. 
+
+Tail Entity Completion Following the identifica-tion of core entities and subgraph expansion paths, the accurate extraction of tail entity nodes from the text is essential for constructing a complete sub-graph. To mitigate the prevalent issue of erroneous tail entity extraction associated with direct LLM prompting, we reformulate this task as a text-based sequential entity-relation completion task. Mean-while, a self-interrogation mechanism is introduced to augment LLMs’ semantic comprehension of the source text, thereby facilitating more precise and comprehensive tail entity identification. The process operates as follows: The core entity, target relation, text, and CoT prompts are concate-nated into a single input for the LLM. This input formulation elicits cognitively coherent questions from the LLM. For specialized domains or datasets, domain-specific question templates are employed. Subsequently, the LLM generates answers to these contextually grounded questions, producing the candidate tail entities. The final knowledge triples are then reconstructed by combining the core entity, target relation, and the extracted tail entities. The full procedure of the subgraph construction is detailed in Algorithm 1 of Appendix C. 
+
+3.2 Three-Stage Evaluation 
+
+To mitigate potential errors in relation extraction and entity recognition during subgraph construc-tion, we propose an LLM-driven three-stage evalua-tion method. This method progressively refines the subgraph through ambiguous relation disambigua-tion, semantic consistency validation, and entity type constraint verification, thereby significantly enhancing subgraph reliability. 
+
+Ambiguous Relation Disambiguation When the predefined schema contains semantic similarity relation sets, subgraph construction frequently as-signs multiple semantically conflicting relations to the same head-tail entity pair. Given that real-world entity pairs typically exhibit a single semantic re-lationship in a specific context, this stage employs CoT prompting to guide the LLM. The LLM jointly encodes candidate conflicting relations with the source text to perform contextual reasoning, ulti-mately determining the single, contextually optimal relation and eliminating semantic ambiguities. 
+
+Semantic Consistency Validation The candi-date triples after ambiguity resolution may still exhibit semantic deviations from the source tex-tual evidence. This phase constructs declarative statements, integrating candidate triples with the original text. The LLM is prompted to perform in-depth semantic reasoning, evaluating whether each triple’s meaning aligns with the textual facts and justifying its judgment. Only triples verified as semantically consistent with the text are retained. 
+
+Entity Type Constraint Verification After the preceding stages, residual triples may still violate schema-defined constraints on entity types. To ad-dress this, we introduce explicit verification of en-tity type consistency. Guided by CoT prompting, the LLM infers implicit entity types from contex-tual semantics and assesses their conformity to the type specifications of the schema. Only triples sat-isfying these schema constraints are retained. The full procedure of the three-stage evaluation is detailed in Algorithm 2 of Appendix C. 
+
+3.3 Knowledge Fusion 
+
+After the extraction of all triples, the fusion of enti-ties that correspond to identical concepts yet vary in form is essential to reduce redundancy within the knowledge graph. To this end, we propose a syn-ergistic clustering method that integrates the LLM with the embedding model. The specific procedure is as follows: First, for each entity within the entity set, its corresponding synonyms are retrieved from a standard medical lexicon. Subsequently, entity linking based on string matching is employed to form multiple synonym sets, each representing a group of synonym-confirmed entities. However, this lexicon-based approach can only fuse a sub-set of entities; entities not covered by the medical lexicon remain unaddressed. 4To overcome the above limitation, we implement deeper semantic-level entity fusion through the fol-lowing four steps. First, in a synonym set, the frequency of occurrence is tallied for each entity in the original corpus. The entity with the highest frequency is designated as the representative en-tity for that set. In cases of ties (multiple entities sharing the highest frequency), the LLM is asked to select the most commonly used or representa-tive entity as the final representative. Second, a pre-trained medical domain embedding model is employed to generate high-dimensional vector rep-resentations for all representative entities. Third, a cosine similarity-based clustering algorithm is executed based on the vector representations of the representative entities, generating k clusters of semantically similar entities. Fourth, for each cluster, an LLM is leveraged to determine whether synonymy relationships exist among the entities within the cluster. If the LLM confirms synonymy, entity fusion is performed, mapping all synony-mous entities to the designated representative entity. This method synergistically combines the strengths of character features (string matching) and deep semantic comprehension (LLMs and embedding models). It significantly enhances both the cover-age and accuracy of entity fusion, resulting in a disambiguated knowledge representation. The full procedure of the knowledge fusion is detailed in Algorithm 3 of Appendix C. 
+
+4 Experiments 
+
+In this section, we conduct extensive experiments to answer the following three research questions: • (RQ1) How does CoMeL’s performance com-pare to existing LLM-based methods in medi-cal KG construction tasks? • (RQ2) How does each module of CoMeL con-tribute to its overall performance? • (RQ3) Does CoMeL exhibit generalizability across different LLMs? 
+
+4.1 Experimental Setup Dataset We used four datasets in the experiments, including three public medical datasets, namely 
+
+ADE (Wu et al., 2019), CDR (Li et al., 2016), and 
+
+CMeIE (Guan et al., 2020), as well as our curated dataset, Pediatrics .• ADE is used to extract a single type of relation regarding adverse drug reactions. We adopted random sampling with a fixed seed to obtain 1,000 test samples from this dataset. • CDR is used for document-level extraction of a single relation type concerning chemical-induced diseases. We used all 500 samples in its test set. • CMeIE consists of 44 types of relations in medicine. Since the original test set is not an-notated, we randomly picked 1,000 samples from the validation set for testing. We follow a stratified sampling procedure so that the dis-tribution of relation types in the sampled test set is close to the overall distribution. • Pediatrics is curated from pediatric clini-cal guidelines and diagnostic and treatment standards, with 16 types of relations. It also contains 1,000 test samples. The detailed con-struction process is provided in Appendix D. 
+
+Evaluation Metrics We evaluate each method’s performance for knowledge extraction from multi-ple dimensions, including exact match (EM), par-tial match (PM), similar match (SM), and their mean value (Mean). Within each evaluation dimen-sion, we use precision (P), recall (R), and F1-score 
+
+(F1) as metrics. Detailed definitions of these evalu-ation metrics are provided in Appendix E. 
+
+Baselines We compare CoMeL with three base-line methods, namely ChatIE (Wei et al., 2023), EDC (Zhang and Soh, 2024), and CodeKG (Bi et al., 2024). Specifically, ChatIE leverages an LLM to automate KG construction through multi-turn dialogues; EDC adopts a three-stage frame-work of extraction, definition, and canonicaliza-tion to achieve automated KG construction us-ing LLMs; CodeKG uses code-style language prompts to guide an LLM in automated KG con-struction. To ensure a fair comparison, all compet-ing methods were evaluated using the same base model, DeepSeek-V3 (Version 0324) (DeepSeek-AI, 2024). CoMeL used CoROM-base (Long et al., 2022) as the embedding model. The hyperparame-ter configurations are detailed in Appendix F. 
+
+4.2 Overall Performance (RQ1) 
+
+The overall performance of each method for all evaluation dimensions and metrics across the four datasets is presented in Table 1. 5Metric Method CMeIE Pediatrics CDR ADE P R F1 P R F1 P R F1 P R F1 EM ChatIE 24.26 32.54 27.80 36.63 46.01 40.79 25.34 17.91 20.99 65.50 46.07 54.09 EDC 19.55 16.48 17.88 38.87 23.98 29.67 30.20 31.03 30.61 69.74 68.99 69.36                                                                                                                                                                         
+
+> CodeKG 15.33 21.53 17.91 26.50 25.66 26.07 10.81 22.36 14.58 37.59 42.25 39.78 CoMeL (*Ours) 33.53 30.50 31.94 60.52 71.97 65.75 22.28 31.23 26.01 68.53 65.39 66.93 PM ChatIE 31.40 43.74 36.56 44.04 56.06 49.33 41.19 29.01 34.04 93.51 77.35 84.67
+> EDC 23.10 19.53 21.17 44.03 27.12 33.57 37.19 38.18 37.68 83.35 85.22 84.28 CodeKG 19.99 28.41 23.47 36.12 35.33 35.72 19.84 39.44 26.40 59.19 69.80 64.06 CoMeL (*Ours) 38.85 35.78 37.25 62.64 74.44 68.03 35.34 48.23 40.79 84.13 82.75 83.44 SM ChatIE 32.27 43.52 37.06 48.55 60.61 53.93 75.20 54.79 63.39 90.63 69.68 78.78 EDC 26.66 22.42 24.35 49.27 30.05 37.33 67.38 66.70 67.04 87.61 90.53 89.05
+> CodeKG 24.67 34.57 28.79 37.37 35.68 36.51 45.82 69.24 55.13 71.34 80.54 75.66 CoMeL (*Ours) 42.63 38.94 40.70 65.38 77.30 70.84 67.46 80.77 73.52 89.67 86.72 88.17 Mean ChatIE 29.31 39.93 33.81 43.07 54.23 48.02 47.24 33.9 39.47 83.21 64.37 72.51 EDC 23.10 19.48 21.13 44.06 27.05 33.52 44.92 45.30 45.11 80.23 81.58 80.90
+> CodeKG 20.00 28.17 23.39 33.33 32.22 32.77 25.49 43.68 32.04 56.04 64.20 59.83 CoMeL (*Ours) 38.34 35.07 36.63 62.85 74.57 68.21 41.69 53.41 46.77 80.78 78.29 79.51
+
+Table 1: Overall performance of different methods for different dimensions and metrics (all in %) across the four datasets. The best and second-best results in each setting are highlighted in bold and underlined, respectively. 
+
+For exact match (EM), which requires a perfect alignment with human-annotated triples, CoMeL achieves competitive performance, ranking among the top-2 performers in 11 out of 12 settings. On the two datasets with only one type of relation (ADE and CDR ), CoMeL’s performance is close to or slightly weaker than that of the best baselines. Nevertheless, CoMeL significantly outperforms all baselines on the two datasets with multiple relation types ( CMeIE and Pediatrics ). For partial match, which allows imperfect alignment and partial recog-nition, CoMeL achieves the best F1-scores on three datasets ( CMeIE , Pediatrics , and CDR ) while be-ing merely 1.3% behind the best baseline on ADE .For similar match (SM), which evaluates the seman-tic similarity of generated and annotated triples, the results are generally consistent with those for EM, and CoMeL also demonstrates strong performance. Finally, to mitigate potential biases of any single dimension, we present the average of each metric to confirm the superiority of CoMeL compared to all compared baselines, with an average gain of 5.82% in F1-Score. Based on the above experimental results, we can draw the following conclusions. First, CoMeL achieves more pronounced performance improve-ments on datasets with more complex relations, especially on Pediatrics . Pediatrics is built on corpora that focus on a particular medical sub-domain and have relatively standard hierarchical structures. The design of CoMeL can better capture complex relations around a small set of core enti-ties and structured semantic relationships within the text. Second, for corpora with simple relations, CoMeL yields only marginal performance gains; yet it remains comparable to baselines. This is because, with only a single relation type, the com-plexity of knowledge extraction is largely reduced, and the results heavily depend on the capability of the base model. Third, CoMeL remains relatively stable across various settings. In contrast, baseline methods typically show significant performance degradation in some settings. Finally, we also compare the token consumption and runtime of each approach, and the results are provided in Appendix G due to space limitations. 
+
+4.3 Ablation Study (RQ2) 
+
+First, we evaluate the impact of the number of sub-graph path expansions and the number of core enti-ties in subgraph construction. As shown in Figures 2(a) & (b), the recall of CoMeL increases with the number of subgraph path expansions, while the precision generally decreases. Accordingly, the F1-score initially increases and then decreases. This indicates a desirable trade-off between both scores to achieve the optimal F1-score. Then, Figures 2(c) & (d) show that the number of core entities also significantly impacts the performance of CoMeL. The recall, precision, and F1-score exhibit the same trend as that observed by varying the number of subgraph path expansions. Increasing either param-61 2 3 4 5 6 7 8 9                         
+
+> Number of Retrieval Paths
+> 50 55 60 65 70 75
+> Score
+> (a) Pediatrics
+> Precision Recall F1-Score 123456789
+> Number of Retrieval Paths
+> 27.5 30.0 32.5 35.0 37.5 40.0 42.5 45.0
+> Score
+> (b) CMeIE
+> Precision Recall F1-Score 1234020 40 60 80
+> F1-Score CMeIE
+> 1234020 40 60 80 Pediatrics
+> 1234
+> Number of Core Entities
+> 020 40 60 80
+> F1-Score CDR
+> 1234
+> Number of Core Entities
+> 020 40 60 80 ADE
+> (c) 1234
+> Number of Core Entities
+> 010 20 30 40 50 60
+> Score
+> (d) CDR
+> Precision Recall F1-Score
+
+Figure 2: Effects of the number of retrieval paths and core entities in subgraph construction on CoMeL performance. Specifically, (a) and (b) depict the F1-score with varying the number of retrieval paths on Pediatrics and CMeIE, respectively; (c) illustrates the F1-scores across all datasets with varying the number of core entities; (d) shows the precision, recall, and F1-score with varying the number of core entities on CDR. 
+
+eter can expand the knowledge retrieval space of LLMs in medical texts, thereby significantly im-proving recall. Meanwhile, this inevitably causes a sharp degradation in precision due to 1) a substan-tial increase in noise entities introduced by over-expansion and 2) a limited understanding of LLMs regarding complex medical semantics, leading to erroneous path-based answer generation. Accord-ingly, we choose dataset-specific default values for both parameters. As shown in Figure 3, we compare the hit rates (i.e., the percentage of correctly retrieved relations around core entities) of different sub-graph path retrieval strategies on Pediatrics and 
+
+CMeIE . The results demonstrate that, compared with embedding-based retrieval, LLMs are able to more accurately identify the potential relations corresponding to core entities, owing to their se-mantic understanding capabilities. However, LLMs can still miss some relations. By integrating LLMs with embedding models, the retrieval performance can be further improved. LLM Embedding LLM+Embedding  
+
+> Retrieval Strategy
+> 010 20 30 40 50 60 70 80 90
+> Hit Rate (%)
+> Pediatrics CMeIE
+
+Figure 3: Hit rates for different retrieval strategies. 
+
+We further investigate the contribution of each stage within the evaluation framework to the overall performance of CoMeL. The experimental results under different evaluation configurations are pre-sented in Table 2. For the single-relation datasets, namely CDR and ADE , where no relation ambigu-ity needs to be resolved, the first-stage evaluation 7Variant CMeIE Pediatrics CDR ADE P R F1 P R F1 P R F1 P R F1 w/o evaluation 34.22 36.71 35.42 46.16 76.93 57.70 32.38 59.53 41.61 51.17 85.54 63.20 After 1st stage 36.86 35.69 36.27 51.01 74.87 60.68 32.38 59.53 41.61 51.17 85.54 63.20 After 2nd stage 38.23 35.24 36.50 59.05 74.69 65.84 37.27 55.54 44.50 58.81 81.73 68.13 After 3rd stage (Full) 38.34 35.07 36.63 62.85 74.57 68.21 41.69 53.41 46.77 80.78 78.29 79.51 
+
+Table 2: Performance of CoMeL variants with different stages of evaluation used. Here, “w/o evaluation” indicates the total evaluation module is removed; “after 1st stage” means only the ambiguous relation disambiguation is performed; “after 2nd stage” means the ambiguous relation disambiguation and semantic consistency validation are performed; and “after 3rd stage” means all three evaluation steps are performed, i.e., the full CoMeL framework.                                                                                        
+
+> Method CMeIE Pediatrics CDR ADE PRF1 PRF1 PRF1 PRF1 Qwen-Plus 20.44 32.03 24.93 27.03 43.74 33.41 46.50 44.28 45.33 64.55 60.68 62.63 Qwen-Plus + CoMeL 42.46 33.66 36.92 54.47 46.01 49.89 43.36 38.63 40.86 82.10 64.70 72.35 DeepSeek-V3 21.89 36.84 27.47 29.51 22.49 23.01 50.85 36.16 42.12 64.26 61.06 62.58 DeepSeek-V3 + CoMeL 38.34 35.07 36.63 62.85 74.57 68.21 41.69 53.41 46.77 80.78 78.29 79.51 GLM-4-Air 10.14 16.79 12.65 18.09 24.88 20.94 33.83 35.63 34.70 44.17 42.84 43.46 GLM-4-Air + CoMeL 31.23 25.53 28.09 50.86 38.05 43.53 40.58 34.28 36.24 65.30 49.26 56.16
+
+Table 3: Results for generalizability tests on the four datasets across three LLMs. 
+
+yields no performance difference compared to the non-evaluation setting. In contrast, both the second-and third-stage evaluations bring notable improve-ments over their immediate predecessors, thereby validating the effectiveness of the proposed evalu-ation framework. For multi-relation datasets, the three-stage evaluation consistently delivers notice-able performance gains, with the most substantial improvement observed on Pediatrics .A closer examination across evaluation metrics reveals that the evaluation module primarily con-tributes to enhancing precision, while recall ex-hibits a certain degree of decline. This phenomenon is in line with its design objective: the three-stage evaluation is intended to identify and filter out erro-neous triples generated during subgraph construc-tion, i.e., to reduce false positives. In an ideal scenario, if the evaluation process could precisely remove all false positives without affecting any true positives, precision would be significantly im-proved while recall remained unchanged. In prac-tice, however, LLMs inevitably misclassify some true positives as erroneous and consequently re-move them, leading to drops in recall. 
+
+4.4 Generalizability Test (RQ3) 
+
+To further validate the effectiveness of CoMeL, we conducted generalization tests by integrat-ing it with three different LLMs across all four datasets. The detailed results are presented in Ta-ble 3. CoMeL yields significantly better results than direct prompting when used with Qwen-Plus (Qwen Team, 2025), DeepSeek-V3, and GLM-4-Air (Team GLM, 2024), leading to notable perfor-mance gains in 11 out of 12 settings. On average, a 13.49% gain over the base model is observed. Finally, a detailed case analysis for CoMeL, along with the prompt templates used, is provided in Appendix H due to space limitations. 
+
+5 Conclusion 
+
+In this work, we introduce CoMeL, a training-free framework that combines the semantic capabili-ties of large language models (LLMs) with core entity-guided dynamic subgraph expansion to au-tomate medical knowledge extraction and verifica-tion. CoMeL iteratively expands nodes in a core entity-centric manner via multi-path relation re-trieval and employs a three-stage evaluation frame-work, including ambiguous relation disambigua-tion, semantic consistency checking, and entity type validation, to improve factual reliability. It also jointly leverages LLMs and clustering to fuse extracted knowledge. Results on three public med-ical datasets and a curated pediatric dataset show that CoMeL outperforms baselines by 5.82% in F1-score, demonstrating its effectiveness for medical knowledge extraction. 8Limitations 
+
+Our framework still suffers from two primary limi-tations. First, it requires the manual specification of two critical hyperparameters: the number of core entities and the number of subgraph path expan-sions. Increasing these parameter values expands the scope of knowledge retrieval but also increases the risk of introducing erroneous knowledge; con-versely, decreasing them reduces the risk of error but constricts the search space, potentially leading to the omission of relevant knowledge. Second, the three-stage evaluation framework does not yet fully guarantee the correctness of the extracted knowl-edge, as its reliability depends primarily on the LLM’s semantic comprehension capabilities. 
+
+Ethical Considerations 
+
+This study uses publicly available textual corpora that have been preprocessed to suppress identifi-able patient data. The generated knowledge graphs may inherit biases and errors from medical text or introduce new biases and errors during the con-struction process, so all outputs are for research purposes only, not for clinical advice, and require expert validation before any real-world use. 
+
+References 
+
+Zhen Bi, Jing Chen, Yinuo Jiang, Feiyu Xiong, Wei Guo, Huajun Chen, and Ningyu Zhang. 2024. CodeKGC: Code language model for generative knowledge graph construction. ACM Trans. Asian Low Resour. Lang. Inf. Process. , 23(3):45:1–45:16. Olivier Bodenreider. 2004. The unified medical lan-guage system (UMLS): integrating biomedical termi-nology. Nucleic Acids Research , 32(suppl_1):D267– D270. Salvatore Carta, Alessandro Giuliani, Leonardo Piano, Alessandro Sebastian Podda, Livio Pompianu, and Sandro Gabriele Tiddia. 2023. Iterative zero-shot LLM prompting for knowledge graph construction. 
+
+Preprint , arXiv:2307.01128. Payal Chandak, Kexin Huang, and Marinka Zitnik. 2023. Building a knowledge graph to enable pre-cision medicine. Sci. Data , 10:67. Guojun Chen, Panfeng Chen, Hui Li, Xibin Wang, Xin Zhou, Aihua Yu, Xingzhi Deng, and Qi Wang. 2025a. Relation semantic guidance and entity posi-tion location for relation extraction. Data Sci. Eng. ,10(2):175–195. Guojun Chen, Panfeng Chen, Qi Wang, Hui Li, Xin Zhou, Xibin Wang, Aihua Yu, and Xingzhi Deng. 2025b. EMGE: Entities and mentions gradual en-hancement with semantics and connection modelling for document-level relation extraction. Knowledge-Based Systems , 309:112777. Jiawei Chen, Yingguo Chen, Duc Truong Pham, Yan-jie Song, Jian Wu, Lining Xing, and Yingwu Chen. 2025c. A large language model-based multi-agent framework to autonomously design algorithms for earth observation satellite scheduling problem. Engi-neering , 63:232–251. Hejie Cui, Jiaying Lu, Ran Xu, Shiyu Wang, Wen-jing Ma, Yue Yu, Shaojun Yu, Xuan Kan, Chen Ling, Liang Zhao, et al. 2025. A review on knowl-edge graphs for healthcare: Resources, applications, and promises. Journal of Biomedical Informatics ,169:104861. DeepSeek-AI. 2024. DeepSeek-V3 technical report. 
+
+Preprint , arXiv:2412.19437. Yiyan Deng, Shen Zhao, Yongming Miao, Junjie Zhu, and Jin Li. 2025. MedKA: A knowledge graph-augmented approach to improve factuality in medical large language models. Journal of Biomedical Infor-matics , 168:104871. Oren Etzioni, Michael J. Cafarella, Doug Downey, Stan-ley Kok, Ana-Maria Popescu, Tal Shaked, Stephen Soderland, Daniel S. Weld, and Alexander Yates. 2004. Web-scale information extraction in Know-ItAll: (preliminary results). In Proceedings of the 13th International Conference on World Wide Web ,pages 100–110. Haolin Fan, Zhen Fan, Chenshu Liu, Jianhao Zhu, Tom Gibbs, Jerry Ying Hsi Fuh, Wen Feng Lu, and Bing-bing Li. 2025. MetalMind: A knowledge graph-driven human-centric knowledge system for metal additive manufacturing. npj Adv. Manuf. , 2:25. Yi Fan, Hao Zhan, Mingxuan Zhang, and Baigang Mi. 2026. AirfoilAgent: Airfoil aerodynamics optimiza-tion design via large language model multi-agent collaborations. Advanced Engineering Informatics ,71:104246. Octavian-Eugen Ganea and Thomas Hofmann. 2017. Deep joint entity disambiguation with local neural attention. In Proceedings of the 2017 Conference on Empirical Methods in Natural Language Processing ,pages 2619–2629. Yun Gao, Yuhua Qin, Tao Wang, Yue Cui, and Pengxi-ang Wang. 2026. Knowledge graph enhanced large language model framework for causal chain reason-ing in industrial fault diagnosis. Expert Systems with Applications , 318:132027. Tongfeng Guan, Hongying Zan, Xiabing Zhou, Hongfei Xu, and Kunli Zhang. 2020. CMeIE: Construction and evaluation of Chinese medical information ex-traction dataset. In Natural Language Processing and Chinese Computing - 9th CCF International Con-ference, NLPCC 2020, Zhengzhou, China, October 14-18, 2020, Proceedings, Part I , pages 270–282. 
+
+9Zhiheng Huang, Wei Xu, and Kai Yu. 2015. Bidi-rectional LSTM-CRF models for sequence tagging. 
+
+Preprint , arXiv:1508.01991. Phong Le and Ivan Titov. 2018. Improving entity link-ing by modeling latent relations between mentions. In Proceedings of the 56th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 1595–1604. Guozheng Li, Peng Wang, and Wenjun Ke. 2023. Re-visiting large language models as zero-shot relation extractors. In Findings of the Association for Com-putational Linguistics: EMNLP 2023 , pages 6877– 6892. Jiao Li, Yueping Sun, Robin J Johnson, Daniela Sci-aky, Chih-Hsuan Wei, Robert Leaman, Allan Peter Davis, Carolyn J Mattingly, Thomas C Wiegers, and Zhiyong Lu. 2016. BioCreative V CDR task corpus: a resource for chemical disease relation extraction. 
+
+Database , 2016:baw068. Xiaohua Liu, Shaodian Zhang, Furu Wei, and Ming Zhou. 2011. Recognizing named entities in Tweets. In Proceedings of the 49th Annual Meeting of the Association for Computational Linguistics: Human Language Technologies , pages 359–367. Dingkun Long, Qiong Gao, Kuan Zou, Guangwei Xu, Pengjun Xie, Ruijie Guo, Jian Xu, Guanjun Jiang, Luxi Xing, and Ping Yang. 2022. Multi-cpr: A multi domain chinese dataset for passage retrieval. In Pro-ceedings of the 45th International ACM SIGIR Con-ference on Research and Development in Information Retrieval , pages 3046–3056. Xuezhe Ma and Eduard Hovy. 2016. End-to-end se-quence labeling via bi-directional LSTM-CNNs-CRF. In Proceedings of the 54th Annual Meeting of the As-sociation for Computational Linguistics (Volume 1: Long Papers) , pages 1064–1074. Runsheng Miao, Tao Wu, and Zhenyu Zhang. 2025. Graph RAG-based fault diagnosis for train bogies using knowledge graphs and large language model. 
+
+Knowledge-Based Systems , 331:114855. Qwen Team. 2025. Qwen3 technical report. Preprint ,arXiv:2505.09388. Xiang Ren, Wenqi He, Meng Qu, Clare R. Voss, Heng Ji, and Jiawei Han. 2016. Label noise reduction in entity typing by heterogeneous partial-label embed-ding. In Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining , pages 1825–1834. Richard J Roberts. 2001. PubMed central: The Gen-Bank of the published literature. Proceedings of the National Academy of Sciences , 98(2):381–382. Henglong Shen, Hui Cao, Zeren Ai, Saishuai Dai, and Longde Wang. 2025. An adaptive causal path reason-ing model for marine diesel engine fault diagnosis using knowledge graph. Knowledge-Based Systems ,332:114772. Yusuke Shinyama and Satoshi Sekine. 2006. Preemp-tive information extraction using unrestricted relation discovery. In Proceedings of the Human Language Technology Conference of the NAACL, Main Confer-ence , pages 304–311. Jie Song, Zhichuan Xu, Mengqiao He, Jinhua Feng, and Bairong Shen. 2025. Graph retrieval augmented large language models for facial phenotype associated rare genetic disease. npj Digit. Med. , 8:543. Team GLM. 2024. ChatGLM: A family of large lan-guage models from GLM-130B to GLM-4 all tools. 
+
+Preprint , arXiv:2406.12793. Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Brian Ichter, Fei Xia, Ed Chi, Quoc V Le, and Denny Zhou. 2022. Chain-of-thought prompting elicits reasoning in large language models. In Ad-vances in Neural Information Processing Systems 35 (NeurIPS 2022) , pages 24824–24837. Xiang Wei, Xingyu Cui, Ning Cheng, Xiaobin Wang, Xin Zhang, Shen Huang, Pengjun Xie, Jinan Xu, Yufeng Chen, Meishan Zhang, et al. 2023. ChatIE: Zero-shot information extraction via chatting with ChatGPT. Preprint , arXiv:2302.10205. David S Wishart, Craig Knox, An Chi Guo, Savita Shrivastava, Murtaza Hassanali, Paul Stothard, Zhan Chang, and Jennifer Woolsey. 2006. DrugBank: a comprehensive resource for in silico drug dis-covery and exploration. Nucleic Acids Research ,34(suppl_1):D668–D672. Ye Wu, Ruibang Luo, Henry CM Leung, Hing-Fung Ting, and Tak-Wah Lam. 2019. RENET: A deep learning approach for extracting gene-disease associ-ations from literature. In Research in Computational Molecular Biology - 23rd Annual International Con-ference, RECOMB 2019, Washington, DC, USA, May 5-8, 2019, Proceedings , pages 272–284. Tao Xie, Xiaofeng Wang, Tianxiang Lv, Shuaiming Lai, Xiwen Zheng, Daying Quan, Yuanyuan Qi, and Xi-aofeng Huang. 2025. Enhancing graph contrastive learning with knowledge graph embedding for rec-ommendation. Neurocomputing , 666:132283. Jian Xu, Sunkyu Kim, Min Song, Minbyul Jeong, Donghyeon Kim, Jaewoo Kang, Justin F Rousseau, Xin Li, Weijia Xu, Vetle I Torvik, et al. 2020. Build-ing a PubMed knowledge graph. Sci. Data , 7:205. Peng Xu and Denilson Barbosa. 2018. Neural fine-grained entity type classification with hierarchy-aware loss. In Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long Papers) , pages 16–25. Alexander Yates, Michele Banko, Matthew Broadhead, Michael Cafarella, Oren Etzioni, and Stephen Soder-land. 2007. TextRunner: Open information extrac-tion on the Web. In Proceedings of Human Language Technologies: The Annual Conference of the North 
+
+10 American Chapter of the Association for Computa-tional Linguistics (NAACL-HLT) , pages 25–26. Daojian Zeng, Kang Liu, Yubo Chen, and Jun Zhao. 2015. Distant supervision for relation extraction via piecewise convolutional neural networks. In Proceed-ings of the 2015 Conference on Empirical Methods in Natural Language Processing , pages 1753–1762. Bowen Zhang and Harold Soh. 2024. Extract, define, canonicalize: An LLM-based framework for knowl-edge graph construction. In Proceedings of the 2024 Conference on Empirical Methods in Natural Lan-guage Processing , pages 9820–9836. Changpeng Zhao, Dongfang Han, Zicheng Zuo, and Turdi Tohti. 2025. KGDB-DDI: Knowledge graph-based drug background data fusion model for drug-drug interaction prediction. Artificial Intelligence in Medicine , 168:103225. Shuzhi Zhao, Guangyan Dai, Jingting Li, Xiaoxia Zhu, Xiyan Huang, Yongxue Li, Mingdan Tan, Lan Wang, Peng Fang, Xi Chen, Nan Yan, and Hanjun Liu. 2024. An interpretable model based on graph learning for diagnosis of Parkinson’s disease with voice-related EEG. npj Digit. Med. , 7:3. Peng Zhou, Wei Shi, Jun Tian, Zhenyu Qi, Bingchen Li, Hongwei Hao, and Bo Xu. 2016. Attention-based bidirectional long short-term memory networks for relation classification. In Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics (Volume 2: Short Papers) , pages 207– 212. Zhiheng Zhou, Ruizhang Huang, Xiaomei Huang, Yang Hu, Yanping Chen, Shengda Yang, and Yongbin Qin. 2025. Bridging context and knowledge graph: A semantic-enhanced framework for conversational rec-ommendation systems. Knowledge-Based Systems ,330:114737. 
+
+A Extended Related Work 
+
+With recent advances in KGs and LLMs, they have been widely applied across diverse domains (Cui et al., 2025). In intelligent manufacturing, Fan et al. (2025) proposed a synergistic mechanism between KGs and LLMs to support adaptive skill enhancement in manufacturing scenarios. In rec-ommendation systems, several studies have con-sidered enhancing model performance by incorpo-rating KGs. For example, Xie et al. (2025) and Zhou et al. (2025) used graph learning and con-textual KGs to improve the recommendation ca-pabilities and conversational interactions of rec-ommender systems. Furthermore, in fault diag-nosis, Miao et al. (2025) employed a KG-based retrieval-augmented generation (RAG) approach to improve the accuracy and interpretability of fault diagnosis for high-speed trains. Similarly, Shen et al. (2025) leveraged KGs to trace causal infer-ence paths, providing interpretable fault analysis. To address the challenges of insufficient fault toler-ance and limited generalization ability that LLMs face in real-world settings, Gao et al. (2026) pro-posed a knowledge graph and LLM collaborative framework, termed KG-LLM, which enables ac-curate, interpretable, and traceable industrial fault diagnosis under noisy, multi-source heterogeneous input conditions. Building on this, Fan et al. (2026) presented AirfoilAgent, an LLM-based multi-agent collaborative framework for airfoil aerodynamic optimization. This framework deeply integrates the complete optimization pipeline with aerodynamic domain expertise, facilitating intelligent task plan-ning and knowledge-guided decision-making. In addition, Chen et al. (2025c) proposed AgentAD, a multi-agent LLM-based framework that can au-tomatically generate efficient algorithms for earth observation satellite scheduling. It directly trans-lates natural language problem descriptions into executable algorithm code, substantially lowering the barrier to manual algorithm design. Their application is particularly significant in the medical domain. Deng et al. (2025) proposed the MedKA framework, which integrates KGs into the fine-tuning process of medical LLMs to enhance the reliability and accuracy of medical AI systems. Song et al. (2025) constructed a facial phenotypic KG to improve the ability of LLMs to answer ques-tions related to rare genetic diseases. Zhao et al. (2024) utilized graph learning techniques to en-hance the interpretability of models for Parkinson’s disease diagnosis. Zhao et al. (2025) integrated KGs with drug background data to improve the accuracy of drug-drug interaction predictions. 
+
+B Analysis of Core Entity Ranking 
+
+The subgraph path expansion count for each core entity is determined by a weighted aggregation of the three metrics in Section 3.1, with weights 
+
+α1, α 2, α 3 assigned according to their respective importance. The characteristics of core entity weights are summarized in Tables 4 and 5. Based on these results, the weight assignment rationale can be broadly derived as follows. First, the ranking results for core entities generated by the LLM are largely consistent with those based on positional information in most cases (for instance, on the CMeIE dataset, the proportion of identical 11 Metric Same Score Rate (%) CDR ADE CMeIE Pediatrics                              
+
+> Sce llm 1.01 42.40 35.37 1.20
+> Sce pos 1.21 43.00 35.47 1.20
+> Sce fre 10.08 95.80 71.54 41.40
+> Table 4: Characteristics of core entity weights. The “Same Score Rate” is defined as the proportion of in-stances where all core entities within a given set receive identical scores from a particular metric, in which case that metric effectively loses its discriminative power.
+> Measure CDR ADE CMeIE Pediatrics Same Sort 52.42 79.00 90.48 60.40 LLM Var. 2.02 4.79 2.77 1.74 Pos. Var. 1.18 10.10 3.30 2.35
+> Table 5: Statistics of LLM and Position evaluation re-sults. The “Same Sort” refers to the percentage of iden-tical rankings between the core entity sets produced by the LLM and those derived from positional scores; the ”LLM Var.” and “Pos. Var.” denote the variance of the respective scores when the ranking results are inconsis-tent (i.e., when the two rankings do not match).
+
+rankings reaches 90.48%). In terms of variance across multiple ranking rounds, the former con-sistently exhibits higher stability. To ensure the reliability of the core entity ranking obtained in each run, we assign a relatively high weight to se-mantic saliency ( α1 = 0 .45 ); meanwhile, a lower weight is allocated to the position score ( α3 = 0 .2)to mitigate the potential large fluctuations it may introduce. Second, a higher frequency of core en-tity occurrence in the text generally indicates a broader distribution across multiple sentences, sug-gesting potential associations with more semantic relations. However, in real-world medical texts, the majority of core entities appear only once (for example, on the ADE dataset, cases where core entities share identical frequency account for as high as 95.80%). To maintain a stable positive gain in the final ranking outcome even when frequency values fluctuate, we assign the frequency weight as the second-highest ( α2 = 0 .35 ). 
+
+C Algorithms 
+
+Algorithms 1–3 detail the procedures for subgraph construction, progressive three-stage evaluation, and knowledge fusion in the CoMeL framework, respectively. 
+
+D Pediatrics Dataset Construction 
+
+Pediatrics is constructed based on two cate-gories of medical literature: (1) pediatric clinical guidelines, primarily selected from clinical prac-tice guidelines issued by the Pediatrics Branch of the Chinese Medical Association, covering sub-specialties such as respiratory, digestive, neurologi-cal, and hematological pediatrics; and (2) pediatric diagnostic and treatment standards, mainly derived from the standard diagnostic and therapeutic pro-tocols for common pediatric diseases published by the National Health Commission. In the text preprocessing phase, the documents are hierarchically and structurally segmented using third-level headings as the minimum segmentation unit. It is worth noting that the segmentation pro-cess does not simply truncate the text sequentially, but rather dynamically combines segments based on the semantic associations among heading levels. Specifically, if independent textual content exists between a first-level and a second-level heading, the two are merged into a single semantic unit; if not, the combination proceeds downwards until the specific content under the third-level heading is reached. This hierarchical segmentation strategy offers two advantages: on the one hand, it effec-tively controls the length of input text to fit the context window constraints of large language mod-els; on the other hand, it preserves the hierarchical heading structure, thereby maintaining the gran-ularity of information in the original text to the greatest extent possible. In the knowledge extraction stage, we design CoT prompting instructions that require the model to complete the following subtasks step by step: (1) identify all pediatric medical entities in the text, covering 13 predefined entity types, including dis-eases, symptoms, examinations, drugs, and treat-ment modalities; (2) determine whether predefined relations exist between entity pairs, with a total of 16 relation types (e.g., “treats”, “diagnoses”, “com-plicates”, etc.); and (3) output all resulting triples in the format of (head entity, relation, tail entity), with JSON structural constraints imposed to ensure output format compliance. For each text block, the LLM is invoked via API calls independently with the temperature parameter set to 0.1 to reduce gen-eration randomness, thereby obtaining the initial set of triples. To ensure data quality, we employ a manual post-processing mechanism to refine the automati-12 Algorithm 1 Subgraph Construction 
+
+Input: Original text T , schema S, max expansion count RN max 
+
+Output: Subgraph G
+
+1: Initialize the subgraph G ← ∅ 
+
+2: Preprocess T via hierarchical segmentation 3: Extract the set of core entities C ← { c1, . . . , c n} using LLM structured prompting 4: Smax ← 0
+
+5: for each ci ∈ C do 
+
+6: Compute RN ce (i) according to Eq. (6) 7: Update Smax ← max( Smax , S ce final (i)) 
+
+8: end for 
+
+9: for each ci ∈ C do 
+
+10: EP LLM ← LLM (T, ⌈RN ce (i)⌉, S)
+
+11: EP EM ← EM (T, ⌊RN ce (i)⌋, S)
+
+12: EP ce (i) ← EP LLM ∪ EP EM 
+
+13: for each rj ∈ EP ce (i) do 
+
+14: Q ← GenerateQuestion (ci, r j )
+
+15: Tails ← LLM (Q, T )
+
+16: for each t in Tails do 
+
+17: G ← G ∪ { (ci, r j , t )}
+
+18: end for 
+
+19: end for 
+
+20: end for 
+
+21: return G
+
+Algorithm 2 Three-Stage Evaluation 
+
+Input: Candidate triples Tri cand , original text T , schema S
+
+Output: Verified triples Tri verified 
+
+1: Tri disamb ← ∅ ▷ Stage 1: Ambiguous Relation Disambiguation 2: for each entity pair (h, t ) ∈ Tri cand do 
+
+3: if there exists any conflicting relation Rconflict ⊆ S for (h, t ) then 
+
+4: r∗ ← LLM reasoning (T, h, t, R conflict )
+
+5: Add (h, r ∗, t ) to Tri disamb 
+
+6: else 
+
+7: Retain the original triples for (h, t )
+
+8: end if 
+
+9: end for 
+
+10: Tri sem ← ∅ ▷ Stage 2: Semantic Consistency Validation 11: for each triple (h, r, o ) ∈ Tri disamb do 
+
+12: if LLM validate (T, GenerateStatement (h, r, o )) = True then 
+
+13: Add (h, r, o ) to Tri sem 
+
+14: end if 
+
+15: end for 
+
+16: Tri verified ← ∅ ▷ Stage 3: Entity Type Verification 17: for each triple (h, r, o ) ∈ Tri sem do 
+
+18: (type h, type o) ← S .expected_types (r)
+
+19: ˆtype h ← LLM infer_type (T, h )
+
+20: ˆtype o ← LLM infer_type (T, o )
+
+21: if ( ˆtype h = type h) ∧ ( ˆtype o = type o) then 
+
+22: Add (h, r, o ) to Tri verified 
+
+23: end if 
+
+24: end for 
+
+25: return Tri verified 
+
+cally extracted results. The refinement is conducted jointly by two master’s-level researchers with in-terdisciplinary backgrounds in pediatrics and com-puter science. The specific workflow is as follows: • Deletion Phase: Each triple extracted by the LLM is reviewed on a case-by-case basis. If any entity in the triple does not appear in the original text, or if the relation expression is clearly inconsistent with the original seman-tic context (e.g., mislabeling “prevention” as “treatment”), the triple is directly removed. • Supplementation Phase: The original text block is re-examined in its entirety to identify valid triples missed by the LLM, which are then supplemented in a unified format. • Disagreement Resolution: In cases where the two reviewers disagree on the validity of 13 Algorithm 3 Knowledge Fusion                                                                                           
+
+> Input: Entity set E, medical lexicon D, original text T
+> Output: Fused knowledge graph G
+> 1: Initialize the set of synonym sets S← ∅
+> 2: for each e∈Edo
+> 3: synonyms ←Retrieve (e, D )
+> 4: S. add (e∪ { s∈E|s∈synonyms })
+> 5: end for
+> 6: for each si∈Sdo
+> 7: f req ←CountOccurrences (si, T )
+> 8: cand ← { e∈si|f req (e) = max e′∈sif req (e′)}
+> 9: if |cand |>1then
+> 10: rep i←LLM.select (cand )
+> 11: else
+> 12: Select the one with the largest occurrences in cand as rep i
+> 13: end if
+> 14: end for
+> 15: V← { EM.embed (rep i)| ∀ si∈S}
+> 16: C←Cluster ({rep i}, V )
+> 17: for each cluster cj∈Cdo
+> 18: if LLM.validate (cj) = synonymous then
+> 19: canonical ←SelectRepresentative (cj)
+> 20: MapAll (cj, canonical )
+> 21: end if
+> 22: end for
+> 23: Rebuild the graph Gafter fusion 24: return G
+
+a particular triple, the original literature is re-consulted, and a discussion is conducted. To ensure annotation accuracy, the triple is retained only when consensus is reached; oth-erwise, it is discarded. The detailed statistics of the Pediatrics dataset are illustrated in Figure 4. The dataset comprises a total of 3,461 triples. At the entity level, 13 entity types are identified, among which “Disease” ex-hibits the highest frequency (3,826 occurrences), followed by “Symptom” (940) and “Examination Method” (377). The remaining entity types (e.g., “Pathogen", “Drug”, “Anatomical Site”) range from 1 to 355 occurrences, collectively displaying a long-tail distribution. At the relation level, 16 rela-tion types are involved, with “Clinical Manifesta-tion” (940 triples), “Examination Method” (377), and “Therapeutic Drug” (355) constituting the pre-dominant relations, while the counts of the other relation types range from 1 to 298. 
+
+E Evaluation Metrics 
+
+We evaluate each method’s performance from the following four dimensions: • Exact Match (EM): A generated triple is con-sidered correct only if it exactly matches the annotated triple in content and entity types; in any other case, it is marked as incorrect. • Partial Match (PM): A generated triple is deemed correct if its relation type exactly matches the annotated triple, its entities con-tain those in the factual triple, and all en-tity types remain consistent; otherwise, it is marked as incorrect. • Similar Match (SM): The cosine similarity between the generated and annotated triples is computed using an embedding model. A gen-erated triple is considered correct if its cosine similarity to any annotated triple is above a threshold τ .• Mean Value (Mean): The average of the three evaluation metrics (EM, PM, SM) is cal-culated to mitigate potential biases from any single evaluation dimension. Within each evaluation dimension, we use preci-sion (P), recall (R), and F1-score (F1) as metrics to assess all methods. Precision represents the propor-tion of true positive examples among all samples predicted as positive by the model and is calculated as Precision = T P T P + F P , (7) where T P denotes true positives (i.e., samples that are positive and correctly predicted as positive), and F P denotes false positives (i.e., samples that are negative but incorrectly predicted as positive). 14 Figure 4: Statistics of relation and entity distributions in the Pediatrics dataset.                                                                    
+
+> Method CMeIE Pediatrics CDR ADE
+> 0.95 0.96 0.97 0.95 0.96 0.97 0.95 0.96 0.97 0.95 0.96 0.97
+> ChatIE 39.73 37.06 34.41 57.12 53.93 49.90 71.96 63.39 51.05 82.99 78.78 74.21 EDC 26.15 24.35 22.62 39.75 37.33 34.82 73.54 67.04 58.13 91.77 89.05 85.96 CodeKG 30.93 28.79 26.40 39.37 36.51 33.30 65.36 55.13 41.43 82.86 75.66 68.27 CoMeL 43.23 40.70 38.23 72.60 70.84 69.20 82.72 73.52 59.66 90.20 88.17 84.73
+> Table 6: F1-scores for similar match with different thresholds τ= 0 .95 ,0.96 ,0.97 .
+
+Recall measures the proportion of actual positive examples that are correctly identified by the model and is calculated as Recall = T P T P + F N , (8) where F N denotes false negatives (i.e., samples that are positive but are incorrectly predicted as negative). F1-Score represents the harmonic mean of precision and recall and is calculated as F1-Score = 2 × Precision × Recall Precision + Recall . (9) For a similar match, to evaluate the impact of dif-ferent thresholds on the results, we set the threshold 
+
+τ to 0.95, 0.96, and 0.97, respectively, and the re-sults are presented in Table 6. Although the choice of threshold directly affects the specific scores, the relative performance ranking among different meth-ods remains generally consistent. This indicates that the variation of the threshold essentially re-flects the stringency of the evaluation criterion: a higher threshold may incorrectly reject semanti-cally correct triples whose surface forms do not exactly match the standard triples, whereas a lower threshold may erroneously accept semantically in-correct triples. To strike a balance between these two extremes, we compared the evaluation out-comes, supplemented by manual verification, and set τ = 0 .96 by default. 
+
+F Model Configuration 
+
+The temperature was set to 0. This parameter gov-erns the stochasticity of model-generated text, with higher values (range: [0,2)) increasing output di-versity and lower values promoting determinism. A temperature of 0 was selected to minimize ran-domness in knowledge extraction. The Top_p value was set to 0.8. As an alternative diversity control mechanism via nucleus sampling (range: (0,1.0]), higher top_p values broaden lexical variation. Fol-lowing official recommendations to avoid adjusting both diversity parameters concurrently, top_p re-mained unmodified, given our explicit temperature setting. The Top_k value was set to 50. This pa-rameter constrains the candidate token pool during generation, limiting random selection to the top 50 highest-probability tokens per step. Larger top_k values enhance output variability, while smaller val-ues increase predictability. The Max_tokens was set to 2048. While this parameter does not inher-ently affect generation quality, it terminates the output when the specified token limit is reached, potentially truncating responses. This threshold accommodates the extended textual outputs typical of knowledge extraction tasks. 
+
+G Efficiency Analysis 
+
+To evaluate the efficiency of each method, we com-pared the token consumption and runtime (mea-15 Method Input Output Total API Calls ChatIE 149,973 21,003 170,976 1,617 EDC 894,940 146,924 1,041,864 2,001 CodeKG 230,278 51,166 281,444 1,000 CoMeL 1,448,903 449,067 1,897,970 11,518 
+
+> Table 7: Token consumption (including both input and output, as well as total) and API calls of different meth-ods on the ADE dataset.
+
+sured by the number of API calls rather than ac-tual elapsed time, to avoid interference from ex-ternal factors such as network latency and infer-ence queue congestion). We conducted the exper-iments on the ADE dataset. It should be noted that, although the absolute token consumption and runtime of each method may vary across different datasets, the relative cost ratios among methods re-main largely consistent. The results are presented in Table 7. CoMeL does not exhibit advantages in terms of token consumption or time cost. This rela-tively high overhead is mainly attributable to our three-stage evaluation mechanism, which progres-sively verifies the correctness of each triple to max-imize the accuracy of knowledge extraction; yet, it inevitably incurs substantial overhead. Therefore, how to further improve the knowledge extraction performance of CoMeL while effectively reducing its overhead constitutes an important direction for future work. 
+
+H Case Study 
+
+In this section, we present a detailed example of knowledge extraction using CoMeL, organized into four steps. First, core entities are identified from medical texts by instructing an LLM, followed by determining the number of subgraph expansion paths for each entity via importance evaluation and ranking, as illustrated in Figure 5. Second, for each core entity, the LLM retrieves specific subgraph expansion paths by querying predefined schemas based on the medical text (embedding model-based retrieval operates analogously), as demonstrated in Figure 6. Third, the LLM generates fill-in-the-blank style questions corresponding to each core entity and its subgraph path. It then answers these questions using the provided medical text to ac-quire tail entity nodes for the subgraph paths, as shown in Figure 7. Fourth, the subgraphs obtained in the preceding steps are validated, with erroneous triples (paths) eliminated, as depicted in Figure 8. 16 Medical Text: The onset age of hereditary pancreatitis is usually between 5 and 10 years old. Late complications include diabetes, arterial thrombosis and pancreatic cancer. In the late stage of pancreatic cancer, jaundice, weight loss, abdominal pain and other symptoms similar to hereditary pancreatitis will appear. 
+
+Instruction: [medical text]. You are [character], please carefully read the medical text above, and then extract the most core [disease category] entities from the medical text, can only extract a maximum of [2]. Requirements: 1. Sort the extracted entities in descending order of importance; 2. Each entity extracted must come from the provided medical text; 3. The output format is ['Disease Entity 1', 'Disease Entity 2']. 
+
+Output: ['hereditary pancreatitis', 'pancreatic cancer'] After evaluating the importance of the entity, we obtain the following results: ['hereditary pancreatitis':3, 'pancreatic cancer':1] The predefined importance evaluation metrics ranks the identified core entities Figure 5: Extracting core entities from medical text. Output: ['complication', 'age of onset', 'clinical manifestation'] 
+
+Instruction: [medical text]. Relationship list: [pre-defined relationship schema]. You are [character], please carefully read the medical text and relationship list above, and then answer the question: Using [hereditary pancreatitis] as the subject entity of RDF triplets, which relationships in the above relationship table are most likely to be included in the medical text? Requirement: Output the [3] most likely relationships in the format of ['relationship 1 ', 'relationship 2',...] 
+
+Pre-defined relationship schema 
+
+• complication • drug treatment • age of onset • clinical manifestation • differential diagnosis 
+
+Figure 6: Searching subgraph expansion paths from predefined schema using LLMs and embedding models. Instruction: You are [character], please ask a question. I hope the answer to your question can effectively supplement the triplet ['subject': 'hereditary pancreatitis', 'predicate': 'complication', 'object': ' ']. The content of the subject must be the subject, and the content of the predicate must be the focus of the question. 
+
+Output: What are the complications of hereditary pancreatitis? 
+
+Instruction: [medical text]. You are [character]. Please carefully read the medical text above and answer the following question: [question]. Requirement: 1. The answer must come from the provided medical text; 2. Only output answers, while ensuring that each answer is a single entity that does not require any additional information; 3. The output format is ['Answer 1', 'Answer 2']; 4. If there is no correct answer, output []. 
+
+Output: ['diabetes', 'arterial thrombosis', 'pancreatic cancer'] 
+
+Notice: The remaining extension relationships and subgraphs corresponding to the core entities are also implemented according to the above method. 
+
+Figure 7: Constructing questions and exploring tail entity nodes. 
+
+17 Instruction: [medical text]. You are [character], please carefully read the medical text above, and then determine which triplet in the following triplet list best fits the meaning of the medical text. Finally, only need to output the most correct triplet. Triple List: [{'subject ': 'hereditary pancreatitis, 'predicate': 'complication', 'object': 'diabetes'}, {'subject ': 'hereditary pancreatitis', 'predicate': 'clinical manifestation', 'object': 'diabetes'}] 
+
+Output: ['subject': 'hereditary pancreatitis', 'predicate': 'complication', 'object': 'diabetes'] 
+
+Instruction: [medical text]. You are a [character], please carefully read the medical text above, and then use your medical knowledge to make certain inferences to determine whether the following triplet fully conforms to the facts in the medical text. Please first provide the judgment result (whether it meets or does not meet), and then briefly explain the reasons for your judgment. Triple: [{'subject': 'hereditary pancreatitis', 'predicate': 'complication', 'object': 'diabetes'}] 
+
+Output: meets...... //Continue with follow-up evaluation 
+
+or does not meet...... //Delete the current semantically incorrect triplet 
+
+Instruction: [medical text]. Definition of [Disease]: [Specific entity type definition], you are [character]. Please carefully read the medical text above and the definition of [Disease], and then combine your medical knowledge to determine whether [hereditary pancreatitis] belongs to the [Disease] type entity. Just need to output yes or no. 
+
+Output: yes. //Continue to use the same method to determine the type of the object entity. If yes is still output, keep the current triplet. Otherwise, delete it. 
+
+or no. //Delete triplets with mismatched entity types Figure 8: Verifying the correctness of subgraph results through three-stage evaluation. 
+
+18

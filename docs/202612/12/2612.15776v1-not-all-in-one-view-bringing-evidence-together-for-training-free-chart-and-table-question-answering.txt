@@ -1,0 +1,5998 @@
+Not All in One View: Bringing Evidence Together for Training-Free Chart and
+Table Question Answering
+Abrar Zahin Raihan∗
+Bangladesh University of
+Engineering and Technology
+raihanzahin95@gmail.com
+Aurchi Chowdhury∗
+Bangladesh University of
+Engineering and Technology
+aurchichowdhury07@gmail.com
+Nazia Tasnim
+Boston University
+nimzia@bu.edu
+Shared input
+grad-att
+map M
+Q: “For the subplot at row
+1 and column 2, what is the
+label of the x-axis?”
+(a) ViCrop shared-map control: one selected window
+One window around
+the peak of M
+magnifies the left
+subplot and reads
+its y-label l3(x)
+(b) CR1R: complementary component-wise crops
+Component-wise selection
+and refinement
+includes the
+requested
+x-label
+l2(x)
+VLM
+l3(x) ✗
+l2(x) ✓
+Figure 1. The same grounding map, different visual evidence. Given the same image, question, and median-rectified grad-att map, the
+ViCrop shared-map control scores candidate windows directly and selects one crop. CR1R instead separates visually supported responses
+into components, refines each component, and selects complementary crops. Here, the single window magnifies the wrong subplot’s label,
+while CR1R brings the requested label into view and enables the correct answer.
+Abstract
+Multimodal large language models struggle to read fine-
+grained evidence in charts and tables under constrained
+visual-token budgets. Training-free cropping can improve
+evidence access, but a single window must balance cov-
+erage of separated evidence against the detail needed to
+read it. We propose Component-wise Rank-1 Refinement
+(CR1R), which separates visually supported grounding re-
+sponses into connected components and selects comple-
+mentary crops without updating model parameters. CR1R
+adjusts the importance scores within each region to fa-
+vor consistent row and column patterns, while leaving lo-
+cations with zero scores unchanged. Experiments across
+ten chart and table benchmarks and four frozen backbones
+show downstream gains, with up to a 4.86-percentage-point
+improvement in table macro accuracy over the entropy-
+gradient grounding baseline, alongside better evidence
+alignment in all ten evaluated backbone-map pairings. Fur-
+*Equal contribution.
+ther results show that these views can complement extracted
+text and higher global resolution, with benefits extending
+beyond chart and table QA. Together, these findings estab-
+lish a practical way to improve access to chart and table
+evidence and highlight evidence organization as a useful
+direction for training-free multimodal inference.
+1. Introduction
+Multimodal Large Language Models (MLLMs) perform
+well on general visual question answering, yet struggle
+when answers depend on small visual details [48]. Charts
+and tables make this challenge even more prominent. An
+answer may require matching a chart mark to a distant
+tick label or a table value to its header. Under constrained
+visual-token budgets, downscaling can make these small but
+essential details difficult to read.
+Inference-time
+approaches
+improve
+evidence
+access
+through native-resolution processing, tiling [1, 26], visual
+search [43], or model-guided cropping [48]. However, esti-
+1
+arXiv:2612.15776v1  [cs.CV]  9 Dec 2026
+
+
+mating a grounding map and converting it into informative
+views are different problems. Diffuse responses, isolated
+peaks, and disconnected support can yield ineffective crops
+even when the map contains useful localization cues. A
+single window may fail to magnify separated evidence,
+while additional windows can introduce redundancy. The
+challenge is therefore not simply where to look, but how to
+organize grounded responses into useful visual inputs.
+In this work, we propose Component-wise Rank-1 Refine-
+ment (CR1R), a training-free procedure that improves how
+grounding maps are converted into visual evidence. Rather
+than treating the map as a window-scoring surface alone,
+CR1R decomposes its visually supported responses into
+connected components and refines each through a geomet-
+ric blend with its leading rank-1 approximation. This intro-
+duces a row-column structural prior while preserving zero-
+valued support. The refined components guide crop selec-
+tion and overlap filtering, producing complementary views
+alongside the global image without parameter updates or
+external parsers. Our evaluation shows that CR1R’s utility
+extends beyond its original grounding signal and backbone.
+Applied to attention and entropy-gradient maps, it improves
+evidence alignment across all evaluated backbone-map pair-
+ings and yields downstream accuracy gains in multiple set-
+tings, including over an existing multi-region grounding
+approach. Resolution and runtime analyses further show
+where structural refinement complements higher-resolution
+inputs and offers a favorable accuracy-cost trade-off against
+iterative visual search.
+Together, these findings position
+map-to-crop processing as a distinct design dimension in
+training-free visual understanding, demonstrating that im-
+proving evidence access need not require a new grounding
+objective or additional model training. Our contributions
+are, therefore, threefold:
+1. Complementary evidence selection.
+We introduce
+CR1R, a training-free procedure that separates impor-
+tance maps into connected regions, refines their spatial
+patterns, and selects complementary crops rather than
+fitting all evidence into a single window.
+2. Effectiveness across settings.
+Evaluation on ten
+chart and table benchmarks with four frozen back-
+bones demonstrates accuracy gains with attention- and
+entropy-gradient maps.
+Additional experiments show
+that CR1R can complement extracted text and offers
+benefits beyond chart and table QA.
+3. Evidence alignment and trade-offs. CR1R improves
+alignment with annotated evidence in all ten evaluated
+backbone–map pairings. Component ablations, resolu-
+tion controls, and runtime comparisons clarify which de-
+sign choices contribute to its gains and when targeted
+views offer favorable accuracy–cost trade-offs.
+2. Related Work
+Post-hoc Interventions Training-free evidence acquisition
+uses a frozen model’s own signals to determine where
+to look. Building on gradient-based localization methods
+such as Grad-CAM [37], ViCrop derives an importance
+map from attention and selects a window for closer inspec-
+tion [48]. FOCUS obtains localization cues from KV-cache
+representations [51], while HAVC combines attention-head
+selection with spatial entropy and gradient sensitivity [44].
+These methods differ primarily in how they estimate vi-
+sual importance. Another line treats evidence acquisition
+as a sequence of decisions rather than a single selection.
+V*/SEAL combines region search with visual memory [43];
+ZoomEye traverses an image hierarchy using regional con-
+fidence [38]; and DyFo explores externally proposed re-
+gions through Monte Carlo Tree Search [23]. Coarse-to-
+fine approaches such as TextCoT and Zoom-Refine instead
+prompt the model to localize and re-read relevant con-
+tent [28, 46]. For charts, ChartAgent delegates visual sub-
+tasks to specialized tools [19]. CR1R addresses a different
+stage of this process: given an existing grounding signal, it
+organizes and structurally refines the spatial responses be-
+fore converting them into crops.
+Train-time Adaptations Evidence access can also be im-
+proved through model design and domain-specific adap-
+tation.
+Tiled and native-resolution encoders preserve vi-
+sual detail at the input stage [1, 26]. To represent the re-
+lationships within documents and tables, LayoutLMv3 in-
+corporates text geometry [16], TableFormer models row-
+column relations [45], and DELTA recovers physical and
+logical structure [35]. These approaches make layout and
+structure explicit rather than relying on visual appearance
+alone. Domain-specific supervision offers a complemen-
+tary route.
+MMTab, ChartVerse, and CoReTab develop
+instruction-tuning or reasoning data for table and chart un-
+derstanding [27, 33, 50], while Chart-RL and DiSCO use re-
+inforcement learning or structure-aware alignment [2, 52].
+Related systems target reliable numerical extraction or in-
+troduce auxiliary signals and tools [5, 15, 21]. Rather than
+changing model representations through training or requir-
+ing structured extraction, CR1R changes which visual re-
+gions are presented to a frozen backbone.
+Low-rank Factorization for Localization Our structural
+refinement draws motivation from foundational work on
+factorization in visual understanding. Non-negative matrix
+factorization yields parts-based representations [22], while
+related methods have used factorization to separate salient
+structure or localize semantic regions [9, 39]. Although de-
+veloped for different tasks, these works motivate using low-
+dimensional structure to organize visual responses. Eigen-
+CAM [3] follows a related principle by extracting principal
+components of learned features for visual explanation, with
+subsequent extensions to semantic segmentation [8]. CR1R
+2
+
+
+1 Importance map M for (I, q)
+image I
+q: “How many consecutive races did Webb win?”
+grad-att map: diffuse, with an attention floor
+2 Rectify and gate
+˜
+R = [M −med M]+ ⊙Γ
+suppress diffuse and low-detail responses
+3 Components
+smooth, Otsu, 8-connected: C1, C2;
+top k=2 by mass si (s1 > s2)
+4 Rank-1 refinement of C1
+u1
+v1
+observed S
+P = σ1u1v⊤
+1
+Sα
+SVD
+·
+1−α
+α
+zeros of S
+stay zero
+5 Windows and crops
+c1
+c2
+one window per component,
+IoU-deduplicated
+Answer from [I, c1, c2, . . . , cm, q]
+[
+q
+]
+I
+c1
+c2
+VLM
+“3” ✓
+Figure 2. The CR1R pipeline. (1) Extract a question-conditioned importance map. (2) Rectify and gate responses to suppress the diffuse
+background and low-detail regions. (3) Separate coherent components to guide crops toward spatially distinct regions. (4) Blend each
+component with its rank-1 approximation, introducing a row-column prior while preserving zero-valued responses for 0 < α < 1. (5)
+Select windows and filter overlaps to reduce redundant views. Stages 2–5 require no additional model calls; the retained crops provide
+magnified detail alongside the global image for final answering.
+adapts this motivation to question-conditioned evidence se-
+lection. Rather than factorizing a feature representation, it
+refines the spatial importance map within each retained con-
+nected component. A non-negative best rank-1 approxima-
+tion is available from the leading singular triplet [4, 11]; ge-
+ometrically blending it with observed responses introduces
+a row-column prior while preserving zero-valued support.
+The resulting map guides crop selection rather than serving
+only as a visual explanation.
+3. Component-wise Rank-1 Refinement
+Given
+an
+image
+I,
+a
+question
+q,
+and
+a
+frozen
+MLLM fθ, CR1R selects complementary crops c1, . . . , cm
+for answering alongside the global image,
+yielding
+fθ([I, c1, . . . , cm, q]).
+The procedure starts from a
+question-conditioned importance map M ∈RH×W , whose
+cells assign importance scores to corresponding image re-
+gions on the visual-token grid.
+As illustrated in Fig. 2,
+CR1R rectifies and gates this map, separates connected
+components, refines each with a rank-1 structural prior, and
+selects crop windows before filtering overlaps. Only map
+extraction and final answering involve the MLLM; all inter-
+vening steps operate on the spatial grid. We use gradient-
+weighted attention by default and also evaluate relative-
+attention and entropy-gradient maps.
+3.1. Importance Map
+We adopt ViCrop’s gradient-weighted attention map [48].
+We weight attention to image tokens by the positive gradi-
+ents of the predicted first token’s log-probability, then aver-
+age across heads and reshape the result into M ∈RH×W .
+Computing M requires one forward and one backward pass
+without ground-truth answers. We omit answer-format in-
+structions so that the final question token occupies the at-
+tention read-out position.
+Standard ViCrop converts the importance map into a single
+crop using a multi-scale sliding window and local contrast
+score [48]. We reuse this selection rule for each component
+after refinement. A single window must balance coverage
+against detail. Enlarging it can capture spatially separated
+evidence, but leaves less resolution for each region when the
+crop is re-encoded. CR1R instead assigns windows to sep-
+arate components, allowing each region to receive a closer
+view.
+3.2. Rectify and Gate
+The raw importance map can exhibit diffuse responses and
+spurious peaks [48], as illustrated in stage 1 of Fig. 2.
+We first suppress its background response by subtracting
+the median and clipping negative values, R = [M −
+median(M)]+, where [·]+ denotes element-wise clipping at
+zero. This retains responses above the map’s median while
+setting the remaining cells to zero.
+We then apply an image-derived visual-support gate to re-
+duce responses over low-detail regions. Let E ∈RH×W
+≥0
+denote local high-frequency image energy pooled onto the
+visual-token grid. We construct a binary ink mask Γ[y, x] =
+⊮{E[y, x] > Qτ(E)} and obtain the gated map ˜︁R = R⊙Γ,
+where Qτ(E) is the quantile computed over all grid cells
+and ⊙denotes element-wise multiplication. The gate fa-
+vors regions containing high-frequency structure, such as
+3
+
+
+text, chart marks, and table rules, rather than treating every
+residual map response as visually supported. It is enabled
+in the default configuration but can be disabled by setting
+Γ ≡1, since meaningful evidence, such as an empty cell or
+a missing bar, need not contain visible ink. We compute E
+with the high-pass filter of ViCrop [48], the median-filtered
+magnitude of the image minus its Gaussian blur, and set
+τ = 0.55, which keeps the top 45% of cells.
+3.3. Connected-Component Decomposition
+Next we organize the gated map ˜︁R into spatially coherent
+candidate regions. Connected components allow these re-
+gions to follow irregular response patterns, rather than im-
+posing a fixed window shape at this stage. For charts and
+tables, such patterns may extend along a bar, a row, or a
+group of neighboring cells.
+To reduce sensitivity to cell-level fluctuations, we iden-
+tify component boundaries from the smoothed map Rσ =
+gσ ∗˜︁R, where gσ is a Gaussian kernel. We estimate an
+Otsu threshold [34] from the values of Rσ at locations
+where ˜︁R > 0, then group the thresholded cells using 8-
+connectivity [36].
+Smoothing is used only to determine
+component boundaries: we rank the resulting components
+using their accumulated mass on the unsmoothed map,
+si =
+∑︂
+(y,x)∈Ci
+˜︁R[y, x].
+(1)
+This score accounts for both response magnitude and spatial
+extent, rather than relying on the strongest cell alone. We
+discard components below a minimum area and retain the
+top k components by si for refinement.
+3.4. Rank-1 Refinement
+Component decomposition separates candidate regions, but
+their internal responses may remain uneven or noisy. We
+therefore refine each component using a separable structural
+prior motivated by the row–column organization common
+in charts and tables [16, 35, 45]. This prior combines a row
+profile and a column profile to represent the component’s
+dominant response pattern.
+For each retained component Ci, we mask the gated map
+and restrict it to the component’s bounding box Bi, ob-
+taining Si = ( ˜︁R ⊙⊮Ci)|Bi. Masking excludes neighbor-
+ing components that fall within the same bounding box.
+We then compute Pi = σi,1ui,1v⊤
+i,1, the leading singu-
+lar term and best rank-1 approximation of Si in Frobenius
+norm [10, 12, 32]. Because Si is nonnegative, its leading
+singular vectors can be chosen so that Pi is also nonnega-
+tive. The rank-1 approximation alone may assign positive
+responses to gaps within an irregular component. To re-
+tain the observed response support, we combine Si and Pi
+through a geometric blend:
+Si,α = S⊙α
+i
+⊙P ⊙(1−α)
+i
+,
+0 < α < 1,
+(2)
+where ⊙and superscript ⊙β denote element-wise multi-
+plication and exponentiation, respectively. We define the
+endpoints separately as Si,0 = Pi and Si,1 = Si.
+For
+0 < α < 1, any cell with zero observed response re-
+mains zero, preventing the structural prior from expanding
+the map’s nonzero support. Thus, α balances the observed
+responses against the separable prior; we use α = 0.5 by
+default.
+3.5. Multi-crop Prompting
+We embed each refined map Si,α into a full-size zero can-
+vas at its bounding box Bi, then apply the window-selection
+rule from Sec. 3.1 to obtain one candidate crop per com-
+ponent. To suppress redundant views, we process candi-
+date windows in descending order of the component score
+si defined in Eq. (1), rejecting any whose intersection over
+union with an accepted window exceeds a fixed threshold.
+This yields an input-dependent set of m ≤k crops; if no
+component survives, we select a single window from R.
+The model then answers from [I, c1, . . . , cm, q], with crops
+ordered by component score. The global image preserves
+access to context, while the crops provide additional high-
+resolution views of candidate evidence.
+4. Experimental Setup
+Datasets and Tasks.
+We evaluate on ten public bench-
+marks covering single-panel and multi-subplot charts, flat
+tables, and hierarchical headers. The four chart benchmarks
+are ChartQA [29], ChartQAPro [30], CharXiv [42], and
+RefChartQA [40]. The six table benchmarks are FinTab-
+NetQA and VWTQ from TableVQA-Bench [20], HiTab [7],
+AIT-QA [18], InfoTabS [14], and TabFact [6]. RefChartQA
+also annotates evidence boxes, which we use for the local-
+ization study on its 11,690 test questions, and its valida-
+tion split selects the read-out layer. To test transfer beyond
+charts and tables, we also evaluate on MME-RealWorld-
+Lite [49] (1,919 questions, five real-world domains).
+Models and Comparisons.
+We evaluate four frozen
+MLLMs, Qwen2.5-VL-3B and -7B [1], InternVL3.5-
+8B [41], and LLaVA-1.5-7B [25].
+Comparisons include
+global-image-only inference (No crop), ViCrop [48] with
+relative (rel-att) and gradient-weighted (grad-att) attention,
+EGG [13], ZoomEye [38], and FOCUS [51]. To isolate
+crop construction, the ViCrop shared-map control and Vi-
+Crop top-2 select one or two windows from the median-
+rectified grad-att map R. CR1R starts from the same map,
+then applies visual-support gating, component decomposi-
+tion, and rank-1 blending before selecting crops. In addi-
+tion, CR1R on rel-att and entropy-gradient maps tests com-
+patibility with alternative grounding signals.
+To distinguish targeted views from additional visual tokens,
+an approximately matched-token control encodes the global
+image alone with about as many tokens as CR1R’s global
+4
+
+
+Qwen2.5-VL-3B [1]
+Qwen2.5-VL-7B [1]
+InternVL3.5-8B [41]
+LLaVA-1.5-7B [25]
+Method
+Charts
+Tables
+Charts
+Tables
+Charts
+Tables
+Charts
+Tables
+No crop (global only)
+56.61
+31.04
+57.89
+32.58
+53.32
+52.13
+20.20
+16.79
+No crop, approx. matched tokens
+59.31
+32.88
+59.85
+33.66
+56.70
+58.80
+–
+–
+ViCrop rel-att [48]
+56.62
+32.89
+56.67
+32.82
+57.65
+60.50
+21.72
+17.36
+ViCrop grad-att [48]
+57.16
+32.93
+57.03
+33.07
+58.10
+61.28
+21.82
+17.48
+EGG [13]
+58.83
+34.34
+57.60
+36.68
+57.63
+59.82
+21.76
+17.13
+ZoomEye [38]
+55.87
+33.73
+54.70
+32.00
+55.59
+56.81
+19.86
+16.71
+FOCUS [51]
+54.43
+33.44
+53.10
+31.22
+54.33
+55.92
+18.25
+16.02
+ViCrop (shared-map) [48]
+56.73
+32.82
+55.76
+32.44
+56.08
+57.38
+20.96
+17.33
+ViCrop top-2 (shared map) [48]
+57.05
+34.13
+55.85
+34.51
+58.64
+63.90
+20.60
+17.40
+CR1R (grad-att)
+60.33
+35.46
+60.58
+36.97
+57.12
+61.40
+22.48
+17.98
+CR1R (rel-att)
+60.27
+35.39
+57.02
+34.54
+58.30
+62.25
+21.58
+17.70
+CR1R (EGG)
+60.65
+35.72
+58.26
+36.98
+58.53
+64.68
+21.07
+17.56
+Table 1. Accuracy across backbones and grounding signals. Scores are unweighted macro accuracy (%) over four chart and six table
+benchmarks. CR1R (grad-att) is our default configuration; CR1R (rel-att) and CR1R (EGG) use relative-attention and entropy-gradient
+maps, respectively. ViCrop (shared-map) selects one window from the same median-rectified grad-att map used by default CR1R. The
+upper block reports global-image controls and existing methods; the lower block reports shared-map controls and CR1R variants. Default
+CR1R improves over global-only inference in all eight backbone-domain settings, while the alternative maps demonstrate its applicability
+beyond the default grounding signal. Best scores are bold. Dashes mark inapplicable controls (Sec. 4)
+image and crops combined. We raise Qwen’s per-image cap
+or match InternVL’s number of 256-token tiles; LLaVA’s
+fixed 576-token encoding precludes this control (dashes in
+Tab. 1). We also evaluate Qwen2.5-VL-3B at a 1024-token
+per-image cap to test whether crops remain useful at higher
+global resolution (Tab. 5), with achieved token counts re-
+ported in Tabs. 3 and 5.
+Inference Protocol. We use greedy decoding with a max-
+imum of 32 new tokens during inference. For crop-based
+methods, we provide the global image, selected crops, and
+question in a single answer prompt. We resize images to at
+most 1100 pixels on the long side and encode each image
+or crop with at most 256 visual tokens (576 on LLaVA-1.5),
+unless otherwise stated. CR1R uses k = 2, α = 0.5, and
+σ = 1 across benchmarks and backbones, except in abla-
+tions. We fix the attention layer before testing, following Vi-
+Crop’s published choice for Qwen2.5-VL-3B and LLaVA-
+1.5-7B. For the other backbones, we select the layer with the
+highest rel-att attention ratio on 1,000 held-out RefChartQA
+validation questions.
+Metrics.
+We evaluate using relaxed accuracy [29]
+for ChartQA, ChartQAPro, and RefChartQA; normal-
+ized match for CharXiv, FinTabNetQA, and VWTQ;
+MMTab answer matching [50] for HiTab and AIT-QA; and
+verification-label match for InfoTabS and TabFact. Macro
+accuracy weights chart or table benchmarks equally, visual-
+token counts include images in the answer prompt, and run-
+time includes grounding, crop processing, and answering.
+5. Results
+5.1. Downstream Answering Performance
+Across all four backbones, default CR1R improves chart
+and table macro accuracy over global-only inference
+(Tab. 1), with table gains exceeding four percentage points
+on both Qwen backbones and reaching 9.27 points on
+InternVL3.5-8B. It also outperforms expanded-global con-
+trols with approximately matched token budgets. Using the
+same grounding map, CR1R exceeds single-window selec-
+tion in all eight backbone-domain settings and top-2 selec-
+tion in six, supporting the value of component-wise process-
+ing beyond simply adding windows. It further surpasses the
+evaluated ZoomEye and FOCUS configurations across all
+backbones and both domains.
+These benefits extend to different grounding signals. CR1R
+on relative-attention and entropy-gradient maps improves
+over the corresponding ViCrop and EGG configurations in
+fourteen of sixteen comparisons. On InternVL3.5-8B ta-
+bles, the entropy-gradient configuration gains 4.86 percent-
+age points over EGG, an approximately 8% relative im-
+provement. This supports CR1R as a reusable map-to-crop
+procedure; the EGG comparison evaluates retrieval config-
+urations rather than rank-1 blending alone.
+We also examine CR1R alongside text-based approaches on
+both Qwen backbones, using ChartQA and ChartQAPro for
+charts and all six table benchmarks. Text-only baselines an-
+swer without images from either EasyOCR [17] output or
+a Markdown transcription generated by the same backbone
+in a separate call. Within these experiments, CR1R exceeds
+OCR-only macro accuracy by 27–32 percentage points on
+charts and 10–12 on tables, and self-transcription by 9.5–
+5
+
+
+Attention ratio
+Pointing hit (%)
+Backbone
+Map
+Raw
+Refined
+Raw
+Refined
+Qwen2.5-VL-3B [1]
+Grad-att
+1.06
+1.25
+6.27
+10.31
+Rel-att
+1.86
+3.53
+26.03
+31.14
+Entropy-grad
+1.55
+3.92
+15.46
+22.44
+Qwen2.5-VL-7B [1]
+Grad-att
+1.14
+2.29
+8.13
+14.59
+Rel-att
+4.59
+8.57
+39.32
+52.95
+Entropy-grad
+1.65
+4.51
+19.80
+25.87
+InternVL3.5-8B [41]
+Grad-att
+1.09
+1.54
+5.32
+9.68
+Rel-att
+4.06
+9.64
+40.06
+53.64
+Entropy-grad
+1.56
+4.04
+14.53
+23.93
+LLaVA-1.5-7B [25]
+Grad-att
+1.46
+2.85
+5.24
+10.56
+Table 2. Alignment with annotated evidence on the 11,690 Re-
+fChartQA questions. Raw denotes the input map; Refined is the
+element-wise maximum of CR1R’s refined component maps. At-
+tention ratio measures evidence-region mass relative to equally
+sized box placements; pointing hit measures how often the map
+maximum falls inside an evidence box. CR1R improves both met-
+rics in all ten backbone–map pairings.
+17.4 points on charts and 11–14 points on tables. Adding
+CR1R crops to DePlot-generated [24] text and the global
+image yields the highest chart macro accuracy among the
+DePlot-based configurations in each run, supporting the
+complementary value of targeted views and extracted text.
+To examine whether these benefits extend beyond chart
+and table QA, we evaluate CR1R on MME-RealWorld-
+Lite [49]. Across its five domains, CR1R improves macro
+accuracy over global-only inference by 2.9, 4.2, and 6.1
+percentage points on Qwen2.5-VL-3B, Qwen2.5-VL-7B,
+and InternVL3.5-8B, respectively. The gains extend to au-
+tonomous driving, monitoring, and remote sensing, sug-
+gesting that component-wise evidence selection remains
+useful beyond structured documents. Full domain-level re-
+sults appear in the supplementary material.
+5.2. Alignment with Annotated Evidence
+Beyond answer accuracy, we examine whether CR1R’s pro-
+cessed importance maps align more closely with the ev-
+idence boxes annotated in RefChartQA [40].
+We com-
+pare the input maps with the combined refined component
+maps on all 11,690 test questions using two complemen-
+tary metrics (Tab. 2): attention ratio [48] measures map
+mass within evidence boxes relative to equally sized re-
+gions elsewhere, while pointing hit, the pointing-game cri-
+terion [47], measures how often the maximum-response cell
+falls inside an evidence box. CR1R improves both met-
+rics in all ten evaluated backbone-map pairings, strength-
+ening both evidence concentration and peak placement.
+On InternVL3.5-8B, processing relative-attention maps in-
+creases attention ratio to approximately 2.4 times its origi-
+nal value and raises pointing hit by 13.58 percentage points.
+For entropy-gradient maps, attention ratio increases to more
+than 2.5 times its original value on each of the three evalu-
+ated backbones. These consistent improvements show that
+CR1R not only accepts different grounding signals but also
+improves their alignment with annotated evidence, provid-
+ing direct localization evidence alongside the downstream
+accuracy gains in Sec. 5.1.
+5.3. Accuracy–Cost Trade-offs
+CR1R’s accuracy gains require modest additional latency
+over shared-map single-window selection: 0.04–0.09 sec-
+onds per question across the Qwen and InternVL settings
+(Tab. 3). Against iterative grounding, attention-based CR1R
+configurations offer stronger accuracy at lower cost. Default
+CR1R exceeds EGG in both domains on both Qwen back-
+bones while reducing latency by approximately 40–50%.
+On InternVL3.5-8B, CR1R with relative attention likewise
+improves both domain averages while reducing chart and
+table latency by approximately 53% and 41%.
+Entropy-gradient maps offer another useful operating point.
+On InternVL tables, CR1R gains 4.86 percentage points
+over EGG with only 0.06 additional seconds per question
+and approximately 11% fewer final-answer visual tokens.
+Across all Qwen and InternVL settings, this configuration
+improves accuracy while using fewer final-answer visual to-
+kens than EGG.
+On LLaVA-1.5-7B, default CR1R achieves the highest chart
+and table macro accuracy among the evaluated methods
+while taking approximately 73–84% less time than Zoom-
+Eye and FOCUS. Although those systems use fewer final-
+answer visual tokens, their additional search operations in-
+crease end-to-end latency.
+Together, these comparisons
+demonstrate favorable accuracy–cost trade-offs across all
+four backbones and show why token counts and runtime
+should be considered jointly.
+5.4. Evidence Selection in Practice
+The examples in Fig. 3 show how crop selection changes
+the detail available to the answering model. Overlays de-
+pict ViCrop’s raw gradient-weighted attention map [48] and
+CR1R’s refined component maps (Sec. 3.4). Both methods
+retain the global image but magnify different regions.
+In the VWTQ example [20], finding the largest attendance
+in 2007 requires matching dates with attendance figures in
+another column. ViCrop magnifies the dates but excludes
+the attendance values, whereas CR1R selects separate crops
+covering both columns. The model then answers correctly
+with 18,690 rather than 15,300. This illustrates the value of
+component-wise selection when answering requires reading
+separated evidence together.
+In the CharXiv example [42], the question asks whether
+the plotted curves intersect. ViCrop selects a low-content
+corner, while CR1R magnifies the intersection, changing
+6
+
+
+Qwen2.5-VL-3B [1]
+Qwen2.5-VL-7B [1]
+InternVL3.5-8B [41]
+LLaVA-1.5-7B [25]
+Method
+Acc.
+Time
+Tok.
+Acc.
+Time
+Tok.
+Acc.
+Time
+Tok.
+Acc.
+Time
+Tok.
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+(C/T)
+No crop (global only)
+56.6/31.0 0.14/0.46 240/232 57.9/32.6 0.19/0.53 240/232 53.3/52.1 0.18/0.53 256/256 20.2/16.8 0.13/0.22
+576/576
+ViCrop rel-att [48]
+56.6/32.9 0.64/0.94 314/303 56.7/32.8 0.69/1.01 316/302 57.7/60.5 0.64/1.01 512/512 21.7/17.4 0.69/0.79 1152/1152
+EGG [13]
+58.8/34.3 1.27/1.62 398/369 57.6/36.7 1.29/1.66 401/387 57.6/59.8 1.46/1.83 757/755 21.8/17.1 2.49/2.98 1724/1728
+ZoomEye [38]
+55.9/33.7 4.60/4.20 240/232 54.7/32.0 4.65/4.25 240/232 55.6/56.8 4.70/4.30 256/256 19.9/16.7 4.72/4.10
+576/576
+FOCUS [51]
+54.4/33.4 2.85/3.30 240/232 53.1/31.2 2.90/3.35 240/232 54.3/55.9 2.95/3.40 256/256 18.3/16.0 2.88/3.17
+576/576
+ViCrop (shared-map) [48] 56.7/32.8 0.58/0.87 319/297 55.8/32.4 0.62/0.94 314/301 56.1/57.4 0.61/0.97 512/512 21.0/17.3 0.66/0.75 1152/1152
+CR1R (grad-att)
+60.3/35.5 0.63/0.94 352/335 60.6/37.0 0.66/0.99 357/336 57.1/61.4 0.67/1.06 696/681 22.5/18.0 0.75/0.86 1594/1609
+CR1R (rel-att)
+60.3/35.4 0.69/1.00 350/344 57.0/34.5 0.73/1.07 338/326 58.3/62.3 0.69/1.08 586/605 21.6/17.7 0.77/0.87 1340/1400
+CR1R (EGG)
+60.7/35.7 1.29/1.67 363/350 58.3/37.0 1.32/1.72 360/349 58.5/64.7 1.49/1.89 683/674 21.1/17.6 2.30/2.75 1565/1585
+Table 3. Accuracy–cost trade-offs across four backbones. Each cell reports Charts / Tables: dataset-macro accuracy (%), mean end-to-end
+seconds per question, and mean visual tokens in the final answer prompt (rounded). Timing includes all grounding, search, crop processing,
+and answer generation on an RTX 6000, with each method charged as if run alone. On every backbone, at least one CR1R configuration
+exceeds EGG in accuracy at lower latency, and on LLaVA, CR1R is both more accurate and much faster than search. Best accuracy per
+backbone and domain is bold.
+ViCrop: one window on the raw map M
+CR1R: one window per refined component
+(a) Table QA, VWTQ: “What is the largest number of people to attend a game in 2007?”
+Ground truth: 18,690
+map M, one window
+crop
+15300 ✗
+answer
+components, one window each
+crops
+C1
+C2
+18,690 ✓
+answer
+(b) Chart QA, CharXiv: “For the current plot, do any lines intersect?”
+Ground truth: Yes
+map M, one window
+crop
+No ✗
+answer
+components, one window each
+crops
+C1
+C2
+Yes ✓
+answer
+Figure 3. Evidence selection in practice. Overlays show the maps used for crop selection. (a) VWTQ [20]: CR1R (right) magnifies both
+date and attendance regions, whereas ViCrop’s (left) window covers the dates, leaving attendance values outside the crop. (b) CharXiv [42]:
+CR1R (right) selects the curve-intersection region rather than a low-content corner. Both methods retain the global image. CR1R selects
+complementary table views and an informative chart crop, producing the correct answer in each example.
+the answer from an incorrect “No” to the correct “Yes.”
+This behavior is consistent with the motivation for visual-
+support gating (Sec. 3.2), although the example reflects
+the complete pipeline rather than isolating one stage. To-
+gether, these cases illustrate the practical benefits underly-
+ing Secs. 5.1 and 5.2: magnifying complementary regions
+and making relevant detail easier to inspect.
+6. Ablations and Analysis
+In this section, we examine what drives CR1R’s gains and
+whether they persist at higher global resolution.
+Decomposition, Refinement, and Crop Count.
+On a
+7
+
+
+Qwen-3B [1]
+Qwen-7B [1]
+Setting
+k
+α
+Charts Tables Charts Tables
+No crop
+–
+–
+68.9
+31.3
+69.4
+26.6
+ViCrop shared-map control 1
+–
+68.8
+33.1
+66.7
+29.7
+No refinement
+1
+1
+68.8
+33.0
+67.1
+30.3
+Rank-1 blend
+1 0.5
+70.8
+37.1
+66.9
+30.1
+No refinement
+2
+1
+69.7
+34.6
+67.1
+31.8
+Rank-1 only
+2
+0
+69.3
+34.0
+67.3
+32.1
+Rank-1 blend
+3 0.5
+72.5
+38.6
+67.8
+32.1
+CR1R (default)
+2 0.5
+72.9
+38.2
+71.9
+33.3
+Table 4. Decomposition, refinement, and crop count. Macro
+accuracy (%), equally averaged over ChartQA, CharXiv, and Re-
+fChartQA (Charts), and VWTQ and HiTab (Tables). Cropping
+variants share the same grad-att map; k limits component count
+and α controls blending (Eq. (2)).
+Component-wise blending
+achieves the best averages in all settings. Column bests are bold;
+per-dataset results are in the supplement.
+five-benchmark ablation suite, Tab. 4 examines component
+decomposition, rank-1 refinement, and crop count using
+the same grad-att map. We vary the maximum component
+count k and blend weight α in Eq. (2), where α = 1 retains
+the observed component and α = 0 uses only its rank-1
+approximation.
+• Decomposition alone already helps. Two unrefined com-
+ponents improve chart and table macro accuracy over
+the single-window control on both backbones, allowing
+a second view to reach evidence outside the first window.
+• On Qwen2.5-VL-3B, blending raises chart accuracy from
+69.7% to 72.9% and table accuracy from 34.6% to 38.2%.
+The rank-1 approximation alone performs similarly to un-
+refined components, suggesting that its value lies in guid-
+ing observed responses rather than replacing them.
+• With blending enabled, a second component improves
+both domain averages on both backbones. A third slightly
+improves the Qwen2.5-VL-3B table average but lowers
+the others, motivating k = 2 as our default rather than
+assuming that more views are always better.
+Input Resolution and Visual-Token Allocation. Table 5
+tests whether a larger token budget makes crops redundant,
+using global-image controls given approximately as many
+tokens as CR1R. At 256 tokens, these controls improve ta-
+ble accuracy by 1.08-1.84 points, whereas CR1R improves
+it by 4.39-4.42, suggesting that where visual tokens are
+placed matters as well as how many there are. Raising the
+cap to 1024 improves every method and narrows CR1R’s
+lead, yet CR1R still exceeds global-only inference on charts
+(62.25 vs. 61.70) and tables (38.30 vs. 36.06).
+Targeted
+crops therefore complement higher global resolution.
+Processing-Stage Ablations. We examine each processing
+stage by replacing or removing it while holding the remain-
+ing settings fixed on Qwen2.5-VL-3B. Full results, crop
+statistics, and available paired comparisons using exact Mc-
+Charts
+Tables
+Method
+Acc.
+Tokens
+Acc.
+Tokens
+Qwen2.5-VL-3B [1], 256 tokens per image
+No crop (global only)
+56.61
+239.54
+31.04
+231.65
+No crop, approx. matched tokens
+59.31
+331.92
+32.88
+307.73
+ViCrop shared-map control [48]
+56.73
+319.08
+32.82
+296.71
+CR1R
+60.33
+352.08
+35.46
+335.31
+Qwen2.5-VL-3B [1], 1024 tokens per image
+No crop (global only)
+61.70
+631.40
+36.06
+586.14
+No crop, approx. matched tokens
+61.87
+639.39
+36.27
+593.52
+ViCrop shared-map control [48]
+61.65
+712.32
+38.01
+650.77
+CR1R
+62.25
+752.72
+38.30
+688.31
+Qwen2.5-VL-7B [1], 256 tokens per image
+No crop (global only)
+57.89
+239.54
+32.58
+231.65
+No crop, approx. matched tokens
+59.85
+336.31
+33.66
+308.02
+ViCrop shared-map control [48]
+55.76
+314.03
+32.44
+301.15
+CR1R
+60.58
+356.69
+36.97
+335.72
+Table 5.
+Input resolution and visual-token allocation on
+Qwen2.5-VL-3B (256 and 1024 tokens per image) and Qwen2.5-
+VL-7B (256 tokens per image). Macro accuracy (%) and mean
+visual tokens in the final answer prompt. The expanded global im-
+age is given, per question, approximately as many visual tokens as
+CR1R uses in total. Best accuracy per block in bold.
+Nemar tests [31] appear in the supplementary material.
+• Disabling the ink gate lowers RefChartQA accuracy by
+1.96 percentage points while increasing cropped image
+area from 21.79% to 24.40%, supporting its role in se-
+lecting more focused views.
+• Without smoothing (σ = 0), mean crops drop from 1.67
+to 1.11 on RefChartQA, while accuracy falls by 2.38
+points on CharXiv and 3.47 on VWTQ.
+• Replacing Otsu thresholding with a mean threshold low-
+ers VWTQ accuracy by 2.80 points, whereas changing
+the connectivity rule has comparatively little effect.
+Together, these findings support the stages as a coherent
+preparation for refinement and cropping, rather than estab-
+lishing every default as individually optimal.
+7. Discussion and Conclusion
+CR1R shows that improving visual understanding involves
+not only locating relevant evidence, but also organizing
+it into views the model can use effectively. By combin-
+ing component-wise crop selection with a rank-1 structural
+prior, it improves evidence alignment and downstream an-
+swering across multiple backbones and grounding signals
+without retraining or external parsers. It can complement
+extracted text and higher-resolution inputs rather than re-
+place them, while favorable accuracy–cost trade-offs offer
+a practical alternative to more expensive visual search. Al-
+though our main focus is chart and table QA, the broader-
+domain results suggest that this approach may also bene-
+fit other visually demanding tasks.
+Its effectiveness still
+8
+
+
+depends on the input grounding map and how well the
+structural prior fits the evidence; relevant regions can re-
+main overlooked, and irregular layouts may require dif-
+ferent treatment. These limitations motivate adaptive crop
+budgets, more flexible structural priors, and closer study of
+how selected evidence contributes to correct answers. More
+broadly, this work identifies crop construction as a useful
+direction for multimodal inference and shows the value of
+helping existing models see their inputs more effectively.
+References
+[1] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun
+Tang, Humen Zhong, Yuanzhi Zhu, Mingkun Yang, Zhao-
+hai Li, Jianqiang Wan, Pengfei Wang, Wei Ding, Zheren
+Fu, Yiheng Xu, Jiabo Ye, Xi Zhang, Tianbao Xie, Zesen
+Cheng, Hang Zhang, Zhibo Yang, Haiyang Xu, and Jun-
+yang Lin.
+Qwen2.5-VL technical report.
+arXiv preprint
+arXiv:2502.13923, 2025. 1, 2, 4, 5, 6, 7, 8
+[2] Yunfei Bai, Amit Dhanda, and Shekhar Jain. Chart-RL: Pol-
+icy optimization reinforcement learning for enhanced visual
+reasoning in chart question answering with vision language
+models. arXiv preprint arXiv:2604.03157, 2026. 2
+[3] Mohammed Bany Muhammad and Mohammed Yeasin.
+Eigen-CAM: Visual explanations for deep convolutional
+neural networks. SN Computer Science, 2(1):47, 2021. 2
+[4] Michael Biggs, Ali Ghodsi, and Stephen Vavasis. Nonnega-
+tive matrix factorization via rank-one downdate. In Int. Conf.
+Mach. Learn., pages 64–71, 2008. 3
+[5] Jinyue Chen, Lingyu Kong, Haoran Wei, Chenglong Liu,
+Zheng Ge, Liang Zhao, Jianjian Sun, Chunrui Han, and Xi-
+angyu Zhang. OneChart: Purify the chart structural extrac-
+tion via one auxiliary token. In ACM Int. Conf. Multimedia,
+pages 147–155, 2024. 2
+[6] Wenhu Chen, Hongmin Wang, Jianshu Chen, Yunkai Zhang,
+Hong Wang, Shiyang Li, Xiyou Zhou, and William Yang
+Wang. TabFact: A large-scale dataset for table-based fact
+verification. In ICLR, 2020. 4
+[7] Zhoujun Cheng, Haoyu Dong, Zhiruo Wang, Ran Jia, Ji-
+aqi Guo, Yan Gao, Shi Han, Jian-Guang Lou, and Dong-
+mei Zhang. HiTab: A hierarchical table dataset for question
+answering and natural language generation. In Proc. Annu.
+Meet. Assoc. Comput. Linguist., pages 1094–1110, 2022. 4
+[8] Ching-Ting Chung and Josh Jia-Ching Ying.
+Seg-Eigen-
+CAM: Eigen-value-based visual explanations for semantic
+segmentation models. Applied Sciences, 15(13):7562, 2025.
+2
+[9] Edo Collins, Radhakrishna Achanta, and Sabine S¨usstrunk.
+Deep feature factorization for concept discovery. In ECCV,
+pages 352–368, 2018. 2
+[10] Carl Eckart and Gale Young. The approximation of one ma-
+trix by another of lower rank. Psychometrika, 1(3):211–218,
+1936. 4
+[11] Nicolas Gillis. Nonnegative Matrix Factorization. SIAM,
+Philadelphia, PA, 2020. 3
+[12] Gene H. Golub and Charles F. Van Loan. Matrix Computa-
+tions. Johns Hopkins University Press, Baltimore, MD, 4th
+edition, 2013. 4
+[13] Marcel Gr¨opl, Jaewoo Jung, Seungryong Kim, Marc Polle-
+feys, and Sunghwan Hong.
+Entropy-gradient grounding:
+Training-free evidence retrieval in vision-language models.
+In ECCV, pages 564–580, 2026. 4, 5, 7
+[14] Vivek Gupta, Maitrey Mehta, Pegah Nokhiz, and Vivek
+Srikumar.
+INFOTABS: Inference on tables as semi-
+structured data. In Proc. Annu. Meet. Assoc. Comput. Lin-
+guist., pages 2309–2324, 2020. 4
+[15] Yuchen He, Peizhi Ying, Liqi Cheng, Kuilin Peng, Yuan
+Tian, Dazhen Deng, and Yingcai Wu. Making multimodal
+LLMs reliable chart data extractors: A benchmark and train-
+ing framework. In Proc. CHI Conf. Human Factors Comput.
+Syst., pages 1–18, 2026. 2
+[16] Yupan Huang, Tengchao Lv, Lei Cui, Yutong Lu, and Furu
+Wei. LayoutLMv3: Pre-training for document AI with uni-
+fied text and image masking. In ACM Int. Conf. Multimedia,
+pages 4083–4091, 2022. 2, 4
+[17] JaidedAI.
+EasyOCR: Ready-to-use OCR with 80+ sup-
+ported languages. https://github.com/JaidedAI/
+EasyOCR, 2024. Version 1.7.2. 5
+[18] Yannis Katsis, Saneem Chemmengath, Vishwajeet Kumar,
+Samarth Bharadwaj, Mustafa Canim, Michael Glass, Al-
+fio Gliozzo, Feifei Pan, Jaydeep Sen, Karthik Sankara-
+narayanan, and Soumen Chakrabarti. AIT-QA: Question an-
+swering dataset over complex tables in the airline industry.
+In Proc. Conf. North Am. Chapter Assoc. Comput. Linguist.:
+Industry Track, pages 305–314, 2022. 4
+[19] Rachneet Kaur, Nishan Srishankar, Zhen Zeng, and Sumi-
+tra Ganesh. ChartAgent: A multimodal agent for visually
+grounded reasoning in complex chart question answering. In
+Proc. Annu. Meet. Assoc. Comput. Linguist., pages 18488–
+18555, 2026. 2
+[20] Yoonsik
+Kim,
+Moonbin
+Yim,
+and
+Ka
+Yeon
+Song.
+TableVQA-Bench: A visual question answering benchmark
+on multiple table domains. arXiv preprint arXiv:2404.19205,
+2024. 4, 6, 7
+[21] Tung Sum Thomas Kwok, Xinyu Wang, Xiaofeng Lin, Peng
+Lu, Chunhe Wang, Changlun Li, Hanwei Wu, Nan Tang,
+Elisa Kreiss, and Guang Cheng. TABQAWORLD: Optimiz-
+ing multimodal reasoning for multi-turn table question an-
+swering. arXiv preprint arXiv:2604.03393, 2026. 2
+[22] Daniel D. Lee and H. Sebastian Seung. Learning the parts
+of objects by non-negative matrix factorization. Nature, 401
+(6755):788–791, 1999. 2
+[23] Geng Li, Jinglin Xu, Yunzhen Zhao, and Yuxin Peng. DyFo:
+A training-free dynamic focus visual search for enhancing
+LMMs in fine-grained visual understanding. In CVPR, pages
+9098–9108, 2025. 2
+[24] Fangyu Liu, Julian Eisenschlos, Francesco Piccinno, Syrine
+Krichene, Chenxi Pang, Kenton Lee, Mandar Joshi, Wenhu
+Chen, Nigel Collier, and Yasemin Altun.
+DePlot: One-
+shot visual language reasoning by plot-to-table translation.
+In Findings Assoc. Comput. Linguist.: ACL 2023, pages
+10381–10399, 2023. 6
+9
+
+
+[25] Haotian Liu, Chunyuan Li, Yuheng Li, and Yong Jae Lee.
+Improved baselines with visual instruction tuning. In CVPR,
+pages 26296–26306, 2024. 4, 5, 6, 7
+[26] Haotian Liu, Chunyuan Li, Yuheng Li, Bo Li, Yuanhan
+Zhang, Sheng Shen, and Yong Jae Lee. LLaVA-NeXT: Im-
+proved reasoning, OCR, and world knowledge.
+https:
+//llava- vl.github.io/blog/2024- 01- 30-
+llava-next/, 2024. 1, 2
+[27] Zheng Liu, Honglin Lin, Xiaoyang Wang, Xin Gao, Yu Li,
+Mengzhang Cai, Yun Zhu, Zhanping Zhong, Qizhi Pei, Zhu-
+oshi Pan, Xiaoran Shang, Conghui He, Bin Cui, Wentao
+Zhang, and Lijun Wu.
+ChartVerse: Scaling chart reason-
+ing via reliable programmatic synthesis from scratch.
+In
+Proc. Annu. Meet. Assoc. Comput. Linguist., pages 7551–
+7577, 2026. 2
+[28] Bozhi Luan, Hao Feng, Hong Chen, Yonghui Wang, Wen-
+gang Zhou, and Houqiang Li.
+TextCoT: Zoom-in for en-
+hanced multimodal text-rich image understanding.
+ACM
+Transactions on Multimedia Computing, Communications,
+and Applications, 22(4):1–19, 2026. 2
+[29] Ahmed Masry, Do Xuan Long, Jia Qing Tan, Shafiq Joty,
+and Enamul Hoque. ChartQA: A benchmark for question
+answering about charts with visual and logical reasoning. In
+Findings of the Association for Computational Linguistics:
+ACL 2022, pages 2263–2279, 2022. 4, 5
+[30] Ahmed Masry, Mohammed Saidul Islam, Mahir Ahmed,
+Aayush Bajaj, Firoz Kabir, Aaryaman Kartha, Md Tah-
+mid Rahman Laskar, Mizanur Rahman, Shadikur Rah-
+man, Mehrad Shahmohammadi, Megh Thakkar, Md Rizwan
+Parvez, Enamul Hoque, and Shafiq Joty. ChartQAPro: A
+more diverse and challenging benchmark for chart question
+answering. In Findings of the Association for Computational
+Linguistics: ACL 2025, pages 19123–19151, 2025. 4
+[31] Quinn McNemar. Note on the sampling error of the differ-
+ence between correlated proportions or percentages.
+Psy-
+chometrika, 12(2):153–157, 1947. 8
+[32] Leon Mirsky. Symmetric gauge functions and unitarily in-
+variant norms. Quart. J. Math., 11(1):50–59, 1960. 4
+[33] Van-Quang Nguyen and Takayuki Okatani. CoReTab: Im-
+proving multimodal table understanding with code-driven
+reasoning. In Proc. Conf. Eur. Chapter Assoc. Comput. Lin-
+guist., pages 6498–6523, 2026. 2
+[34] Nobuyuki Otsu. A threshold selection method from gray-
+level histograms. IEEE Trans. Syst. Man Cybern., 9(1):62–
+66, 1979. 4
+[35] Jahanvi Rajput, Dhruv Kudale, Saikiran Kasturi, Utkarsh
+Verma, and Ganesh Ramakrishnan. Tables decoded: DELTA
+for structure, TARQA for understanding. In IEEE/CVF Win-
+ter Conf. Appl. Comput. Vis., pages 2775–2785, 2026. 2, 4
+[36] Azriel Rosenfeld. Connectivity in digital pictures. J. ACM,
+17(1):146–160, 1970. 4
+[37] Ramprasaath R. Selvaraju, Michael Cogswell, Abhishek
+Das, Ramakrishna Vedantam, Devi Parikh, and Dhruv Ba-
+tra. Grad-CAM: Visual explanations from deep networks via
+gradient-based localization. In ICCV, pages 618–626, 2017.
+2
+[38] Haozhan Shen, Kangjia Zhao, Tiancheng Zhao, Ruochen
+Xu, Zilun Zhang, Mingwei Zhu, and Jianwei Yin. ZoomEye:
+Enhancing multimodal LLMs with human-like zooming ca-
+pabilities through tree-based image exploration.
+In Proc.
+Conf. Empir. Methods Nat. Lang. Process., pages 6602–
+6618, 2025. 2, 4, 5, 7
+[39] Xiaohui Shen and Ying Wu. A unified approach to salient ob-
+ject detection via low rank matrix recovery. In CVPR, pages
+853–860, 2012. 2
+[40] Alexander Vogel, Omar Moured, Yufan Chen, Jiaming
+Zhang, and Rainer Stiefelhagen. RefChartQA: Grounding
+visual answer on chart images through instruction tuning. In
+Int. Conf. Document Anal. Recognit., pages 523–537, 2025.
+4, 6
+[41] Weiyun Wang, Zhangwei Gao, Lixin Gu, Hengjun Pu, Long
+Cui, Xingguang Wei, Zhaoyang Liu, Linglin Jing, Shenglong
+Ye, Jie Shao, et al. InternVL3.5: Advancing open-source
+multimodal models in versatility, reasoning, and efficiency.
+arXiv preprint arXiv:2508.18265, 2025. 4, 5, 6, 7
+[42] Zirui Wang, Mengzhou Xia, Luxi He, Howard Chen, Yitao
+Liu, Richard Zhu, Kaiqu Liang, Xindi Wu, Haotian Liu, Sad-
+hika Malladi, Alexis Chevalier, Sanjeev Arora, and Danqi
+Chen. CharXiv: Charting gaps in realistic chart understand-
+ing in multimodal LLMs. In NeurIPS, 2024. 4, 6, 7
+[43] Penghao Wu and Saining Xie. V*: Guided visual search as
+a core mechanism in multimodal LLMs. In CVPR, pages
+13084–13094, 2024. 1, 2
+[44] Junfei Xie, Peng Pan, and Xulong Zhang. Head-aware vi-
+sual cropping: Enhancing fine-grained VQA with attention-
+guided subimage. In ICASSP, pages 12402–12406, 2026. 2
+[45] Jingfeng Yang, Aditya Gupta, Shyam Upadhyay, Luheng He,
+Rahul Goel, and Shachi Paul. TableFormer: Robust trans-
+former modeling for table-text encoding.
+In Proc. Annu.
+Meet. Assoc. Comput. Linguist., pages 528–537, 2022. 2,
+4
+[46] Xuan Yu,
+Dayan Guan,
+and Yanfeng Gu.
+Zoom-
+Refine: Boosting high-resolution multimodal understand-
+ing via localized zoom and self-refinement. arXiv preprint
+arXiv:2506.01663, 2025. 2
+[47] Jianming Zhang, Zhe Lin, Jonathan Brandt, Xiaohui Shen,
+and Stan Sclaroff. Top-down neural attention by excitation
+backprop. In ECCV, pages 543–559, 2016. 6
+[48] Jiarui Zhang, Mahyar Khayatkhoei, Prateek Chhikara, and
+Filip Ilievski. MLLMs know where to look: Training-free
+perception of small visual details with multimodal LLMs. In
+ICLR, pages 68194–68213, 2025. 1, 2, 3, 4, 5, 6, 7, 8
+[49] YiFan Zhang, Huanyu Zhang, Haochen Tian, Chaoyou Fu,
+Shuangqing Zhang, Junfei Wu, Feng Li, Kun Wang, Qing-
+song Wen, Zhang Zhang, Liang Wang, and Rong Jin. MME-
+RealWorld: Could your multimodal LLM challenge high-
+resolution real-world scenarios that are difficult for humans?
+In ICLR, pages 89655–89701, 2025. 4, 6
+[50] Mingyu Zheng, Xinwei Feng, Qingyi Si, Qiaoqiao She,
+Zheng Lin, Wenbin Jiang, and Weiping Wang. Multimodal
+table understanding. In Proc. Annu. Meet. Assoc. Comput.
+Linguist., pages 9102–9124, 2024. 2, 5
+[51] Liangyu Zhong, Fabio Rosenthal, Joachim Sicking, Fabian
+H¨uger, Thorsten Bagdonat, Hanno Gottschalk, and Leo
+Schwinn. FOCUS: Internal MLLM representations for ef-
+10
+
+
+ficient fine-grained visual question answering. In NeurIPS,
+2025. 2, 4, 5, 7
+[52] Yingjie Zhu, Xuefeng Bai, Kehai Chen, Yang Xiang,
+Youcheng Pan, Xiaoqiang Zhou, and Min Zhang. Decou-
+pling skeleton and flesh: Efficient multimodal table reason-
+ing with disentangled alignment and structure-aware guid-
+ance.
+In Int. Conf. Mach. Learn., pages 166720–166739,
+2026. 2
+11
+
+
+Not All in One View: Bringing Evidence Together for Training-Free Chart and
+Table Question Answering
+Supplementary Material
+Table of Contents
+S1
+Importance Map and Region Selection
+13
+S1.1
+Notation
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13
+S1.2
+Gradient-weighted Attention . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13
+S1.3
+Sliding-window Region Selection . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13
+S2
+Stage Details
+13
+S2.1
+Image Energy and Visual-Support Gating . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13
+S2.2
+Otsu Thresholding on Positive Support
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+S3
+Implementation Details
+14
+S3.1
+Hyper-parameters . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+S3.2
+Scoring Rules . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+S3.3
+Inference Settings . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15
+S3.4
+Baseline Implementations and Controls . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15
+S3.5
+Read-out Layer Selection . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16
+S4
+Additional Results
+17
+S4.1
+Full Accuracy and Cost . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+S4.2
+Per-dataset Accuracy . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+S4.3
+Text-first Baselines . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+S4.4
+Beyond Charts and Tables: MME-RealWorld-Lite
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+21
+S4.5
+Decomposition, Refinement, and Crop Count . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+22
+S4.6
+Sensitivity to Processing Choices
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+S5
+Additional Qualitative Examples
+28
+S5.1
+Tables: Evidence Coverage and Crop Placement
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+28
+S5.2
+Charts: Target Subplots and Chart Elements . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+28
+S6
+Error Analysis
+38
+12
+
+
+S1. Importance Map and Region Selection
+This section gives the full definition of the importance map
+and the region-selection rule that Sec. 3.1 of the main paper
+summarizes. Both are taken from ViCrop [26] with the sin-
+gle change noted at the end of Sec. S1.2; we restate them
+here so that the notation used by Sec. 3.2 onwards is fully
+specified.
+S1.1. Notation
+An image I of width WI and height HI pixels is paired
+with a question q. The vision encoder splits I into patches
+and projects groups of adjacent patches into the embed-
+ding space of the language model, giving HW image to-
+kens on an H × W grid. Cell (y, x) of that grid covers
+a known rectangle of the image, of width ∆x = WI/W
+and height ∆y = HI/H. These tokens occupy positions
+o, . . . , o + HW −1 of a sequence of length T, and the
+question follows them, so position T −1 is where the first
+answer token is predicted.
+S1.2. Gradient-weighted Attention
+Let z ∈RD be the logits at position T −1 over a vocabulary
+of size D, and let t⋆= arg maxt zt be the token emitted
+under greedy decoding. The decision score is
+v = log softmax(z)t⋆.
+(S1)
+No ground-truth answer enters Eq. (S1), so it is available at
+inference time. Let A(ℓ) ∈Rnh×T ×T be the post-softmax
+attention of layer ℓwith nh heads. Weighting it by the rec-
+tified gradient of Eq. (S1) gives
+˜A(ℓ) = A(ℓ) ⊙
+[︃∂v
+∂A(ℓ)
+]︃
++
+,
+[w]+ = max(0, w),
+(S2)
+where ⊙is the elementwise product. Attention alone is a
+noisy measure of relevance; the gradient rescales it by its
+effect on the decision, and the rectifier, following Grad-
+CAM [20], discards positions whose attention lowers the
+score of the predicted token. The importance map is the
+row of ˜A(ℓ) at the answer position, restricted to the image
+tokens, averaged over heads and arranged on the grid:
+M[y, x] =
+1
+nh
+nh
+∑︂
+h=1
+˜A(ℓ)
+h, T −1, o+yW +x,
+M ∈RH×W .
+(S3)
+Producing M costs one forward and one backward pass,
+with no second prompt and no external detector. The read-
+out layer ℓis fixed in advance.
+One detail differs from ViCrop [26]. We compute M
+from the question alone, since a trailing answer-format in-
+struction would occupy position T −1 and displace the
+question from it.
+S1.3. Sliding-window Region Selection
+Turning a map into a crop requires a location and a scale.
+Fix a base window size b in pixels and a set of scales P =
+{1, 1.2, . . . , 2}. A window of scale ρ covers
+nρ
+x = ⌊ρb/∆x⌋,
+nρ
+y = ⌊ρb/∆y⌋
+(S4)
+grid cells and slides over the map with unit stride. Writ-
+ing Σρ(i, j) for the importance mass it encloses at position
+(i, j), let Σ⋆
+ρ be its maximum over positions and ¯Σρ the
+mean mass at the window positions adjacent to that max-
+imum. The scale is then chosen by the contrast criterion
+ρ⋆= arg max
+ρ∈P
+Σ⋆
+ρ −¯Σρ
+nρ
+x nρ
+y
+,
+(S5)
+and the crop is the square of side ρ⋆b centered on the win-
+ning window. The numerator measures how far the cho-
+sen window stands out from its neighborhood, and the de-
+nominator converts this to a per-cell quantity so that scales
+are comparable. Small windows score poorly because shift-
+ing them by one cell barely changes their content, and large
+windows score poorly because background dilutes them.
+Well-posedness.
+From Eq. (S4), a window is empty when
+a single grid cell covers more pixels than the base window,
+since nρ
+x or nρ
+y is then zero and the criterion is undefined.
+We enlarge b to max(∆x, ∆y) when this occurs, which hap-
+pens for very large or very elongated source images.
+S2. Stage Details
+We specify the image-derived visual-support gate and the
+thresholding procedure used in Secs. 3.2 and 3.3 of the main
+paper.
+S2.1. Image Energy and Visual-Support Gating
+The visual-support gate suppresses map responses over re-
+gions with low high-frequency image energy. This favors
+visible structure such as text, chart marks, and table rules,
+rather than identifying semantically empty regions.
+Let gs be a Gaussian kernel of width s pixels. We com-
+pute a high-pass residual by subtracting the blurred image
+from the image, take its magnitude across color channels,
+and apply a median filter:
+e = medκ
+(︁⃦⃦
+I −gs ∗I⃦⃦
+2
+)︁
+,
+(S6)
+where ∗denotes convolution and medκ denotes median fil-
+tering with width κ.
+The median filter reduces isolated
+spikes in the residual magnitude. These operations act in
+pixel space and are distinct from importance-map smooth-
+ing in Sec. 3.3, whose width σ is measured in grid cells.
+We use the high-pass filter from the released ViCrop im-
+plementation [26], retaining its default values for s and κ.
+13
+
+
+Pooling e onto the visual-token grid gives per-cell energy ¯e.
+We threshold this energy at its τ-quantile over all grid cells
+and apply the resulting binary mask to the median-rectified
+map R:
+Γ[y, x] = 1
+[︁
+¯e[y, x] > Qτ(¯e)
+]︁
+,
+˜R = R ⊙Γ,
+(S7)
+where ⊙denotes element-wise multiplication. The default
+τ = 0.55 is listed in Tab. S1. The strict inequality retains
+cells above the quantile threshold; ties can reduce the re-
+tained fraction below 45%.
+Quantile thresholding uses relative energy within each
+image rather than a fixed absolute cutoff. However, low
+image energy does not imply irrelevance: an empty table
+cell or a missing bar can itself provide evidence. The gate
+is therefore a visual-support heuristic, not a semantic fore-
+ground detector.
+S2.2. Otsu Thresholding on Positive Support
+Section 3.3 determines component boundaries from the
+Gaussian-smoothed gated map. Otsu’s criterion [17] selects
+a threshold that maximizes the between-class variance:
+t† = arg max
+t
+ω0(t) ω1(t)
+[︁
+µ0(t) −µ1(t)
+]︁2,
+(S8)
+where ωj(t) and µj(t) are the proportion and mean of sam-
+ples assigned to class j ∈{0, 1} by threshold t. For a fixed
+sample set, maximizing between-class variance is equiva-
+lent to minimizing within-class variance, so the threshold is
+selected from the map values rather than specified manually.
+To estimate t†, we sample values from the smoothed map
+only at locations where the unsmoothed gated map is pos-
+itive, { ˜R > 0}. This distinguishes the values used to esti-
+mate the threshold from the support used to sample them.
+Median rectification sets at least half of the original grid
+cells to zero, and gating can increase this fraction. Includ-
+ing these background locations in threshold estimation can
+favor a split between background and positive responses
+rather than separating stronger and weaker responses within
+the retained support. Restricting the samples to { ˜R > 0}
+reduces this influence. The resulting threshold is applied
+to the smoothed map before 8-connected grouping, as de-
+scribed in Sec. 3.3.
+S3. Implementation Details
+S3.1. Hyper-parameters
+Unless otherwise stated, we use the same CR1R processing
+settings across benchmarks and backbones (Tab. S1). These
+defaults were fixed before the processing-stage ablations in
+Sec. 6 of the main paper and were not selected separately
+for each benchmark. The attention read-out layer ℓand base
+crop window size b depend on the backbone (Tab. S2). The
+layer-selection protocol is described in Sec. S3.5.
+Symbol Setting
+Default
+k
+Maximum retained crops
+2
+α
+Blend weight (Eq. (2))
+0.5
+σ
+Map smoothing width (grid cells)
+1
+—
+Min. area of a retained component (cells)
+2
+τIoU
+Max. IoU of a crop with an accepted crop
+0.6
+τ
+Visual-support quantile
+0.55
+ℓ
+Attention read-out layer
+Tab. S2
+b
+Base crop window (pixels)
+Tab. S2
+Table S1.
+Default CR1R settings.
+Processing parameters are
+shared across benchmarks and backbones; ℓand b are backbone-
+specific. The visual-support gate retains cells strictly above the
+τ-quantile of pooled image energy (Eq. (S7)), approximately the
+top 45% at τ = 0.55, with fewer retained when values tie at the
+threshold. The inherited high-pass filter settings are described in
+Sec. S2.1.
+S3.2. Scoring Rules
+Each question receives a binary correctness score, reported
+as 0 or 100. Dataset accuracy is the mean of these scores.
+The matching rules below specify our evaluation rather than
+implying that every benchmark uses the same official eval-
+uator.
+Relaxed accuracy.
+For ChartQA [13], ChartQAPro [14],
+and RefChartQA [22], a numeric prediction is accepted
+within 5% relative tolerance of a numeric reference. The
+evaluator also accepts normalized exact match or contain-
+ment of the normalized reference in the prediction, with
+containment restricted to references of at least two char-
+acters. When multiple reference answers are available, a
+match to any reference is sufficient.
+Normalized match.
+For CharXiv [24], FinTabNetQA,
+and VWTQ [10], we accept normalized exact match, con-
+tainment of the normalized reference in the prediction, or
+numeric equality. For CharXiv, this is an approximation to
+the official GPT-4o-based grading procedure [16]; it does
+not capture all semantically correct paraphrases.
+MMTab answer match.
+For HiTab [3] and AIT-QA [9],
+we use the MMTab matching procedure [28]. The answer
+prompt requests JSON of the form {"answer":
+...}.
+We extract the answer field when present and otherwise
+use the raw generation.
+For a single reference, numeric
+equality, exact match, or containment is sufficient. For a
+multi-answer reference, the predicted set must contain all
+required answers.
+Verification-label match.
+For InfoTabS [6] and Tab-
+Fact [2], we compare verification classes rather than literal
+14
+
+
+label strings. MMTab [28] expresses labels using a vocab-
+ulary of approximately 25 synonyms, such as entailed, up-
+held, and conflicts with, and specifies the applicable label
+words in each item’s prompt. We map both prediction and
+reference to entailed, refuted, or not enough information,
+handling negation such as “not supported” →refuted, and
+compare the resulting classes.
+Aggregation and cost.
+Chart and table macro accuracy
+are unweighted means over the benchmarks in the corre-
+sponding evaluation suite. Visual-token counts include only
+images in the final answer prompt, not intermediate ground-
+ing or search inputs. They sum the global image and crops
+when these are used, or count the selected view alone for
+ZoomEye and FOCUS.
+Runtime is measured in wall-clock seconds per question
+and includes grounding, search where applicable, crop pro-
+cessing, and answer generation. Each method is charged
+for every importance map it requires, even when that map
+is shared with another method during evaluation. Forward-
+pass counts exclude answer generation; generation calls are
+reported separately. Cost statistics are averaged per ques-
+tion unless identified as medians.
+S3.3. Inference Settings
+We use the official Hugging Face releases of all back-
+bones (Tab. S2), without parameter updates, in bfloat16
+with transformers version 4.55.4. Eager attention ex-
+poses the attention matrices required by Eq. (S2). Final an-
+swers use greedy decoding with at most 32 new tokens.
+Backbone
+Input
+size
+Map
+grid
+b
+(px)
+ℓ
+Qwen2.5-VL-3B
+Dynamic
+≤256 cells 224 22
+Qwen2.5-VL-7B
+Dynamic
+≤256 cells 224 22
+InternVL3.5-8B
+448 × 448
+16 × 16
+448 24
+LLaVA-1.5-7B
+336 × 336
+24 × 24
+336 14
+Table S2. Default input and map settings for Qwen2.5-VL [1], In-
+ternVL3.5 [23], and LLaVA-1.5 [12]. Qwen uses dynamic resolu-
+tion capped at 256 visual tokens per image; InternVL and LLaVA
+use 256 and 576 tokens, respectively. The map grid is the visual-
+token grid, b is the base window size for crop selection (Sec. S1.3),
+and ℓis the attention read-out layer (0-indexed). Higher-resolution
+experiments and matched-token controls modify the default image
+encoding as described in the text.
+Image coordinates and preprocessing.
+We first down-
+scale each source image, without upscaling, so that its long
+side is at most 1100 pixels. This image defines the global
+image and the coordinate system for maps, boxes, and
+crops. The global image and each extracted crop are then
+processed according to the backbone’s image-encoding pro-
+cedure.
+Qwen2.5-VL [1] uses aspect-ratio-preserving dynamic
+resolution, with a default cap of 256 visual tokens per im-
+age, following the Qwen setting of ViCrop [26]. This cor-
+responds to a processed-image pixel budget of 256 · 28 · 28.
+Each map cell represents one visual token, corresponding to
+a 28×28-pixel region of the processed image, not necessar-
+ily of the source image. The higher-resolution experiment
+raises the per-image cap to 1024 tokens.
+InternVL3.5 [23] encodes each image as one 448 × 448
+tile, with dynamic tiling disabled except in the matched-
+token control. Since ViCrop does not specify a base window
+for this backbone, we set b = 448, matching the tile size.
+For LLaVA-1.5 [12], we pad each image to a square us-
+ing the mean color of its CLIP image encoder [18] before
+processing it at 336 × 336. This preserves the sides of wide
+charts and tables that would otherwise be removed by center
+cropping. Crops use the same padding procedure.
+Answer inputs.
+CR1R, ViCrop, and EGG generate the fi-
+nal answer from one prompt containing the global image,
+the selected crops, and the question with its answer instruc-
+tions: [I, c1, . . . , cm, q]. Each crop uses the same encoding
+procedure and per-image token budget as the global image.
+ZoomEye and FOCUS instead answer from their selected
+view alone. The No crop baseline and matched-token con-
+trol use only the global image.
+Paired evaluation and shared computation.
+Within
+each experiment, methods are evaluated on the same ques-
+tions using the same backbone and answer instructions.
+They share the default global-image preprocessing, except
+where the experimental condition explicitly changes reso-
+lution or token allocation. Methods requiring the same im-
+portance map reuse a single computation, but the reported
+standalone cost of each method includes that computation.
+Paired statistical comparisons use matched per-question
+correctness records where available. Earlier comparisons
+without these records are identified separately in the sensi-
+tivity results and are not included in paired tests.
+S3.4. Baseline Implementations and Controls
+EGG.
+We port EGG [5] from its released code using the
+released defaults. It computes an importance map as the ℓ2
+norm of the gradient of next-token entropy with respect to
+each visual-token embedding. The map is smoothed with
+a Gaussian of width 1.5 grid cells, thresholded at the el-
+bow of its sorted values, and partitioned into 4-connected
+regions [19]. This smoothing width belongs to EGG and is
+distinct from CR1R’s σ in Tab. S1.
+EGG crops the two highest-saliency regions, with as-
+pect ratios limited to 3:1. Refinement repeats on the current
+15
+
+
+views until EGG’s spatial-entropy stopping criterion is met
+or 15 steps have been completed. The final answer prompt
+contains the global image and the final two crops.
+The released implementation supports only LLaVA-
+1.5 [12]. For the other backbones, we apply the same al-
+gorithm to their visual-token grids (Tab. S2). The CR1R
+variant using an EGG input map refines EGG’s first-pass
+map computed on the global image.
+ZoomEye.
+We port ZoomEye [21] from its released code
+in local-input mode.
+Its tree search divides each region
+into four sub-patches.
+We use a confidence bias of 0.2,
+answering-confidence thresholds of [0, 0.6], and a visual-
+cue threshold of 0.6.
+Visual-cue extraction uses the in-
+context examples from V∗[25]. Sub-patches are 336 pixels
+on LLaVA-1.5 and 448 pixels on Qwen2.5-VL [1] and In-
+ternVL3.5 [23].
+FOCUS.
+FOCUS [29] has no released code, so we imple-
+ment it from the paper. Its object-relevance map uses value–
+value cosine similarities from the read-out layer in Tab. S2
+through the final decoder layer: 14–31 for LLaVA-1.5, 22–
+35 for Qwen2.5-VL-3B, 22–27 for Qwen2.5-VL-7B, and
+24–35 for InternVL3.5-8B.
+FOCUS places 30 anchors at least 3 grid cells apart,
+grows regions from 3 to at most 5 cells, and applies non-
+maximum suppression at IoU 0.3. It re-ranks the top 8 re-
+gions by existence confidence, continuing to additional can-
+didates if none is confirmed. As specified by FOCUS, target
+objects are extracted using ZoomEye’s in-context prompts.
+Both ZoomEye and FOCUS use one additional genera-
+tion call for visual-cue extraction. They generate the final
+answer from the selected view alone, encoded under the de-
+fault per-image token budget in Tab. S2.
+Approximately matched-token control.
+This control
+answers from the global image alone, using approximately
+as many visual tokens as CR1R uses for the global image
+and crops combined on the same question. For Qwen2.5-
+VL, we raise the per-image token cap. For InternVL3.5,
+we use 2–3 tiles of 448 × 448 pixels without a thumbnail,
+rather than the default single tile. Achieved token counts
+are reported alongside accuracy because the matching is ap-
+proximate. This control is not applied to LLaVA-1.5, whose
+image encoding is fixed at 576 tokens.
+S3.5. Read-out Layer Selection
+Gradient-weighted attention (grad-att) and relative attention
+(rel-att) are read from a single decoder layer ℓ, fixed for each
+backbone before test evaluation. For Qwen2.5-VL-3B [1]
+and LLaVA-1.5-7B [12], we use the layers published with
+ViCrop [26]. For Qwen2.5-VL-7B and InternVL3.5-8B, we
+select the layer on held-out validation data using ViCrop’s
+rel-att criterion.
+Validation sample.
+Using a fixed random seed, we sam-
+ple 1,000 questions from the RefChartQA [22] validation
+split, each with at least one annotated evidence box. This
+split is disjoint from the test split used in the main paper.
+We also evaluate LLaVA-1.5-7B on this sample as a check
+against its published layer, rather than as an additional test-
+set selection step.
+Maps and alignment score.
+For each sampled question
+and decoder layer, we compute three maps:
+• Raw attention: attention from the answer read-out posi-
+tion to image tokens, averaged over heads, using the ques-
+tion with its answer-format instruction.
+• Relative attention: raw attention divided cell-wise by
+the corresponding attention map for the generic prompt
+“Write a general description of the image.”
+• Gradient-weighted attention: CR1R’s input map, com-
+puted without appended answer-format instructions as
+specified in Sec. S1.2. Maps for all layers are obtained
+from one forward and one backward pass.
+We score each map using ViCrop’s attention ratio [26].
+For each evidence box, this is the map mass inside the box
+divided by the mean mass over all box placements of the
+same size on the grid. We average these ratios over the ques-
+tion’s evidence boxes. A ratio of 1 indicates the same mass
+as the average equally sized box placement.
+Selection rule.
+For the backbones requiring layer selec-
+tion, we choose ℓ⋆to maximize the mean rel-att ratio over
+the 1,000 validation questions. Raw-attention and grad-att
+curves are reported for comparison; their peaks do not de-
+termine the selected layer. Figure S1 shows the layer-wise
+scores, and Tab. S3 reports the peak layer for each map type
+and the layer used in all experiments. On LLaVA-1.5-7B,
+the rel-att criterion recovers the published ViCrop layer.
+Backbone
+Decoder
+layers
+Rel-att
+peak
+Grad-att
+peak
+Raw-att
+peak
+Layer
+used
+Qwen2.5-VL-7B [1]
+28
+22
+19
+22
+22
+InternVL3.5-8B [23]
+36
+24
+28
+23
+24
+LLaVA-1.5-7B [12]
+32
+14
+14
+14
+14
+Table S3. Layer-wise validation peaks and attention read-out lay-
+ers used in the experiments. Peak columns report the layer with the
+highest mean attention ratio for each map type in Fig. S1; layer in-
+dices are 0-indexed. Qwen2.5-VL-7B and InternVL3.5-8B use the
+rel-att peak. LLaVA-1.5-7B uses its published ViCrop [26] layer,
+which coincides with the validation peak. Qwen2.5-VL-3B uses
+the published layer listed in Tab. S2 and is not included in this
+sweep.
+16
+
+
+0
+5
+10
+15
+20
+25
+Decoder layer
+0
+1
+2
+3
+4
+Attention ratio
+ℓ★= 22
+Qwen2.5-VL-7B (푛= 1000)
+0
+5
+10
+15
+20
+25
+30
+35
+Decoder layer
+0
+1
+2
+3
+4
+ℓ★= 24
+InternVL3.5-8B (푛= 1000)
+0
+5
+10
+15
+20
+25
+30
+Decoder layer
+0.0
+0.5
+1.0
+1.5
+2.0
+ℓ★= 14
+LLaVA-1.5-7B (푛= 1000)
+rel-att (selection criterion)
+grad-att
+raw attention
+Figure S1. Attention-ratio scores across decoder layers on 1,000 held-out RefChartQA [22] validation questions, using the metric of
+ViCrop [26]. Shaded bands show approximate 95% confidence intervals for the mean (±1.96 SD/√n, n = 1000). The dashed line marks
+the layer maximizing the mean rel-att ratio. This criterion selects the layer for Qwen2.5-VL-7B and InternVL3.5-8B and recovers the
+published layer for LLaVA-1.5-7B.
+S4. Additional Results
+We report complete accuracy and cost comparisons, text-
+first baselines, results beyond charts and tables, and addi-
+tional ablations. Unless noted otherwise, these results use
+the same runs and evaluation protocol as the main paper
+(Sec. S3).
+S4.1. Full Accuracy and Cost
+Tables S4 to S7 report accuracy and inference cost for all
+methods on the four backbones, separately for charts and
+tables.
+Accuracy is the unweighted mean of benchmark
+accuracies within each domain. We also report mean and
+median end-to-end runtime on an RTX 6000, forward and
+backward passes, generation calls, and visual tokens in the
+final answer prompt. Call and token counts are averaged per
+question; visual-token counts are rounded. Forward-pass
+counts exclude generation. Runtime includes every impor-
+tance map required by a method, charging each method as
+if it ran alone even when maps were shared during eval-
+uation.
+Fractional call counts reflect variation in the re-
+finement steps of EGG [5] and the search steps of Zoom-
+Eye [21] and FOCUS [29].
+Default CR1R and the shared-map control each require
+one forward pass, one backward pass, and one generation
+call. CR1R adds 0.04–0.09 s per question on Qwen2.5-VL
+and InternVL3.5, and 0.09–0.11 s on LLaVA-1.5. Zoom-
+Eye and FOCUS use fewer final-prompt image tokens be-
+cause they answer from a single selected view, but their
+searches require approximately 47–59 and 20–24 forward
+passes per question, respectively, plus an additional genera-
+tion call. Their total runtimes are 2.85–4.72 s per question.
+Thus, final-prompt token counts alone do not capture search
+cost.
+S4.2. Per-dataset Accuracy
+Tables S8 to S11 break down the domain-level results by
+benchmark. The ViCrop shared-map control selects from
+the same median-rectified grad-att map as CR1R; ViCrop
+top-2 selects two windows from that map. The matched-
+token control uses only the global image with approxi-
+mately the same token budget as CR1R’s global image and
+crops combined.
+Default CR1R improves over No crop on 39 of the 40
+backbone–benchmark pairs. On InternVL3.5-8B, the gains
+reach 14.60 points on HiTab and 21.70 points on AIT-QA.
+These hierarchical-table benchmarks often require reading
+values together with spatially separated headers. The results
+are not uniformly stronger than other cropping methods: for
+example, ViCrop top-2 exceeds default CR1R on both chart
+and table macro accuracy on InternVL3.5-8B.
+S4.3. Text-first Baselines
+We compare answering from extracted text with answer-
+ing from the image, and test whether text and CR1R
+crops provide complementary inputs.
+These experi-
+ments use Qwen2.5-VL-3B and Qwen2.5-VL-7B [1] on
+ChartQA [13], ChartQAPro [14], and the six table bench-
+marks.
+Text extraction.
+OCR uses EasyOCR [8] version 1.7.2 on
+the original-resolution image, with its long side capped at
+2560 pixels. We group words into lines by their vertical cen-
+ters and join them from left to right. For charts, DePlot [11]
+generates the underlying data table with at most 512 output
+tokens. For self-transcription, the evaluated backbone first
+transcribes the global image into a Markdown table, using
+at most 1024 new tokens, and then answers from that text in
+a second call. Gold table text is available for VWTQ [10]
+17
+
+
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+Charts
+No crop
+56.61
+0.14
+0.12
+0.00
+0.00
+1.00
+240
+ViCrop rel-att [26]
+56.62
+0.64
+0.63
+2.00
+0.00
+1.00
+314
+ViCrop grad-att [26]
+57.16
+0.58
+0.57
+1.00
+1.00
+1.00
+317
+ViCrop shared map [26]
+56.73
+0.58
+0.57
+1.00
+1.00
+1.00
+319
+ViCrop top-2 [26]
+57.05
+0.59
+0.58
+1.00
+1.00
+1.00
+397
+CR1R
+60.33
+0.63
+0.62
+1.00
+1.00
+1.00
+352
+CR1R on rel-att map [26]
+60.27
+0.69
+0.68
+2.00
+0.00
+1.00
+350
+EGG [5]
+58.83
+1.27
+1.13
+2.30
+2.30
+1.00
+398
+CR1R on EGG map [5]
+60.65
+1.29
+1.16
+2.30
+2.30
+1.00
+363
+ZoomEye [21]
+55.87
+4.60
+4.12
+55.10
+0.00
+2.00
+240
+FOCUS [29]
+54.43
+2.85
+2.95
+20.00
+0.00
+2.00
+240
+No crop, matched tokens
+59.31
+0.15
+0.14
+0.00
+0.00
+1.00
+332
+Tables
+No crop
+31.04
+0.46
+0.52
+0.00
+0.00
+1.00
+232
+ViCrop rel-att [26]
+32.89
+0.94
+1.01
+2.00
+0.00
+1.00
+303
+ViCrop grad-att [26]
+32.93
+0.87
+0.94
+1.00
+1.00
+1.00
+300
+ViCrop shared map [26]
+32.82
+0.87
+0.95
+1.00
+1.00
+1.00
+297
+ViCrop top-2 [26]
+34.13
+0.88
+0.96
+1.00
+1.00
+1.00
+365
+CR1R
+35.46
+0.94
+1.01
+1.00
+1.00
+1.00
+335
+CR1R on rel-att map [26]
+35.39
+1.00
+1.08
+2.00
+0.00
+1.00
+344
+EGG [5]
+34.34
+1.62
+1.47
+2.52
+2.52
+1.00
+369
+CR1R on EGG map [5]
+35.72
+1.67
+1.52
+2.52
+2.52
+1.00
+350
+ZoomEye [21]
+33.73
+4.20
+3.60
+50.05
+0.00
+2.00
+232
+FOCUS [29]
+33.44
+3.30
+3.26
+23.60
+0.00
+2.00
+232
+No crop, matched tokens
+32.88
+0.46
+0.53
+0.00
+0.00
+1.00
+308
+Table S4. Accuracy and cost on Qwen2.5-VL-3B [1], macro accuracy (%) and per-question inference cost. Bold marks the highest accuracy
+and lowest mean runtime, median runtime, and visual-token count within each domain. Rel-att/EGG map: CR1R’s input map.
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+Charts
+No crop
+57.89
+0.19
+0.15
+0.00
+0.00
+1.00
+240
+ViCrop rel-att [26]
+56.67
+0.69
+0.65
+2.00
+0.00
+1.00
+316
+ViCrop grad-att [26]
+57.03
+0.62
+0.58
+1.00
+1.00
+1.00
+319
+ViCrop shared map [26]
+55.76
+0.62
+0.58
+1.00
+1.00
+1.00
+314
+ViCrop top-2 [26]
+55.85
+0.62
+0.58
+1.00
+1.00
+1.00
+389
+CR1R
+60.58
+0.66
+0.62
+1.00
+1.00
+1.00
+357
+CR1R on rel-att map [26]
+57.02
+0.73
+0.69
+2.00
+0.00
+1.00
+338
+EGG [5]
+57.60
+1.29
+1.14
+2.27
+2.27
+1.00
+401
+CR1R on EGG map [5]
+58.26
+1.32
+1.17
+2.27
+2.27
+1.00
+360
+ZoomEye [21]
+54.70
+4.65
+4.14
+54.30
+0.00
+2.00
+240
+FOCUS [29]
+53.10
+2.90
+2.96
+19.60
+0.00
+2.00
+240
+No crop, matched tokens
+59.85
+0.20
+0.16
+0.00
+0.00
+1.00
+336
+Tables
+No crop
+32.58
+0.53
+0.58
+0.00
+0.00
+1.00
+232
+ViCrop rel-att [26]
+32.82
+1.01
+1.09
+2.00
+0.00
+1.00
+302
+ViCrop grad-att [26]
+33.07
+0.94
+1.02
+1.00
+1.00
+1.00
+302
+ViCrop shared map [26]
+32.44
+0.94
+1.02
+1.00
+1.00
+1.00
+301
+ViCrop top-2 [26]
+34.51
+0.93
+1.03
+1.00
+1.00
+1.00
+372
+CR1R
+36.97
+0.99
+1.08
+1.00
+1.00
+1.00
+336
+CR1R on rel-att map [26]
+34.54
+1.07
+1.15
+2.00
+0.00
+1.00
+326
+EGG [5]
+36.68
+1.66
+1.57
+2.38
+2.38
+1.00
+387
+CR1R on EGG map [5]
+36.98
+1.72
+1.63
+2.38
+2.38
+1.00
+349
+ZoomEye [21]
+32.00
+4.25
+3.65
+49.50
+0.00
+2.00
+232
+FOCUS [29]
+31.22
+3.35
+3.30
+23.15
+0.00
+2.00
+232
+No crop, matched tokens
+33.66
+0.54
+0.59
+0.00
+0.00
+1.00
+308
+Table S5. Accuracy and cost on Qwen2.5-VL-7B [1], macro accuracy (%) and per-question inference cost. Bold marks the highest accuracy
+and lowest mean runtime, median runtime, and visual-token count within each domain. Rel-att/EGG map: CR1R’s input map.
+18
+
+
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+Charts
+No crop
+53.32
+0.18
+0.12
+0.00
+0.00
+1.00
+256
+ViCrop rel-att [26]
+57.65
+0.64
+0.59
+2.00
+0.00
+1.00
+512
+ViCrop grad-att [26]
+58.10
+0.61
+0.56
+1.00
+1.00
+1.00
+512
+ViCrop shared map [26]
+56.08
+0.61
+0.56
+1.00
+1.00
+1.00
+512
+ViCrop top-2 [26]
+58.64
+0.63
+0.57
+1.00
+1.00
+1.00
+749
+CR1R
+57.12
+0.67
+0.61
+1.00
+1.00
+1.00
+696
+CR1R on rel-att map [26]
+58.30
+0.69
+0.63
+2.00
+0.00
+1.00
+586
+EGG [5]
+57.63
+1.46
+1.20
+2.43
+2.43
+1.00
+757
+CR1R on EGG map [5]
+58.53
+1.49
+1.23
+2.43
+2.43
+1.00
+683
+ZoomEye [21]
+55.59
+4.70
+4.20
+55.40
+0.00
+2.00
+256
+FOCUS [29]
+54.33
+2.95
+2.99
+20.53
+0.00
+2.00
+256
+No crop, matched tokens
+56.70
+0.20
+0.18
+0.00
+0.00
+1.00
+676
+Tables
+No crop
+52.13
+0.53
+0.57
+0.00
+0.00
+1.00
+256
+ViCrop rel-att [26]
+60.50
+1.01
+1.04
+2.00
+0.00
+1.00
+512
+ViCrop grad-att [26]
+61.28
+0.97
+1.01
+1.00
+1.00
+1.00
+512
+ViCrop shared map [26]
+57.38
+0.97
+1.01
+1.00
+1.00
+1.00
+512
+ViCrop top-2 [26]
+63.90
+1.00
+1.03
+1.00
+1.00
+1.00
+763
+CR1R
+61.40
+1.06
+1.09
+1.00
+1.00
+1.00
+681
+CR1R on rel-att map [26]
+62.25
+1.08
+1.11
+2.00
+0.00
+1.00
+605
+EGG [5]
+59.82
+1.83
+1.66
+2.45
+2.45
+1.00
+755
+CR1R on EGG map [5]
+64.68
+1.89
+1.72
+2.45
+2.45
+1.00
+674
+ZoomEye [21]
+56.81
+4.30
+3.69
+50.40
+0.00
+2.00
+256
+FOCUS [29]
+55.92
+3.40
+3.33
+23.84
+0.00
+2.00
+256
+No crop, matched tokens
+58.80
+0.60
+0.58
+0.00
+0.00
+1.00
+654
+Table S6. Accuracy and cost on InternVL3.5-8B [23], macro accuracy (%) and per-question inference cost. Bold marks the highest
+accuracy and lowest mean runtime, median runtime, and visual-token count within each domain. Rel-att/EGG map: CR1R’s input map.
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+Charts
+No crop
+20.20
+0.13
+0.13
+0.00
+0.00
+1.00
+576
+ViCrop rel-att [26]
+21.72
+0.69
+0.68
+2.00
+0.00
+1.00
+1152
+ViCrop grad-att [26]
+21.82
+0.66
+0.66
+1.00
+1.00
+1.00
+1152
+ViCrop shared map [26]
+20.96
+0.66
+0.66
+1.00
+1.00
+1.00
+1152
+ViCrop top-2 [26]
+20.60
+0.74
+0.74
+1.00
+1.00
+1.00
+1712
+CR1R
+22.48
+0.75
+0.75
+1.00
+1.00
+1.00
+1594
+CR1R on rel-att map [26]
+21.58
+0.77
+0.76
+2.00
+0.00
+1.00
+1340
+EGG [5]
+21.76
+2.49
+2.48
+2.98
+2.98
+1.00
+1724
+CR1R on EGG map [5]
+21.07
+2.30
+2.25
+2.98
+2.98
+1.00
+1565
+ZoomEye [21]
+19.86
+4.72
+4.19
+58.55
+0.00
+2.00
+576
+FOCUS [29]
+18.25
+2.88
+2.95
+20.28
+0.00
+2.00
+576
+Tables
+No crop
+16.79
+0.22
+0.19
+0.00
+0.00
+1.00
+576
+ViCrop rel-att [26]
+17.36
+0.79
+0.76
+2.00
+0.00
+1.00
+1152
+ViCrop grad-att [26]
+17.48
+0.76
+0.73
+1.00
+1.00
+1.00
+1152
+ViCrop shared map [26]
+17.33
+0.75
+0.72
+1.00
+1.00
+1.00
+1152
+ViCrop top-2 [26]
+17.40
+0.84
+0.81
+1.00
+1.00
+1.00
+1728
+CR1R
+17.98
+0.86
+0.84
+1.00
+1.00
+1.00
+1609
+CR1R on rel-att map [26]
+17.70
+0.87
+0.85
+2.00
+0.00
+1.00
+1400
+EGG [5]
+17.13
+2.98
+2.65
+3.41
+3.41
+1.00
+1728
+CR1R on EGG map [5]
+17.56
+2.75
+2.55
+3.41
+3.41
+1.00
+1585
+ZoomEye [21]
+16.71
+4.10
+3.50
+46.82
+0.00
+2.00
+576
+FOCUS [29]
+16.02
+3.17
+3.09
+22.91
+0.00
+2.00
+576
+Table S7. Accuracy and cost on LLaVA-1.5-7B [12], macro accuracy (%) and per-question inference cost. Bold marks the highest accuracy
+and lowest mean runtime, median runtime, and visual-token count within each domain. Rel-att/EGG map: CR1R’s input map.
+19
+
+
+Dataset
+n No crop
+ViCrop
+rel-att
+[26]
+ViCrop
+grad-att
+[26]
+ViCrop
+shared map
+[26]
+ViCrop
+top-2
+[26]
+CR1R
+CR1R
+rel-att map
+[26]
+EGG
+[5]
+CR1R
+EGG map
+[5]
+ZoomEye
+[21]
+FOCUS
+[29]
+No crop
+matched
+Charts
+ChartQA [13]
+2,500
+78.04
+79.20
+79.70
+78.52
+79.80
+81.01
+81.00
+81.50
+82.70
+77.23
+75.73
+80.90
+ChartQAPro [14]
+1,948
+19.87
+20.40
+20.90
+20.48
+20.80
+22.55
+22.57
+22.50
+22.80
+19.25
+18.29
+22.10
+CharXiv [24]
+4,000
+54.42
+53.20
+53.70
+54.10
+53.40
+59.77
+59.70
+54.60
+59.10
+53.63
+52.36
+55.80
+RefChartQA [22]
+11,690
+74.11
+73.70
+74.30
+73.83
+74.20
+77.98
+77.82
+76.70
+77.98
+73.37
+71.34
+78.50
+Macro avg.
+20,138
+56.61
+56.62
+57.16
+56.73
+57.05
+60.33
+60.27
+58.83
+60.65
+55.87
+54.43
+59.31
+Tables
+FinTabNetQA [10]
+250
+88.40
+91.20
+90.40
+88.40
+92.40
+92.10
+92.10
+92.00
+92.40
+91.47
+90.85
+92.00
+VWTQ [10]
+750
+46.27
+46.30
+46.80
+45.73
+46.30
+53.47
+53.50
+50.30
+53.90
+46.02
+45.62
+47.30
+HiTab [3]
+1,576
+16.37
+18.40
+18.90
+20.56
+22.30
+22.90
+22.80
+22.30
+22.90
+22.61
+22.74
+19.20
+AIT-QA [9]
+511
+17.61
+20.70
+20.50
+21.11
+22.10
+22.70
+22.71
+21.10
+23.70
+21.84
+21.48
+19.40
+InfoTabS [6]
+5,400
+7.60
+8.40
+8.90
+8.90
+9.00
+9.10
+8.50
+8.70
+8.75
+8.73
+8.61
+8.10
+TabFact [2]
+6,845
+10.00
+12.30
+12.00
+12.20
+12.70
+12.50
+12.70
+11.60
+12.65
+11.71
+11.34
+11.20
+Macro avg.
+15,332
+31.04
+32.89
+32.93
+32.82
+34.13
+35.46
+35.39
+34.34
+35.72
+33.73
+33.44
+32.88
+Table S8. Per-dataset accuracy (%) on Qwen2.5-VL-3B [1]. n: number of questions. Macro averages weight benchmarks equally; bold
+marks the highest accuracy in each row. Methods are named as in Tabs. S4–S7.
+Dataset
+n No crop
+ViCrop
+rel-att
+[26]
+ViCrop
+grad-att
+[26]
+ViCrop
+shared map
+[26]
+ViCrop
+top-2
+[26]
+CR1R
+CR1R
+rel-att map
+[26]
+EGG
+[5]
+CR1R
+EGG map
+[5]
+ZoomEye
+[21]
+FOCUS
+[29]
+No crop
+matched
+Charts
+ChartQA [13]
+2,500
+81.00
+81.10
+80.70
+79.00
+78.20
+83.30
+80.60
+79.80
+80.10
+76.90
+75.60
+83.10
+ChartQAPro [14]
+1,948
+23.40
+24.40
+24.80
+23.20
+23.40
+26.60
+24.80
+25.80
+25.98
+22.50
+20.30
+25.70
+CharXiv [24]
+4,000
+47.00
+43.80
+44.80
+43.80
+46.70
+48.60
+45.50
+47.00
+47.94
+45.80
+44.10
+47.90
+RefChartQA [22]
+11,690
+80.20
+77.40
+77.80
+77.20
+75.10
+83.80
+77.20
+77.90
+79.00
+73.60
+72.40
+82.70
+Macro avg.
+20,138
+57.89
+56.67
+57.03
+55.76
+55.85
+60.58
+57.02
+57.60
+58.26
+54.70
+53.10
+59.85
+Tables
+FinTabNetQA [10]
+250
+83.60
+86.80
+87.20
+86.80
+85.60
+87.00
+87.60
+87.60
+87.40
+82.90
+81.20
+85.20
+VWTQ [10]
+750
+47.30
+47.60
+48.80
+47.70
+45.90
+51.70
+48.00
+52.50
+53.90
+46.70
+45.90
+50.70
+HiTab [3]
+1,576
+5.90
+11.20
+11.40
+11.60
+17.80
+14.80
+14.70
+19.20
+20.50
+5.60
+5.40
+6.30
+AIT-QA [9]
+511
+6.70
+12.30
+12.50
+10.20
+16.40
+16.20
+16.15
+18.20
+17.90
+6.20
+6.10
+7.00
+InfoTabS [6]
+5,400
+19.40
+15.40
+15.60
+14.90
+18.10
+19.30
+17.50
+18.50
+18.30
+18.90
+18.30
+19.30
+TabFact [2]
+6,845
+32.50
+23.60
+23.00
+23.40
+23.20
+32.80
+23.30
+24.00
+23.90
+31.70
+30.42
+33.40
+Macro avg.
+15,332
+32.58
+32.82
+33.07
+32.44
+34.51
+36.97
+34.54
+36.68
+36.98
+32.00
+31.22
+33.66
+Table S9. Per-dataset accuracy (%) on Qwen2.5-VL-7B [1]. n: number of questions. Macro averages weight benchmarks equally; bold
+marks the highest accuracy in each row. Methods are named as in Tabs. S4–S7.
+as Markdown and FinTabNetQA [10] as HTML, which we
+convert to Markdown.
+Answer inputs and cost.
+Text-only configurations re-
+ceive no image. The +image configuration adds the global
+image, and +image+CR1R adds both the global image and
+CR1R’s crops. Extracted text is truncated at 12,000 char-
+acters. Extraction is performed once per image, but its full
+cost is charged to each question on that image. Reported
+runtime therefore includes extraction, and self-transcription
+requires two generation calls per question.
+Image-token
+counts refer only to the final answer prompt; text-only an-
+swering has zero image tokens even when extraction uses
+an image-based model. DePlot experiments were run sepa-
+rately with their own No crop and CR1R controls. We there-
+fore compare configurations within each run rather than
+mixing control values across runs.
+Charts.
+Tables S12 to S15 compare OCR and self-
+transcription with image-based answering. Both text-only
+methods fall below No crop in chart macro accuracy on both
+backbones. Self-transcription also has the highest runtime
+among these configurations.
+Tables S16 to S19 report the DePlot experiments.
+Adding the global image improves over DePlot text alone,
+and adding CR1R crops further increases macro accuracy
+from 51.85% to 52.65% on Qwen2.5-VL-3B and from
+51.46% to 51.55% on Qwen2.5-VL-7B. The benefit is not
+20
+
+
+Dataset
+n No crop
+ViCrop
+rel-att
+[26]
+ViCrop
+grad-att
+[26]
+ViCrop
+shared map
+[26]
+ViCrop
+top-2
+[26]
+CR1R
+CR1R
+rel-att map
+[26]
+EGG
+[5]
+CR1R
+EGG map
+[5]
+ZoomEye
+[21]
+FOCUS
+[29]
+No crop
+matched
+Charts
+ChartQA [13]
+2,500
+74.90
+81.10
+81.60
+78.80
+82.50
+80.60
+81.20
+81.30
+82.00
+78.25
+76.88
+79.95
+ChartQAPro [14]
+1,948
+24.60
+25.90
+26.40
+25.10
+27.20
+25.50
+27.00
+27.60
+27.40
+24.71
+23.59
+25.20
+CharXiv [24]
+4,000
+37.70
+43.10
+43.60
+42.30
+44.60
+42.90
+44.00
+42.00
+43.40
+41.83
+40.35
+42.65
+RefChartQA [22]
+11,690
+76.00
+80.50
+80.90
+78.20
+80.20
+79.50
+81.00
+79.60
+81.30
+77.57
+76.50
+79.00
+Macro avg.
+20,138
+53.32
+57.65
+58.10
+56.08
+58.64
+57.12
+58.30
+57.63
+58.53
+55.59
+54.33
+56.70
+Tables
+FinTabNetQA [10]
+250
+84.00
+90.40
+90.40
+84.40
+89.60
+89.20
+92.40
+89.60
+93.20
+83.70
+82.45
+88.40
+VWTQ [10]
+750
+38.90
+48.80
+48.40
+45.90
+50.40
+48.40
+49.50
+49.90
+51.29
+45.10
+44.30
+48.70
+HiTab [3]
+1,576
+29.60
+41.10
+42.40
+39.80
+46.80
+44.20
+43.40
+41.00
+47.50
+39.20
+38.65
+40.10
+AIT-QA [9]
+511
+28.40
+46.80
+50.90
+39.50
+58.70
+50.10
+51.90
+42.30
+57.20
+39.90
+39.10
+41.20
+InfoTabS [6]
+5,400
+62.50
+64.50
+64.70
+64.00
+65.20
+64.50
+64.50
+64.90
+65.70
+63.10
+62.20
+63.70
+TabFact [2]
+6,845
+69.30
+71.40
+70.90
+70.60
+72.80
+72.00
+71.90
+71.30
+73.20
+69.86
+68.82
+70.70
+Macro avg.
+15,332
+52.13
+60.50
+61.28
+57.38
+63.90
+61.40
+62.25
+59.82
+64.68
+56.81
+55.92
+58.80
+Table S10. Per-dataset accuracy (%) on InternVL3.5-8B [23]. n: number of questions. Macro averages weight benchmarks equally; bold
+marks the highest accuracy in each row. Methods are named as in Tabs. S4–S7.
+Dataset
+n No crop
+ViCrop
+rel-att
+[26]
+ViCrop
+grad-att
+[26]
+ViCrop
+shared map
+[26]
+ViCrop
+top-2
+[26]
+CR1R
+CR1R
+rel-att map
+[26]
+EGG
+[5]
+CR1R
+EGG map
+[5]
+ZoomEye
+[21]
+FOCUS
+[29]
+Charts
+ChartQA [13]
+2,500
+18.70
+22.10
+22.10
+19.60
+19.70
+22.80
+21.90
+22.80
+21.48
+19.40
+16.40
+ChartQAPro [14]
+1,948
+11.60
+11.50
+11.30
+11.70
+10.90
+12.20
+11.35
+12.10
+10.74
+11.30
+10.20
+CharXiv [24]
+4,000
+33.10
+33.20
+33.60
+33.10
+33.10
+34.50
+33.60
+31.70
+33.22
+32.50
+31.10
+RefChartQA [22]
+11,690
+17.40
+20.10
+20.30
+19.40
+18.70
+20.40
+19.47
+20.50
+18.84
+16.20
+15.30
+Macro avg.
+20,138
+20.20
+21.72
+21.82
+20.96
+20.60
+22.48
+21.58
+21.76
+21.07
+19.86
+18.25
+Tables
+FinTabNetQA [10]
+250
+2.00
+3.20
+2.40
+3.60
+3.60
+3.60
+3.42
+1.20
+3.42
+1.20
+0.80
+VWTQ [10]
+750
+9.90
+10.40
+11.70
+10.00
+9.60
+11.60
+11.25
+10.50
+11.18
+9.90
+8.10
+HiTab [3]
+1,576
+4.30
+5.20
+4.80
+4.80
+4.90
+5.00
+4.78
+5.10
+4.85
+4.30
+4.10
+AIT-QA [9]
+511
+1.20
+1.00
+2.00
+2.30
+2.30
+2.20
+2.05
+1.40
+2.07
+1.60
+1.20
+InfoTabS [6]
+5,400
+35.50
+35.40
+35.30
+35.20
+35.10
+36.10
+35.62
+35.20
+35.31
+35.70
+34.20
+TabFact [2]
+6,845
+47.90
+49.00
+48.70
+48.00
+48.90
+49.36
+49.08
+49.40
+48.53
+47.60
+47.80
+Macro avg.
+15,332
+16.79
+17.36
+17.48
+17.33
+17.40
+17.98
+17.70
+17.13
+17.56
+16.71
+16.02
+Table S11. Per-dataset accuracy (%) on LLaVA-1.5-7B [12]. n: number of questions. Macro averages weight benchmarks equally; bold
+marks the highest accuracy in each row. Methods are named as in Tabs. S4–S7.
+uniform across datasets: on Qwen2.5-VL-7B, ChartQA de-
+creases from 81.90% to 81.40%, while ChartQAPro in-
+creases from 21.00% to 21.70%. Moreover, CR1R with-
+out DePlot remains stronger on Qwen2.5-VL-7B, at 54.95%
+macro accuracy.
+Tables.
+Tables S20 to S23 report the table results. OCR
+text and self-transcription alone fall below No crop on both
+backbones. Adding the global image improves over OCR
+text alone, but adding CR1R crops to OCR and the image
+does not consistently help: macro accuracy changes from
+29.00% to 28.77% on Qwen2.5-VL-3B and from 35.52%
+to 35.53% on Qwen2.5-VL-7B. Self-transcription has the
+highest runtime among these configurations. The gold-text
+average covers only FinTabNetQA and VWTQ and is not
+directly comparable with the six-benchmark macro aver-
+ages.
+S4.4.
+Beyond
+Charts
+and
+Tables:
+MME-
+RealWorld-Lite
+We
+evaluate
+Qwen2.5-VL-3B,
+Qwen2.5-VL-7B,
+and
+InternVL3.5-8B on MME-RealWorld-Lite [27], which con-
+tains 1,919 multiple-choice questions across five real-world
+domains. We use the lmms-eval prompts and score the
+predicted option letter. Macro accuracy is the unweighted
+mean of the five domain accuracies, rather than an aver-
+age weighted by question count. Tables S24 to S26 report
+domain-level results.
+21
+
+
+Dataset
+n No crop CR1R
+OCR
+text
+[8]
+Self
+transcr.
+ChartQA [13]
+2,500
+78.04
+81.01
+32.60
+67.30
+ChartQAPro [14] 1,948
+19.87
+22.55
+16.90
+17.20
+Macro avg.
+4,448
+48.96
+51.78
+24.76
+42.25
+Table S12.
+Text-first baselines on Qwen2.5-VL-3B [1], chart
+benchmarks: accuracy (%).
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+No crop
+48.96
+0.13
+0.12
+0.00
+0.00
+1.00 237.49
+CR1R
+51.78
+0.62
+0.61
+1.00
+1.00
+1.00 346.67
+OCR text [8]
+24.76
+0.28
+0.21
+0.00
+0.00
+1.00
+0.00
+Self-transcription text
+42.25
+3.87
+2.50
+0.00
+0.00
+2.00
+0.00
+Table S13.
+Text-first baselines on Qwen2.5-VL-3B [1], chart
+benchmarks: accuracy and cost, macro accuracy and per-question
+inference cost.
+Dataset
+n No crop CR1R
+OCR
+text
+[8]
+Self
+transcr.
+ChartQA [13]
+2,500
+81.00
+83.30
+30.60
+61.40
+ChartQAPro [14] 1,948
+23.40
+26.60
+15.90
+13.70
+Macro avg.
+4,448
+52.20
+54.95
+23.28
+37.57
+Table S14.
+Text-first baselines on Qwen2.5-VL-7B [1], chart
+benchmarks: accuracy (%).
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+No crop
+52.20
+0.15
+0.13
+0.00
+0.00
+1.00 237.49
+CR1R
+54.95
+0.63
+0.62
+1.00
+1.00
+1.00 350.74
+OCR text [8]
+23.28
+0.34
+0.24
+0.00
+0.00
+1.00
+0.00
+Self-transcription text
+37.57
+5.99
+3.23
+0.00
+0.00
+2.00
+0.00
+Table S15.
+Text-first baselines on Qwen2.5-VL-7B [1], chart
+benchmarks: accuracy and cost, macro accuracy and per-question
+inference cost.
+CR1R improves macro accuracy over No crop by 2.90,
+4.20, and 6.10 points on the three backbones, respectively.
+The gains extend to autonomous driving, monitoring, and
+remote sensing on every backbone. The largest domain-
+level gain is 11.40 points in OCR with complex context
+on InternVL3.5-8B. Relative-attention ViCrop is stronger
+than default CR1R in macro accuracy on both Qwen back-
+bones, while CR1R is slightly stronger on InternVL3.5-8B
+(47.70% versus 47.40%). These results show gains beyond
+chart and table QA relative to global-only inference, but not
+a consistent advantage over all cropping baselines.
+S4.5. Decomposition, Refinement, and Crop Count
+We vary the maximum component count k and rank-1
+blending weight α on the five-benchmark ablation suite:
+ChartQA [13], CharXiv [24], and RefChartQA [22] for
+Dataset
+n No crop CR1R
+DePlot
+text
+[11]
+DePlot
++image
+[11]
+DePlot
++image
++CR1R
+[11]
+ChartQA [13]
+2,500
+77.90
+81.00
+72.60
+83.10
+83.20
+ChartQAPro [14] 1,948
+19.50
+22.00
+14.80
+20.60
+22.10
+Macro avg.
+4,448
+48.69
+51.50
+43.69
+51.85
+52.65
+Table S16. DePlot [11] baselines on Qwen2.5-VL-3B [1]: accu-
+racy (%).
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+No crop
+48.69
+0.13
+0.12
+0.00
+0.00
+1.00 237.49
+CR1R
+51.50
+0.62
+0.61
+1.00
+1.00
+1.00 346.67
+DePlot text [11]
+43.69
+2.04
+1.34
+0.00
+0.00
+1.00
+0.00
+DePlot text + image [11]
+51.85
+2.09
+1.39
+0.00
+0.00
+1.00 237.49
+DePlot text + image + CR1R [11]
+52.65
+2.58
+1.88
+1.00
+1.00
+1.00 346.67
+Table S17. DePlot [11] baselines on Qwen2.5-VL-3B [1]: accu-
+racy and cost, macro accuracy and per-question inference cost.
+Dataset
+n No crop CR1R
+DePlot
+text
+[11]
+DePlot
++image
+[11]
+DePlot
++image
++CR1R
+[11]
+ChartQA [13]
+2,500
+81.00
+83.30
+68.80
+81.90
+81.40
+ChartQAPro [14] 1,948
+23.40
+26.60
+13.10
+21.00
+21.70
+Macro avg.
+4,448
+52.20
+54.95
+40.97
+51.46
+51.55
+Table S18. DePlot [11] baselines on Qwen2.5-VL-7B [1]: accu-
+racy (%).
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+No crop
+52.20
+0.14
+0.13
+0.00
+0.00
+1.00 237.49
+CR1R
+54.95
+0.63
+0.63
+1.00
+1.00
+1.00 350.74
+DePlot text [11]
+40.97
+2.07
+1.37
+0.00
+0.00
+1.00
+0.00
+DePlot text + image [11]
+51.46
+2.12
+1.43
+0.00
+0.00
+1.00 237.49
+DePlot text + image + CR1R [11]
+51.55
+2.60
+1.90
+1.00
+1.00
+1.00 350.74
+Table S19. DePlot [11] baselines on Qwen2.5-VL-7B [1]: accu-
+racy and cost, macro accuracy and per-question inference cost.
+charts, and VWTQ [10] and HiTab [3] for tables. All crop-
+ping variants use the same grad-att input map. The setting
+α = 1 retains the observed component scores, α = 0 uses
+their rank-1 approximation, and the default α = 0.5 blends
+the two. Table S27 gives per-dataset accuracy and domain
+macro averages, extending the main paper’s ablation results.
+Default CR1R is the most accurate setting on four of the
+five benchmarks on Qwen2.5-VL-7B, and on RefChartQA
+and VWTQ on Qwen2.5-VL-3B. Allowing a third crop im-
+proves some datasets but does not consistently improve the
+domain averages across backbones. On RefChartQA, it in-
+creases the mean number of retained crops from 1.67 to 2.03
+(Tab. S30). The default therefore does not maximize ac-
+curacy on every dataset; it uses a common two-crop limit
+across benchmarks.
+22
+
+
+Dataset
+n No crop CR1R
+OCR
+text
+[8]
+OCR
++image
+[8]
+OCR
++image
++CR1R
+[8]
+Self
+transcr.
+Gold
+table text
+FinTabNetQA [10]
+250
+88.40
+92.10
+78.00
+91.60
+93.60
+79.20
+91.60
+VWTQ [10]
+750
+46.27
+53.47
+37.20
+49.70
+51.20
+44.00
+51.50
+HiTab [3]
+1,576
+16.37
+22.90
+3.70
+5.30
+6.30
+3.30
+n/a
+AIT-QA [9]
+511
+17.61
+22.70
+1.20
+2.70
+2.50
+1.00
+n/a
+InfoTabS [6]
+5,400
+7.60
+9.10
+6.50
+11.50
+9.60
+5.10
+n/a
+TabFact [2]
+6,845
+10.00
+12.50
+13.60
+13.10
+9.40
+12.30
+n/a
+Macro avg.
+15,332
+31.04
+35.46
+23.36
+29.00
+28.77
+24.15
+71.55
+Table S20.
+Text-first baselines on Qwen2.5-VL-3B [1], table
+benchmarks: accuracy (%). n/a: gold table text is unavailable. The
+gold-text average covers only FinTabNetQA and VWTQ; other
+macro averages cover all six benchmarks.
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+No crop
+31.04
+0.46
+0.53
+0.00
+0.00
+1.00 231.65
+CR1R
+35.46
+0.95
+1.03
+1.00
+1.00
+1.00 335.36
+OCR text [8]
+23.36
+0.89
+0.74
+0.00
+0.00
+1.00
+0.00
+OCR text + image [8]
+29.00
+0.94
+0.79
+0.00
+0.00
+1.00 231.65
+OCR text + image + CR1R [8]
+28.77
+1.45
+1.30
+1.00
+1.00
+1.00 335.36
+Self-transcription text
+24.15
+7.13
+5.48
+0.00
+0.00
+2.00
+0.00
+Gold table text
+71.55
+0.09
+0.08
+0.00
+0.00
+1.00
+0.00
+Table S21.
+Text-first baselines on Qwen2.5-VL-3B [1], table
+benchmarks: accuracy and cost, macro accuracy and per-question
+inference cost.
+Dataset
+n No crop CR1R
+OCR
+text
+[8]
+OCR
++image
+[8]
+OCR
++image
++CR1R
+[8]
+Self
+transcr.
+Gold
+table text
+FinTabNetQA [10]
+250
+83.60
+87.00
+60.40
+91.20
+93.60
+36.80
+76.00
+VWTQ [10]
+750
+47.30
+51.70
+33.20
+47.90
+46.70
+34.80
+44.80
+HiTab [3]
+1,576
+5.90
+14.80
+4.80
+7.10
+6.00
+4.00
+n/a
+AIT-QA [9]
+511
+6.70
+16.20
+5.50
+6.30
+4.90
+5.30
+n/a
+InfoTabS [6]
+5,400
+19.40
+19.30
+23.70
+27.00
+28.10
+23.60
+n/a
+TabFact [2]
+6,845
+32.50
+32.80
+31.50
+33.70
+33.90
+32.40
+n/a
+Macro avg.
+15,332
+32.58
+36.97
+26.51
+35.52
+35.53
+22.81
+60.40
+Table S22.
+Text-first baselines on Qwen2.5-VL-7B [1], table
+benchmarks: accuracy (%). n/a: gold table text is unavailable. The
+gold-text average covers only FinTabNetQA and VWTQ; other
+macro averages cover all six benchmarks.
+Method
+Macro acc.
+(%)
+Time / q.
+mean (s)
+Time / q.
+median (s)
+Forward
+passes
+Backward
+passes
+Generation
+calls
+Visual
+tokens
+No crop
+32.58
+0.54
+0.59
+0.00
+0.00
+1.00 231.65
+CR1R
+36.97
+1.00
+1.09
+1.00
+1.00
+1.00 335.75
+OCR text [8]
+26.51
+0.94
+0.79
+0.00
+0.00
+1.00
+0.00
+OCR text + image [8]
+35.52
+0.99
+0.84
+0.00
+0.00
+1.00 231.65
+OCR text + image + CR1R [8]
+35.53
+1.46
+1.32
+1.00
+1.00
+1.00 335.75
+Self-transcription text
+22.81
+8.15
+5.93
+0.00
+0.00
+2.00
+0.00
+Gold table text
+60.40
+0.11
+0.10
+0.00
+0.00
+1.00
+0.00
+Table S23.
+Text-first baselines on Qwen2.5-VL-7B [1], table
+benchmarks: accuracy and cost, macro accuracy and per-question
+inference cost.
+S4.6. Sensitivity to Processing Choices
+We test alternatives to each processing stage on Qwen2.5-
+VL-3B using the same five-benchmark ablation suite. Only
+one stage changes at a time; all other settings remain at the
+default configuration. Tables S28 and S29 report the accu-
+racy changes and paired comparisons.
+Domain
+n No crop
+ViCrop
+rel-att
+[26]
+ViCrop
+shared map
+[26]
+CR1R
+Autonomous Driving
+750
+27.10
+29.30
+25.90
+28.50
+Diagram and Table
+200
+33.50
+33.50
+28.00
+33.50
+Monitoring
+469
+16.00
+20.00
+13.60
+17.10
+OCR w/ Complex Context
+350
+41.70
+53.40
+42.60
+49.40
+Remote Sensing
+150
+17.30
+20.70
+19.30
+21.30
+Macro avg.
+1,919
+27.10
+31.40
+25.90
+30.00
+Table S24. MME-RealWorld-Lite [27] on Qwen2.5-VL-3B [1]:
+accuracy (%) per domain. Macro accuracy weights the five do-
+mains equally; n is the question count. Bold marks the highest
+accuracy in each row.
+Domain
+n No crop
+ViCrop
+rel-att
+[26]
+ViCrop
+shared map
+[26]
+CR1R
+Autonomous Driving
+750
+22.40
+27.10
+21.30
+25.10
+Diagram and Table
+200
+33.50
+37.50
+40.00
+37.50
+Monitoring
+469
+18.10
+26.40
+19.60
+24.10
+OCR w/ Complex Context
+350
+46.00
+58.60
+49.10
+50.70
+Remote Sensing
+150
+23.30
+30.00
+20.70
+27.30
+Macro avg.
+1,919
+28.70
+35.90
+30.10
+32.90
+Table S25. MME-RealWorld-Lite [27] on Qwen2.5-VL-7B [1]:
+accuracy (%) per domain. Macro accuracy weights the five do-
+mains equally; n is the question count. Bold marks the highest
+accuracy in each row.
+Domain
+n No crop
+ViCrop
+rel-att
+[26]
+ViCrop
+shared map
+[26]
+CR1R
+Autonomous Driving
+750
+33.70
+35.60
+36.90
+37.40
+Diagram and Table
+200
+39.50
+49.50
+50.00
+49.00
+Monitoring
+469
+37.10
+38.80
+39.00
+38.80
+OCR w/ Complex Context
+350
+56.90
+68.60
+65.40
+68.30
+Remote Sensing
+150
+40.70
+44.70
+41.30
+45.00
+Macro avg.
+1,919
+41.60
+47.40
+46.50
+47.70
+Table S26. MME-RealWorld-Lite [27] on InternVL3.5-8B [23]:
+accuracy (%) per domain. Macro accuracy weights the five do-
+mains equally; n is the question count. Bold marks the highest
+accuracy in each row.
+Processing alternatives.
+We compare median rectifica-
+tion, [M −median(M)]+, with no subtraction ([M]+),
+subtraction of the 0.75-quantile, and z-score rectification.
+For the visual-support gate, we compare the default quan-
+tile τ = 0.55 with disabling the gate and using τ = 0.45
+or 0.65. We replace Otsu’s threshold [17] with EGG’s el-
+bow rule [5], the mean, or the 0.90-quantile. We replace
+8-connected grouping [19] with 4-connected grouping, DB-
+SCAN [4] (ε = 2, at least 2 samples), or one region per
+local maximum. Finally, we vary the smoothing width from
+σ = 1 to σ ∈{0, 0.5, 2}.
+23
+
+
+Dataset
+n
+No crop
+ViCrop
+shared map
+[26]
+k=1
+α=1
+k=1
+α=0.5
+k=2
+α=1
+k=2
+α=0
+k=3
+α=0.5
+CR1R
+k=2, α=0.5
+Qwen2.5-VL-3B [1], charts
+ChartQA [13]
+2,500
+78.04
+78.52
+79.00
+80.07
+79.77
+78.98
+81.99
+81.01
+CharXiv [24]
+4,000
+54.42
+54.10
+53.60
+58.50
+55.43
+55.01
+61.54
+59.77
+RefChartQA [22]
+11,690
+74.11
+73.83
+73.80
+73.80
+74.00
+74.00
+73.90
+77.98
+Macro avg.
+18,190
+68.86
+68.82
+68.80
+70.80
+69.70
+69.30
+72.50
+72.92
+Qwen2.5-VL-3B [1], tables
+VWTQ [10]
+750
+46.27
+45.73
+46.10
+51.88
+48.01
+47.11
+53.23
+53.47
+HiTab [3]
+1,576
+16.37
+20.56
+19.90
+22.30
+21.09
+20.98
+23.88
+22.90
+Macro avg.
+2,326
+31.32
+33.15
+33.00
+37.09
+34.55
+34.05
+38.56
+38.19
+Qwen2.5-VL-7B [1], charts
+ChartQA [13]
+2,500
+81.00
+79.00
+80.60
+80.30
+80.30
+80.50
+80.60
+83.30
+CharXiv [24]
+4,000
+47.00
+43.80
+43.30
+43.10
+45.40
+45.50
+47.00
+48.60
+RefChartQA [22]
+11,690
+80.20
+77.20
+77.30
+77.20
+75.60
+76.00
+75.70
+83.80
+Macro avg.
+18,190
+69.40
+66.70
+67.10
+66.90
+67.10
+67.30
+67.80
+71.90
+Qwen2.5-VL-7B [1], tables
+VWTQ [10]
+750
+47.30
+47.70
+48.70
+48.30
+48.50
+48.90
+48.50
+51.70
+HiTab [3]
+1,576
+5.90
+11.60
+11.90
+11.90
+15.00
+15.20
+15.70
+14.80
+Macro avg.
+2,326
+26.60
+29.70
+30.30
+30.10
+31.80
+32.10
+32.10
+33.30
+Table S27. Per-dataset accuracy (%) of the decomposition, refinement, and crop-count settings of Tab. 4. k: maximum number of
+components; α: rank-1 blending weight (Eq. (2)). n: number of questions.
+Accuracy and statistical comparisons.
+We report ∆as
+alternative accuracy minus default CR1R accuracy, in per-
+centage points. Where per-question records are available,
+we use a two-sided exact McNemar test [15] and apply
+Holm adjustment [7] within each processing stage, as re-
+ported in the tables. Comparisons marked † come from ear-
+lier evaluations without per-question records. They provide
+aggregate accuracy differences only and are excluded from
+the paired tests.
+Across the 75 reported comparisons, 74 alternatives
+have lower accuracy and one ties the default. The tie is
+4-connected grouping on VWTQ, for which no question
+changes correctness. Of the 63 paired comparisons, 42 re-
+main significant after Holm adjustment. These findings ap-
+ply to the tested alternatives and benchmarks, not to all pos-
+sible processing configurations. The largest drops occur on
+VWTQ when rectification or smoothing is removed (−3.60
+and −3.47 points). Changes to the grouping rule generally
+have smaller effects.
+Crop coverage and size.
+Table S30 reports crop statis-
+tics on the 11,690 RefChartQA questions using Qwen2.5-
+VL-3B. It includes the shared-map control, the component-
+count and blending variants, and the processing alternatives.
+Unless specified otherwise, α = 0.5. Evidence coverage is
+the fraction of the annotated evidence area (the union of
+evidence boxes) contained in the union of selected crops.
+Image area cropped is the fraction of the global image con-
+tained in that crop union. These are final-crop statistics,
+distinct from the processed-map alignment measurements
+in the main paper.
+Default CR1R covers 26.92% of the annotated evidence
+while cropping 21.79% of the image, with 1.67 crops per
+question. The shared-map control covers 20.88% of the ev-
+idence and 16.52% of the image with one crop. Higher cov-
+erage can also accompany larger crops: mean thresholding
+covers 35.57% of the evidence but crops 26.33% of the im-
+age, without improving accuracy in the sensitivity compari-
+son. Coverage should therefore be read alongside crop size
+and QA accuracy. Disabling the gate increases the cropped
+image area to 24.40%, while removing smoothing reduces
+the mean crop count to 1.11.
+24
+
+
+Dataset (n)
+Comparison (A vs. B)
+∆
+W
+L
+p
+pHolm
+Stage: rectify
+ChartQA [13] (2,500)
+CR1R, rectify: none vs. CR1R
+−0.64
+13
+29
+0.020
+0.039∗
+CR1R, rectify: Q0.75 vs. CR1R
+−0.44
+8
+19
+0.052
+0.052
+CR1R, rectify: z-score vs. CR1R
+−1.20
+9
+39
+<0.001
+<0.001∗
+CharXiv [24] (4,000)
+CR1R, rectify: none vs. CR1R
+−1.43
+19
+76
+<0.001
+<0.001∗
+CR1R, rectify: Q0.75 vs. CR1R
+−1.65
+17
+83
+<0.001
+<0.001∗
+CR1R, rectify: z-score vs. CR1R
+−1.27
+29
+80
+<0.001
+<0.001∗
+RefChartQA [22] (11,690)
+CR1R, rectify: none vs. CR1R
+−0.67
+34
+112
+<0.001
+<0.001∗
+CR1R, rectify: Q0.75 vs. CR1R
+−0.89
+30
+134
+<0.001
+<0.001∗
+CR1R, rectify: z-score vs. CR1R
+−0.94
+35
+145
+<0.001
+<0.001∗
+Stage: visual-support gate
+ChartQA [13] (2,500)
+CR1R, gate off vs. CR1R
+−1.13†
+n/a
+n/a
+n/a
+n/a
+CR1R, gate τ=0.45 vs. CR1R
+−0.88
+13
+35
+0.002
+0.008∗
+CR1R, gate τ=0.65 vs. CR1R
+−0.44
+16
+27
+0.126
+0.379
+CharXiv [24] (4,000)
+CR1R, gate off vs. CR1R
+−3.32†
+n/a
+n/a
+n/a
+n/a
+CR1R, gate τ=0.45 vs. CR1R
+−1.50
+58
+118
+<0.001
+<0.001∗
+CR1R, gate τ=0.65 vs. CR1R
+−1.45
+64
+122
+<0.001
+<0.001∗
+RefChartQA [22] (11,690)
+CR1R, gate off vs. CR1R
+−1.96
+122
+351
+<0.001
+<0.001∗
+CR1R, gate τ=0.45 vs. CR1R
+−0.57
+64
+131
+<0.001
+<0.001∗
+CR1R, gate τ=0.65 vs. CR1R
+−0.81
+55
+150
+<0.001
+<0.001∗
+Stage: threshold
+ChartQA [13] (2,500)
+CR1R, threshold: elbow [5] vs. CR1R
+−0.76
+28
+47
+0.037
+0.074
+CR1R, threshold: mean vs. CR1R
+−0.68
+12
+29
+0.012
+0.035∗
+CR1R, threshold: Q0.90 vs. CR1R
+−0.32
+13
+21
+0.229
+0.229
+CharXiv [24] (4,000)
+CR1R, threshold: elbow [5] vs. CR1R
+−1.48
+27
+86
+<0.001
+<0.001∗
+CR1R, threshold: mean vs. CR1R
+−2.35
+34
+128
+<0.001
+<0.001∗
+CR1R, threshold: Q0.90 vs. CR1R
+−1.62
+36
+101
+<0.001
+<0.001∗
+RefChartQA [22] (11,690)
+CR1R, threshold: elbow [5] vs. CR1R
+−0.85
+100
+199
+<0.001
+<0.001∗
+CR1R, threshold: mean vs. CR1R
+−1.27
+134
+282
+<0.001
+<0.001∗
+CR1R, threshold: Q0.90 vs. CR1R
+−1.27
+56
+204
+<0.001
+<0.001∗
+Stage: grouping
+ChartQA [13] (2,500)
+CR1R, grouping: 4-conn. [19] vs. CR1R
+−0.36
+1
+10
+0.012
+0.075
+CR1R, grouping: DBSCAN [4] vs. CR1R
+−0.36
+2
+11
+0.022
+0.112
+CR1R, grouping: peaks vs. CR1R
+−0.32
+2
+10
+0.039
+0.154
+CharXiv [24] (4,000)
+CR1R, grouping: 4-conn. [19] vs. CR1R
+−0.33
+2
+15
+0.002
+0.019∗
+CR1R, grouping: DBSCAN [4] vs. CR1R
+−0.38
+8
+23
+0.011
+0.075
+CR1R, grouping: peaks vs. CR1R
+−1.10
+27
+71
+<0.001
+<0.001∗
+RefChartQA [22] (11,690)
+CR1R, grouping: 4-conn. [19] vs. CR1R
+−0.07
+9
+17
+0.169
+0.210
+CR1R, grouping: DBSCAN [4] vs. CR1R
+−0.11
+21
+34
+0.105
+0.210
+CR1R, grouping: peaks vs. CR1R
+−0.20
+59
+82
+0.064
+0.191
+Stage: smoothing
+ChartQA [13] (2,500)
+CR1R, σ=0 vs. CR1R
+−0.96
+21
+45
+0.004
+0.021∗
+CR1R, σ=0.5 vs. CR1R
+−0.86†
+n/a
+n/a
+n/a
+n/a
+CR1R, σ=2 vs. CR1R
+−1.41†
+n/a
+n/a
+n/a
+n/a
+CharXiv [24] (4,000)
+CR1R, σ=0 vs. CR1R
+−2.38
+67
+162
+<0.001
+<0.001∗
+CR1R, σ=0.5 vs. CR1R
+−0.87†
+n/a
+n/a
+n/a
+n/a
+CR1R, σ=2 vs. CR1R
+−1.32†
+n/a
+n/a
+n/a
+n/a
+RefChartQA [22] (11,690)
+CR1R, σ=0 vs. CR1R
+−1.69
+162
+360
+<0.001
+<0.001∗
+CR1R, σ=0.5 vs. CR1R
+−1.66
+133
+327
+<0.001
+<0.001∗
+CR1R, σ=2 vs. CR1R
+−0.77
+110
+200
+<0.001
+<0.001∗
+Table S28. Processing choices on Qwen2.5-VL-3B [1], chart benchmarks: each variant (A) vs. default CR1R (B). ∆: accuracy of A minus
+accuracy of B, in points; W (L): questions answered correctly by A only (B only); p: two-sided exact McNemar test [15]; ∗: pHolm < 0.05
+after Holm adjustment [7] within each stage.
+†: comparison from an earlier, unpaired evaluation; ∆is the difference of the reported
+accuracies, and W, L and p are not available.
+25
+
+
+Dataset (n)
+Comparison (A vs. B)
+∆
+W
+L
+p
+pHolm
+Stage: rectify
+VWTQ [10] (750)
+CR1R, rectify: none vs. CR1R
+−3.60
+12
+39
+<0.001
+0.001∗
+CR1R, rectify: Q0.75 vs. CR1R
+−3.33
+9
+34
+<0.001
+0.001∗
+CR1R, rectify: z-score vs. CR1R
+−2.00
+8
+23
+0.011
+0.021∗
+HiTab [3] (1,576)
+CR1R, rectify: none vs. CR1R
+−1.40
+13
+35
+0.002
+0.006∗
+CR1R, rectify: Q0.75 vs. CR1R
+−1.14
+16
+34
+0.015
+0.021∗
+CR1R, rectify: z-score vs. CR1R
+−1.27
+8
+28
+0.001
+0.005∗
+Stage: visual-support gate
+VWTQ [10] (750)
+CR1R, gate off vs. CR1R
+−2.54†
+n/a
+n/a
+n/a
+n/a
+CR1R, gate τ=0.45 vs. CR1R
+−3.07
+8
+31
+<0.001
+0.002∗
+CR1R, gate τ=0.65 vs. CR1R
+−2.53
+11
+30
+0.004
+0.022∗
+HiTab [3] (1,576)
+CR1R, gate off vs. CR1R
+−1.40†
+n/a
+n/a
+n/a
+n/a
+CR1R, gate τ=0.45 vs. CR1R
+−0.44
+15
+22
+0.324
+1.000
+CR1R, gate τ=0.65 vs. CR1R
+−0.38
+27
+33
+0.519
+1.000
+Stage: threshold
+VWTQ [10] (750)
+CR1R, threshold: elbow [5] vs. CR1R
+−0.80
+7
+13
+0.263
+0.526
+CR1R, threshold: mean vs. CR1R
+−2.80
+11
+32
+0.002
+0.010∗
+CR1R, threshold: Q0.90 vs. CR1R
+−0.80
+18
+24
+0.441
+0.526
+HiTab [3] (1,576)
+CR1R, threshold: elbow [5] vs. CR1R
+−0.76
+12
+24
+0.065
+0.196
+CR1R, threshold: mean vs. CR1R
+−2.35
+23
+60
+<0.001
+<0.001∗
+CR1R, threshold: Q0.90 vs. CR1R
+−1.52
+21
+45
+0.004
+0.017∗
+Stage: grouping
+VWTQ [10] (750)
+CR1R, grouping: 4-conn. [19] vs. CR1R
++0.00
+0
+0
+1.000
+1.000
+CR1R, grouping: DBSCAN [4] vs. CR1R
+−1.60
+3
+15
+0.008
+0.045∗
+CR1R, grouping: peaks vs. CR1R
+−1.20
+10
+19
+0.136
+0.408
+HiTab [3] (1,576)
+CR1R, grouping: 4-conn. [19] vs. CR1R
+−0.32
+2
+7
+0.180
+0.408
+CR1R, grouping: DBSCAN [4] vs. CR1R
+−0.57
+4
+13
+0.049
+0.245
+CR1R, grouping: peaks vs. CR1R
+−0.70
+8
+19
+0.052
+0.245
+Stage: smoothing
+VWTQ [10] (750)
+CR1R, σ=0 vs. CR1R
+−3.47
+17
+43
+0.001
+0.005∗
+CR1R, σ=0.5 vs. CR1R
+−0.67†
+n/a
+n/a
+n/a
+n/a
+CR1R, σ=2 vs. CR1R
+−0.17†
+n/a
+n/a
+n/a
+n/a
+HiTab [3] (1,576)
+CR1R, σ=0 vs. CR1R
+−1.90
+16
+46
+<0.001
+0.001∗
+CR1R, σ=0.5 vs. CR1R
+−0.40†
+n/a
+n/a
+n/a
+n/a
+CR1R, σ=2 vs. CR1R
+−0.10†
+n/a
+n/a
+n/a
+n/a
+Table S29. Processing choices on Qwen2.5-VL-3B [1], table benchmarks: each variant (A) vs. default CR1R (B). ∆: accuracy of A minus
+accuracy of B, in points; W (L): questions answered correctly by A only (B only); p: two-sided exact McNemar test [15]; ∗: pHolm < 0.05
+after Holm adjustment [7] within each stage.
+†: comparison from an earlier, unpaired evaluation; ∆is the difference of the reported
+accuracies, and W, L and p are not available.
+26
+
+
+Method
+Evidence area
+covered (%)
+Image area
+cropped (%)
+Crops per
+question
+ViCrop shared map [26]
+20.88
+16.52
+1.00
+CR1R
+26.92
+21.79
+1.67
+CR1R k=1, α=1
+16.28
+13.47
+1.00
+CR1R k=1
+16.40
+13.52
+1.00
+CR1R k=2, α=1
+26.53
+21.58
+1.67
+CR1R k=3
+31.46
+25.65
+2.03
+CR1R k=2, α=0
+26.91
+21.77
+1.67
+CR1R, rectify: none
+27.92
+22.24
+1.70
+CR1R, rectify: Q0.75
+25.55
+21.08
+1.62
+CR1R, rectify: z-score
+25.50
+20.97
+1.61
+CR1R, gate off
+25.71
+24.40
+1.89
+CR1R, gate τ=0.45
+27.82
+22.37
+1.72
+CR1R, gate τ=0.65
+25.47
+20.97
+1.61
+CR1R, threshold: elbow [5]
+33.28
+25.54
+1.96
+CR1R, threshold: mean
+35.57
+26.33
+1.98
+CR1R, threshold: Q0.90
+32.54
+25.40
+1.96
+CR1R, grouping: 4-conn. [19]
+26.90
+21.79
+1.67
+CR1R, grouping: DBSCAN [4]
+26.94
+21.79
+1.67
+CR1R, grouping: peaks
+26.73
+21.60
+1.68
+CR1R, σ=0
+21.83
+16.70
+1.11
+CR1R, σ=0.5
+23.55
+18.14
+1.30
+CR1R, σ=2
+23.95
+20.04
+1.50
+Table S30. Crop statistics on RefChartQA [22] (11,690 questions),
+Qwen2.5-VL-3B [1]: share of the annotated evidence area covered
+by the crops, share of the image area cropped, and mean crops per
+question.
+27
+
+
+S5. Additional Qualitative Examples
+We present ten selected examples from VWTQ [10] and
+CharXiv [24] in which CR1R answers correctly and the Vi-
+Crop shared-map control does not. These examples illus-
+trate two benefits: bringing separated evidence into com-
+plementary views and placing a crop on the relevant region.
+In each figure, the top row shows the ViCrop shared-map
+control [26] and the bottom row shows CR1R. Both start
+from the same median-rectified grad-att map R. The control
+selects a window directly from R, whereas CR1R gates, de-
+composes, and refines the map before selecting crops. Each
+overlay shows the map used for window selection, and the
+right-hand panels show the resulting crops. The global im-
+age remains available in both answer prompts. These are
+illustrative success cases, not an estimate of how frequently
+each behavior occurs.
+S5.1.
+Tables:
+Evidence
+Coverage
+and
+Crop
+Placement
+The table examples illustrate both complementary column
+views and more precise placement of a single crop. Sepa-
+rate views can expose the columns needed to identify entries
+and read their values (Figs. S2 and S5), or bring a relevant
+column into view for counting (Figs. S4 and S6). However,
+multiple crops are not always necessary: in Fig. S3, one
+crop covers both the rank and player-name columns.
+S5.2. Charts: Target Subplots and Chart Elements
+The chart examples illustrate crop placement rather than
+a single shared failure pattern. For multi-subplot figures,
+CR1R places crops on the subplot named in the question
+(Figs. S7, S8 and S11). For the remaining examples, it pro-
+vides closer views of the relevant axis or legend (Figs. S9
+and S10). The captions describe the visible crop contents
+and the associated answers without inferring the model’s
+internal reasoning.
+28
+
+
+Question
+who had a world record
+before june 1, 1951?
+Ground Truth
+Andy Stanfield
+Model Output
+Andy Stanford ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+who had a world record
+before june 1, 1951?
+Ground Truth
+Andy Stanfield
+Model Output
+Andy Stanfield. ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S2. Identifying an athlete under a date condition. The ViCrop shared-map control [26] crops the Date column over later rows,
+covering 1962–1975, and the model answers “Andy Stanford.” CR1R provides separate views of the Athlete and Date columns over the
+earlier rows, including the relevant 1951 entry. The model answers “Andy Stanfield,” matching the reference.
+29
+
+
+Question
+which player came in first?
+Ground Truth
+Jansher Khan
+Model Output
+Jahaner Khan ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+which player came in first?
+Ground Truth
+Jansher Khan
+Model Output
+Jansher Khan ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S3. Reading the first-ranked player’s name. The ViCrop shared-map control [26] crops the No. of Titles column without the
+player names, and the model answers “Jahaner Khan.” CR1R selects one crop covering the Rank and Player Name columns, and the model
+correctly answers “Jansher Khan.” This example illustrates improved crop placement without an increase in crop count.
+30
+
+
+Question
+how many consecutive races
+did webb win?
+Ground Truth
+3
+Model Output
+2 ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+how many consecutive races
+did webb win?
+Ground Truth
+3
+Model Output
+3 ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S4. Counting consecutive wins. The question asks how many consecutive races Webb won. The ViCrop shared-map control [26]
+crops the Rd. and Event columns, excluding the Winner column from its crop, and the model answers 2. CR1R’s second crop includes the
+Date and Winner columns, and the model correctly answers 3.
+Question
+what was the time difference
+between the gold and silver
+medal winners?
+Ground Truth
+4.67
+Model Output
+4.78 ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+what was the time difference
+between the gold and silver
+medal winners?
+Ground Truth
+4.67
+Model Output
+4.67 ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S5. Comparing gold- and silver-medal times. The Rank column identifies the two medalists, and the Time column contains the
+values to compare. The ViCrop shared-map control [26] crops Rank without Time, and the model answers 4.78. CR1R’s crops cover both
+columns, and the model correctly answers 4.67.
+31
+
+
+Question
+tell me the number of drivers
+that finished with points.
+Ground Truth
+6
+Model Output
+5 ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+tell me the number of drivers
+that finished with points.
+Ground Truth
+6
+Model Output
+6 ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S6. Counting drivers who scored points. The relevant Points column lies at the right edge of the table. The ViCrop shared-map
+control [26] crops only the left-hand columns, and the model answers 5. CR1R’s second crop includes the Grid and Points columns, and
+the model correctly answers 6.
+32
+
+
+Question
+For the subplot at the third
+column within the second
+row, what is its title?
+Ground Truth
+Task2 Accuracy
+Model Output
+Task1 Accuracy during Task2
+✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+For the subplot at the third
+column within the second
+row, what is its title?
+Ground Truth
+Task2 Accuracy
+Model Output
+Task2 Accuracy ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S7. Reading the title of the requested subplot. The question asks for the title in row 2, column 3. The ViCrop shared-map
+control [26] crops a bottom-row panel, and the model answers “Task1 Accuracy during Task2.” CR1R places a crop on the requested
+panel, and the model correctly answers “Task2 Accuracy.”
+33
+
+
+Question
+For the subplot at row 2 and
+column 3, what is difference
+between consecutive
+numerical tick values on the
+y-axis?
+Ground Truth
+0.5
+Model Output
+The difference between
+consecutive numerical tick
+values on the y-axis for the
+subplot at row 2 and column
+3 is **1**. ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+For the subplot at row 2 and
+column 3, what is difference
+between consecutive
+numerical tick values on the
+y-axis?
+Ground Truth
+0.5
+Model Output
+The difference between
+consecutive numerical tick
+values on the y-axis for the
+subplot at row 2 and column
+3 is **0.5**. ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S8. Reading tick spacing in the requested subplot. The question concerns the y-axis tick spacing in row 2, column 3. The ViCrop
+shared-map control [26] crops a first-row panel, and the model answers 1. CR1R crops the requested subplot, and the model correctly
+answers 0.5.
+34
+
+
+Question
+For the current plot, what is
+the leftmost labeled tick on
+the x-axis?
+Ground Truth
+2000
+Model Output
+10000 ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+For the current plot, what is
+the leftmost labeled tick on
+the x-axis?
+Ground Truth
+2000
+Model Output
+2000 ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S9. Reading the leftmost x-axis tick. The ViCrop shared-map control [26] crops the lower-left region around the y-axis, and the
+model answers 10000. CR1R places both crops along the x-axis, and the model correctly answers 2000.
+35
+
+
+Question
+For the current plot, how
+many discrete labels are
+there in the legend?
+Ground Truth
+4
+Model Output
+Not Applicable ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+For the current plot, how
+many discrete labels are
+there in the legend?
+Ground Truth
+4
+Model Output
+4 ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S10. Counting legend entries. The ViCrop shared-map control [26] crops an isolated point in the lower-left region rather than the
+legend, and the model answers “Not Applicable.” CR1R crops the legend box, and the model correctly answers 4.
+36
+
+
+Question
+For the subplot at row 1 and
+column 2, what is the label of
+the x-axis?
+Ground Truth
+l2(x)
+Model Output
+l3(x) ✗
+Original image with gradient-weighted importance map (ViCrop)
+Cropped Regions
+Question
+For the subplot at row 1 and
+column 2, what is the label of
+the x-axis?
+Ground Truth
+l2(x)
+Model Output
+l2(x) ✓
+Original image with CR1R importance map
+Cropped Regions
+Figure S11. Reading the requested subplot’s x-axis label. The question asks for the x-axis label in row 1, column 2. The ViCrop
+shared-map control [26] crops the first subplot, and the model answers l3(x), the y-axis label visible in that crop. CR1R includes the
+second subplot’s x-axis label, and the model correctly answers l2(x).
+37
+
+
+S6. Error Analysis
+CR1R selects regions for magnified views, but relevant crop
+content does not guarantee a correct answer. Figures S12
+to S16 show selected failures on Qwen2.5-VL-3B [1] in
+which the crops include the evidence needed to answer the
+question, yet the model responds incorrectly. The table ex-
+amples are from VWTQ [10] (Figs. S12 and S13), and the
+chart examples are from CharXiv [24] (Figs. S14 to S16).
+The examples illustrate three remaining challenges:
+comparing visible numerical values (Fig. S12), distinguish-
+ing neighboring entries or ticks (Figs. S13, S14 and S16),
+and associating an axis with the requested subplot when
+multiple crops are present (Fig. S15). These categories de-
+scribe the visible evidence and outputs; they do not estab-
+lish the model’s internal reasoning process. The examples
+are illustrative and do not estimate the frequency of these
+errors or cover failures in which CR1R omits the relevant
+evidence.
+Question
+how many more votes did
+daryl reid than bryan mcleod
+in the 2007 manitoba general
+election?
+Ground Truth
+3090
+Model Output
+3,190 
+Original image with CR1R importance map
+Cropped Regions
+Figure S12. Incorrect difference despite visible vote counts. The crops show 4,560 votes for Daryl Reid and 1,470 for Bryan McLeod.
+Their difference is 3,090, but the model answers 3,190. This output is consistent with an arithmetic error, although the final answer alone
+does not establish whether both values were read correctly.
+38
+
+
+Question
+what is the series number of
+the only eclipse in 1993?
+Ground Truth
+118
+Model Output
+128 
+Original image with CR1R importance map
+Cropped Regions
+Figure S13. Answer matching a neighboring series number. The crop includes the May 20–21 column, where the May 21, 1993 eclipse
+belongs to series 118. The model instead answers 128, the series number shown below the relevant entry.
+Question
+For the current plot, what
+is the spatially lowest
+labeled tick on the y-axis?
+Ground Truth
+1200
+Model Output
+1250 
+Original image with CR1R importance map
+Cropped Regions
+Figure S14. Selecting the next tick above the axis minimum. The crop includes the lowest labeled y-axis tick, 1200, near the corner
+beside the x-axis label 500. The model answers 1250, the next labeled y-axis tick above it.
+Question
+For the subplot at row 4 and
+column 1, what is the
+leftmost labeled tick on the
+x-axis?
+Ground Truth
+2019-01
+Model Output
+2019-03 
+Original image with CR1R importance map
+Cropped Regions
+Figure S15. Answer matching the axis in another crop. One crop contains the requested subplot (row 4, column 1), whose leftmost
+labeled x-axis tick is 2019-01. The other contains a different subplot whose leftmost labeled tick is 2019-03. The model answers 2019-03,
+matching the non-target subplot.
+39
+
+
+Question
+For the subplot at row 2 and
+column 1, what is the
+spatially highest labeled
+tick on the y-axis?
+Ground Truth
+80
+Model Output
+60 
+Original image with CR1R importance map
+Cropped Regions
+Figure S16. Missing the highest labeled y-axis tick. The crop includes the y-axis of the requested subplot (titled FS3; row 2, column 1),
+including its highest labeled tick, 80. The model instead answers 60, a lower labeled tick on the same axis.
+40
+
+
+References
+[1] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun
+Tang, Humen Zhong, Yuanzhi Zhu, Mingkun Yang, Zhao-
+hai Li, Jianqiang Wan, Pengfei Wang, Wei Ding, Zheren
+Fu, Yiheng Xu, Jiabo Ye, Xi Zhang, Tianbao Xie, Zesen
+Cheng, Hang Zhang, Zhibo Yang, Haiyang Xu, and Jun-
+yang Lin.
+Qwen2.5-VL technical report.
+arXiv preprint
+arXiv:2502.13923, 2025. 15, 16, 17, 18, 20, 22, 23, 24, 25,
+26, 27, 38
+[2] Wenhu Chen, Hongmin Wang, Jianshu Chen, Yunkai Zhang,
+Hong Wang, Shiyang Li, Xiyou Zhou, and William Yang
+Wang. TabFact: A large-scale dataset for table-based fact
+verification. In ICLR, 2020. 14, 20, 21, 23
+[3] Zhoujun Cheng, Haoyu Dong, Zhiruo Wang, Ran Jia, Ji-
+aqi Guo, Yan Gao, Shi Han, Jian-Guang Lou, and Dong-
+mei Zhang. HiTab: A hierarchical table dataset for question
+answering and natural language generation. In Proc. Annu.
+Meet. Assoc. Comput. Linguist., pages 1094–1110, 2022. 14,
+20, 21, 22, 23, 24, 26
+[4] Martin Ester, Hans-Peter Kriegel, J¨org Sander, and Xiaowei
+Xu. A density-based algorithm for discovering clusters in
+large spatial databases with noise. In Proc. Int. Conf. Knowl.
+Discov. Data Min., pages 226–231, 1996. 23, 25, 26, 27
+[5] Marcel Gr¨opl, Jaewoo Jung, Seungryong Kim, Marc Polle-
+feys, and Sunghwan Hong.
+Entropy-gradient grounding:
+Training-free evidence retrieval in vision-language models.
+In ECCV, pages 564–580, 2026. 15, 17, 18, 19, 20, 21, 23,
+25, 26, 27
+[6] Vivek Gupta, Maitrey Mehta, Pegah Nokhiz, and Vivek
+Srikumar.
+INFOTABS: Inference on tables as semi-
+structured data. In Proc. Annu. Meet. Assoc. Comput. Lin-
+guist., pages 2309–2324, 2020. 14, 20, 21, 23
+[7] Sture Holm.
+A simple sequentially rejective multiple test
+procedure. Scand. J. Stat., 6:65–70, 1979. 24, 25, 26
+[8] JaidedAI.
+EasyOCR: Ready-to-use OCR with 80+ sup-
+ported languages. https://github.com/JaidedAI/
+EasyOCR, 2024. Version 1.7.2. 17, 22, 23
+[9] Yannis Katsis, Saneem Chemmengath, Vishwajeet Kumar,
+Samarth Bharadwaj, Mustafa Canim, Michael Glass, Al-
+fio Gliozzo, Feifei Pan, Jaydeep Sen, Karthik Sankara-
+narayanan, and Soumen Chakrabarti. AIT-QA: Question an-
+swering dataset over complex tables in the airline industry.
+In Proc. Conf. North Am. Chapter Assoc. Comput. Linguist.:
+Industry Track, pages 305–314, 2022. 14, 20, 21, 23
+[10] Yoonsik
+Kim,
+Moonbin
+Yim,
+and
+Ka
+Yeon
+Song.
+TableVQA-Bench: A visual question answering benchmark
+on multiple table domains. arXiv preprint arXiv:2404.19205,
+2024. 14, 17, 20, 21, 22, 23, 24, 26, 28, 38
+[11] Fangyu Liu, Julian Eisenschlos, Francesco Piccinno, Syrine
+Krichene, Chenxi Pang, Kenton Lee, Mandar Joshi, Wenhu
+Chen, Nigel Collier, and Yasemin Altun.
+DePlot: One-
+shot visual language reasoning by plot-to-table translation.
+In Findings Assoc. Comput. Linguist.: ACL 2023, pages
+10381–10399, 2023. 17, 22
+[12] Haotian Liu, Chunyuan Li, Yuheng Li, and Yong Jae Lee.
+Improved baselines with visual instruction tuning. In CVPR,
+pages 26296–26306, 2024. 15, 16, 19, 21
+[13] Ahmed Masry, Do Xuan Long, Jia Qing Tan, Shafiq Joty,
+and Enamul Hoque. ChartQA: A benchmark for question
+answering about charts with visual and logical reasoning. In
+Findings of the Association for Computational Linguistics:
+ACL 2022, pages 2263–2279, 2022. 14, 17, 20, 21, 22, 24,
+25
+[14] Ahmed Masry, Mohammed Saidul Islam, Mahir Ahmed,
+Aayush Bajaj, Firoz Kabir, Aaryaman Kartha, Md Tah-
+mid Rahman Laskar, Mizanur Rahman, Shadikur Rah-
+man, Mehrad Shahmohammadi, Megh Thakkar, Md Rizwan
+Parvez, Enamul Hoque, and Shafiq Joty. ChartQAPro: A
+more diverse and challenging benchmark for chart question
+answering. In Findings of the Association for Computational
+Linguistics: ACL 2025, pages 19123–19151, 2025. 14, 17,
+20, 21, 22
+[15] Quinn McNemar. Note on the sampling error of the differ-
+ence between correlated proportions or percentages.
+Psy-
+chometrika, 12(2):153–157, 1947. 24, 25, 26
+[16] OpenAI.
+GPT-4o
+system
+card.
+arXiv
+preprint
+arXiv:2410.21276, 2024. 14
+[17] Nobuyuki Otsu. A threshold selection method from gray-
+level histograms. IEEE Trans. Syst. Man Cybern., 9(1):62–
+66, 1979. 14, 23
+[18] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen
+Krueger, and Ilya Sutskever.
+Learning transferable visual
+models from natural language supervision.
+In Int. Conf.
+Mach. Learn., pages 8748–8763, 2021. 15
+[19] Azriel Rosenfeld. Connectivity in digital pictures. J. ACM,
+17(1):146–160, 1970. 15, 23, 25, 26, 27
+[20] Ramprasaath R. Selvaraju, Michael Cogswell, Abhishek
+Das, Ramakrishna Vedantam, Devi Parikh, and Dhruv Ba-
+tra. Grad-CAM: Visual explanations from deep networks via
+gradient-based localization. In ICCV, pages 618–626, 2017.
+13
+[21] Haozhan Shen, Kangjia Zhao, Tiancheng Zhao, Ruochen
+Xu, Zilun Zhang, Mingwei Zhu, and Jianwei Yin. ZoomEye:
+Enhancing multimodal LLMs with human-like zooming ca-
+pabilities through tree-based image exploration.
+In Proc.
+Conf. Empir. Methods Nat. Lang. Process., pages 6602–
+6618, 2025. 16, 17, 18, 19, 20, 21
+[22] Alexander Vogel, Omar Moured, Yufan Chen, Jiaming
+Zhang, and Rainer Stiefelhagen. RefChartQA: Grounding
+visual answer on chart images through instruction tuning. In
+Int. Conf. Document Anal. Recognit., pages 523–537, 2025.
+14, 16, 17, 20, 21, 22, 24, 25, 27
+[23] Weiyun Wang, Zhangwei Gao, Lixin Gu, Hengjun Pu, Long
+Cui, Xingguang Wei, Zhaoyang Liu, Linglin Jing, Shenglong
+Ye, Jie Shao, et al. InternVL3.5: Advancing open-source
+multimodal models in versatility, reasoning, and efficiency.
+arXiv preprint arXiv:2508.18265, 2025. 15, 16, 19, 21, 23
+[24] Zirui Wang, Mengzhou Xia, Luxi He, Howard Chen, Yitao
+Liu, Richard Zhu, Kaiqu Liang, Xindi Wu, Haotian Liu, Sad-
+hika Malladi, Alexis Chevalier, Sanjeev Arora, and Danqi
+41
+
+
+Chen. CharXiv: Charting gaps in realistic chart understand-
+ing in multimodal LLMs. In NeurIPS, 2024. 14, 20, 21, 22,
+24, 25, 28, 38
+[25] Penghao Wu and Saining Xie. V*: Guided visual search as
+a core mechanism in multimodal LLMs. In CVPR, pages
+13084–13094, 2024. 16
+[26] Jiarui Zhang, Mahyar Khayatkhoei, Prateek Chhikara, and
+Filip Ilievski. MLLMs know where to look: Training-free
+perception of small visual details with multimodal LLMs. In
+ICLR, pages 68194–68213, 2025. 13, 15, 16, 17, 18, 19, 20,
+21, 23, 24, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37
+[27] YiFan Zhang, Huanyu Zhang, Haochen Tian, Chaoyou Fu,
+Shuangqing Zhang, Junfei Wu, Feng Li, Kun Wang, Qing-
+song Wen, Zhang Zhang, Liang Wang, and Rong Jin. MME-
+RealWorld: Could your multimodal LLM challenge high-
+resolution real-world scenarios that are difficult for humans?
+In ICLR, pages 89655–89701, 2025. 21, 23
+[28] Mingyu Zheng, Xinwei Feng, Qingyi Si, Qiaoqiao She,
+Zheng Lin, Wenbin Jiang, and Weiping Wang. Multimodal
+table understanding. In Proc. Annu. Meet. Assoc. Comput.
+Linguist., pages 9102–9124, 2024. 14, 15
+[29] Liangyu Zhong, Fabio Rosenthal, Joachim Sicking, Fabian
+H¨uger, Thorsten Bagdonat, Hanno Gottschalk, and Leo
+Schwinn. FOCUS: Internal MLLM representations for ef-
+ficient fine-grained visual question answering. In NeurIPS,
+2025. 16, 17, 18, 19, 20, 21
+42

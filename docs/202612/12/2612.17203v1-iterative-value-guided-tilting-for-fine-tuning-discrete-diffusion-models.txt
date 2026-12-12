@@ -1,0 +1,6003 @@
+Title: Iterative Value-Guided Tilting for Fine-Tuning Discrete Diffusion Models
+
+URL Source: https://arxiv.org/pdf/2612.17203v1
+
+Published Time: Fri, 11 Dec 2026 03:52:01 GMT
+
+Number of Pages: 52
+
+Markdown Content:
+# ITERATIVE VALUE -G UIDED TILTING FOR FINE -TUNING DISCRETE DIFFUSION MODELS 
+
+Jawad Chemaou *,1 , Le-Tuyet-Nhi Pham *,1 , Giovanni Conforti 2
+
+Eric Moulines 4,5 , Yazid Janati 3, Alain Durmus 1
+
+> 1
+
+CMAP, École polytechnique 2Università degli Studi di Padova 
+
+> 3
+
+Institute of Foundation Models 4MBZUAI 5EPITA 
+
+> *
+
+Equal contribution 
+
+ABSTRACT 
+
+Discrete diffusion models have demonstrated considerable success across genera-tive tasks ranging from natural language to biological sequences. However, fine-tuning these models on fine-grained black-box rewards, such as binding affinity or molecular property scores, remains challenging. We propose a novel algorithm for discrete diffusion models that requires only black-box reward evaluations and iteratively alternates between learning a soft-value function from samples of the current model and updating the generative model using the resulting value es-timates. This iterative procedure progressively steers the model toward higher-reward distributions without requiring reward gradients or a pre-collected reward-labeled dataset. We validate our method on DNA sequence design, protein inverse folding, and sentiment-controlled text generation, where it achieves competitive results using only black-box reward evaluations. Using a simple two-dimensional example, we further illustrate the benefit of successive rounds of value estimation and model optimization over a single optimization round. 
+
+1 INTRODUCTION 
+
+Discrete diffusion models have emerged as powerful generative models for a wide range of discrete data, including natural language and biological sequences (Austin et al., 2021; Campbell et al., 2022; Lou et al., 2024; Sahoo et al., 2024; Shi et al., 2024). In this work, we consider the problem of adapting such models to a specific downstream objective. More precisely, starting from a pretrained base model with associated data distribution pbase 0 , our goal is to generate samples attaining high values of a black-box reward function r, having only access to evaluations of r.A standard formalization of this problem is KL-regularized reward maximization. For A > 0, its solution is 
+
+pA 
+
+> 0
+
+= arg max 
+
+> p
+
+{︃ EX0∼p[r(X0)] − 1
+
+A KL (︁ p ∥ pbase 0)︁}︃ ∝ pbase 0 eAr , (1) where A controls the strength of the reward tilt, with A = 0 corresponding to the base distribution. Most existing approaches seek to adapt the pretrained model so as to approximately sample from 
+
+pA 
+
+> 0
+
+, relying, for instance, on inference-time reward guidance (Li et al., 2024; Wan et al., 2026), differentiable reward optimization, or policy-gradient methods (Wang et al., 2024; Su et al., 2025; Han et al., 2025). A fundamental difficulty arises when high-reward configurations have very small probability under the pretrained model. In this regime, the tilted target pA 
+
+> 0
+
+may be substantially different from pbase 0 ,so that samples from the base model provide little information about the regions on which the target distribution concentrates. Directly adapting the model to pA 
+
+> 0
+
+can therefore become statistically and computationally challenging. This phenomenon is closely related to rare-event simulation, where one similarly seeks to characterize or sample from regions that have very small probability under a reference distribution (Bucklew, 2004; Rubino & Tuffin, 2009; Cérou & Guyader, 2007). In the 
+
+Code: github.com/jawad-chemaou/ivt 
+
+1arXiv:2612.17203v1 [cs.LG] 10 Dec 2026 simplest rare-event setting, the reference distribution plays the role of pbase 0 , while the exponential weight eAr is replaced by an indicator of a rare event. To mitigate this distributional mismatch, we propose an annealing strategy. Building on recent work on iterative reward tilting (Potaptchik et al., 2025; Pachebat et al., 2025; Chen et al., 2026), we connect pbase 0 to pA 
+
+> 0
+
+through a sequence of intermediate distributions with progressively increasing reward tilt. Rather than attempting to reach the final target in a single adaptation step, the model is successively fine-tuned along this sequence, so that each update only needs to bridge a moderate distributional shift. Our contributions are fourfold. 
+
+• We introduce Iterative Value-Guided Tilting (IVT), a reward-based fine-tuning framework for dis-crete diffusion models that requires only black-box reward evaluations and does not backpropagate through r. IVT connects the pretrained distribution pbase 0 to the target pA 
+
+> 0
+
+through intermediate distri-butions with progressively increasing reward tilt. At each stage, samples from the current model are evaluated by the reward oracle and used to learn a soft-value function that specifies how the denoiser should change. The resulting denoiser serves as the target for updating the generative model. 
+
+• Building on the coordinate-wise characterization of the denoising posterior established in Wan et al. (2026), we express each local reward tilt through a function whose output mirrors the structure of the denoiser’s output and specifies how it should change from one phase to the next. For a sequence of length L and vocabulary size K, a single network predicts the L×K table of corrections in one forward pass, rather than through separate evaluations for each position and candidate token. 
+
+• For the exact-update version of IVT, we establish a convergence guarantee for masked discrete diffusion models, characterizing the propagation of initialization, critic and model-distillation errors across tilting steps. We establish a total variation bound in terms of the cumulative approximation errors along the tilt path, together with a complementary convergence guarantee in KL divergence. 
+
+• We evaluate IVT on DNA sequence design, protein inverse folding, and sentiment-controlled text generation, obtaining competitive results using only black-box reward evaluations for fine-tuning. In controlled two-dimensional experiments where high-reward regions are rarely sampled under the base distribution, we show that multiple successive tilt rounds yield a better approximation of the reward-tilted target than a single large tilt under matched compute budgets. 
+
+Notation. We consider a discrete state space of the form X = VL, where V = {e1, . . . , eK },
+
+ek is the k-th standard basis vector of RK , and L ≥ 1. For text generation, K corresponds to the vocabulary size and L to the sequence length. For any positive integer n, we write [n] = {1, . . . , n }
+
+and denote by ∆n the probability simplex in Rn. Simplex over elements of V is also denoted by 
+
+∆V. For masked diffusion, the mask token is defined once and for all as m := eK , and ¯V := V \{ m}
+
+denotes the clean vocabulary. In that case, for x ∈ X, we write M(x) := {ℓ ∈ [L] : xℓ = m} for the set of its masked positions. We write ⟨· , ·⟩ for the Euclidean scalar product on RK and δx for the Dirac mass at x. Random sequences are denoted by upper-case letters and their realizations by lower-case letters. For x ∈ X, we denote by xℓ its ℓ-th component and x−ℓ the sequence obtained from x by removing its ℓ-th component. Finally, for y ∈ V, we write xℓ→y for the sequence obtained from x by replacing its ℓ-th component xℓ with y.
+
+2 PRELIMINARIES ON DISCRETE DIFFUSION MODELS 
+
+Discrete diffusion models generate samples by reversing a Markov noising process that progres-sively transforms the data distribution into a simple reference distribution (Austin et al., 2021; Campbell et al., 2022; Sun et al., 2023; Lou et al., 2024). We consider a data distribution pdata 0
+
+on X and review how to construct a generative distribution pbase 0 that approximates pdata 0 through a discrete diffusion model. We normalize diffusion time to [0 , 1] and consider a continuous-time Markov chain initialized at 
+
+X0 ∼ pdata 0 , whose coordinates evolve independently conditional on the initial state. For 0 ≤ s < t ≤ 1, its transition probabilities are 
+
+qt|s(xt | xs) = ∏︁ Lℓ=1 qℓt|s(xℓt | xℓs) , qℓt|s(v | u) = αt|s δu(v) + (1 − αt|s) π(v) , u, v ∈ V ,
+
+(2) 2where π ∈ ∆V is a reference distribution and αt|s = αt/α s. The noise schedule α is supposed to be non-increasing on [0 , 1] , and satisfies α0 = 1 , α1 = 0 . Typical choices are αt = 1 −
+
+t and either the uniform reference distribution or the absorbing-mask reference distribution π =
+
+δm. In the latter case, data sequences take values in ¯VL. The time-t marginal is pdata  
+
+> t
+
+(xt) = ∑︁  
+
+> x0∈X
+
+pdata 0 (x0)∏︁ Lℓ=1 qℓt|0(xℓt | xℓ
+
+> 0
+
+), pdata 1 = π⊗L. With this notation, it can be easily shown using Bayes’ rule that the reversed process is also Markov, with transition probabilities pdata  
+
+> s|t
+
+(xs |
+
+xt) = pdata  
+
+> s
+
+(xs)qt|s(xt | xs)/p data  
+
+> t
+
+(xt). Thus, exact reverse sampling transports π⊗L back to pdata 0 .These transitions are generally intractable, motivating learned approximations. To approximate the reverse dynamics, two important objects are the denoising posterior and the leave-one-out (LOO) posterior (Gourevitch et al., 2026), defined token-wise, for t ∈ [0 , 1] , xt ∈ X,
+
+y ∈ V and ℓ ∈ [L], respectively, by ⟨︁ 
+
+y, dℓt (xt)⟩︁ := P(Xℓ 
+
+> 0
+
+= y | Xt = xt) ,⟨︂ y, dloo ,ℓ t (x−ℓt )⟩︂ := P(Xℓ 
+
+> 0
+
+= y | X−ℓt = x−ℓt ) , (3) where all conditional distributions below are defined on conditioning events of positive probability. Collecting these vectors over ℓ gives maps dt, dloo  
+
+> t
+
+: X → ∆L 
+
+> V
+
+. We write the full LOO table as dloo  
+
+> t
+
+(xt) := ( dloo ,ℓ t (x−ℓt )) Lℓ=1 , so dloo  
+
+> t
+
+takes the full corrupted sequence xt as input, while its 
+
+ℓth row depends only on x−ℓt . These are exact quantities determined by the data distribution and the forward process, rather than learned functions. Equivalently, they are conditional expectations of the one-hot encoding of each clean token. These functions are related by simple conversion formulae; see Section A.3. Given a learned approximation dbase  
+
+> t
+
+of the denoising posterior, the generative distribution is defined by reversing the forward process with transitions that average over the conditional bridges qs|0,t (xs |
+
+x0, x t), for 0 ≤ s < t ≤ 1:
+
+pbase  
+
+> s|t
+
+(xs | xt) = 
+
+> L
+
+∏︂ 
+
+> ℓ=1
+
+∑︂ y∈V⟨︂ 
+
+y, dbase ,ℓ t (xt)⟩︂ qℓs|0,t (xℓs | δy , x ℓt ) . (4) Here for μ = ( μ1, . . . , μ L) ∈ ∆L 
+
+> V
+
+, s, t ∈ [0 , 1] with s < t , xs, x t ∈ X, we define the extended bridge as qs|0,t (xs | μ, x t) = ∏︁ Lℓ=1 qℓs|0,t (xℓs | μℓ, x ℓt ), with 
+
+qℓs|0,t (z | μℓ, v ) = qℓt|s(v | z)[ αsμℓ(z) + (1 − αs)π(z)] 
+
+αtμℓ(v) + (1 − αt)π(v) , z, v ∈ V . (5) Note that for μℓ = δy , for y ∈ V, it is the conditional law of Xℓs given Xℓ 
+
+> 0
+
+= y and Xℓt = v. In particular, using the exact posteriors yields the exact token-wise reverse marginals, although their product generally differs from the joint reverse transition ps|t.Given a time grid 0 = t0 < t 1 < · · · < t N = 1 , generation starts from π⊗L and applies (4) in decreasing time order. Denoting by xn the state at grid time tn, the resulting output distribution is pbase 0 (x0) = ∑︁ x1,...,x N ∈X π⊗L(xN )∏︁ N −1 
+
+> n=0
+
+pbase  
+
+> tn|tn+1
+
+(xn | xn+1 ), We refer to the intermediate marginals of this generative chain as pbase  
+
+> tn
+
+. Note, however, that the forward marginals p0 
+
+> t
+
+need not coincide with the intermediate marginals pbase  
+
+> t
+
+of the discretized generative chain. In the next section, we consider a reward function r : X → R and the corresponding reward-tilted distribution pA 
+
+> 0
+
+defined in (1). We present then our method to sample from this distribution by iteratively tilting the base generative model pbase 0 .
+
+3 ITERATIVE VALUE -G UIDED TILTING (IVT) 
+
+The reward-tilted path. Recall that our objective is to adapt the base distribution pbase 0 toward the exponentially reward-tilted target pA 
+
+> 0
+
+(x0) ∝ pbase 0 (x0) e Ar (x0). Rather than constructing a model targeting pA 
+
+> 0
+
+in a single step, we consider the entire family of reward-tilted distributions 
+
+pa 
+
+> 0
+
+(x0) ∝ pbase 0 (x0) e ar (x0), a ∈ [0 , A ] . (6) The parameter a continuously controls the strength of the reward tilt: p00 = pbase 0 , while pA 
+
+> 0
+
+is the desired final distribution. This type of progressive reward tilting has recently been considered for 3fine-tuning both continuous and discrete diffusion models (Potaptchik et al., 2025; Pachebat et al., 2025; Chen et al., 2026). We discretize this path using a sequence of increasing tilt levels 0 = a0 < a 1 < · · · < a J = A, and write δj := aj+1 −aj for the tilt increment at stage j. To describe a generic transition along this path, we write a for the current tilt level and δ for the additional tilt. Consecutive distributions then satisfy 
+
+pa+δ 
+
+> 0
+
+(x0) ∝ pa 
+
+> 0
+
+(x0) e δr (x0). Hence, rather than tackling the potentially difficult problem of moving directly from pbase 0 to pA 
+
+> 0
+
+, we decompose it into a sequence of smaller problems: at each step, given a diffusion model targeting pa 
+
+> 0
+
+, we construct one targeting the slightly more tilted distribution pa+δ 
+
+> 0
+
+.We explain later why composing several such local updates is preferable to applying the full tilt A
+
+in a single step. We first study this generic local transition a → a + δ, independently of the choice of tilt schedule. The associated transitions and marginals are denoted by pas|t and pat , respectively. More generally, we use a superscript a to denote quantities associated with the current model. 
+
+A local reward-tilting step. Suppose that we have access to a discrete diffusion model targeting 
+
+pa 
+
+> 0
+
+, with an associated forward process whose transitions are (qt|s)s<t, s,t ∈[0 ,1] , i.e. , we have an approximation of the corresponding denoising posterior or LOO posterior. Our goal is to obtain the corresponding approximation for a model targeting pa+δ 
+
+> 0
+
+. The construction can be expressed in terms of either the denoising posterior or the LOO posterior. To simplify the presentation, we relate here the denoising posterior associated with pa+δ 
+
+> 0
+
+to that associated with pa 
+
+> 0
+
+. The corresponding construction for consecutive LOO posteriors is given in Section B. We begin by relating the reverse transitions of the model targeting pa 
+
+> 0
+
+to those of the model targeting 
+
+pa+δ 
+
+> 0
+
+. By the definition of the forward marginals at time t, for any xt such that pat (xt) > 0, we have 
+
+pa+δt (xt) ∝ eHat (xt) pat (xt) , where Hat (xt) = log ∑︁ x0∈VL pa
+
+> 0|t
+
+(x0 | xt)e δr (x0) . (7) A direct proof is given in Section E.1. We refer to Hat as the soft-value function at time t and tilt a,and extend this definition by setting Ha 
+
+> 0
+
+= δr . Bayes’ rule then gives 
+
+pa+δs|t (xs | xt) = e Has (xs)−Hat (xt)pas|t(xs | xt) . (8) Thus, given a diffusion model targeting pa 
+
+> 0
+
+that approximates the reverse transitions pas|t, transform-ing it into one targeting the next tilted distribution pa+δ 
+
+> 0
+
+amounts to estimating the corresponding soft-value function. In particular, since our current model approximates pa
+
+> 0|t
+
+(x0 | xt), knowledge of this soft-value function allows us to construct the corresponding target pa+δ 
+
+> 0|t
+
+(x0 | xt) directly. However, estimating the soft-value function is challenging in high-dimensional spaces, as it requires averaging over all possible configurations of the clean sequence x0. An alternative is to relate the denoiser associated with pa 
+
+> 0
+
+directly to the one associated with pa+δ 
+
+> 0
+
+. We establish this relationship by reformulating a result of Wan et al. (2026). Define the conditional soft value at time t and tilt a,denoted by hat , for ℓ ∈ [L], xℓ 
+
+> 0
+
+∈ V, and xt ∈ X, as 
+
+ha,ℓ t (xℓ
+
+> 0
+
+; xt) := log ∑︂ x−ℓ 
+
+> 0∈VL−1
+
+eδr (x0)pa
+
+> 0|t
+
+(x0 | xt)⟨︂ 
+
+xℓ
+
+> 0
+
+, da,ℓ t (xt)⟩︂ 
+
+, (9) whenever ⟨︂ xℓ
+
+> 0
+
+, da,ℓ t (xt)⟩︂ > 0. Indeed, if (Xat )t∈[0 ,1] is the forward process starting from pa 
+
+> 0
+
+, then 
+
+ha,ℓ t (xℓ
+
+> 0
+
+; xt) = log E [e δr (Xa  
+
+> 0)
+
+| Xat = xt, X a,ℓ  
+
+> 0
+
+= xℓ
+
+> 0
+
+]. When ⟨︂ xℓ
+
+> 0
+
+, da,ℓ t (xt)⟩︂ = 0 , we assign 
+
+ha,ℓ t (xℓ
+
+> 0
+
+; xt) any finite value, e.g. zero, since the corresponding term vanishes in all identities below. Equivalently, vocabulary sums may be restricted to the support of da,ℓ t (xt). For example, for masked diffusion, this occurs whenever xℓt is unmasked and xℓ
+
+> 0
+
+̸ = xℓt .4Let ℓ ∈ [L]. Then, for xt ∈ X, the denoiser at tilt level a + δ satisfies the following identity. 
+
+da+δ,ℓ t (xt) = ∑︂ 
+
+> j∈[K]
+
+⟨︂ 
+
+ej , da,ℓ t (xt)⟩︂ exp( ha,ℓ t (ej ; xt)) ej∑︂ 
+
+> j′∈[K]
+
+⟨︂ 
+
+ej′
+
+, da,ℓ t (xt)⟩︂ exp( ha,ℓ t (ej′
+
+; xt)) 
+
+. (10) The detailed derivation is given in Section E.2. 
+
+Algorithm 1 Iterative value-guided tilting 
+
+Require: Tilt levels 0 = a0 < a1 <
+
+· · · < a J = A, initial model θa0
+
+1: for j = 0 , . . . , J − 1 do 
+
+2: Set δj = aj+1 − aj
+
+3: Sample a bank of rollouts X(i)0 ∼
+
+pθaj 
+
+> 0
+
+and evaluate r(X(i)0 )
+
+4: Learn hφaj ,ℓ t under the current model θaj
+
+5: Construct ˜︁ daj+1 ,ℓ t (Xt) from cor-rupted versions Xt of the rollout samples 
+
+6: Distill ˜︁ daj+1 ,ℓ t into θaj+1 
+
+7: end for 
+
+Given an approximate conditional soft value hφa,ℓ t and denoiser dθa,ℓ t , we define ˜︁ da+δ,ℓ t by the plug-in version of (10), replacing ha,ℓ t and da,ℓ t with their approxima-tions hφa,ℓ t and dθa,ℓ t . This provides a teacher target that we distill into a new model dθa+δ 
+
+> t
+
+. We next describe this distillation step and the overall iterative tilting proce-dure, before discussing how the conditional soft value is learned. 
+
+Completing an iterative tilting step: distilling the teacher into the student. Recall that we assume access to an approximate model hφa 
+
+> t
+
+for the condi-tional soft value hat and an approximate denoiser dθa
+
+> t
+
+for dat , with respective parameters φa, θ a. These ap-proximations define the teacher target ˜︁ da+δt through the plug-in construction in (10). We distill this target into a new approximate denoiser dθa+δ 
+
+> t
+
+by minimizing the time-weighted loss Lmodel (θa+δ ) =∫︁  
+
+> 10
+
+ηt E[KL( ˜︁ da+δt (Xθa 
+
+> t
+
+) || dθa+δ 
+
+> t
+
+(Xθa 
+
+> t
+
+))] d t, where η : (0 , 1) → (0 , ∞) controls the relative con-tribution of different diffusion times. For masked diffusion, we use the standard weighting ηt =
+
+− ˙αt/(1 − αt) induced by the continuous-time diffusion objective. Here, (Xθa 
+
+> t
+
+)t∈[0 ,1] is the for-ward process starting from pθa 
+
+> 0
+
+, and the expectation is taken over the randomness of this process. In practice, we approximate this objective by sampling a batch of rollouts from the current model 
+
+θa and then sampling a time t uniformly at random for each rollout, weighting each term by ηt.The KL divergence is computed token-wise and averaged across tokens. Indeed, since both the model approximations of our denoisers are assumed to be parameterized in factorized form, the KL divergence decomposes across positions, giving 
+
+Lmodel (θa+δ ) = ∫︂ 
+
+> 10
+
+ηt E X0∼pθa  
+
+> 0,Xt∼qt|0(·|X0)
+
+[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+KL (︂˜︁ da+δ,ℓ t (Xt)⃦⃦⃦ dθa+δ ,ℓ t (Xt))︂]︄ dt. (11) Assuming that, at each stage j, an approximation hφaj ,ℓ t of the conditional soft value is available, we can iterate this procedure to obtain a sequence of models dθaj 
+
+> t
+
+approximating the denoisers daj 
+
+> t
+
+at tilt levels aj , for j = 0 , . . . , J . We call this method Iterative Value-Guided Tilting (IVT) and summarize it in Algorithm 1, as well as give a practical and more detailed version of it in Algorithm 2. The next section describes how to learn the conditional soft value ha,ℓ t used to construct the distillation target. 
+
+4 LEARNING THE CONDITIONAL SOFT VALUE 
+
+We now describe how to learn the conditional soft value used in the plug-in version of (10). Through-out this section, we fix a tilt level a ∈ [0 , A ) and an increment δ > 0 such that a + δ ≤ A, and use the factorized forward process in (2). 5Exact regression for the exponentiated conditional soft value. By definition, the exponential of the conditional soft value is a conditional mean: eha,ℓ t (y;xt) = E[︂ eδr (Xa  
+
+> 0)
+
+| Xat = xt, X a,ℓ  
+
+> 0
+
+= y]︂ .
+
+Thus, squared-error regression of ehφa,ℓ t against eδr (Xa  
+
+> 0)
+
+may be used to recover this conditional mean. We use the vector parameterization hφa 
+
+> t
+
+(x0; xt) =(︁ hφa,1 
+
+> t
+
+(x10; xt), . . . , h φa,L t (xL 
+
+> 0
+
+; xt))︁ .
+
+This parameterization learns, similarly to a denoising posterior, a function from X to RL×K . Let 
+
+(Xθa 
+
+> t
+
+)t∈[0 ,1] be the forward process starting from pθa 
+
+> 0
+
+. Taking the expectation over the randomness of this process gives the quadratic loss 
+
+L2(φa) := ∫︂ 
+
+> 10
+
+ηt E[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+(︂ 
+
+ehφa,ℓ t (Xθa,ℓ    
+
+> 0;Xθa t)
+
+− eδr (Xθa  
+
+> 0)
+
+)︂ 2]︄ dt . (12) Following Wan et al. (2026), this objective can also be achieved using the generalized KL divergence, which has the same conditional-mean minimizer. For a positive target u and prediction v, we define Ψ( u, v ) = u log( u/v ) − u + v and obtain the objective φa ↦ →∫︁  
+
+> 10
+
+ηt E[∑︁ Lℓ=1 Ψ(e δr (Xθa  
+
+> 0)
+
+, ehφa,ℓ t (Xθa,ℓ   
+
+> 0;Xθa t)
+
+)]d t. Omitting the terms independent of φa gives the practical objective 
+
+LgKL (φa) = ∫︂ 
+
+> 10
+
+ηt E[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+{︂ 
+
+ehφa,ℓ t (Xθa,ℓ    
+
+> 0;Xθa t)
+
+− eδr (Xθa  
+
+> 0)
+
+hφa,ℓ t (Xθa,ℓ  
+
+> 0
+
+; Xθa 
+
+> t
+
+)}︂]︄ dt. (13) 
+
+First-order regression. Recent work instead proposes learning the conditional expected reward 
+
+E[r(Xa 
+
+> 0
+
+) | Xat ] as the first-order counterpart of the exponential soft value (Li et al., 2024; Dou et al., 2026). We also explore this approach: in our setting, the corresponding token-wise quantity is 
+
+va,ℓ t (y; xt) = E[︂ r(Xa 
+
+> 0
+
+) | Xat = xt, X a,ℓ  
+
+> 0
+
+= y]︂ . where (Xat )t∈[0 ,1] is the forward process initialized from pa 
+
+> 0
+
+. This quantity gives the first-order approximation of the conditional soft value. 
+
+Lemma 4.1. Let (Xat )t∈[0 ,1] be the forward process initialized from pa 
+
+> 0
+
+in (6) , with transitions independent of a. For a ∈ (0 , A ), t ∈ [0 , 1] , ℓ ∈ [L], xt ∈ X, and y ∈ V, whenever P(Xat =
+
+xt, X a,ℓ  
+
+> 0
+
+= y) > 0, we have 
+
+∂a log ⟨︂ y, da,ℓ t (xt)⟩︂ = va,ℓ t (y; xt) − E[r(Xa 
+
+> 0
+
+) | Xat = xt] . (14) 
+
+The identity also holds at a = 0 and a = A with one-sided derivatives. Moreover, for a < A ,as δ ↓ 0 with a + δ ≤ A, ha,ℓ t (y; xt) = δ v a,ℓ t (y; xt) + O(δ2) .
+
+A proof is given in Section E.3. The second term on the right-hand side of (14) is independent of y
+
+and cancels when the denoiser is normalized over the vocabulary. Thus, a first-order tilt step may use δv a,ℓ t in place of ha,ℓ t . We learn this conditional reward using a regression loss: 
+
+LFO (φa) = ∫︂ 
+
+> 10
+
+ηt E[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+(︂ 
+
+vφa,ℓ t (Xθa,ℓ  
+
+> 0
+
+; Xθa 
+
+> t
+
+) − r(Xθa 
+
+> 0
+
+))︂ 2]︄ dt
+
+and then set hφa,ℓ t = δv φa,ℓ t .
+
+5 RELATED WORK 
+
+IVT is closely related to Discrete Guidance Matching (DGM; Wan et al., 2026) and Discrete Tilt Matching (DTM; Chen et al., 2026). DGM learns a token-conditional soft-value correction from the pretrained model directly toward the final reward-tilted distribution and applies it during sampling. IVT decomposes the full tilt into successive local steps, learning a correction from samples of the current model at each phase and distilling the resulting denoising distribution into the generator. Single-phase IVT is therefore closely related to DGM, with an additional distillation step. As for DTM, it progressively adapts the generator through intermediate reward tilts and denoiser distillation, as IVT does. The two methods construct their distillation targets differently. DTM di-rectly constructs stochastic reward-dependent targets, while IVT first learns a conditional soft value and uses it to form a normalized categorical teacher. A detailed comparison is given in Section A.1. 66 CONVERGENCE ALONG THE TILT PATH FOR MASKED DIFFUSION 
+
+We provide an error-propagation guarantee across the J phases of the IVT algorithm, specialized to the masked corruption process. We consider ηt = ( − ˙αt)/(1 − αt). The analysis allows an arbitrary increasing tilt grid 0 = a0 < a 1 < · · · < a J = A, δj := aj+1 − aj . For the sake of brevity, we write θaj = θj and φaj = φj throughout this section and the corresponding proof. The LOO formulation is used in the convergence analysis for convenience. The numerical discretization of the reverse-time sampler is a separate source of error and is not considered here. 
+
+Approximation assumptions H1 (Bounded reward) . There exists Br < ∞ such that |r(x0)| ≤ Br for every x0 ∈ ¯VL.
+
+H2 (Pre-train accuracy) . There exists ε0 ≥ 0 such that ∫︂ 
+
+> 10
+
+(− ˙αt)E
+
+⎡⎣
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a 0,ℓ t (Xa0,−ℓt )⟩︂ −⟨︂ y, dloo ,θ 0,ℓ t (Xa0,−ℓt )⟩︂⃓⃓⃓ ⎤⎦ dt ≤ ε0 .
+
+H3 (Per-phase critic fit) . For every phase j ∈ { 0, . . . , J − 1}, there exists εC,j ≥ 0 such that ∫︂ 
+
+> 10
+
+(− ˙αt)E[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+(︃ 
+
+ehθj ,loo ,ℓ t (Xθj ,ℓ    
+
+> 0;Xθj ,−ℓt)
+
+− ehφj ,loo ,ℓ t (Xθj ,ℓ   
+
+> 0;Xθj ,−ℓt)
+
+)︃ 2]︄ 
+
+dt ≤ ε2 
+
+> C,j
+
+, (15) where 
+
+hθj ,loo ,ℓ t (xℓ
+
+> 0
+
+; x−ℓt ) = log E[︃ eδj r(Xθj  
+
+> 0)
+
+| Xθj ,−ℓt = x−ℓt , X θj ,ℓ  
+
+> 0
+
+= xℓ
+
+> 0
+
+]︃ .
+
+H4 (Per-phase model fit) . For every phase j ∈ { 0, . . . , J − 1}, there exists εM,j ≥ 0 such that ∫︂ 
+
+> 10
+
+(− ˙αt)E[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+KL (︂˜︁ dloo ,a j+1 ,ℓ t (Xθj ,−ℓt )⃦⃦⃦ dloo ,θ j+1 ,ℓ t (Xθj ,−ℓt ))︂]︄ dt ≤ ε2 
+
+> M,j
+
+. (16) 
+
+Remark 6.1 . The critic approximation assumption (15) corresponds to the excess quadratic regres-sion risk, while the model approximation assumption (16) corresponds to the distillation loss, with the sums in (12) and (11) restricted to masked positions. Their LOO formulations follow from the identity in (35). The practical implementation additionally averages over the masked positions. 
+
+Convergence results We establish the convergence of the IVT algorithm in the TV distance for the masked diffusion as follows. 
+
+Theorem 6.2. Assume H1, H2 to 4 and suppose there exist C1, C 2 ∈ (0 , ∞) such that √︂ 
+
+1 + χ2(paj 
+
+> 0
+
+∥pθj 
+
+> 0
+
+) ≤ C1 , e−C2δj Br ≤ ehφj ,loo ,ℓ t (y;x−ℓt ) ≤ eC2δj Br .
+
+for every j, t, x −ℓt , y, ℓ . Let δmax := max 0≤j<J δj . Then it holds that 
+
+∥paJ 
+
+> 0
+
+− pθJ 
+
+> 0
+
+∥TV 
+
+≤ eAB r (2+16 Le|2−2C2|δmax Br +4 C2e2C2δmax Br )
+
+×[︂ ε0 + √2LC 1e2δmax Br εM + 2 C1
+
+√Le3δmax Br εC]︂ ,
+
+where εM =∑︁ J−1 
+
+> j=0
+
+εM,j and εC =∑︁ J−1 
+
+> j=0
+
+εC,j . In particular, ∥paJ 
+
+> 0
+
+− pθJ 
+
+> 0
+
+∥TV → 0 as 
+
+εM , ε C , ε 0 → 0.Proof. The proof is postponed to Section E.4 
+
+7 EXPERIMENTS 
+
+We evaluate IVT on two synthetic problems with exact targets, two biological benchmarks following Wang et al. (2024), and a large-vocabulary sentiment-control task. 77.1 TWO -DIMENSIONAL SYNTHETIC EXPERIMENTS 
+
+Following So et al. (2026), we use X = {m, 1, . . . , 91 }2, with a uniform base distribution over the 
+
+91 2 fully unmasked states. We consider rewards for which the high-reward region occupies only a small fraction of the state space, and is therefore rarely sampled under the base distribution, with either one or two separated modes; see Figure 1. The finite state space allows exact normalization of the tilted target and exact computation of the terminal total variation distance. We compare J phases along the linear schedule aj = jA/J , holding the numbers of rollouts and optimization updates fixed and distributing them across phases (see Section F.1.2). We test the first-order regression and both exponential tilt variants from Section 4. We compare one and several phases at fixed final tilt and compute, which isolates the effect of successive tilts and complements the direct comparison with DGM. Across both targets, all three estimators, and several budgets, Figure 2 shows that several local tilts can improve on a single large update when high-reward states are rare under the base distribution. With too many phases, performance can deteriorate as fewer updates are available per phase. See Section F.1 for details. 0 45 90 045 90         
+
+> x2
+> Single mode
+> 045 90
+> x1
+> 045 90
+> x2
+> Two modes
+> −7 −5 −3 −1
+> log 10 p⋆(x)
+
+Figure 1: Tilted targets. 10 −2                    
+
+> 10 −1
+> 10 0
+> Single mode
+> 0.1 × 0.3 × 1 ×
+> 1416 64 256 10 −2
+> 10 −1
+> 10 0
+> Two modes 1416 64 256 1416 64 256
+> Tilt phases J
+> Terminal TV( p ⋆ , p)
+> First-order Exponential tilt (gKL) Exponential tilt (L2)
+
+Figure 2: Terminal total variation across tilt phases under fixed com-pute budgets. 7.2 REGULATORY DNA SEQUENCE DESIGN 
+
+We next consider regulatory DNA sequence design, following the setup considered in DRAKES (Wang et al., 2024). Fine-tuning and evaluation use separate HepG2 activity predictors: one provides the reward optimized by IVT, while the other is held out and used to report Pred-Activity . We use the exponential tilt variant of IVT with J = 80 phases of size h = 0 .25 , for a total tilt A = 20 .We group baselines by the reward information they require: offline labels use pre-collected reward labels or preferences, reward gradients differentiate through the reward, and black-box reward uses reward evaluations only. IVT belongs to the last regime, requiring neither offline reward labels nor reward gradients. On both biological benchmarks, we rerun DTM and DGM with wall-clock training budgets comparable to IVT. For the other baselines, we use the results and tilt settings reported in DRAKES, SDPO, and GILC. The total tilt A is selected separately for each method, and its value is the same for DTM and IVT on each benchmark. Besides Pred-Activity , we report ATAC-Acc. , 3-mer Corr., JASPAR-Corr., and App-Log-Lik. to assess whether reward optimization preserves realistic properties of regulatory DNA. None of these evaluation metrics is used during fine-tuning. Full experimental and evaluation details are given in Section F.2. 
+
+Results. Table 1 reports the quantitative results. IVT achieves the highest ATAC-positive rate and the second-highest approximate log likelihood among the methods evaluated, while attaining 8Method HepG2 ↑ ATAC (%) ↑ 3-mer ↑ JASPAR ↑ Log-lik. ↑
+
+Pretrained 0.170 (0 .040) 1.50 (0 .20) −0.0610 (0 .0340) 0.2490 (0 .0150) −261 .00 (0 .60) 
+
+L
+
+SDPO (Han et al., 2025) 6.300 (0 .003) 94 .80 (0 .01) 0.9000 (0 .0030) 0.9360 (0 .0030) −246 .00 (0 .50) 
+
+D2-DPO (Borso et al., 2025) 2.970 (0 .030) 35 .60 (0 .90) 0.9440 (0.0020 ) 0.8830 (0 .0050) −252 .00 (0 .40) 
+
+VRPO (Zhu et al., 2025) 4.600 (0 .010) 15 .80 (0 .20) 0.8380 (0 .0020) 0.8650 (0 .0050) −255 .00 (0 .80) 
+
+∇ DRAKES (Wang et al., 2024) 5.610 (0 .070) 92 .50 (0 .60) 0.8870 (0 .0020) 0.9110 (0 .0020) −264 .00 (0 .60) 
+
+GILC-DB (Dou et al., 2026) 7.040 (0 .260) 95 .20 (2 .10) 0.9000 (0 .0440) 0.9350 (0 .0390) −267 .00 (1 .80) 
+
+■
+
+SVDD (Li et al., 2024) 4.840 (0 .280) 51 .90 (6 .30) 0.8700 (0 .0610) 0.8260 (0 .0570) −269 .00 (3 .10) 
+
+diffu-GRPO (Zhao et al., 2025) 5.860 (0 .040) 33 .00 (0 .80) 0.7830 (0 .0010) 0.9030 (0 .0040) −245 .00 (0 .40) 
+
+DDPP-IS (Rector-Brooks et al., 2025) 4.070 (0 .020) 50 .00 (0 .30) 0.7110 (0 .0010) 0.7230 (0 .0040) −253 .00 (0 .90) 
+
+GILC-PG (Dou et al., 2026) 5.210 (0 .180) 84 .00 (1 .50) 0.9100 (0 .0270) 0.9370 (0.0310 ) −270 .00 (2 .40) 
+
+DTM (Chen et al., 2026) 7.116 (0.016 ) 89 .06 (0 .87) 0.8570 (0 .0004) 0.9083 (0 .0008) −258 .04 (0 .09) 
+
+DGM (Wan et al., 2026) 3.452 (0 .053) 5.52 (0 .29) 0.7368 (0 .0021) 0.9181 (0 .0022) −221 .38 (0.30 )
+
+IVT 6.974 (0 .007) 97 .34 (0.54 ) 0.8408 (0 .0021) 0.9332 (0 .0004) −239 .85 (0 .12) 
+
+Table 1: Model performance on DNA sequence design. Means across three evaluation seeds; paren-theses give the reported uncertainties for IVT, DTM, and DGM and the published standard errors for the other baselines. Groups denote offline labels ( L), reward gradients ( ∇), and black-box rewards (■). Bold and underlined values denote the best and second-best results. 0.78 0.79 0.80 0.81 0.82 0.83                      
+
+> 3-mer correlation
+> 89 90 91 92 93 94 95 96 97 98
+> ATAC-positive (%)
+> better
+> First-order tilt Exponential tilt
+> 10 20 40 80 160 320 Number of phases,  J20 4210.5 0.25 0.125 0.0625
+> Local tilt, h= 20/ J
+> 1510 20 40 80 160 320
+> Number of phases, J
+> 6.4 6.6 6.8 7.0
+> HepG2 predicted activity
+> 1510 147
+> Low-Jexponential tilt
+> First-order tilt Exponential tilt
+
+Figure 3: Effect of the number of tilting phases at fixed total tilt A = 20 and fixed compute budget. Left: ATAC-positive rate against 3-mer correlation, with color indicating the number of phases J.Right: held-out HepG2 predicted activity against J, with local tilt h = 20 /J ; the zoomed view shows the exponential-tilt results for small J. Error bars show standard errors across three seeds. competitive held-out HepG2 activity. At fixed compute and final tilt, Figure 3 shows that several smaller tilts improve held-out Pred-Activity over a single update for both estimators. For J > 10 ,Pred-Activity, JASPAR-Corr, and App-Log-Lik vary only mildly, while J = 80 gives the best balance between ATAC-Acc and 3-mer Corr among the values tested. 7.3 PROTEIN INVERSE FOLDING 
+
+We next consider protein inverse folding, where the goal is to generate stable amino-acid sequences compatible with a prescribed three-dimensional backbone. We follow the setup considered in DRAKES (Wang et al., 2024), using separate reward models for fine-tuning and evaluation. Start-ing from the pretrained conditional generator, we apply the exponential-reward variant IVT E2 with 
+
+J = 64 phases of size h = 2 , for a total tilt A = 128 . Implementation details are given in Sec-tion F.3. For each of three sampling seeds, we generate 128 sequences for each of twelve held-out backbones. 
+
+Pred-ddG is computed using the held-out evaluation oracle, while ESMFold self-consistency RMSD (scRMSD ) checks whether the generated sequence remains compatible with the prescribed backbone (Lin et al., 2023). Our primary metric is the fraction of sequences satisfying both Pred-ddG > 0
+
+and scRMSD < 2 ˚A. We additionally report the corresponding individual success rates and median values; full evaluation details are given in Section F.3. 9Method ddG (med.) ↑ ddG > 0 (%) ↑ RMSD (med.) ↓ RMSD < 2 (%) ↑ Joint (%) ↑                                                                       
+
+> Pretrained −0.544 (0 .037) 36 .60 (1 .00) 0.849 (0 .013) 90 .9 (0 .6) 34 .4 (0 .5)
+> L
+> SDPO (Han et al., 2025) 1.400 (0 .014) 87 .10 (0 .01) 0.938 (0 .005) 88 .9 (0 .3) 75 .5 (0 .3)
+> D2-DPO (Borso et al., 2025) 0.500 (0 .051) 66 .40 (0 .30) 0.909 (0 .005) 93 .6(0.8)61 .0 (0 .5)
+> VRPO (Zhu et al., 2025) 0.548 (0 .032) 61 .10 (0 .10) 0.883 (0 .004) 93 .5 (0 .7) 56 .6 (0 .3)
+> ∇DRAKES (Wang et al., 2024) 1.095 (0 .026) 86 .40 (0 .20) 0.918 (0 .006) 91 .8 (0 .5) 78 .6 (0 .7)
+> GILC-DB (Dou et al., 2026) 1.430 (0 .073) 97 .90 (1.90 )0.968 (0 .015) 84 .3 (2 .0) 82 .4(2.5)
+> ■
+> SVDD (Li et al., 2024) 0.694 (0 .076) 69 .30 (2 .10) 0.850 (0 .030) 89 .7 (0 .9) 65 .0 (3 .3)
+> diffu-GRPO (Zhao et al., 2025) 1.286 (0 .021) 76 .80 (0 .30) 1.192 (0 .005) 57 .1 (0 .8) 37 .2 (1 .4)
+> DDPP-IS (Rector-Brooks et al., 2025) −0.130 (0 .047) 46 .70 (0 .80) 0.829 (0.008 )89 .3 (0 .6) 43 .3 (0 .5)
+> GILC-PG (Dou et al., 2026) 0.719 (0 .091) 75 .60 (3 .50) 0.914 (0 .012) 92 .4 (2 .3) 69 .8 (3 .2)
+> DTM (Chen et al., 2026) 1.840 (0.005 )91 .80 (0 .10) 1.001 (0 .008) 86 .5 (1 .1) 78 .4 (1 .1)
+> DGM (Wan et al., 2026) −0.369 (0 .036) 39 .80 (0 .40) 0.867 (0 .002) 90 .5 (1 .4) 37 .1 (0 .4)
+> IVT 1.530 (0 .014) 97 .80 (0 .50) 0.954 (0 .022) 81 .7 (0 .6) 79 .5 (0 .1)
+
+Table 2: Model performance on protein inverse folding. Means across three evaluation seeds; paren-theses give sample SD for IVT, DTM, and DGM and published standard errors for the other base-lines. Stability and RMSD are per-seed medians. Groups denote offline labels ( L), reward gradients (∇), and black-box rewards ( ■). Bold and underlined values denote the best and second-best results. Table 2 reports the quantitative results. IVT achieves the highest positive-stability and joint success rates among methods using only black-box reward evaluations, and ranks second on both metrics across all methods in the table. 7.4 SENTIMENT -CONTROLLED TEXT GENERATION              
+
+> Method Train reward ↑
+> Held-out sentiment ↑
+> Distinct positive ↑
+> Pretrained 0.385 0.190 3.55
+> DTM ( c= 1 )0.650 0.298 7.91
+> IVT 0.919 0.622 21 .19
+
+Table 3: Results after 30 phases on 114 held-out prompts with 32 continuations each. 
+
+We next evaluate IVT in a large-vocabulary set-ting, where each masked position can take 50 ,257 
+
+output token values. We steer a pretrained masked diffusion language model toward positive senti-ment on L = 48 -token continuations of the neu-tral OpenWebText prompts released by Liu et al. (2021). We use one classifier for the training re-ward and a separately trained classifier for evalua-tion to assess whether sentiment gains transfer across classifiers. Table 3 compares IVT and DTM after 30 phases of size h = 4 . IVT achieves higher held-out sentiment than DTM ( 0.622 vs. 0.298 )and produces more distinct positive continuations per prompt ( 21 .19 vs. 7.91 ). See Section F.5 for details. 
+
+8 CONCLUSION AND LIMITATIONS 
+
+We introduced IVT, a method for fine-tuning discrete diffusion models with black-box rewards through successive local tilts, alternating conditional soft-value estimation and denoiser distillation. We analyzed how approximation errors accumulate across phases and demonstrated the benefits of progressive tilting on synthetic and biological benchmarks. Our experiments focus on continuous-valued rewards, and the effectiveness of IVT for sparse binary rewards remains to be explored. In particular, sparse binary rewards pose challenges for condi-tional value estimation when successful rollouts are rare. In such settings, directly fine-tuning on successful samples may offer a simpler alternative, provided enough successes can be obtained. Understanding when progressive tilting is preferable to such approaches would be an interesting direction for future work. Our theoretical analysis characterizes error propagation across tilting phases but assumes prescribed accuracies for value estimation and distillation. Establishing the rollout sample complexity required to achieve these accuracies remains an important direction for future work. 10 AI U SE STATEMENT 
+
+In this work, we used generative AI tools to formulate mathematical claims, assist in the writing and presentation of proofs, help develop theoretical models or conceptual frameworks, provide feedback on research methodology and experimental design, and assist with the implementation of methods. We have not used generative AI tools to provide critical ingredients for proving mathematical claims, propose or refine hypotheses, or interpret experimental results. The generation of synthetic datasets, assistance with translation, cleaning or reformatting of datasets, and qualitative or thematic data analysis are not applicable to this work. We have reviewed all AI-assisted work. We independently double-checked mathematical claims and AI-assisted proofs, and AI-assisted code was inspected and tested. We also checked AI-assisted contributions to conceptual development and research methodology against the relevant literature to ensure appropriate attribution and identify prior work. We take responsibility for the final content of this work, including all text, claims, code, and other artifacts produced with the aid of generative AI. 
+
+ETHICS STATEMENT 
+
+This work does not involve human subjects or personally identifiable information. Our biological sequence-design experiments use existing benchmark datasets and predictive models. 
+
+REPRODUCIBILITY STATEMENT 
+
+The main text describes the method and experimental setup. The appendix provides a comprehen-sive description of the experimental details, including implementation choices, model architectures, hyperparameters, evaluation protocols, and computational budgets. 
+
+ACKNOWLEDGEMENTS 
+
+AD and JC have received funding from the Fondation de l’École polytechnique as part of its “Servir la science” campaign. AD and JC are supported by the France 2030 program with the reference ANR-25-PEIA-0001 (THEOREM project). AD is funded by the European Union (ERC-2022-SYG-OCEAN-101071601). Views and opinions expressed are however those of the author(s) only and do not necessarily reflect those of the European Union or the European Research Council Executive Agency. Neither the European Union nor the granting authority can be held responsible for them. AD and JC are supported by Hi! Paris and Agence Nationale de la Recherche (Grant 11-LABX-0047). This work received government funding administered by the National Research Agency (ANR) under the France 2030 program “Hi! PARIS”, grant number ANR-23-IACL-0005. This work was granted access to the HPC resources of IDRIS under the allocation 2026-AD011018051 made by GENCI. 
+
+REFERENCES 
+
+Jacob Austin, Daniel D. Johnson, Jonathan Ho, Daniel Tarlow, and Rianne van den Berg. Structured denoising diffusion models in discrete state-spaces. In Advances in Neural Information Pro-cessing Systems , volume 34, 2021. URL https://proceedings.neurips.cc/paper/ 2021/hash/958c530554f78bcd8e97125b70e6973d-Abstract.html .Umberto Borso, Davide Paglieri, Jude Wells, and Tim Rocktäschel. Preference-based alignment of discrete diffusion models, 2025. URL https://arxiv.org/abs/2503.08295 .James Antonio Bucklew. Introduction to Rare Event Simulation . Springer, New York, 2004. doi: 10.1007/978-1-4757-4078-3. Andrew Campbell, Joe Benton, Valentin De Bortoli, Tom Rainforth, George Deligian-nidis, and Arnaud Doucet. A continuous time framework for discrete denois-ing models. In Advances in Neural Information Processing Systems , volume 35, 11 2022. URL https://proceedings.neurips.cc/paper_files/paper/2022/ hash/b5b528767aa35f5b1a60fe0aaeca0563-Abstract.html .Andrew Campbell, Jason Yim, Regina Barzilay, Tom Rainforth, and Tommi Jaakkola. Generative flows on discrete state-spaces: Enabling multimodal flows with applications to protein co-design, 2024. URL https://arxiv.org/abs/2402.04997 .Hanqun Cao, Haosen Shi, Chenyu Wang, Sinno Jialin Pan, and Pheng-Ann Heng. GLID 2E: A gradient-free lightweight fine-tune approach for discrete biological se-quence design. In Advances in Neural Information Processing Systems , 2025. URL https://papers.nips.cc/paper_files/paper/2025/hash/ cc84bfabe6389d8883fc2071c848f62a-Abstract-Conference.html .Jaime A. Castro-Mondragon, Rafael Riudavets-Puig, Ieva Rauluseviciute, Roza Berhanu Lemma, Laura Turchi, Romain Blanc-Mathieu, Jérémy Lucas, Paul Boddie, Aziz Khan, Nicolás Manos-alva Pérez, Oriol Fornes, Tiffany Y. Leung, Aitor Aguirre, Fatiha Hammal, Daniel Schmelter, Danilo Baranasic, Bénice Ballester, Anneli Sandelin, Björn Lenhard, Kristoffer Vandepoele, Wyeth W. Wasserman, François Parcy, and Alexandre Mathelier. Jaspar 2022: the 9th release of the open-access database of transcription factor binding profiles. Nucleic Acids Research , 50 (D1):D165–D173, 2022. doi: 10.1093/nar/gkab1113. URL https://academic.oup.com/ nar/article/50/D1/D165/6446529 .Frédéric Cérou and Arnaud Guyader. Adaptive multilevel splitting for rare event analysis. Stochastic Analysis and Applications , 25(2):417–443, 2007. doi: 10.1080/07362990601139628. Yuyuan Chen, Shiyi Wang, Peter Potaptchik, Jaeyeon Kim, and Michael S. Albergo. Discrete tilt matching, 2026. URL https://arxiv.org/abs/2604.18739 .Wenda Chu, Zihui Wu, Yifan Chen, Yang Song, and Yisong Yue. Split gibbs discrete diffusion posterior sampling, 2025. URL https://arxiv.org/abs/2503.01161 .Giovanni Conforti, Alain Durmus, Le-Tuyet-Nhi Pham, and Gael Raoul. Non-asymptotic conver-gence of discrete diffusion models: Masked and random walk dynamics, 2025. URL https: //arxiv.org/abs/2512.00580 .Justas Dauparas, Ivan Anishchenko, Nathaniel Bennett, Hua Bai, Robert J. Ragotte, Lukas F. Milles, Basile I. M. Wicky, Alexis Courbet, Rob J. de Haas, Neville Bethel, et al. Robust deep learning– based protein sequence design using ProteinMPNN. Science , 378(6615):49–56, 2022. doi: 10. 1126/science.add2187. Hongkun Dou, Zike Chen, Fengji Li, Hongjue Li, and Yue Deng. Plug-and-play guidance for discrete diffusion models via gradient-informed logit correction, 2026. URL https://arxiv. org/abs/2606.06303 .Samson Gourevitch, Yazid Janati, Dario Shariatian, Umut Simsekli, Eric Moulines, Eric P. Xing, and Alain Durmus. Uniform diffusion models revisited: Leave-one-out denoiser and absorbing state reformulation, 2026. URL https://arxiv.org/abs/2605.22765 .Jiaqi Han, Austin Wang, Minkai Xu, Wenda Chu, Meihua Dang, Haotian Ye, Huayu Chen, Yisong Yue, and Stefano Ermon. Discrete diffusion trajectory alignment via stepwise decomposition, 2025. URL https://arxiv.org/abs/2507.04832 .Jaewoo Lee, Minsu Kim, Sanghyeok Choi, Inhyuck Song, Sujin Yun, Hyeongyu Kang, Woocheol Shin, Taeyoung Yun, Kiyoung Om, and Jinkyoo Park. Diffusion alignment as variational expectation-maximization, 2025. URL https://arxiv.org/abs/2510.00502 .Xiner Li, Yulai Zhao, Chenyu Wang, Gabriele Scalia, Gokcen Eraslan, Surag Nair, Tommaso Bian-calani, Shuiwang Ji, Aviv Regev, Sergey Levine, and Masatoshi Uehara. Derivative-free guid-ance in continuous and discrete diffusion models with soft value-based decoding, 2024. URL 
+
+https://arxiv.org/abs/2408.08252 .12 Zeming Lin, Halil Akin, Roshan Rao, Brian Hie, Zhongkai Zhu, Wenting Lu, Nikita Smetanin, Robert Verkuil, Ori Kabeli, Yaniv Shmueli, et al. Evolutionary-scale prediction of atomic-level protein structure with a language model. Science , 379(6637):1123–1130, 2023. doi: 10.1126/ science.ade2574. Alisa Liu, Maarten Sap, Ximing Lu, Swabha Swayamdipta, Chandra Bhagavatula, Noah A. Smith, and Yejin Choi. DExperts: Decoding-time controlled text generation with experts and anti-experts. In Proceedings of the 59th Annual Meeting of the Association for Computational Lin-guistics and the 11th International Joint Conference on Natural Language Processing , pp. 6691– 6706, 2021. doi: 10.18653/v1/2021.acl-long.522. URL https://aclanthology.org/ 2021.acl-long.522/ .Aaron Lou, Chenlin Meng, and Stefano Ermon. Discrete diffusion modeling by estimating the ratios of the data distribution. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 32819–32848. PMLR, 2024. URL https://proceedings.mlr.press/v235/lou24a.html .Zijing Ou, Chinmay Pani, and Yingzhen Li. Inference-time scaling of discrete diffusion models via importance weighting and optimal proposal design, 2025. URL https://arxiv.org/abs/ 2505.22524 .Jean Pachebat, Giovanni Conforti, Alain Durmus, and Yazid Janati. Iterative tilting for diffusion fine-tuning, 2025. URL https://arxiv.org/abs/2512.03234 .Peter Potaptchik, Cheuk-Kit Lee, and Michael S. Albergo. Tilt matching for scalable sampling and fine-tuning, 2025. URL https://arxiv.org/abs/2512.21829 .Jarrid Rector-Brooks, Mohsin Hasan, Zhangzhi Peng, Zachary Quinn, Cheng-Hao Liu, Sarthak Mittal, Nouha Dziri, Michael Bronstein, Yoshua Bengio, Pranam Chatterjee, Alexander Tong, and Avishek Joey Bose. Steering masked discrete diffusion models via discrete denoising posterior prediction, 2025. URL https://arxiv.org/abs/2410.08134 .Gerardo Rubino and Bruno Tuffin (eds.). Rare Event Simulation using Monte Carlo Methods . John Wiley & Sons, 2009. ISBN 9780470772690. doi: 10.1002/9780470745403. Subham Sekhar Sahoo, Marianne Arriola, Yair Schiff, Aaron Gokaslan, Edgar Marroquin, Justin T. Chiu, Alexander Rush, and Volodymyr Kuleshov. Simple and effective masked dif-fusion language models. In Advances in Neural Information Processing Systems , volume 37, 2024. URL https://proceedings.neurips.cc/paper_files/paper/2024/ hash/eb0b13cc515724ab8015bc978fdde0ad-Abstract-Conference.html .Jiaxin Shi, Kehang Han, Zhe Wang, Arnaud Doucet, and Michalis K. Titsias. Sim-plified and generalized masked diffusion for discrete data. In Advances in Neu-ral Information Processing Systems , volume 37, pp. 103131–103167, 2024. URL 
+
+https://proceedings.neurips.cc/paper_files/paper/2024/hash/ bad233b9849f019aead5e5cc60cef70f-Abstract-Conference.html .Oswin So, Brian Karrer, Chuchu Fan, Ricky T. Q. Chen, and Guan-Horng Liu. Discrete adjoint matching, 2026. URL https://arxiv.org/abs/2602.07132 .Xingyu Su, Xiner Li, Masatoshi Uehara, Sunwoo Kim, Yulai Zhao, Gabriele Scalia, Ehsan Haji-ramezanali, Tommaso Biancalani, Degui Zhi, and Shuiwang Ji. Iterative distillation for reward-guided fine-tuning of diffusion models in biomolecular design, 2025. URL https://arxiv. org/abs/2507.00445 .Haoran Sun, Lijun Yu, Bo Dai, Dale Schuurmans, and Hanjun Dai. Score-based continuous-time discrete diffusion models. In International Conference on Learning Representations , 2023. Kotaro Tsuboyama, Justas Dauparas, Jonathan Chen, Elodie Laine, Yasser Mohseni Behbahani, Jonathan J. Weinstein, Niall M. Mangan, Sergey Ovchinnikov, and Gabriel J. Rocklin. Mega-scale experimental analysis of protein folding stability in biology and design. Nature , 620(7973): 434–444, 2023. doi: 10.1038/s41586-023-06328-6. 13 Zhengyan Wan, Yidong Ouyang, Liyan Xie, Fang Fang, Hongyuan Zha, and Guang Cheng. Discrete guidance matching: Exact guidance for discrete flow matching. In C. Vondrick, B. Hariharan, C. Raffel, L. Pinto, D. Yang, and A. Faust (eds.), In-ternational Conference on Learning Representations , volume 2026, pp. 148461–148493, 2026. URL https://proceedings.iclr.cc/paper_files/paper/2026/file/ f0470962fc538827f3130757fb707b71-Paper-Conference.pdf .Chenyu Wang, Masatoshi Uehara, Yichun He, Amy Wang, Tommaso Biancalani, Avantika Lal, Tommi Jaakkola, Sergey Levine, Hanchen Wang, and Aviv Regev. Fine-tuning discrete diffu-sion models via reward optimization with applications to DNA and protein design, 2024. URL 
+
+https://arxiv.org/abs/2410.13643 .Siyan Zhao, Devaansh Gupta, Qinqing Zheng, and Aditya Grover. d1: Scaling reasoning in diffusion large language models via reinforcement learning, 2025. URL https://arxiv.org/abs/ 2504.12216 .Fengqi Zhu, Rongzhen Wang, Shen Nie, Xiaolu Zhang, Chunwei Wu, Jun Hu, Jun Zhou, Jianfei Chen, Yankai Lin, Ji-Rong Wen, and Chongxuan Li. LLaDA 1.5: Variance-reduced preference optimization for large language diffusion models, 2025. URL https://arxiv.org/abs/ 2505.19223 .14 APPENDIX CONTENTS 
+
+A Background and related work 16 
+
+A.1 Comparison with the closest methods . . . . . . . . . . . . . . . . . . . . . . . . 16 A.2 Broader related work . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 A.3 Relation between the denoising posterior and the LOO . . . . . . . . . . . . . . . 17 
+
+B Leave-one-out formulation of iterative tilting 19 C Practical implementation of IVT for Masked Diffusion Models 22 D Convergence of IVT in Kullback-Leibler divergence 24 E Proofs 26 
+
+E.1 Proof of Equation 7 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 E.2 Derivation of the denoising target . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 E.3 Proof of Lemma 4.1 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 E.4 Proof of Theorem 6.2 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 28 E.5 Proof of Theorem D.1 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 E.6 Supporting lemmas . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 43 
+
+F Experimental details 45 
+
+F.1 Two-dimensional experiments . . . . . . . . . . . . . . . . . . . . . . . . . . . . 45 F.2 Regulatory DNA experiment . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 49 F.3 Protein inverse-folding experiment . . . . . . . . . . . . . . . . . . . . . . . . . . 50 F.4 Training budgets . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 52 F.5 Sentiment-controlled text generation experiment . . . . . . . . . . . . . . . . . . . 52 15 A BACKGROUND AND RELATED WORK 
+
+A.1 COMPARISON WITH THE CLOSEST METHODS 
+
+IVT is most closely related to methods that use conditional value estimates to steer the denoising distribution toward high-reward samples, either for guidance at inference time or as a target for distillation. These methods mainly differ in what value quantity they estimate, how this quantity is used to construct the target denoising distribution, and which distribution provides the samples used to learn each update. We compare the four closest approaches below. We first compare IVT with Discrete Guidance Matching (DGM; Wan et al., 2026). DGM studies essentially the same coordinate-wise quantity as our conditional soft value: its guidance network predicts the L × K table of corrections needed to transform the denoising distribution toward the reward-tilted target. The main difference lies in how this correction is learned. DGM estimates it directly from the base model toward pA 
+
+> 0
+
+, corresponding to a single tilt step. In contrast, IVT decomposes the full tilt into a sequence of intermediate distributions and learns a local correction from samples of the current model at each phase. The two methods also differ in how the learned correction is used. DGM keeps the guidance network separate from the generative model and applies it during sampling, whereas IVT distills the corrected denoising distribution into the model after each phase. These two constructions are therefore different both in the distribution from which the correction is learned and in whether the resulting correction is used only at inference time or incorporated through model updates. Discrete Tilt Matching (DTM; Chen et al., 2026) is also closely related to IVT. Like IVT, it follows a sequence of intermediate reward tilts from pbase 0 to pA 
+
+> 0
+
+rather than performing a single global update. At each stage, DTM constructs target distributions for the relevant noisy states and distills them into the generative model through a cross-entropy objective, closely paralleling the KL-based distillation step we use. The main difference lies in how these targets are constructed. IVT first learns the conditional soft value and uses it to form a normalized categorical teacher, whereas DTM directly builds stochastic reward-dependent targets whose expectation matches the desired population target, without fitting a separate value model. Soft Value-Based Decoding (SVDD; Li et al., 2024) is also closely related to IVT through its use of soft values. SVDD-MC learns the first-order approximation of the soft value by regressing the terminal reward on noisy states, while SVDD-PM approximates it by evaluating the reward on the clean prediction of the pretrained model. The main differences are how the tilt is applied and how the resulting value is used. SVDD targets the final reward tilt directly from the pretrained model and uses the value only at inference time to select among candidate reverse transitions. In contrast, IVT decomposes the full tilt into intermediate distributions, learns a local token-wise correction under the current model at each phase, and distills it into the generator. As with DGM, SVDD therefore operates from a fixed pretrained model toward the final tilt, whereas IVT progressively incorporates successive local tilts into the model. Finally, Value-guided Iterative Distillation for Diffusion models (VIDD; Su et al., 2025) is also closely related to IVT in that it repeatedly distills reward-tilted teacher policies into the generative model. VIDD samples one-step transitions from a periodically refreshed roll-out policy, approx-imates their soft values by evaluating the reward on the predicted clean sample, and updates the model through value-weighted maximum likelihood. IVT instead learns the full table of token-wise corrections from current-model samples and their forward corruptions, explicitly normalizes the resulting categorical teacher, and distills it. The iterative constructions also differ: VIDD mixes pre-trained and current-model roll-ins and iteratively refreshes its roll-out policy, whereas IVT follows prescribed increments of the reward tilt and resamples from the current model at each phase. Thus, VIDD uses sampled value-weighted transitions and off-policy exploration, while IVT uses a learned dense correction along an explicit annealed tilt path. Taken together, these comparisons show that IVT combines three existing ideas in a specific way: token-wise value learning, successive local reward tilts, and denoiser distillation. 16 A.2 BROADER RELATED WORK 
+
+More broadly, reward-guided adaptation methods for discrete diffusion models differ in the infor-mation they assume about the downstream objective. DRAKES (Wang et al., 2024) formulates adaptation as KL-regularized reward maximization and differentiates through the reward using a Gumbel–Softmax relaxation. Other methods consider gradient-free adaptation for biological se-quences (Cao et al., 2025), optimization from a fixed offline preference dataset (Han et al., 2025), or variational formulations of diffusion alignment (Lee et al., 2025). These approaches therefore rely on different forms of supervision, even when evaluated on similar downstream tasks. IVT assumes only access to a black-box reward oracle: it does not require reward gradients or a pre-collected reward-labeled dataset, but instead evaluates samples from the current model at each phase and uses the resulting data to learn the next update. Inference-time guidance provides an alternative to fine-tuning for drawing samples from a desired reward-tilted distribution, while leaving the pretrained generator unchanged. Beyond the value-based approach discussed above, SGDD (Chu et al., 2025) performs posterior sampling through a split-Gibbs procedure that alternates reward-guided and diffusion-prior updates, while Ou et al. (2025) formulate inference-time control through Sequential Monte Carlo with importance weighting and approximate optimal proposals. More recently, GILC (Dou et al., 2026) uses the pretrained denoising network as a variational proxy and directly applies reward-informed corrections to its clean-prediction logits. IVT instead uses reward information to fine-tune the generative model itself. Once fine-tuning is complete, samples can be generated directly from the adapted model without an additional guidance procedure at inference time, making subsequent sampling cheaper at the cost of an upfront adaptation stage. The iterative tilting principle has also been developed for continuous generative models. Iterative Tilting (Pachebat et al., 2025) and Tilt Matching (Potaptchik et al., 2025) progressively transform a base distribution toward a reward-tilted target through a sequence of local updates, formulated in terms of the score or velocity field of the underlying continuous generative process. IVT follows the same general principle in discrete space, but constructs each local update by learning conditional soft values and using them to form a categorical target for distillation. A.3 RELATION BETWEEN THE DENOISING POSTERIOR AND THE LOO Fix t, xt, and ℓ. Conditional independence and Bayes’ rule give ⟨︁ 
+
+y, dℓt (xt)⟩︁ =
+
+qℓt|0(xℓt | y)⟨︂ y, dloo ,ℓ t (x−ℓt )⟩︂ 
+
+αt⟨︂ xℓt , dloo ,ℓ t (x−ℓt )⟩︂ + (1 − αt)π(xℓt )
+
+. (17) If qℓt|0(xℓt | y) > 0 for every possible clean token y, this relation can be inverted: ⟨︂ 
+
+y, dloo ,ℓ t (x−ℓt )⟩︂ =⟨︁ y, dℓt (xt)⟩︁ /q ℓt|0(xℓt | y)∑︁ 
+
+> z
+
+⟨︁ z, dℓt (xt)⟩︁ /q ℓt|0(xℓt | z) , (18) where the sum is over possible clean tokens. This positivity condition holds for uniform corruption when t > 0 and for masked corruption at masked positions. In the latter case, dℓt (xt) = dloo ,ℓ t (x−ℓt );at an unmasked position, dℓt (xt) = δxℓt and the token is retained during reverse sampling. The distinction between these posteriors matters when parameterizing reverse transitions; see Gourevitch et al. (2026). For pdata  
+
+> t
+
+(xt) > 0, define the discrete (or concrete) score by sℓt (y; xt) := pdata  
+
+> t
+
+(xℓ→yt )/p data  
+
+> t
+
+(xt),including sℓt (xℓt ; xt) = 1 . Conditioning on X−ℓt yields the LOO representation 
+
+sℓt (y; xt) = 
+
+αt⟨︂ y, dloo ,ℓ t (x−ℓt )⟩︂ + (1 − αt)π(y)
+
+αt⟨︂ xℓt , dloo ,ℓ t (x−ℓt )⟩︂ + (1 − αt)π(xℓt )
+
+. (19) Under the positivity condition used in (18), substitution gives the score directly from the denoiser: 
+
+sℓt (y; xt) = ∑︂ 
+
+> z
+
+⟨︁ 
+
+z, dℓt (xt)⟩︁ qℓt|0(y | z)
+
+qℓt|0(xℓt | z) . (20) 17 Conversely, let Sℓt (xt) = ∑︁ z∈V sℓt (z; xt). Since the numerator in (19) sums to one, for 0 < t < 1
+
+we recover ⟨︂ 
+
+y, dloo ,ℓ t (x−ℓt )⟩︂ = 1
+
+αt[︃ 
+
+sℓt (y; xt)
+
+Sℓt (xt) − (1 − αt)π(y)]︃ ,⟨︁ 
+
+y, dℓt (xt)⟩︁ = qℓt|0(xℓt | y)Sℓt (xt)⟨︂ y, dloo ,ℓ t (x−ℓt )⟩︂ .
+
+(21) These inversion formulas apply to exact scores; arbitrary positive score predictions need not yield valid posterior probabilities. For absorbing-mask corruption, at a masked position and for y̸ = m,(20) simplifies to 
+
+sℓt (y; xt) = αt
+
+1 − αt⟨︁ y, dℓt (xt)⟩︁ , xℓt = m. (22) To connect these scores to continuous-time sampling, set βt = −α′
+
+> t
+
+/α t for t < 1. The forward rate from x to xℓ→y , for y̸ = xℓ, is Qt(xℓ→y | x) = βtπ(y); all other off-diagonal rates vanish. The time-reversal identity gives 
+
+¯Qt(xℓ→yt | xt) = sℓt (y; xt)Qt(xt | xℓ→yt ) = βtπ(xℓt )sℓt (y; xt). (23) The diagonal entries are the negatives of the total outgoing rates, and reverse dynamics are simulated in decreasing diffusion time. Replacing the exact score by a nonnegative approximation therefore defines approximate reverse rates. 18 B LEAVE -ONE -OUT FORMULATION OF ITERATIVE TILTING 
+
+We now give the same local tilt construction when the reverse model is parameterized by the LOO posterior rather than by the denoising posterior. We retain the setting of Section 4: a ∈ [0 , A ),
+
+δ > 0, a + δ ≤ A, and the factorized forward process in (2). At tilt level a, define the exact LOO posterior by ⟨︂ 
+
+y, dloo ,a,ℓ t (x−ℓt )⟩︂ := P(︂ Xa,ℓ  
+
+> 0
+
+= y | Xa, −ℓt = x−ℓt)︂ .
+
+Collecting the rows gives the full LOO table dloo ,a t (xt) := (︁ dloo ,a,ℓ t (x−ℓt ))︁ Lℓ=1 . The full table takes 
+
+xt as its argument, while its row at position ℓ takes the corrupted sequence x−ℓt with that position omitted. We use the same notation for learned LOO tables and teacher targets. We define the leave-one-out conditional soft value by 
+
+ha, loo ,ℓ t (y; x−ℓt ) := log E[︂ eδr (Xa  
+
+> 0)
+
+| Xa, −ℓt = x−ℓt , X a,ℓ  
+
+> 0
+
+= y]︂ . (24) This definition applies whenever ⟨︂ y, dloo ,a,ℓ t (x−ℓt )⟩︂ > 0. When this probability is zero, we use any finite extension of ha, loo ,ℓ t (y; x−ℓt ), because the corresponding term in every normalized update below has zero weight. The following lemma shows that the LOO conditional soft value is not an additional quantity to learn: under the factorized corruption used throughout the paper, it is exactly the conditional soft value introduced in (9). 
+
+Lemma B.1. Under factorized forward corruption as in (2) , including the standard masked and uniform corruption processes, the conditional soft value satisfies 
+
+ha,ℓ t (xℓ
+
+> 0
+
+; xt) = ha, loo ,ℓ t (xℓ
+
+> 0
+
+; x−ℓt ).
+
+Proof. Under factorized forward corruption, the joint distribution of the clean and corrupted se-quences is 
+
+P(Xa 
+
+> 0
+
+= x0, X at = xt) = pa 
+
+> 0
+
+(x0)
+
+> L
+
+∏︂ 
+
+> k=1
+
+qkt|0(xkt | xk 
+
+> 0
+
+).
+
+Fix Xa,ℓ  
+
+> 0
+
+= y, and let x0 be any clean sequence such that xℓ 
+
+> 0
+
+= y. Splitting the product at position 
+
+ℓ, the joint probability appearing in Bayes’ formula becomes 
+
+pa 
+
+> 0
+
+(x0) qℓt|0(xℓt | y)∏︂  
+
+> k̸=ℓ
+
+qkt|0(xkt | xk 
+
+> 0
+
+).
+
+Bayes’ rule therefore gives 
+
+P(︂ Xa, −ℓ 
+
+> 0
+
+= x−ℓ 
+
+> 0
+
+| Xat = xt, X a,ℓ  
+
+> 0
+
+= y)︂ 
+
+=
+
+pa 
+
+> 0
+
+(x0)qℓt|0(xℓt | y)∏︂  
+
+> k̸=ℓ
+
+qkt|0(xkt | xk 
+
+> 0
+
+)∑︂  
+
+> ˜x−ℓ
+> 0∈VL−1
+
+pa
+
+> 0
+
+(︁ (y, ˜x−ℓ 
+
+> 0
+
+))︁ qℓt|0(xℓt | y)∏︂  
+
+> k̸=ℓ
+
+qkt|0(xkt | ˜xk 
+
+> 0
+
+)=
+
+pa 
+
+> 0
+
+(x0)∏︂  
+
+> k̸=ℓ
+
+qkt|0(xkt | xk 
+
+> 0
+
+)∑︂  
+
+> ˜x−ℓ
+> 0∈VL−1
+
+pa
+
+> 0
+
+(︁ (y, ˜x−ℓ 
+
+> 0
+
+))︁∏︂  
+
+> k̸=ℓ
+
+qkt|0(xkt | ˜xk 
+
+> 0
+
+)= P(︂ Xa, −ℓ 
+
+> 0
+
+= x−ℓ 
+
+> 0
+
+| Xa, −ℓt = x−ℓt , X a,ℓ  
+
+> 0
+
+= y)︂ .
+
+The second equality cancels the common factor qℓt|0(xℓt | y), while the last equality is Bayes’ formula when conditioning only on Xa, −ℓt = x−ℓt and Xa,ℓ  
+
+> 0
+
+= y. The two conditional expectations of 
+
+eδr (Xa  
+
+> 0)
+
+are therefore equal. Taking logarithms proves the claim. The LOO posteriors at two consecutive tilt levels are consequently related by the same multiplicative correction as the denoisers. 19 Proposition B.2. For ℓ ∈ [L] and every xt ∈ X such that P(Xa, −ℓt = x−ℓt ) > 0, the LOO posterior at tilt level a + δ satisfies 
+
+dloo ,a +δ,ℓ t (x−ℓt ) = ∑︂ 
+
+> k∈[K]
+
+⟨︂ 
+
+ek, dloo ,a,ℓ t (x−ℓt )⟩︂ exp (︂ ha, loo ,ℓ t (ek; x−ℓt ))︂ ek∑︂ 
+
+> k′∈[K]
+
+⟨︂ 
+
+ek′
+
+, dloo ,a,ℓ t (x−ℓt )⟩︂ exp (︂ ha, loo ,ℓ t (ek′
+
+; x−ℓt ))︂ 
+
+.
+
+Proof. Fix t, ℓ, and x−ℓt satisfying the stated positivity condition. The relation pa+δ 
+
+> 0
+
+(x0) ∝
+
+pa 
+
+> 0
+
+(x0)e δr (x0) gives, for every y ∈ V,
+
+P(︂ Xa+δ,ℓ  
+
+> 0
+
+= y | Xa+δ, −ℓt = x−ℓt)︂ 
+
+=
+
+P(︂ Xa,ℓ  
+
+> 0
+
+= y | Xa, −ℓt = x−ℓt)︂ E[︂ eδr (Xa  
+
+> 0)
+
+| Xa, −ℓt = x−ℓt , X a,ℓ  
+
+> 0
+
+= y]︂ 
+
+E[︂ eδr (Xa  
+
+> 0)
+
+| Xa, −ℓt = x−ℓt]︂ 
+
+.
+
+The two factors in the numerator are respectively ⟨︂ y, dloo ,a,ℓ t (x−ℓt )⟩︂ and exp( ha, loo ,ℓ t (y; x−ℓt )) . Ap-plying the conditional law of total expectation to the denominator and partitioning over Xa,ℓ  
+
+> 0
+
+gives the normalizing sum in Proposition B.2. This proves the component-wise identity, and collecting its components gives the stated vector identity. Suppose now that the full table dloo ,θ a 
+
+> t
+
+(xt) approximates the LOO posterior at the current tilt and that hφa,loo ,ℓ t (y; x−ℓt ) approximates the LOO conditional soft value. In view of Lemma B.1, the corresponding value model defines the LOO teacher ˜︁ 
+
+dloo ,a +δ,ℓ t (x−ℓt ) := ∑︂ 
+
+> k∈[K]
+
+⟨︂ 
+
+ek, dloo ,θ a,ℓ t (x−ℓt )⟩︂ exp (︂ hφa,loo ,ℓ t (ek; x−ℓt ))︂ ek∑︂ 
+
+> k′∈[K]
+
+⟨︂ 
+
+ek′
+
+, dloo ,θ a,ℓ t (x−ℓt )⟩︂ exp (︂ hφa,loo ,ℓ t (ek′
+
+; x−ℓt ))︂ 
+
+. (25) Thus no conversion from an approximate LOO posterior to an approximate denoiser is needed before taking a tilt step. The target in (25) can be distilled directly into a new LOO model by minimizing 
+
+Lloo model (θa+δ ) = ∫︂ 
+
+> 10
+
+E[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+KL (︂˜︁ dloo ,a +δ,ℓ t (Xθa,−ℓt )⃦⃦⃦ dloo ,θ a+δ ,ℓ t (Xθa,−ℓt ))︂]︄ dt , 
+
+where Xθa 
+
+> 0
+
+∼ pθa 
+
+> 0
+
+and Xθa 
+
+> t
+
+∼ qt|0(· | Xθa 
+
+> 0
+
+). As for the denoiser formulation, both the current model and the value model are frozen while this categorical target is distilled into θa+δ .The regression targets are also unchanged. Indeed, Lemma B.1 gives 
+
+eha, loo ,ℓ t (y;x−ℓt ) = E[︂ eδr (Xa  
+
+> 0)
+
+| Xat = xt, X a,ℓ  
+
+> 0
+
+= y]︂ .
+
+Consequently, the squared and generalized-KL regression objectives in Section 4 have the same regression targets for the LOO conditional soft value, with row ℓ of the value model evaluated at 
+
+x−ℓt . A sampled pair (Xθa 
+
+> 0
+
+, X θa 
+
+> t
+
+) again supervises, at each position ℓ, the entry indexed by Xθa,ℓ  
+
+> 0
+
+,and the L × K value table can be produced in one forward evaluation. For the first-order variant, define 
+
+va, loo ,ℓ t (y; x−ℓt ) := E[︂ r(Xa 
+
+> 0
+
+) | Xa, −ℓt = x−ℓt , X a,ℓ  
+
+> 0
+
+= y]︂ .
+
+The same cancellation used in Lemma B.1 shows that va, loo ,ℓ t (y; x−ℓt ) = va,ℓ t (y; xt). Moreover, on the support of the current LOO row, 
+
+∂a log ⟨︂ y, dloo ,a,ℓ t (x−ℓt )⟩︂ = va, loo ,ℓ t (y; x−ℓt )
+
+− E[︂ r(Xa 
+
+> 0
+
+) | Xa, −ℓt = x−ℓt]︂ ,ha, loo ,ℓ t (y; x−ℓt ) = δv a, loo ,ℓ t (y; x−ℓt ) + O(δ2) .
+
+20 The second term in the logarithmic derivative is independent of y and disappears upon normaliza-tion. Hence the first-order LOO teacher is obtained from (25) by replacing hφa,loo ,ℓ t with δv φa,loo ,ℓ t ,exactly as in the denoiser formulation. Finally, at stage j of IVT, taking a = aj and δ = δj = aj+1 − aj in (25) links the LOO model at tilt aj directly to its teacher at tilt aj+1 . The complete cycle is therefore identical to the one in Algorithm 1: samples from the current model are rewarded, the common conditional soft value is learned, the locally tilted LOO teacher is constructed, and that teacher is distilled into the next LOO model. 21 C PRACTICAL IMPLEMENTATION OF IVT FOR MASKED DIFFUSION MODELS 
+
+We give a direct implementation of IVT for absorbing-mask diffusion using the notation of Section 4. At each tilt level aj , a bank of clean sequences is sampled from the current model pθaj 
+
+> 0
+
+and evaluated once by the reward oracle. The same bank is then used to learn the conditional soft value hφaj ,ℓ t and to distill the resulting target ˜︁ daj+1  
+
+> t
+
+into the next model dθaj+1  
+
+> t
+
+.Let 0 = a0 < a 1 < · · · < a J = A be the tilt schedule and let δj := aj+1 − aj . At stage j, freeze the current model parameters θaj and construct the phase-local rewarded bank 
+
+Bj ={︂(︂ X(i)0 , r (X(i)0 ))︂ : X(i)0 ∼ pθaj
+
+> 0
+
+}︂ 
+
+> Mi=1
+
+.
+
+The oracle is evaluated only on these clean sequences and is never differentiated. To train the conditional soft value model, sample Xθaj 
+
+> 0
+
+and its stored reward r(Xθaj 
+
+> 0
+
+) from Bj , draw 
+
+t ∼ Unif([0 , 1]) , and sample Xθaj 
+
+> t
+
+∼ qt|0(· | Xθaj 
+
+> 0
+
+).Only positions ℓ ∈ M (Xθaj 
+
+> t
+
+) are used in the two objectives below. At each such position, the target is normalized over supported clean tokens; in particular, the mask token is excluded. Equivalently, the predicted update may be defined arbitrarily on a zero-probability token because that coordinate retains zero mass after reweighting. For the exact variant, the samplewise form of LgKL from Section 4 is 
+
+ℓgKL (φaj ) = 1
+
+|M (Xθaj 
+
+> t
+
+)|∑︂ ℓ∈M (Xθa jt ){︃ 
+
+ehφa j ,ℓ t (Xθa j ,ℓ   
+
+> 0;Xθa j ,−ℓt)
+
+−eδj r(Xθa j 
+
+> 0)
+
+hφaj ,ℓ t (Xθaj ,ℓ  
+
+> 0
+
+; Xθaj ,−ℓt )}︃ .
+
+(26) For the first-order variant, the samplewise form of LFO is 
+
+ℓFO (φaj ) = 1
+
+|M (Xθaj 
+
+> t
+
+)|∑︂ ℓ∈M (Xθa jt )(︂ 
+
+vφaj ,ℓ t (Xθaj ,ℓ  
+
+> 0
+
+; Xθaj ,−ℓt ) − r(Xθaj 
+
+> 0
+
+))︂ 2
+
+. (27) The normalization by |M (Xθaj 
+
+> t
+
+)| first averages the position-wise losses within each corrupted se-quence. Consequently, every sequence has the same total weight irrespective of how many of its positions are masked; without this normalization, more strongly corrupted sequences would con-tribute proportionally more to the optimization. In both variants, the reward supervises only the coordinate indexed by the observed clean token Xθaj ,ℓ  
+
+> 0
+
+. It is not used as the label of a counterfactual coordinate y̸ = Xθaj ,ℓ  
+
+> 0
+
+.After fitting and freezing the conditional soft value model, we construct the target denoiser by plug-ging the approximate denoiser and conditional soft value into (10), which gives ˜︁ 
+
+daj+1 ,ℓ t (xt) = softmax (︂ log dθaj ,ℓ t (xt)+(︁ hφaj ,ℓ t (y; xt))︁ y∈V)︂ ,
+
+(28) where the logarithm and softmax are applied coordinate-wise over the vocabulary. For the first-order variant, the vector (︁ hφaj ,ℓ t (y; xt))︁ y∈V in (28) is replaced by δj(︁ vφaj ,ℓ t (y; xt))︁ y∈V. Since the softmax is invariant to a common shift of all its logits, the predicted update may be centered at each position before it is added to the current denoiser logits, for example by subtracting its average over the vocabulary. This operation leaves the target denoiser exactly unchanged. The parameters of the next model are initialized from the current model, θaj+1 ← θaj . For a newly sampled time and forward corruption of a sequence from Bj , the concrete token-wise contribution 22 to Lmodel is 
+
+ℓmodel (θaj+1 ) = 1
+
+|M (Xθaj 
+
+> t
+
+)|∑︂ ℓ∈M (Xθa jt )∑︂ k∈[K]⟨︂ 
+
+ek,˜︁ daj+1 ,ℓ t (Xθaj 
+
+> t
+
+)⟩︂ 
+
+× log ⟨︂ 
+
+ek,˜︁ daj+1 ,ℓ t (Xθaj 
+
+> t
+
+)⟩︂⟨︂ 
+
+ek, dθaj+1 ,ℓ t (Xθaj 
+
+> t
+
+)⟩︂ 
+
+.
+
+(29) Thus, at each masked position, the KL divergence is computed as the categorical KL over the K
+
+vocabulary probabilities and then averaged across masked positions. Since the target denoiser is frozen, the target-entropy term is constant with respect to θaj+1 , and the same update may be im-plemented as categorical cross-entropy. The current denoiser and the conditional soft value model remain frozen during this optimization, and gradients are propagated only through θaj+1 .
+
+Algorithm 2 Practical Iterative Value-Guided Tilting 
+
+Input: tilt levels 0 = a0 < a 1 < · · · < a J = A; initial denoiser parameters θa0 ; initial conditional soft value parameters φa0 ; reward oracle r; forward kernel qt|0; bank size M ; conditional soft value and denoiser optimization budgets. 
+
+1: for j = 0 , . . . , J − 1 do 
+
+2: Set δj ← aj+1 − aj and freeze θaj .
+
+3: Sample X(i)0 ∼ pθaj 
+
+> 0
+
+and store r(X(i)0 ) for i ∈ { 1, . . . , M }.
+
+4: Learning the conditional soft value. 
+
+5: At j = 0 , initialize φa0 with a token-independent output. For j > 0, warm-start φaj ←
+
+φaj−1 and retain the conditional soft value optimizer state. 
+
+6: for each conditional soft value update do 
+
+7: Sample Xθaj 
+
+> 0
+
+and its stored reward from the current bank, sample t ∼ Unif([0 , 1]) , and draw Xθaj 
+
+> t
+
+∼ qt|0(· | Xθaj 
+
+> 0
+
+).
+
+8: Update φaj using (26) or (27). 
+
+9: end for 
+
+10: Distilling the target into our model. 
+
+11: Freeze φaj and initialize θaj+1 ← θaj while retaining the denoiser optimizer state. 
+
+12: for each denoiser update do 
+
+13: Sample a sequence from the current bank, sample t ∼ Unif([0 , 1]) , and draw a fresh forward corruption Xθaj 
+
+> t
+
+.
+
+14: Construct ˜︁ daj+1 ,ℓ t (Xθaj 
+
+> t
+
+) using (28). 
+
+15: Update only θaj+1 using (29). 
+
+16: end for 
+
+17: Retain θaj+1 , φaj , and both optimizer states, and discard the current bank. 
+
+18: end for Output: reward-tilted masked denoiser with parameters θaJ .The rewarded bank is phase-local and is discarded after the transition aj → aj+1 . For every j > 0,the conditional soft value parameters and their optimizer state are warm-started from the preceding stage because consecutive stages correspond to nearby tilted distributions. The token-independent initialization at the first stage leaves the current denoiser unchanged after the normalization in (28). 23 D CONVERGENCE OF IVT IN KULLBACK -L EIBLER DIVERGENCE 
+
+In addition to the theoretical guarantees established using the TV-distance approach, we also estab-lish the convergence of the IVT algorithm using the KL-divergence argument. We present the error analysis in terms of denoiser posteriors; the corresponding analysis using LOO posteriors follows similarly from the identity (35). 
+
+Approximation assumptions H5 (Pre-train accuracy) . There exists ε0 ≥ 0 such that 
+
+E0 =∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎣∑︂  
+
+> ℓ∈M (Xa0
+> t)
+
+∑︂ y∈¯V⟨︂ 
+
+y, da0,ℓ t (Xa0 
+
+> t
+
+)⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, da0,ℓ t (Xa0 
+
+> t
+
+)⟩︂⟨︂ 
+
+y, dθ0,ℓ t (Xa0 
+
+> t
+
+)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎦ dt ≤ ε0 .
+
+H6 (Per-phase critic fit) . For every phase j ∈ { 0, . . . , J − 1}, there exists εC,j ≥ 0 such that ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+Ψ(︃ ehθj ,ℓ t (Xθj ,ℓ    
+
+> 0;Xθjt)
+
+, ehφj ,ℓ t (Xθj ,ℓ   
+
+> 0;Xθjt)
+
+)︃ ⎤⎥⎦ dt ≤ εC,j , (30) ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+(︃ 
+
+ehθj ,ℓ t (Xθj ,ℓ    
+
+> 0;Xθjt)
+
+− ehφj ,ℓ t (Xθj ,ℓ   
+
+> 0;Xθjt)
+
+)︃ 2
+
+⎤⎥⎦ dt ≤ ε2 
+
+> C,j
+
+, (31) where Ψ( u, v ) = u log( u/v ) − u + v and hθj ,ℓ t (y; xt) = log E[︂ eδj r(Xθj  
+
+> 0)
+
+| Xθj 
+
+> t
+
+= xt, X θj ,ℓ  
+
+> 0
+
+= y]︂ .
+
+Both assumptions concern critic fitting at phase j. Their left-hand sides are the excess risks of the entropy-based loss LgKL and the quadratic loss L2, respectively, restricted to masked positions. 
+
+H7 (Per-phase model fit) . For every phase j ∈ { 0, . . . , J − 1}, there exists εM,j ≥ 0 such that 
+
+Lmodel (θj+1 ) = ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+KL (︂˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⃦⃦⃦ dθj+1 ,ℓ t (Xθj 
+
+> t
+
+))︂ ⎤⎥⎦ dt ≤ εM,j , (32) 
+
+Lmodel ,2(θj+1 ) = ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎢⎢⎣∑︂ ℓ∈M (Xθjt )
+
+> y∈¯V
+
+(︂⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ −⟨︂ y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂)︂ 2
+
+⎤⎥⎥⎥⎦ dt ≤ ε2 
+
+> M,j
+
+.
+
+(33) Assumptions (32) and (33) correspond, respectively, to the KL loss Lmodel and the quadratic loss used to distill the teacher into the student at each phase. 
+
+Phase-error accumulation Define the denoising error after phase j by 
+
+Ej := ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎣∑︂  
+
+> ℓ∈M (Xajt)
+
+∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (Xaj 
+
+> t
+
+)⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, daj ,ℓ t (Xaj 
+
+> t
+
+)⟩︂⟨︂ 
+
+y, dθj ,ℓ t (Xaj 
+
+> t
+
+)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎦ dt . 
+
+The convergence of the IVT algorithm for the masked corruption process is established as follows. 
+
+Theorem D.1. Assume H1 and 5 to 7 and suppose there exist constants C1, C 2, C 3, C 4, ∈
+
+(0 , ∞) such that 
+
+paj 
+
+> 0
+
+(x0) ≤ C1pθj 
+
+> 0
+
+(x0)
+
+C2ehφj ,ℓ t (y;xt) ≤ ehθj ,ℓ t (y;xt) ≤ C3ehφj ,ℓ t (y;xt) ,
+
+P(Xθj ,ℓ  
+
+> 0
+
+= y|Xθj 
+
+> t
+
+= xt) ≤ C4⟨︂ y, dθj ,ℓ t (xt)⟩︂ 
+
+24 for every j, t, x 0, x t, y . Then the denoising error satisfies the recursion 
+
+Ej+1 ≤ e4δj Br Ej + √2C′
+
+> 3
+
+e6δj Br (8 δj Br L + √L/C 2)√︁ Ej + cj εC,j + dj εM,j ,
+
+where C′ 
+
+> 3
+
+= 1 / min {1, 1/C 3} and cj := C1[︁ e3δj Br (√L + 1) + C′
+
+> 3
+
+e5δj Br
+
+√L]︁ . The model-error coefficient is dj := C1C3C4/C 2e4δj Br (1 + √︁ L|¯V|). Consequently, for any fixed J ∈ N∗,define 
+
+ε = max {︃ ε0 , max  
+
+> j
+
+εC,j , max  
+
+> j
+
+εM,j }︃ ,
+
+and assume ε ∈ [0 , 1] . Then there exists a finite constant ˜︁ CJ depending on 
+
+C1, C 2, C 3, C 4, |V|, L, B r , {δj }J−1 
+
+> j=0
+
+such that the generated error satisfies 
+
+KL (︂ paJ
+
+> 0
+
+⃦⃦⃦ pθJ
+
+> 0
+
+)︂ ≤˜︁ CJ ε2−J
+
+.
+
+In particular, KL( paJ 
+
+> 0
+
+∥pθJ 
+
+> 0
+
+) → 0 as ε → 0.Proof. The proof is postponed to Section E.5 25 E PROOFS 
+
+E.1 PROOF OF EQUATION 7
+
+Equation (7). 
+
+For every xt such that pat (xt) > 0,
+
+pa+δt (xt) ∝ eHat (xt)pat (xt) ,Hat (xt) = log ∑︂ 
+
+> x0∈VL
+
+pa
+
+> 0|t
+
+(x0 | xt)e δr (x0) . (7) 
+
+Back to Equation (7) .Proof of (7) . Define the normalization constant 
+
+Za,δ := ∑︂ 
+
+> x0∈VL
+
+pa 
+
+> 0
+
+(x0)e δr (x0) .
+
+Then pa+δ 
+
+> 0
+
+(x0) = Z−1 
+
+> a,δ
+
+pa 
+
+> 0
+
+(x0)e δr (x0). For every xt such that pat (xt) > 0, expanding the time-t
+
+marginal and using Bayes’ rule gives 
+
+pa+δt (xt) = ∑︂ 
+
+> x0∈VL
+
+qt|0(xt | x0)pa+δ 
+
+> 0
+
+(x0)= Z−1
+
+> a,δ
+
+∑︂ x0∈VL
+
+qt|0(xt | x0)pa 
+
+> 0
+
+(x0)e δr (x0)
+
+= Z−1 
+
+> a,δ
+
+pat (xt)∑︂ 
+
+> x0∈VL
+
+pa
+
+> 0|t
+
+(x0 | xt)e δr (x0)
+
+= Z−1 
+
+> a,δ
+
+eHat (xt)pat (xt) .
+
+Since Za,δ does not depend on xt, this proves the claimed proportionality. E.2 DERIVATION OF THE DENOISING TARGET 
+
+We recall the denoising identity (10). Let ℓ ∈ { 1, . . . , L }. Then the denoiser at tilt level a + δ
+
+satisfies the following identity for ℓ ∈ [L] and xt ∈ X:
+
+da+δ,ℓ t (xt) = ∑︂ 
+
+> j∈[K]
+
+⟨︂ 
+
+ej , da,ℓ t (xt)⟩︂ exp( ha,ℓ t (ej ; xt)) ej∑︂ 
+
+> j′∈[K]
+
+⟨︂ 
+
+ej′
+
+, da,ℓ t (xt)⟩︂ exp( ha,ℓ t (ej′
+
+; xt)) 
+
+.
+
+For reference, the token-wise function used above is defined, for xℓ 
+
+> 0
+
+∈ V, by 
+
+ha,ℓ t (xℓ
+
+> 0
+
+; xt) = log ∑︂ x−ℓ 
+
+> 0∈VL−1
+
+eδr (x0)pa
+
+> 0|t
+
+(x0 | xt)⟨︂ 
+
+xℓ
+
+> 0
+
+, da,ℓ t (xt)⟩︂ 
+
+. (9) 
+
+Back to Equation (10) .
+
+26 Proof. Fix t, ℓ, and xt with pat (xt) > 0. Bayes’ rule and the relation pa+δ 
+
+> 0
+
+(x0) = Z−1 
+
+> a,δ
+
+pa 
+
+> 0
+
+(x0)e δr (x0)
+
+give the clean posterior directly as 
+
+pa+δ 
+
+> 0|t
+
+(x0 | xt) = qt|0(xt | x0)pa 
+
+> 0
+
+(x0)e δr (x0)∑︂ 
+
+> ˜x0∈VL
+
+qt|0(xt | ˜x0)pa 
+
+> 0
+
+(˜ x0)e δr (˜ x0)
+
+= pa
+
+> 0|t
+
+(x0 | xt)e δr (x0)∑︂ 
+
+> ˜x0∈VL
+
+pa
+
+> 0|t
+
+(˜ x0 | xt)e δr (˜ x0) .
+
+The first denominator is the sum of the numerator over every possible clean sequence, and the common factor Z−1 
+
+> a,δ
+
+has canceled. In the second equality, the common factor pat (xt) arising from Bayes’ rule has likewise canceled. The ℓ-t row of our denoiser is the marginal of this denoising posterior at position ℓ. Thus, for a token 
+
+y ∈ V, writing x0 = ( y, x −ℓ 
+
+> 0
+
+) for any clean sequence satisfying xℓ 
+
+> 0
+
+= y, we obtain ⟨︂ 
+
+y, da+δ,ℓ t (xt)⟩︂ =∑︂  
+
+> x−ℓ
+> 0∈VL−1
+
+pa+δ
+
+> 0|t
+
+(︁ (y, x −ℓ 
+
+> 0
+
+) | xt)︁ 
+
+=∑︂ x−ℓ 
+
+> 0∈VL−1
+
+pa
+
+> 0|t
+
+(︁ (y, x −ℓ 
+
+> 0
+
+) | xt)︁ eδr (( y,x −ℓ 
+
+> 0))
+
+∑︂ 
+
+> ˜x0∈VL
+
+pa
+
+> 0|t
+
+(˜ x0 | xt)e δr (˜ x0) .
+
+By the definition of ha,ℓ t , the numerator of this ratio is ⟨︂ y, da,ℓ t (xt)⟩︂ eha,ℓ t (y;xt). Partitioning the denominator according to the value z of the clean token at position ℓ gives ∑︂ 
+
+> ˜x0∈VL
+
+pa
+
+> 0|t
+
+(˜ x0 | xt)e δr (˜ x0)
+
+=∑︂ 
+
+> z∈V
+
+∑︂ ˜x−ℓ 
+
+> 0∈VL−1
+
+pa
+
+> 0|t
+
+(︁ (z, ˜x−ℓ 
+
+> 0
+
+) | xt)︁ eδr (( z, ˜x−ℓ 
+
+> 0))
+
+=∑︂ 
+
+> z∈V
+
+⟨︂ 
+
+z, da,ℓ t (xt)⟩︂ eha,ℓ t (z;xt) .
+
+Substitution yields the claimed normalized update for the component indexed by y. Multiplying this component identity by the corresponding one-hot vector and summing over y ∈ V gives the vector identity in (10). If the current denoiser assigns zero probability to y, the corresponding marginal sum is zero at both tilt levels, and the same formula holds under the stated finite extension of ha,ℓ t .E.3 PROOF OF LEMMA 4.1 
+
+Lemma 4.1. 
+
+Let (Xat )t∈[0 ,1] be the forward process initialized from pa 
+
+> 0
+
+in (6), with transitions independent of 
+
+a. For a ∈ (0 , A ), t ∈ [0 , 1] , ℓ ∈ [L], xt ∈ X, and y ∈ V, whenever P(Xat = xt, X a,ℓ  
+
+> 0
+
+= y) > 0,we have 
+
+∂a log ⟨︂ y, da,ℓ t (xt)⟩︂ = va,ℓ t (y; xt) − E[r(Xa 
+
+> 0
+
+) | Xat = xt] . (34) The identity also holds at a = 0 and a = A with one-sided derivatives. Moreover, for a < A ,as δ ↓ 0 with a + δ ≤ A,
+
+ha,ℓ t (y; xt) = δ v a,ℓ t (y; xt) + O(δ2) .
+
+Back to Lemma 4.1. 
+
+27 Proof. Fix t, ℓ, xt, and y satisfying the positivity condition. Set wat (x0; xt) := 
+
+pbase 0 (x0)e ar (x0)qt|0(xt | x0). By Bayes’ rule and (6), ⟨︂ 
+
+y, da,ℓ t (xt)⟩︂ =∑︂ x0∈X: xℓ
+
+> 0=y
+
+wat (x0; xt)∑︂ 
+
+> x0∈X
+
+wat (x0; xt) .
+
+Both sums are positive on the stated support, which is independent of a. Since X is finite and the forward kernel does not depend on a, we can differentiate term by term, using ∂awat (x0; xt) = 
+
+r(x0)wat (x0; xt). Taking the logarithmic derivative yields 
+
+∂a log ⟨︂ y, da,ℓ t (xt)⟩︂ =∑︂ x0∈X: xℓ
+
+> 0=y
+
+r(x0)wat (x0; xt)∑︂  
+
+> x0∈X:xℓ
+> 0=y
+
+wat (x0; xt) −∑︂ x0∈X
+
+r(x0)wat (x0; xt)∑︂ 
+
+> x0∈X
+
+wat (x0; xt)= E[︂ r(Xa 
+
+> 0
+
+) | Xat = xt, X a,ℓ  
+
+> 0
+
+= y]︂ − E[r(Xa 
+
+> 0
+
+) | Xat = xt] .
+
+The first expectation is va,ℓ t (y; xt) by definition, proving (14). The same calculation gives the one-sided derivatives at the endpoints. Finally, r is bounded because X is finite. Expanding the conditional exponential moment at δ = 0 
+
+gives 
+
+E[︂ eδr (Xa  
+
+> 0)
+
+| Xat = xt, X a,ℓ  
+
+> 0
+
+= y]︂ = 1 + δ v a,ℓ t (y; xt) + O(δ2).
+
+Taking logarithms and using log(1 + u) = u + O(u2) proves the expansion of ha,ℓ t .E.4 PROOF OF THEOREM 6.2 
+
+Theorem 6.2. 
+
+Assume H1, H2 to 4 and suppose there exist C1, C 2 ∈ (0 , ∞) such that √︂ 
+
+1 + χ2(paj 
+
+> 0
+
+∥pθj 
+
+> 0
+
+) ≤ C1 , e−C2δj Br ≤ ehφj ,loo ,ℓ t (y;x−ℓt ) ≤ eC2δj Br .
+
+for every j, t, x −ℓt , y, ℓ . Let δmax := max 0≤j<J δj . Then it holds that 
+
+∥paJ 
+
+> 0
+
+− pθJ 
+
+> 0
+
+∥TV 
+
+≤ eAB r (2+16 Le|2−2C2|δmax Br +4 C2e2C2δmax Br )
+
+×[︂ ε0 + √2LC 1e2δmax Br εM + 2 C1
+
+√Le3δmax Br εC]︂ ,
+
+where 
+
+εM =
+
+> J−1
+
+∑︂ 
+
+> j=0
+
+εM,j , εC =
+
+> J−1
+
+∑︂ 
+
+> j=0
+
+εC,j .
+
+In particular, ∥paJ 
+
+> 0
+
+− pθJ 
+
+> 0
+
+∥TV → 0 as εM , ε C , ε 0 → 0.
+
+Back to Theorem 6.2. Proof of Theorem 6.2. We begin by expressing the upper bound of TV distance between the gener-ated and the ground-truth distribution at phase j thanks to Lemma E.1: 
+
+∥paj 
+
+> 0
+
+− pθj 
+
+> 0
+
+∥TV = 12∑︂ x
+
+|¯paj 
+
+> 1
+
+(x) − ¯pθj 
+
+> 1
+
+(x)|≤ 12∫︂ 
+
+> 10
+
+E ¯Xajt ∼ ¯P ajt[︄∑︂ z⃓⃓⃓ 
+
+¯Qaj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+) − ¯Qθj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+)⃓⃓⃓]︄ dt . 
+
+28 By the zero-row-sum convention ¯Qt(x|x) = −∑︁ z̸ =x ¯Qt(z|x), we get ∑︂ 
+
+> z
+
+⃓⃓⃓ 
+
+¯Qaj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+) − ¯Qθj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+)⃓⃓⃓ 
+
+=∑︂  
+
+> z̸= ¯Xajt
+
+⃓⃓⃓ 
+
+¯Qaj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+) − ¯Qθj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+)⃓⃓⃓ +⃓⃓⃓ ¯Qaj 
+
+> t
+
+( ¯Xaj 
+
+> t
+
+| ¯Xaj 
+
+> t
+
+) − ¯Qθj 
+
+> t
+
+( ¯Xaj 
+
+> t
+
+| ¯Xaj 
+
+> t
+
+)⃓⃓⃓ 
+
+≤ 2∑︂  
+
+> z̸= ¯Xajt
+
+⃓⃓⃓ 
+
+¯Qaj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+) − ¯Qθj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+)⃓⃓⃓ .
+
+By definition of the exact and learned reversed generators, we are only left with the unmasking cases ∑︂ 
+
+> z
+
+⃓⃓⃓ 
+
+¯Qaj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+) − ¯Qθj 
+
+> t
+
+(z| ¯Xaj 
+
+> t
+
+)⃓⃓⃓ 
+
+≤ 2∑︂  
+
+> ℓ∈M ( ¯Xajt)
+
+∑︂ y∈¯V⃓⃓⃓ 
+
+¯Qaj 
+
+> t
+
+(( ¯Xaj 
+
+> t
+
+)ℓ→y | ¯Xaj 
+
+> t
+
+) − ¯Qθj 
+
+> t
+
+(( ¯Xaj 
+
+> t
+
+)ℓ→y | ¯Xaj 
+
+> t
+
+)⃓⃓⃓ .
+
+This together with the relation 
+
+¯Qaj 
+
+> t
+
+(xℓ→yt |xt) = η1−t⟨︂ y, dloo ,a j ,ℓ  
+
+> 1−t
+
+(x−ℓt )⟩︂ , ¯Qθj 
+
+> t
+
+(xℓ→yt |xt) = η1−t⟨︂ y, dloo ,θ j ,ℓ  
+
+> 1−t
+
+(x−ℓt )⟩︂ 
+
+for masked position ℓ ∈ M (xt) of xt, where ηt = − ˙αt/(1 − αt), give 
+
+∥paj 
+
+> 0
+
+− pθj 
+
+> 0
+
+∥TV 
+
+≤∫︂ 
+
+> 10
+
+η1−tE
+
+⎡⎢⎣∑︂ 
+
+> ℓ∈M (Xaj
+> 1−t)
+
+∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ  
+
+> 1−t
+
+(Xaj ,−ℓ 
+
+> 1−t
+
+)⟩︂ −⟨︂ y, dloo ,θ j ,ℓ  
+
+> 1−t
+
+(Xaj ,−ℓ 
+
+> 1−t
+
+)⟩︂⃓⃓⃓ ⎤⎥⎦ dt . 
+
+Here we used the definition of the true reversed process ¯Xaj 
+
+> t
+
+= Xaj
+
+> 1−t
+
+. Let us show that for any function R,
+
+E
+
+⎡⎣∑︂  
+
+> ℓ∈M (Xajt)
+
+R(y, X aj ,−ℓt )
+
+⎤⎦ = (1 − αt)E[︄ 
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+R(y, X aj ,−ℓt )]︄ . (35) Indeed, LHS (35) =∑︂ 
+
+> xt
+> L
+
+∑︂ 
+
+> ℓ=1
+
+1{xℓt =m}R(y, x −ℓt )P(Xaj 
+
+> t
+
+= xt)=
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+∑︂ x−ℓt
+
+R(y, x −ℓt )P(Xaj ,−ℓt = x−ℓt )∑︂ 
+
+> xℓt
+
+1{xℓt =m}P(Xaj ,ℓ t = xℓt |Xaj ,−ℓt = x−ℓt ) .
+
+By definition of the independent masking corruption, ∑︂ 
+
+> xℓt
+
+1{xℓt =m}P(Xaj ,ℓ t = xℓt |Xaj ,−ℓt = x−ℓt ) = P(Xaj ,ℓ t = m|Xaj ,−ℓt = x−ℓt ) = 1 − αt ,
+
+thus LHS (35) = (1 − αt)
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+∑︂ x−ℓt
+
+R(y, x −ℓt )P(Xaj ,−ℓt = x−ℓt ) = RHS (35) .
+
+Therefore, we can simplify the singularity component 1/(1 − αt) of ηt and obtain 
+
+∥paj 
+
+> 0
+
+− pθj 
+
+> 0
+
+∥TV ≤∫︂ 
+
+> 10
+
+(− ˙α1−t)E
+
+⎡⎣
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ  
+
+> 1−t
+
+(Xaj ,−ℓ 
+
+> 1−t
+
+)⟩︂ −⟨︂ y, dloo ,θ j ,ℓ  
+
+> 1−t
+
+(Xaj ,−ℓ 
+
+> 1−t
+
+)⟩︂⃓⃓⃓ ⎤⎦ dt
+
+=∫︂ 
+
+> 10
+
+(− ˙αt)E
+
+⎡⎣
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ y, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓ ⎤⎦ dt , 
+
+29 where the last equality follows from the change of variables t. Define 
+
+Vj =∫︂ 
+
+10
+
+(− ˙αt)E
+
+⎡⎣
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ y, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓ ⎤⎦ dt . 
+
+Recall that paj satisfies the tilt-update 
+
+paj+1 
+
+t (x) = eHajt (x)paj
+
+t (x)∑︂ 
+
+y∈X
+
+eHajt (y)paj
+
+t (y)
+
+(H1) 
+
+≤ e2δj Br paj
+
+t (x) , x ∈ X.
+
+where H is defined in (7) and δj = aj+1 − aj . This relation allows us to write Vj+1 in terms of the previous tilted model Xaj :
+
+Vj+1 ≤ e2δj Br∫︂ 10
+
+(− ˙αt)E
+
+⎡⎣
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a j+1 ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ y, dloo ,θ j+1 ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓ ⎤⎦ dt . 
+
+By the triangle inequality, 
+
+Vj+1 ≤ e2δj Br∫︂ 10
+
+(− ˙αt)E
+
+⎡⎣
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, ˜︁ dloo ,a j+1 ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ y, dloo ,θ j+1 ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓ ⎤⎦ dt
+
++ e 2δj Br∫︂ 10
+
+(− ˙αt)E
+
+⎡⎣
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a j+1 ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ y, ˜︁ dloo ,a j+1 ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓ ⎤⎦ dt . 
+
+We denote by V 1
+
+j+1 , V 2
+
+j+1 the first and the second quantity above, respectively. By definition of TV distance and Pinsker’s inequality, we have 
+
+V 1 
+
+> j+1
+
+= 2e 2δj Br∫︂ 10
+
+(− ˙αt)
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+E[︄ paj ,−ℓt (Xθj ,−ℓt )
+
+pθj ,−ℓt (Xθj ,−ℓt )⃦⃦⃦˜︁ dloo ,a j+1 ,ℓ t (Xθj ,−ℓt ) − dloo ,θ j+1 ,ℓ t (Xθj ,−ℓt )⃦⃦⃦ TV ]︄ dt
+
+≤ √2e 2δj Br∫︂ 10
+
+(− ˙αt)
+
+> L
+
+∑︂ 
+
+> ℓ=1
+
+E[︄ paj ,−ℓt (Xθj ,−ℓt )
+
+pθj ,−ℓt (Xθj ,−ℓt )√︃ KL (︂˜︁ dloo ,a j+1 ,ℓ t (Xθj ,−ℓt )⃦⃦⃦ dloo ,θ j+1 ,ℓ t (Xθj ,−ℓt ))︂]︄ dt . 
+
+Applying Cauchy-Schwarz inequalities yields 
+
+V 1
+
+j+1 ≤ √2e 2δj Br∫︂ 10
+
+(− ˙αt)
+
+L∑︂ 
+
+ℓ=1 
+
+⌜⃓⃓⃓ ⎷E
+
+⎡⎣(︄ paj ,−ℓt (Xθj ,−ℓt )
+
+pθj ,−ℓt (Xθj ,−ℓt ))︄ 
+
+2⎤⎦√︃ 
+
+E[︂ KL (︂˜︁ dloo ,a j+1 ,ℓ t (Xθj ,−ℓt )⃦⃦⃦ dloo ,θ j+1 ,ℓ t (Xθj ,−ℓt ))︂]︂ dt
+
+= √2e 2δj Br∫︂ 10
+
+(− ˙αt)
+
+L∑︂ 
+
+ℓ=1 √︂ 
+
+1 + χ2(paj ,−ℓt ∥pθj ,−ℓt )√︃ 
+
+E[︂ KL (︂˜︁ dloo ,a j+1 ,ℓ t (Xθj ,−ℓt )⃦⃦⃦ dloo ,θ j+1 ,ℓ t (Xθj ,−ℓt ))︂]︂ dt , 
+
+where we used the fact that 
+
+1 + χ2(paj ,−ℓt ∥pθj ,−ℓt ) = 1 + ∑︂ 
+
+x−ℓt(︂ 
+
+paj ,−ℓt (x−ℓt ) − pθj ,−ℓt (x−ℓt ))︂ 2
+
+pθj ,−ℓt (x−ℓt ) = E
+
+⎡⎣(︄ paj ,−ℓt (Xθj ,−ℓt )
+
+pθj ,−ℓt (Xθj ,−ℓt ))︄ 
+
+2⎤⎦ .
+
+On the other hand, by the data processing inequality, we get that 
+
+χ2(paj ,−ℓt ∥pθj ,−ℓt ) ≤ χ2(paj
+
+0 ∥pθj
+
+0 ) .
+
+30 This together with Cauchy-Schwarz inequality imply 
+
+V 1
+
+j+1 ≤ √2LC 1e2δj Br√︄∫︂ 10
+
+(− ˙αt)d t
+
+⌜⃓⃓ ⎷∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 
+
+KL (︂˜︁ dloo ,a j+1 ,ℓ t (Xθj ,−ℓt )⃦⃦⃦ dloo ,θ j+1 ,ℓ t (Xθj ,−ℓt ))︂]︄ dt
+
+H4
+
+≤ √2LC 1e2δj Br εM,j , (36) where the last derivation follows from H4 on the model-quadratic loss and the fact that ∫︂ 
+
+10
+
+(− ˙αt)d t = α0 − α1 = 1 − 0 = 1 .
+
+Concerning V 2
+
+j+1 , the triangle inequality gives 
+
+V 2
+
+j+1 ≤ V 2.1
+
+j+1 + V 2.2
+
+j+1 + V 2.3
+
+j+1 + V 2.4
+
+j+1 ,
+
+where 
+
+V 2.1
+
+j+1 = e 2δj Br∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehaj ,loo ,ℓ t (y;Xaj ,−ℓt )∑︁ 
+
+z⟨︂ z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehaj ,loo ,ℓ t (z;Xaj ,−ℓt )
+
+−⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehθj ,loo ,ℓ t (y;Xaj ,−ℓt )∑︁ 
+
+z⟨︂ z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehθj ,loo ,ℓ t (z;Xaj ,−ℓt )⃓⃓⃓⃓⃓]︄ dtV 2.2
+
+j+1 = e 2δj Br∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehθj ,loo ,ℓ t (y;Xaj ,−ℓt )∑︁ 
+
+z⟨︂ z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehθj ,loo ,ℓ t (z;Xaj ,−ℓt )
+
+−⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehφj ,loo ,ℓ t (y;Xaj ,−ℓt )∑︁ 
+
+z⟨︂ z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehφj ,loo ,ℓ t (z;Xaj ,−ℓt )⃓⃓⃓⃓⃓]︄ dtV 2.3
+
+j+1 = e 2δj Br∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehφj ,loo ,ℓ t (y;Xaj ,−ℓt )∑︁ 
+
+z⟨︂ z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehφj ,loo ,ℓ t (z;Xaj ,−ℓt )
+
+−⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ ehφj ,loo ,ℓ t (y;Xaj ,−ℓt )∑︁ 
+
+z⟨︂ z, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂ ehφj ,loo ,ℓ t (z;Xaj ,−ℓt )⃓⃓⃓⃓⃓]︄ dtV 2.4
+
+j+1 = e 2δj Br∫︂ 10
+
+(− ˙αt)
+
+E
+
+⎡⎢⎣
+
+L∑︂ 
+
+ℓ=1 ∑︁ 
+
+y ehφj ,loo ,ℓ t (y;Xaj ,−ℓt )⃓⃓⃓⟨︂ y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ y, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓∑︁ 
+
+z⟨︂ z, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂ ehφj ,loo ,ℓ t (z;Xaj ,−ℓt )
+
+⎤⎥⎦ dt . 
+
+To estimate V 2.1
+
+j+1 , we leverage the normalization inequality ∑︂ 
+
+i⃓⃓⃓⃓ 
+
+ai∑︁ 
+
+i ai
+
+− bi∑︁ 
+
+i bi⃓⃓⃓⃓ ≤ 2∑︁ i |ai − bi|∑︁ 
+
+i ai
+
+,
+
+31 and the fact ∑︁ z∈¯V⟨︂ z, dloo ,a j ,ℓ t (x−ℓt )⟩︂ ehaj ,loo ,ℓ t (z;x−ℓt ) H1
+
+≥ e−δj Br to obtain 
+
+V 2.1
+
+j+1 ≤ 2e 3δj Br∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 ⃓⃓⃓⃓ 
+
+ehaj ,loo ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xaj ,−ℓt ) − ehθj ,loo ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xaj ,−ℓt )⃓⃓⃓⃓]︄ dt
+
+≤ 2e 3δj Br∫︂ 10
+
+(− ˙αt)
+
+L∑︂ 
+
+ℓ=1 
+
+E(xℓ
+
+> 0
+
+,x −ℓt )∼paj ,ℓ 
+
+> 0,t
+
+[︄⃓⃓⃓⃓⃓ 
+
+E[︂ eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓ Xaj ,ℓ 
+
+0 = xℓ
+
+0 , X aj ,−ℓt = x−ℓt]︂ − E[︃ eδj r(Xθj 
+
+> 0
+
+)⃓⃓⃓⃓ Xθj ,ℓ 
+
+0 = xℓ
+
+0 , X θj ,−ℓt = x−ℓt]︃⃓⃓⃓⃓⃓]︄ dt
+
+By H1, eδj r(x0) ∈ [e −δj Br , eδj Br ] for any x0 ∈ ¯VL, thus ⃓⃓⃓⃓⃓ 
+
+E[︂ eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓ Xaj ,ℓ 
+
+0 = xℓ
+
+0 , X aj ,−ℓt = x−ℓt]︂ − E[︃ eδj r(Xθj 
+
+> 0
+
+)⃓⃓⃓⃓ Xθj ,ℓ 
+
+0 = xℓ
+
+0 , X θj ,−ℓt = x−ℓt]︃⃓⃓⃓⃓⃓ 
+
+=⃓⃓⃓⃓⃓⃓∑︂ 
+
+x−ℓ 
+
+> 0
+
+∈¯VL−1
+
+(e δj r(x0) − e−δj Br )(︂ Paj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt ) − Pθj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt ))︂⃓⃓⃓⃓⃓⃓ 
+
+≤ (e δj Br − e−δj Br )∑︂ 
+
+x−ℓ
+
+> 0
+
+⃓⃓⃓ 
+
+Paj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt ) − Pθj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt )⃓⃓⃓ ,
+
+where we denote 
+
+Paj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0, x −ℓt ) = P(︂ Xaj ,−ℓ
+
+0 = x−ℓ
+
+0⃓⃓⃓ Xaj ,ℓ 
+
+0 = xℓ
+
+0 , X aj ,−ℓt = x−ℓt)︂ 
+
+Pθj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0, x −ℓt ) = P(︂ Xθj ,−ℓ
+
+0 = x−ℓ
+
+0⃓⃓⃓ Xθj ,ℓ 
+
+0 = xℓ
+
+0 , X θj ,−ℓt = x−ℓt)︂ .
+
+The preceding upper bound together with the inequality ex ≥ x + 1 yields 
+
+V 2.1
+
+j+1 ≤ 4δj Br e4δj Br∫︂ 10
+
+(− ˙αt)
+
+L∑︂ 
+
+ℓ=1 
+
+E(xℓ
+
+> 0
+
+,x −ℓt )∼paj ,ℓ 
+
+> 0,t
+
+⎡⎣∑︂ 
+
+x−ℓ
+
+> 0
+
+⃓⃓⃓ 
+
+Paj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt ) − Pθj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt )⃓⃓⃓ ⎤⎦ dt . 
+
+Since Paj
+
+[0 ,1] and Pθj
+
+[0 ,1] are driven by the same forward kernel, we get that 
+
+E(xℓ
+
+> 0
+
+,x −ℓt )∼paj ,ℓ 
+
+> 0,t
+
+⎡⎣∑︂ 
+
+x−ℓ
+
+> 0
+
+⃓⃓⃓ 
+
+Paj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt ) − Pθj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt )⃓⃓⃓ ⎤⎦
+
+=∑︂ 
+
+x0,x −ℓt⃓⃓⃓ 
+
+Paj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt ) − Pθj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt )⃓⃓⃓ paj ,ℓ 
+
+0,t (xℓ
+
+0, x −ℓt )
+
+≤∑︂ 
+
+x0,x −ℓt⃓⃓⃓ 
+
+paj ,ℓ 
+
+0,t (x0, x −ℓt ) − pθj ,ℓ 
+
+0,t (x0, x −ℓt )⃓⃓⃓ 
+
++∑︂ 
+
+x0,x −ℓt⃓⃓⃓ 
+
+Pθj ,ℓ 
+
+0|t (x−ℓ
+
+0 |xℓ
+
+0 , x −ℓt )(︂ paj ,ℓ 
+
+0,t (xℓ
+
+0, x −ℓt ) − pθj ,ℓ 
+
+0,t (xℓ
+
+0, x −ℓt ))︂⃓⃓⃓ 
+
+≤∑︂ 
+
+x0,x −ℓt
+
+qt|0(x−ℓt |x0)⃓⃓⃓ paj
+
+0 (x0) − pθj
+
+0 (x0)⃓⃓⃓ +∑︂ 
+
+xℓ
+
+> 0
+
+,x −ℓt⃓⃓⃓ 
+
+paj ,ℓ 
+
+0,t (xℓ
+
+0, x −ℓt ) − pθj ,ℓ 
+
+0,t (xℓ
+
+0, x −ℓt )⃓⃓⃓ 
+
+≤∑︂ 
+
+x0⃓⃓⃓ 
+
+paj
+
+0 (x0) − pθj
+
+0 (x0)⃓⃓⃓ +∑︂ 
+
+x0,x −ℓt⃓⃓⃓ 
+
+paj ,ℓ 
+
+0,t (x0, x −ℓt ) − pθj ,ℓ 
+
+0,t (x0, x −ℓt )⃓⃓⃓ 
+
+≤ 4⃦⃦⃦ paj
+
+0 − pθj
+
+0⃦⃦⃦ TV 
+
+≤ 4Vj .
+
+32 The bound on V 2.1
+
+j+1 thus follows 
+
+V 2.1
+
+j+1 ≤ 16 δj Br e4δj Br LV j∫︂ 
+
+10
+
+(− ˙αt)d t = 16 δj Br e4δj Br LV j . (37) For V 2.2
+
+j+1 , exploiting the normalization inequality and the uniform lower bound ehθj ,loo ,ℓ t (z,x −ℓt ) ≥
+
+e−δj Br again gives 
+
+V 2.2
+
+j+1 ≤ 2e 3δj Br∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 ⃓⃓⃓⃓ 
+
+ehθj ,loo ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xaj ,−ℓt ) − ehφj ,loo ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xaj ,−ℓt )⃓⃓⃓⃓]︄ dt
+
+≤ 2e 3δj Br∫︂ 10
+
+(− ˙αt) (38) 
+
+L∑︂ 
+
+ℓ=1 
+
+E[︄ paj ;ℓ, −ℓ
+
+0,t (Xθj ,ℓ 
+
+0 , X θj ,−ℓt )
+
+pθj ;ℓ, −ℓ
+
+0,t (Xθj ,ℓ 
+
+0 , X θj ,−ℓt )⃓⃓⃓⃓ ehθj ,loo ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθj ,−ℓt ) − ehφj ,loo ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθj ,−ℓt )⃓⃓⃓⃓]︄ dt
+
+≤ 2C1
+
+√Le3δj Br√︄∫︂ 10
+
+(− ˙αt)d t
+
+⌜⃓⃓ ⎷∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 (︂ 
+
+ehθj ,loo ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθj ,−ℓt ) − ehφj ,loo ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθj ,−ℓt ))︂ 2]︄ dt
+
+H3
+
+≤ 2C1
+
+√Le3δj Br εC,j , (39) where the second inequality follows the Cauchy-Schwarz inequality and the data processing inequal-ity for χ2 divergence, similarly to V 1
+
+j+1 .For V 2.3
+
+j+1 , we leverage the uniform bound of learned critic ehφj ,loo ,ℓ t (y,x −ℓt ) ∈ [e −C2δj Br , eC2δj Br ]:
+
+V 2.3
+
+j+1 ≤ e(2+3 C2)δj Br∫︂ 10
+
+(− ˙αt)
+
+E[︄ 
+
+L∑︂ 
+
+ℓ=1 ⃓⃓⃓⃓⃓∑︂ z
+
+ehφj ,loo ,ℓ t (z;Xaj ,−ℓt )(︂⟨︂ z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ z, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂)︂⃓⃓⃓⃓⃓]︄ dt
+
+= e (2+3 C2)δj Br∫︂ 10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 ⃓⃓⃓⃓⃓∑︂ z(︃ 
+
+ehφj ,loo ,ℓ t (z;Xaj ,−ℓt ) − e−C2δj Br)︃(︂⟨︂ 
+
+z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ z, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂)︂⃓⃓⃓⃓⃓]︄ dt
+
+≤ e(2+4 C2)δj Br (1 − e−2C2δj Br )∫︂ 
+
+10
+
+(− ˙αt)E[︄ 
+
+L∑︂ 
+
+ℓ=1 ∑︂ z∈¯V⃓⃓⃓⃓⃓⟨︂ 
+
+z, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ z, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓⃓⃓]︄ dt
+
+≤ 2C2δj Br e(2+4 C2)δj Br Vj .
+
+The last addend V 2.4
+
+j+1 is managed by the assumption ehφj ,loo ,ℓ t (y,x −ℓt ) ∈ [e −C2δj Br , eC2δj Br ] again: 
+
+V 2.4
+
+j+1 ≤ e(2+2 C2)δj Br∫︂ 10
+
+(− ˙αt)E
+
+⎡⎣
+
+L∑︂ 
+
+ℓ=1 ∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, dloo ,a j ,ℓ t (Xaj ,−ℓt )⟩︂ −⟨︂ y, dloo ,θ j ,ℓ t (Xaj ,−ℓt )⟩︂⃓⃓⃓ ⎤⎦ dt
+
+= e (2+2 C2)δj Br Vj . (40) 33 Putting all (36), (37), (39) and (40) together yields the recursion 
+
+Vj+1 ≤ e(2+2 C2)δj Br [1 + δj Br (16 Le(2 −2C2)δj Br + 2 C2e2C2δj Br )] Vj
+
++ √2LC 1e2δj Br εM,j + 2 C1
+
+√Le3δj Br εC,j 
+
+≤ eδj Br (2+16 Le|2−2C2|δmax Br +4 C2e2C2δmax Br )Vj + √2LC 1e2δj Br εM,j + 2 C1
+
+√Le3δj Br εC,j .
+
+(41) Unrolling this recursion yields 
+
+VJ ≤ e∑︁  
+
+> J−1
+> j=0
+
+δj Br (2+16 Le|2−2C2|δmax Br +4 C2e2C2δmax Br )
+
+⎡⎣V0 + √2LC 1e2δmax Br
+
+J−1∑︂ 
+
+j=0 
+
+εM,j + 2 C1
+
+√Le3δmax Br
+
+J−1∑︂ 
+
+j=0 
+
+εC,j 
+
+⎤⎦
+
+H2
+
+≤ eAB r (2+16 Le|2−2C2|δmax Br +4 C2e2C2δmax Br )[︂ ε0 + √2LC 1e2δmax Br εM + 2 C1
+
+√Le3δmax Br εC]︂ ,
+
+where we used ∑︁ J−1
+
+j=0 δj = A and 
+
+εM =
+
+J−1∑︂ 
+
+j=0 
+
+εM,j , εC =
+
+J−1∑︂ 
+
+j=0 
+
+εC,j .
+
+As a result, 
+
+∥paJ
+
+0 − pθJ
+
+0 ∥TV 
+
+≤ eAB r (2+16 Le|2−2C2|δmax Br +4 C2e2C2δmax Br )[︂ ε0 + √2LC 1e2δmax Br εM + 2 C1
+
+√Le3δmax Br εC]︂ ,
+
+which converges to 0 as ε0, ε M , ε C → 0. The proof then concludes. E.5 PROOF OF THEOREM D.1 
+
+Theorem D.1. 
+
+Assume H1 and 5 to 7 and suppose there exist constants C1, C 2, C 3, C 4, ∈ (0 , ∞) such that 
+
+paj
+
+0 (x0) ≤ C1pθj
+
+0 (x0)
+
+C2ehφj ,ℓ t (y;xt) ≤ ehθj ,ℓ t (y;xt) ≤ C3ehφj ,ℓ t (y;xt) ,
+
+P(Xθj ,ℓ 
+
+0 = y|Xθj
+
+t = xt) ≤ C4⟨︂ y, dθj ,ℓ t (xt)⟩︂ 
+
+for every j, t, x 0, x t, y . Then the denoising error satisfies the recursion 
+
+Ej+1 ≤ e4δj Br Ej + √2C′
+
+3e6δj Br (8 δj Br L + √L/C 2)√︁ Ej + cj εC,j + dj εM,j ,
+
+where C′
+
+3 = 1 / min {1, 1/C 3} and cj := C1[︁ e3δj Br (√L + 1) + C′
+
+3e5δj Br
+
+√L]︁ . The model-error coefficient is dj := C1C3C4/C 2e4δj Br (1 + √︁ L|¯V|). Consequently, for any fixed J ∈ N∗,define 
+
+ε = max {︃ ε0 , max 
+
+j εC,j , max 
+
+j εM,j }︃ ,
+
+and assume ε ∈ [0 , 1] . Then there exists a finite constant ˜︁ CJ depending on 
+
+C1, C 2, C 3, C 4, |V|, L, B r , {δj }J−1
+
+j=0 such that the generated error satisfies 
+
+KL (︂ paJ
+
+0⃦⃦⃦ pθJ
+
+0)︂ ≤˜︁ CJ ε2−J
+
+.
+
+34 In particular, KL( paJ 
+
+> 0
+
+∥pθJ 
+
+> 0
+
+) → 0 as ε → 0.
+
+Back to Theorem D.1. Proof of Theorem D.1. For any phase j ∈ { 0, 1, . . . , J }, the data processing inequality and Gir-sanov’s theorem (Conforti et al., 2025, Theorem G.0.1) give 
+
+KL (︂ paj
+
+> 0
+
+⃦⃦⃦ pθj
+
+> 0
+
+)︂ = KL (︂ Law( ¯Xaj 
+
+> 1
+
+)⃦⃦⃦ Law( ¯Xθj 
+
+> 1
+
+))︂ ≤ KL (︂ ¯Paj
+
+> [0 ,1]
+
+⃦⃦⃦ ¯Pθj
+
+> [0 ,1]
+
+)︂ 
+
+= KL (︂ ¯paj
+
+> 0
+
+⃦⃦⃦ ¯pθj
+
+> 0
+
+)︂ +∫︂ 
+
+> 10
+
+E[︁∑︂  
+
+> y̸= ¯Xajt
+
+Ψ( ¯Qaj 
+
+> t
+
+(y| ¯Xaj 
+
+> t
+
+), ¯Qθj 
+
+> t
+
+(y| ¯Xaj 
+
+> t
+
+)) ]︁ dt , (42) where Ψ( u, v ) = u log( u/v ) − u + v. Here ( ¯Xt)t∈[0 ,1] , ¯P[0 ,1] , ( ¯Qt)t∈[0 ,1] denote the time-reversed process, its law and its generator, respectively. We define by Xθj 
+
+> [0 ,1]
+
+the forward corruption initialized from pθj 
+
+> 0
+
+whereas ¯Xθj 
+
+> [0 ,1]
+
+describes the learned reversed process driven by dθj ,ℓ . The initial error 
+
+KL(¯ paj 
+
+> 0
+
+∥ ¯pθj 
+
+> 0
+
+) vanishes as ¯paj 
+
+> 0
+
+= ¯ pθj 
+
+> 0
+
+= π⊗L. It remains to control the propagation error to finish the proof. To this end, denote 
+
+Ej =∫︂ 
+
+> 10
+
+E
+
+⎡⎣∑︂  
+
+> y̸= ¯Xajt
+
+¯Qaj 
+
+> t
+
+(y| ¯Xaj 
+
+> t
+
+)⃓⃓⃓⃓⃓ log (︄ ¯Qaj 
+
+> t
+
+(y| ¯Xaj 
+
+> t
+
+)¯Qθj 
+
+> t
+
+(y| ¯Xaj 
+
+> t
+
+)) )︄⃓⃓⃓⃓⃓ ⎤⎦ dt , 
+
+The definition of the masking process and the relation 
+
+¯Qat (xℓ→yt |xt) = η1−t⟨︂ y, da,ℓ 
+
+> 1−t
+
+(xt)⟩︂ , ¯Qθt (xℓ→yt |xt) = η1−t⟨︂ y, dθ,ℓ 
+
+> 1−t
+
+(xt)⟩︂ 
+
+for masked position ℓ ∈ M (xt) of xt give 
+
+Ej =∫︂ 
+
+> 10
+
+E
+
+⎡⎣∑︂  
+
+> ℓ∈M ( ¯Xajt)
+
+∑︂ y∈¯V
+
+¯Qaj
+
+> t
+
+⃓⃓⃓⃓⃓ log (︄ ¯Qaj
+
+> t
+
+¯Qθj
+
+> t
+
+)︄⃓⃓⃓⃓⃓ 
+
+(( ¯Xaj 
+
+> t
+
+)ℓ→y | ¯Xaj 
+
+> t
+
+)
+
+⎤⎦ dt
+
+=∫︂ 
+
+> 10
+
+η1−tE
+
+⎡⎢⎣∑︂ 
+
+> ℓ∈M (Xaj
+> 1−t)
+
+∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ  
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, daj ,ℓ  
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂⟨︂ 
+
+y, dθj ,ℓ 
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt
+
+=∫︂ 
+
+> 10
+
+η1−tE
+
+⎡⎢⎣∑︂ 
+
+> ℓ∈M (Xaj
+> 1−t)
+
+⃓⃓⃓⃓⃓⃓ 
+
+log 
+
+⎛⎝⟨︂ Xaj ,ℓ  
+
+> 0
+
+, daj ,ℓ  
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂⟨︂ 
+
+Xaj ,ℓ  
+
+> 0
+
+, dθj ,ℓ 
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt , 
+
+where ηt := − ˙αt/(1 − αt) . On the other hand, plugging the relation between the backward gener-ator and the denoiser into KL( ¯Paj
+
+> [0 ,1]
+
+∥¯Pθj
+
+> [0 ,1]
+
+) gives 
+
+KL (︂ paj
+
+> 0
+
+⃦⃦⃦ pθj
+
+> 0
+
+)︂ ≤ KL( ¯Paj
+
+> [0 ,1]
+
+∥¯Pθj
+
+> [0 ,1]
+
+)
+
+> (42)
+
+=∫︂ 
+
+> 10
+
+η1−tE[︂∑︂ 
+
+> ℓ∈M (Xaj
+> 1−t)
+
+∑︂ y∈¯V
+
+Ψ(︂⟨︂ y, daj ,ℓ  
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂ ,⟨︂ y, dθj ,ℓ 
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂)︂]︂ dt ≤ Ej ,
+
+since ∑︂ 
+
+> y∈¯V
+
+⟨︂ 
+
+y, daj ,ℓ  
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂ = 1 = ∑︂ 
+
+> y∈¯V
+
+⟨︂ 
+
+y, dθj ,ℓ 
+
+> 1−t
+
+(Xaj
+
+> 1−t
+
+)⟩︂ .
+
+Suppose that there exists C1 ∈ (0 , ∞) such that 
+
+paj 
+
+> 0
+
+(x0) ≤ C1pθj 
+
+> 0
+
+(x0) for all j, x 0 . (43) 35 Recall that pa satisfies the tilt-update 
+
+paj+1 
+
+t (x) = eHajt (x)paj
+
+t (x)∑︂ 
+
+y∈X
+
+eHajt (y)paj
+
+t (y)
+
+(H1) 
+
+≤ e2δj Br paj
+
+t (x) , x ∈ X.
+
+where H is defined in (7) and δj = aj+1 − aj . This relation allows us to write Ej+1 in terms of the previous tilt aj :
+
+Ej+1 ≤ e2δj Br∫︂ 10
+
+η1−tE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xaj
+
+> 1−t
+
+)∑︂ y∈¯V⟨︂ 
+
+y, daj+1 ,ℓ 
+
+1−t (Xaj
+
+1−t)⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, daj+1 ,ℓ 
+
+1−t (Xaj
+
+1−t)⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ 
+
+1−t (Xaj
+
+1−t)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt
+
+= e 2δj Br∫︂ 10
+
+ηtE
+
+⎡⎣∑︂ 
+
+ℓ∈M (Xajt )∑︂ y∈¯V⟨︂ 
+
+y, daj+1 ,ℓ t (Xaj
+
+t )⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, daj+1 ,ℓ t (Xaj
+
+t )⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (Xaj
+
+t )⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎦ dt , 
+
+where the last line follows from the change of variables. Substitute the token-wise tilt update in (10) ⟨︂ 
+
+y, daj+1 ,ℓ t (xt)⟩︂ =⟨︂ y, daj ,ℓ t (xt)⟩︂ ehaj ,ℓ t (y;xt)/Z aj ,ℓ t (xt) ,Zaj ,ℓ t (xt) = ∑︂ 
+
+z∈¯V⟨︂ 
+
+z, daj ,ℓ t (xt)⟩︂ ehaj ,ℓ t (z;xt) ,
+
+and decompose ⃓⃓⃓⃓⃓⃓ 
+
+log 
+
+⎛⎝⟨︂ y, daj+1 ,ℓ t (xt)⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (xt)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ =⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, daj ,ℓ t (xt)⟩︂⟨︂ 
+
+y, dθj ,ℓ t (xt)⟩︂ ⎞⎠ + log (︄ ehθj ,ℓ t (y;xt)
+
+ehφj ,ℓ t (y;xt))︄ 
+
++ log 
+
+⎛⎝⟨︂ y, ˜︁ daj+1 ,ℓ t (xt)⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (xt)⟩︂ ⎞⎠ + log (︄ ehaj ,ℓ t (y;xt)
+
+ehθj ,ℓ t (y;xt))︄ + log (︄ Zθj ,φ j ,ℓ t (xt)
+
+Zaj ,ℓ t (xt))︄⃓⃓⃓⃓⃓ ,
+
+where ˜︁ daj+1 ,ℓ t (xt) denotes the intermediate denoiser update after learning hφj ,ℓ t :⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (xt)⟩︂ =⟨︂ y, dθj ,ℓ t (xt)⟩︂ ehφj ,ℓ t (y; xt)/Z θj ,φ j ,ℓ t (xt) ,Zθj ,φ j ,ℓ t (xt) = ∑︂ 
+
+z∈¯V⟨︂ 
+
+z, dθj ,ℓ t (xt)⟩︂ ehφj ,ℓ t (z; xt) .
+
+By definition and H1, 
+
+e−δj Br ≤ ehaj ,ℓ t (y;xt) = E[︂ eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓ Xaj ,ℓ 
+
+0 = y , X aj
+
+t = xt]︂ ≤ eδj Br .
+
+Similarly, Zaj ,ℓ t ∈ [e −δj Br , eδj Br ]. Combining the above estimates and applying the triangle in-equality to Ej+1 , we obtain 
+
+Ej+1 ≤˜︁ E1 +˜︁ E2 +˜︁ E3 +˜︁ E4 +˜︁ E5 ,
+
+36 with ˜︁ 
+
+E1 = e 4δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xajt )∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (Xaj
+
+t )⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, daj ,ℓ t (Xaj
+
+t )⟩︂⟨︂ 
+
+y, dθj ,ℓ t (Xaj
+
+t )⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt , ˜︁ 
+
+E2 = e 3δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xajt )∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (Xaj
+
+t )⟩︂ ehaj ,ℓ t (y;Xajt )⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝ ehθj ,ℓ t (y;Xajt )
+
+ehφj ,ℓ t (y;Xajt )
+
+⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt , ˜︁ 
+
+E3 = e 3δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xajt )∑︂ y∈¯V
+
+ehaj ,ℓ t (y;Xajt )⟨︂ y, daj ,ℓ t (Xaj
+
+t )⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, ˜︁ daj+1 ,ℓ t (Xaj
+
+t )⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (Xaj
+
+t )⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt , ˜︁ 
+
+E4 = e 3δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (Xaj
+
+t )⟩︂ ehaj ,ℓ t (y;Xajt )⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝ ehaj ,ℓ t (y;Xajt )
+
+ehθj ,ℓ t (y;Xajt )
+
+⎞⎠⃓⃓⃓⃓⃓⃓]︄ dt , ˜︁ 
+
+E5 = e 3δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (Xaj
+
+t )⟩︂ ehaj ,ℓ t (y;Xajt )⃓⃓⃓⃓⃓ log (︄ Zθj ,φ j ,ℓ t (Xaj
+
+t )
+
+Zaj ,ℓ t (Xaj
+
+t ))︄⃓⃓⃓⃓⃓]︄ dt . 
+
+By definition, ˜︁ 
+
+E1 = e 4δj Br Ej . (44) We rewrite ˜︁ E2 using the definition of haj
+
+t and tower property: ˜︁ 
+
+E2 = e 3δj Br∫︂ 10
+
+ηtE
+
+⎡⎣∑︂ 
+
+ℓ∈M (Xajt )
+
+eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓⃓⃓ log (︄ ehθj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt )
+
+ehφj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt ))︄⃓⃓⃓⃓⃓ ⎤⎦ dt . 
+
+(43) implies 
+
+paj
+
+0,t (x0, x t) ≤ C1pθj
+
+0,t (x0, x t) for all x0, x t, t (45) since Xaj
+
+[0 ,1] and Xθj
+
+[0 ,1] have the same forward kernel. That allows us to change the measure from 
+
+Paj to Pθj as follows: ˜︁ 
+
+E2 ≤ C1e3δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xθjt )
+
+eδj r(Xθj 
+
+> 0
+
+)⃓⃓⃓⃓⃓ log (︄ ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt )
+
+ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ))︄⃓⃓⃓⃓⃓ ⎤⎥⎦ dt . 
+
+Leveraging the tower property gives ˜︁ 
+
+E2 ≤ C1e3δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xθjt )
+
+ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt )⃓⃓⃓⃓⃓ log (︄ ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt )
+
+ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ))︄⃓⃓⃓⃓⃓ ⎤⎥⎦ dt
+
+≤ C1e3δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xθjt )
+
+Ψ(︃ ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) , ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ))︃ ⎤⎥⎦ dt
+
++ C1e3δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xθjt )⃓⃓⃓⃓ 
+
+ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) − ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt )⃓⃓⃓⃓ ⎤⎥⎦ dt . 
+
+37 The first term corresponds to the entropy-based critic loss, while the second can be related to the quadratic critic loss by applying Cauchy-Schwarz inequality: ∫︂ 
+
+10
+
+ηtE[︄ 
+
+L∑︂ 
+
+ℓ=1 
+
+1{Xθj ,ℓ t =m}⃓⃓⃓⃓ ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) − ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt )⃓⃓⃓⃓]︄ dt
+
+≤∫︂ 
+
+10
+
+ηtE
+
+⎡⎣⌜⃓⃓ ⎷ L∑︂ 
+
+ℓ=1 
+
+1{Xθj ,ℓ t =m}
+
+⌜⃓⃓ ⎷ L∑︂ 
+
+ℓ=1 
+
+1{Xθj ,ℓ t =m}(︂ ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) − ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ))︂ 2
+
+⎤⎦ dt
+
+≤∫︂ 
+
+10
+
+ηt
+
+⌜⃓⃓⃓⃓ ⎷E[︄ 
+
+L∑︂ 
+
+ℓ=1 
+
+1{Xθj ,ℓ t =m}]︄ E
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xθjt )(︂ 
+
+ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) − ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ))︂ 2
+
+⎤⎥⎦dt
+
+≤√︄∫︂ 
+
+10
+
+Lη t(1 − αt)d t
+
+⌜⃓⃓⃓⃓ ⎷∫︂ 
+
+10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xθjt )(︂ 
+
+ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) − ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ))︂ 2
+
+⎤⎥⎦ dt
+
+H6
+
+≤ √Lε C,j .
+
+Here the second and third inequalities follow from the fact that 
+
+E[︄ 
+
+L∑︂ 
+
+ℓ=1 
+
+1{Xθj ,ℓ t =m}]︄ = LP(Xθj ,ℓ t = m) = L(1 − αt) ,
+
+and ∫︂ 10
+
+ηt(1 − αt)d t =∫︂ 
+
+10
+
+(− ˙αt)d t = α0 − α1 = 1 .
+
+Therefore, H6 implies the upper bound on ˜︁ E2:˜︁ 
+
+E2 ≤ C1e3δj Br (√L + 1) εC,j . (46) Changing the measure from Paj to Pθj analogously for ˜︁ E3, we obtain ˜︁ 
+
+E3 ≤ C1e3δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂ 
+
+ℓ∈M (Xθjt )
+
+ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt )⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ Xθj ,ℓ 
+
+0 ,˜︁ daj+1 ,ℓ t (Xθj
+
+t )⟩︂⟨︂ 
+
+Xθj ,ℓ 
+
+0 , dθj+1 ,ℓ t (Xθj
+
+t )⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt . 
+
+If there exist C2, C 3, C 4 ∈ (0 , ∞) such that 
+
+C2ehφj ,ℓ t (y;xt) ≤ ehθj ,ℓ t (y;xt) ≤ C3ehφj ,ℓ t (y;xt) (47) and 
+
+P(Xθj ,ℓ 
+
+0 = y|Xθj
+
+t = xt) ≤ C4⟨︂ y, dθj ,ℓ t (xt)⟩︂ (48) for every phase j, y ∈ ¯V, xt ∈ X, t ∈ [0 , 1] and ℓ ∈ [L],˜︁ E3 satisfies ˜︁ 
+
+E3 ≤ C1C3C4e3δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xθjt )∑︂ y∈¯V
+
+ehφj ,ℓ t (y;Xθjt )⟨︂ y, dθj ,ℓ t (Xθj
+
+t )⟩︂⃓⃓⃓⃓⃓⃓ 
+
+log 
+
+⎛⎝⟨︂ y, ˜︁ daj+1 ,ℓ t (Xθj
+
+t )⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (Xθj
+
+t )⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓]︄ dt
+
+= C1C3C4e3δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xθjt )∑︂ y∈¯V
+
+Zθj ,φ j ,ℓ t (Xθj
+
+t )⟨︂ y, ˜︁ daj+1 ,ℓ t (Xθj
+
+t )⟩︂⃓⃓⃓⃓⃓⃓ 
+
+log 
+
+⎛⎝⟨︂ y, ˜︁ daj+1 ,ℓ t (Xθj
+
+t )⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (Xθj
+
+t )⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓]︄ dt . 
+
+38 The normalization constant Zθj ,φ j ,ℓ t obeys 
+
+Zθj ,φ j ,ℓ t (xt) = ∑︂ 
+
+> z∈¯V
+
+ehφj ,ℓ t (z;xt)⟨︂ z, dθj ,ℓ t (xt)⟩︂ 
+
+> (47)
+
+≤∑︂ 
+
+> z∈¯V
+
+ehθj ,ℓ t (z;xt)⟨︂ z, dθj ,ℓ t (xt)⟩︂ /C 2 ≤ eδj Br /C 2 ,
+
+where the last inequality follows from H1. Consequently, ˜︁ 
+
+E3 ≤ C1C3C4
+
+C2
+
+e4δj Br∫︂ 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+∑︂ y∈¯V⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦dt . 
+
+Note that Ψ( u, v ) = u log( u/v ) − u + v ≥ u(1 − v/u ) − u + v = 0 for any u, v > 0. Therefore the triangle inequality yields |u log( u/v )| ≤ Ψ( u, v ) + |u − v|, hence ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+∑︂ y∈¯V⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂⃓⃓⃓⃓⃓⃓ log 
+
+⎛⎝⟨︂ y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂⟨︂ 
+
+y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ ⎞⎠⃓⃓⃓⃓⃓⃓ ⎤⎥⎦ dt
+
+≤∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+∑︂ y∈¯V
+
+Ψ(︂⟨︂ y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ ,⟨︂ y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂)︂ ⎤⎥⎦ dt
+
++∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ −⟨︂ y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂⃓⃓⃓ ⎤⎥⎦ dt . 
+
+The KL model loss controls the first term ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+∑︂ y∈¯V
+
+Ψ(︂⟨︂ y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ ,⟨︂ y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂)︂ ⎤⎥⎦ dt
+
+=∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+KL (︂˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⃦⃦⃦ dθj+1 ,ℓ t (Xθj 
+
+> t
+
+))︂ ⎤⎥⎦ dt H7
+
+≤ εM,j ,
+
+since the last two terms cancel out thanks to ∑︂ 
+
+> y∈¯V
+
+⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ = 1 = ∑︂ 
+
+> y∈¯V
+
+⟨︂ 
+
+y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ .
+
+The second term is addressed by the Cauchy-Schwarz inequality and H7 similarly as before: ∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+∑︂ y∈¯V⃓⃓⃓⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ −⟨︂ y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂⃓⃓⃓ ⎤⎥⎦ dt
+
+≤√︂ L|¯V|
+
+⌜⃓⃓⃓⃓ ⎷∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎢⎣∑︂  
+
+> ℓ∈M (Xθjt)
+
+∑︂ y∈¯V(︂⟨︂ 
+
+y, ˜︁ daj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂ −⟨︂ y, dθj+1 ,ℓ t (Xθj 
+
+> t
+
+)⟩︂)︂ 2
+
+⎤⎥⎦ dt
+
+≤√︂ L|¯V|εM,j .
+
+Therefore, ˜︁ 
+
+E3 ≤ Ce4δj Br (1 + √︂ L|¯V|)εM,j , (49) 39 where C = C1C3C4/C 2. Regarding ˜︁ E4, using the inequality ⃓⃓⃓ 
+
+log uv⃓⃓⃓ ≤ |u − v|
+
+min( u, v )
+
+and the fact that both eha,ℓ t (xℓ
+
+> 0
+
+;xt) and ehθ,ℓ t (xℓ
+
+> 0
+
+;xt) admit the uniform lower bound e−δj Br , we obtain that ˜︁ 
+
+E4 = e 3δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )
+
+ehaj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt )⃓⃓⃓⃓⃓ log (︄ ehaj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt )
+
+ehθj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt ))︄⃓⃓⃓⃓⃓]︄ dt
+
+≤ e5δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )⃓⃓⃓⃓ 
+
+ehaj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt ) − ehθj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt )⃓⃓⃓⃓]︄ dt . 
+
+Plugging the definition of the conditional soft value gives ˜︁ 
+
+E4 ≤ e5δj Br∫︂ 10
+
+ηtE(xℓ
+
+> 0
+
+,x t)∼Paj[︄∑︂ 
+
+ℓ∈M (xt)⃓⃓⃓⃓⃓ 
+
+E[︂ eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓ Xaj ,ℓ 
+
+0 = xℓ
+
+0 , X aj
+
+t = xt]︂ − E[︃ eδj r(Xθj 
+
+> 0
+
+)⃓⃓⃓⃓ Xθj ,ℓ 
+
+0 = xℓ
+
+0 , X θj
+
+t = xt]︃⃓⃓⃓⃓⃓]︄ dt . 
+
+By H1, eδj r(x0) ∈ [e −δj Br , eδj Br ] for any x0 ∈ ¯VL, thus ⃓⃓⃓⃓⃓ 
+
+E[︂ eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓ Xaj ,ℓ 
+
+0 = xℓ
+
+0 , X aj
+
+t = xt]︂ − E[︃ eδj r(Xθj 
+
+> 0
+
+)⃓⃓⃓⃓ Xθj ,ℓ 
+
+0 = xℓ
+
+0 , X θj
+
+t = xt]︃⃓⃓⃓⃓⃓ 
+
+=⃓⃓⃓⃓⃓⃓∑︂ 
+
+x−ℓ 
+
+> 0
+
+∈¯VL−1
+
+(e δj r(x0) − e−δj Br )(︂ Paj ,ℓ 
+
+0|t (x0|xℓ
+
+0 , x t) − Pθj ,ℓ 
+
+0|t (x0|xℓ
+
+0 , x t))︂⃓⃓⃓⃓⃓⃓ 
+
+≤ 2(e δj Br − e−δj Br )⃦⃦⃦ Paj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t) − Pθj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t)⃦⃦⃦ TV 
+
+,
+
+where we denote 
+
+Paj ,ℓ 
+
+0|t (x0|xℓ
+
+0, x t) = P(︂ Xaj
+
+0 = x0⃓⃓⃓ Xaj ,ℓ 
+
+0 = xℓ
+
+0 , X aj
+
+t = xt)︂ 
+
+Pθj ,ℓ 
+
+0|t (x0|xℓ
+
+0, x t) = P(︂ Xθj
+
+0 = x0⃓⃓⃓ Xθj ,ℓ 
+
+0 = xℓ
+
+0 , X θj
+
+t = xt)︂ .
+
+The preceding upper bound together with the inequality ex ≥ x + 1 yield 
+
+˜E4 ≤ 4δj Br e6δj Br∫︂ 10
+
+ηtE(xℓ
+
+> 0
+
+,x t)∼Paj
+
+⎡⎣∑︂ 
+
+ℓ∈M (xt)⃦⃦⃦ 
+
+Paj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t) − Pθj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t)⃦⃦⃦ TV 
+
+⎤⎦ dt . 
+
+Applying Pinsker’s and Cauchy–Schwarz inequalities and the chain rule for KL together, we obtain ˜︁ 
+
+E4
+
+≤ 4δj Br e6δj Br∫︂ 10
+
+ηtL∑︂ 
+
+ℓ=1 
+
+E(xℓ
+
+> 0
+
+,x t)∼Paj[︄ 1{xℓt =m}√︃ 1/2KL (︂ Paj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t)⃦⃦⃦ Pθj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t))︂]︄ dt
+
+≤ 2√2δj Br e6δj Br∫︂ 10
+
+ηtL∑︂ 
+
+ℓ=1 √︃ 
+
+(1 − αt)E(xℓ
+
+> 0
+
+,x t)∼Paj[︂ KL (︂ Paj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t)⃦⃦⃦ Pθj ,ℓ 
+
+0|t (·| xℓ
+
+0 , x t))︂]︂ dt
+
+≤ 2√2δj Br e6δj Br∫︂ 10
+
+ηtL∑︂ 
+
+ℓ=1 √︃ 
+
+(1 − αt)KL (︂ Paj
+
+0,t ⃦⃦⃦ Pθj
+
+0,t )︂ dt . 
+
+Note that KL( Paj
+
+0,t ∥Pθj
+
+0,t ) = KL( paj
+
+0 ∥pθj
+
+0 ) as the two processes have the same forward kernel. Thus, the data processing inequality implies 
+
+KL (︂ Paj
+
+0,t ⃦⃦⃦ Pθj
+
+0,t )︂ = KL( paj
+
+0 ∥pθj
+
+0 ) ≤ KL (︂ ¯Paj
+
+[0 ,1] ⃦⃦⃦ ¯Pθj
+
+[0 ,1] )︂ ≤ Ej ,
+
+40 for any t ∈ [0 , 1] . Therefore ˜︁ 
+
+E4 ≤ 2√2 δj Br Le6δj Br√︁ Ej∫︂ 
+
+10
+
+(− ˙αt/√1 − αt)d t
+
+≤ 2√2 δj Br Le6δj Br√︁ Ej (2 √1 − α1 − 2√1 − α0)= 4 √2 δj Br Le6δj Br√︁ Ej . (50) It remains to control ˜︁ E5 to close the recursion. H1 implies ˜︁ 
+
+E5 ≤ e4δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (Xaj
+
+t )⟩︂ ⏞ ⏟⏟ ⏞
+
+=1 ⃓⃓⃓⃓⃓ 
+
+log (︄ Zθj ,φ j ,ℓ t (Xaj
+
+t )
+
+Zaj ,ℓ t (Xaj
+
+t ))︄⃓⃓⃓⃓⃓]︄ dt
+
+≤ e4δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )⃓⃓⃓⃓⃓ 
+
+log (︄ Zθj ,φ j ,ℓ t (Xaj
+
+t )
+
+Zaj ,ℓ t (Xaj
+
+t ))︄⃓⃓⃓⃓⃓]︄ dt . 
+
+Using the inequality | log( u/v )| ≤ | u − v|/ min( u, v ) together with the triangle inequality, we get ⃓⃓⃓⃓⃓ 
+
+log (︄ Zθj ,φ j ,ℓ t (xt)
+
+Zaj ,ℓ t (xt))︄⃓⃓⃓⃓⃓ ≤⃓⃓⃓ 
+
+Zaj ,ℓ t (xt) − Zθj ,φ j ,ℓ t (xt)⃓⃓⃓ 
+
+e−δj Br min {1, 1/C 3}≤ C′
+
+3 eδj Br(︄⃓⃓⃓ Zaj ,ℓ t (xt) − Zaj ,θ j ,ℓ t (xt)⃓⃓⃓ +⃓⃓⃓ Zaj ,θ j ,ℓ t (xt) − Zaj ,φ j ,ℓ t (xt)⃓⃓⃓ 
+
++⃓⃓⃓ Zaj ,φ j ,ℓ t (xt) − Zθj ,φ j ,ℓ t (xt)⃓⃓⃓)︄ ,
+
+where C′
+
+3 := 1 / min {1, 1/C 3} ≥ 1 and 
+
+Zaj ,θ j ,ℓ t (xt) := ∑︂ 
+
+z∈¯V⟨︂ 
+
+z, daj ,ℓ t (xt)⟩︂ ehθj ,ℓ t (z;xt)
+
+Zaj ,φ j ,ℓ t (xt) := ∑︂ 
+
+z∈¯V⟨︂ 
+
+z, daj ,ℓ t (xt)⟩︂ ehφj ,ℓ t (z;xt)
+
+Therefore, the quantity ˜︁ E5 is controlled by ˜︁ 
+
+E5 ≤˜︁ E5.1 +˜︁ E5.2 +˜︁ E5.3 ,
+
+where ˜︁ 
+
+E5.1 = C′
+
+3 e5δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )⃓⃓⃓ 
+
+Zaj ,ℓ t (Xaj
+
+t ) − Zaj ,θ j ,ℓ t (Xaj
+
+t )⃓⃓⃓]︄ dt , ˜︁ 
+
+E5.2 = C′
+
+3 e5δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )⃓⃓⃓ 
+
+Zaj ,θ j ,ℓ t (Xaj
+
+t ) − Zaj ,φ j ,ℓ t (Xaj
+
+t )⃓⃓⃓]︄ dt , ˜︁ 
+
+E5.3 = C′
+
+3 e5δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )⃓⃓⃓ 
+
+Zaj ,φ j ,ℓ t (Xaj
+
+t ) − Zθj ,φ j ,ℓ t (Xaj
+
+t )⃓⃓⃓]︄ dt . 
+
+41 By definition of the normalization constant and the tower property, we obtain ˜︁ 
+
+E5.1 ≤ C′
+
+3 e5δj Br∫︂ 
+
+10
+
+ηtExt∼pajt[︄∑︂ ℓ∈M (xt)⃓⃓⃓⃓⃓∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (xt)⟩︂ E[︂ eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓ Xaj
+
+t = xt, X aj ,ℓ 
+
+0 = y]︂ 
+
+−∑︂ 
+
+y∈¯V⟨︂ 
+
+y, daj ,ℓ t (xt)⟩︂ E[︃ eδj r(Xθj 
+
+> 0
+
+)⃓⃓⃓⃓ Xθj
+
+t = xt, X θj ,ℓ 
+
+0 = y]︃⃓⃓⃓⃓⃓]︄ dt
+
+≤ C′
+
+3 e5δj Br∫︂ 10
+
+ηtE(xℓ
+
+> 0
+
+,x t)∼paj ,ℓ 
+
+> 0,t
+
+[︄∑︂ ℓ∈M (xt)⃓⃓⃓⃓⃓ 
+
+E[︂ eδj r(Xaj 
+
+> 0
+
+)⃓⃓⃓ Xaj
+
+t = xt, X aj ,ℓ 
+
+0 = xℓ
+
+0]︂ 
+
+− E[︃ eδj r(Xθj )0⃓⃓⃓⃓ Xθj
+
+t = xt, X θj ,ℓ 
+
+0 = xℓ
+
+0]︃⃓⃓⃓⃓⃓]︄ dt
+
+Arguing analogously to the treatment of ˜︁ E4, we arrive at ˜︁ 
+
+E5.1 ≤ 4√2 C′
+
+3 δj Br Le6δj Br√︁ Ej
+
+For ˜︁ E5.2, by tower property, we have ˜︁ 
+
+E5.2 = C′
+
+3 e5δj Br∫︂ 10
+
+ηtExt∼pajt[︄∑︂ ℓ∈M (xt)⃓⃓⃓⃓⃓⃓∑︂ y∈¯V⟨︂ 
+
+y, daj ,ℓ t (xt)⟩︂(︃ ehθj ,ℓ t (y;xt) − ehφj ,ℓ t (y;xt))︃⃓⃓⃓⃓⃓⃓]︄ dt
+
+≤ C′
+
+3 e5δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )⃓⃓⃓⃓ 
+
+ehθj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt ) − ehφj ,ℓ t (Xaj ,ℓ  
+
+> 0
+
+;Xajt )⃓⃓⃓⃓]︄ dt . 
+
+(45) allows us to change the measure from paj ,ℓ 
+
+0,t to pθj ,ℓ 
+
+0,t :˜︁ 
+
+E5.2 ≤ C1C′
+
+3 e5δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xθjt )⃓⃓⃓⃓ 
+
+ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) − ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt )⃓⃓⃓⃓]︄ dt
+
+≤ √LC 1C′
+
+3 e5δj Br
+
+⌜⃓⃓⃓ ⎷∫︂ 
+
+10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xθjt )(︂ 
+
+ehθj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ) − ehφj ,ℓ t (Xθj ,ℓ  
+
+> 0
+
+;Xθjt ))︂ 2]︄ dt
+
+H6
+
+≤ √LC 1C′
+
+3 e5δj Br εC,j ,
+
+where the second inequality follows from the Cauchy-Schwarz inequality. The final term ˜︁ E5.3 is addressed as follows ˜︁ 
+
+E5.3 ≤ C′
+
+3 e5δj Br∫︂ 10
+
+ηtExt∼pajt[︄∑︂ ℓ∈M (xt)∑︂ y∈¯V
+
+ehφj ,ℓ t (y;xt)⃓⃓⃓⃓⃓(︂⟨︂ 
+
+y, daj ,ℓ t (xt)⟩︂ −⟨︂ y, dθj ,ℓ t (xt)⟩︂)︂⃓⃓⃓⃓⃓]︄ dt
+
+(47) 
+
+≤ C′
+
+3/C 2e6δj Br∫︂ 10
+
+ηtE[︄∑︂ 
+
+ℓ∈M (Xajt )
+
+2⃦⃦⃦(︂ daj ,ℓ t (Xaj
+
+t ) − dθj ,ℓ t (Xaj
+
+t ))︂⃦⃦⃦ TV ]︄ dt . 
+
+42 By Pinsker’s inequality and the Cauchy-Schwarz inequality, we arrive at ˜︁ 
+
+E5.3 ≤ C′
+
+> 3
+
+/C 2 e6δj Br∫︂ 10
+
+ηtE[︄∑︂  
+
+> ℓ∈M (Xajt)
+
+√︃ 
+
+2KL (︂ dloo ,a j ,ℓ t (Xaj 
+
+> t
+
+)⃦⃦⃦ dloo ,θ j ,ℓ t (Xaj 
+
+> t
+
+))︂]︄ dt
+
+≤ √2LC ′
+
+> 3
+
+/C 2 e6δj Br
+
+⌜⃓⃓⃓ ⎷∫︂ 
+
+> 10
+
+ηtE
+
+⎡⎣∑︂  
+
+> ℓ∈M (Xajt)
+
+KL (︂ dloo ,a j ,ℓ t (Xaj 
+
+> t
+
+)⃦⃦⃦ dloo ,θ j ,ℓ t (Xaj 
+
+> t
+
+))︂ ⎤⎦ dt
+
+≤ √2LC ′
+
+> 3
+
+/C 2 e6δj Br√︁ Ej .
+
+Putting ˜︁ E5.1,˜︁ E5.2 and ˜︁ E5.3 together yields ˜︁ 
+
+E5 ≤ √2 C′
+
+> 3
+
+e6δj Br (4 δj Br L + √L/C 2)√︁ Ej + √LC 1C′ 
+
+> 3
+
+e5δj Br εC,j . (51) Combining (44), (46), (49), (50) and (51) while noting that C′ 
+
+> 3
+
+≥ 1, we obtain the recursion 
+
+Ej+1 ≤ e4δj Br Ej + √2 C′
+
+> 3
+
+e6δj Br (8 δj Br L + √L/C 2)√︁ Ej
+
++ cj εC,j + Ce4δj Br (1 + √︂ L|¯V|)εM,j . (52) Define 
+
+ε = max {︃ ε0 , max  
+
+> j
+
+εC,j , max  
+
+> j
+
+εM,j }︃ ,
+
+and assume 0 ≤ ε ≤ 1. Fix J ∈ N∗ and let us prove by induction that for every phase 0 ≤ j ≤ J,there exists ˜︁ Cj depending on Br , L, |¯V|, {δk}j−1
+
+> k=0
+
+, C 1, C 2, C 3, C 4 such that 
+
+Ej ≤˜︁ Cj ε2−j
+
+. (53) For j = 0 , by H5, (53) holds as 
+
+E0 ≤ ε0 ≤ ε . 
+
+Suppose (53) holds for phase j ∈ { 0, . . . , J − 1}, i.e. , there exists ˜︁ Cj independent of ε such that 
+
+Ej ≤˜︁ Cj ε2−j
+
+. Plugging that into (52) yields 
+
+Ej+1 ≤ e4δj Br˜︁ Cj ε2−j
+
++√︂ 2˜︁ Cj C′
+
+> 3
+
+e6δj Br (8 δj Br L + √L/C 2)ε2−(j+1) 
+
++ bj ε , 
+
+where 
+
+bj = cj + dj .
+
+The fact that ε ∈ [0 , 1] leads to 
+
+ε2−j
+
+≤ ε2−(j+1) 
+
+and ε ≤ ε2−(j+1) 
+
+.
+
+Therefore 
+
+Ej+1 ≤(︃ e4δj Br˜︁ Cj +√︂ 2˜︁ Cj C′
+
+> 3
+
+e6δj Br (8 δj Br L + √L/C 2) + bj)︃ ⏞ ⏟⏟ ⏞ 
+
+> =: ˜︁ Cj+1
+
+ε2−(j+1) 
+
+,
+
+which concludes the proof by induction. We deduce that there exists ˜︁ CJ such that 
+
+EJ ≤˜︁ CJ ε2−J
+
+.
+
+Recall that KL( ¯PaJ
+
+> [0 ,1]
+
+∥¯PθJ
+
+> [0 ,1]
+
+) ≤ EJ , thus (42) implies 
+
+KL( paJ 
+
+> 0
+
+∥pθJ 
+
+> 0
+
+) ≤˜︁ CJ ε2−J
+
+,
+
+which yields the convergence of our IVT algorithm as ε → 0. The proof then concludes. E.6 SUPPORTING LEMMAS 
+
+43 Lemma E.1. Let (Pt|s)0≤s≤t, ( ˜Pt|s)0≤s≤t be two transition densities associated with genera-tors (qt)t∈R+ and (˜ qt)t∈R+ , respectively. Then for 0 ≤ s ≤ t,
+
+Pt|s − ˜Pt|s =∫︂ 
+
+> ts
+
+Pτ |s(qτ − ˜qτ ) ˜Pt|τ dτ . 
+
+Let (Pt)t∈R+ , ( ˜Pt)t∈R+ be the two marginal densities. If P0 = ˜P0, then it holds that ∑︂ 
+
+> x∈X
+
+|Pt(x) − ˜Pt(x)| ≤ ∫︂ 
+
+> t
+> 0
+
+EXs∼Ps
+
+⎡⎣∑︂ 
+
+> y∈X
+
+|qs(y|Xs) − ˜qs(y|Xs)|
+
+⎤⎦ ds
+
+Proof of Lemma E.1. Fix 0 ≤ s ≤ t and define H(τ ) := Pτ |s ˜Pt|τ . Clearly, H(t) = Pt|s and 
+
+H(s) = ˜Pt|s, thus 
+
+Pt|s − ˜Pt|s = H(t) − H(s) = ∫︂ 
+
+> ts
+
+∂τ H(τ )d τ =∫︂ 
+
+> ts
+
+[︂ (∂τ Pτ |s) ˜Pt|τ + Pτ |s(∂τ ˜Pt|τ )]︂ dτ . 
+
+Invoking Kolmogorov forward and backward equations yields 
+
+Pt|s − ˜Pt|s =∫︂ 
+
+> ts
+
+[︂ Pτ |sqτ ˜Pt|τ + Pτ |s(−˜qτ ˜Pt|τ )]︂ dτ =∫︂ 
+
+> ts
+
+Pτ |s [qτ − ˜qτ ] ˜Pt|τ dτ , 
+
+and we conclude the first claim. Given this equality, we have ∑︂ 
+
+> x∈X
+
+|Pt(x) − ˜Pt(x)| =∑︂ 
+
+> x∈X
+
+⃓⃓⃓⃓⃓∑︂ x0∈X
+
+Pt|0(x|x0)P0(x0) −∑︂ 
+
+> x0∈X
+
+˜Pt|0(x|x0) ˜P0(x0)⃓⃓⃓⃓⃓ 
+
+≤∑︂ 
+
+> x∈X
+
+∑︂ x0∈X
+
+P0(x0)⃓⃓⃓ Pt|0(x|x0) − ˜Pt|0(x|x0)⃓⃓⃓ ,
+
+since P0 = ˜P0. Leveraging the first claim yields ∑︂ 
+
+> x∈X
+
+|Pt(x) − ˜Pt(x)| ≤ ∑︂ 
+
+> x,x 0
+
+P0(x0)⃓⃓⃓⃓⃓∫︂ 
+
+> t
+> 0
+
+∑︂ u,v 
+
+Ps|0(u|x0) [ qs(v|u) − ˜qs(v|u)] ˜Pt|s(x|v)d s⃓⃓⃓⃓⃓ 
+
+≤∫︂ 
+
+> t
+> 0
+
+∑︂ u,v 
+
+Ps(u)|qs(v|u) − ˜qs(v|u)|∑︂ 
+
+> x∈X
+
+˜Pt|s(x|v)
+
+⏞ ⏟⏟ ⏞
+
+> =1
+
+ds
+
+=∫︂ 
+
+> t
+> 0
+
+EXs∼Ps[︄∑︂ v∈X
+
+|qs(v|Xs) − ˜qs(v|Xs)|]︄ ds . 
+
+The proof is finished. 44 0 20 40 60 80 020 40 60 80             
+
+> x2
+> Single mode
+> 020 40 60 80
+> Two modes
+> 020 40 60 80
+> x1
+> 020 40 60 80
+> x2
+> 020 40 60 80
+> x1
+> 0123
+> Reward level
+> −7 −6 −5 −4 −3 −2 −1
+> log 10  probability
+> Reward  r(x)Target log 10  p ⋆ (x)
+
+Figure 4: Reward landscapes (top) and corresponding exact targets under the final tilt A = 5 (bot-tom) for the single-mode and two-mode experiments. Target probabilities are shown on a base-10 
+
+logarithmic scale. 
+
+F EXPERIMENTAL DETAILS 
+
+F.1 TWO -DIMENSIONAL EXPERIMENTS 
+
+F.1.1 ARCHITECTURE AND IMPLEMENTATION DETAILS 
+
+Denoiser parameterization. Both experiments use length-two sequences with tokens in 
+
+{1, . . . , 91 } and the mask token m. The denoiser is a table of logits Θ ∈ R92 ×92 ×91 ×2. For each partially masked state, it assigns a probability to every valid choice of a masked position and its token. When both positions are masked, the model chooses which position to reveal first and which token to place there; when one position remains masked, it only chooses its token. The probability of a completed sequence is the sum of the probabilities of generating it through the two possible reveal orders. 
+
+Initialization. The denoiser is initialized to the uniform base distribution: the 2 × 91 transitions from (m, m) have probability 1/(2 · 91) , and the 91 transitions from any state with one mask have probability 1/91 .
+
+Reward geometry. The 91 × 91 grid has coordinates in {0, . . . , 90 }2, corresponding to tokens 
+
+1 through 91 . For the single-mode target, let d2 be the squared distance to (45 , 45) . The reward is 3 for d2 ≤ 2, 2 for 2 < d 2 ≤ 25 , 1 for 25 < d 2 ≤ 261 , and 0 otherwise. For the two-mode target, d2 is the minimum squared distance to (27 , 27) and (63 , 63) , with cutoffs 1, 13 , and 
+
+130 . The rewards and exact targets appear in Figure 4. With final tilt A = 5 , phase j targets 
+
+paj (x) ∝ p0(x)e aj r(x), a j = 5jJ .
+
+Conditional soft value model. Given a partially masked two-token state, the value model pre-dicts the value obtained by assigning each of the 91 possible tokens to either position. It therefore produces 2 × 91 outputs in a single forward pass. The input encodes the two current tokens with 45 learned 32 -dimensional embeddings, together with the normalized coordinates and mask status of both positions, and is processed by two width-256 SiLU layers. Initially, output weights are zero and output biases equal the logarithm of the empirical mean of e(A/J )r on the first terminal bank. Parameters are warm-started across phases, but Adam is reset each phase. The batch size is 256 , the learning rate is 10 −3, and weight decay is zero. 
+
+Phase-local training. Each phase freezes the denoiser as the teacher and samples a new terminal bank. Value-model minibatches are drawn with replacement; distillation uses every endpoint once in random order. For re-noising, t ∼ Unif([0 , 1]) and each position is retained independently with probability t; fully unmasked states are rejected, leaving one or two masks with equal probability. Distillation enumerates all tokens at every masked position and minimizes categorical forward KL to the locally tilted teacher. With one mask, candidate rewards are evaluated exactly. Denoiser Adam uses learning rate 10 −2 and zero weight decay, and its parameters and optimizer state persist across phases. Neither optimizer uses clipping or a learning-rate schedule. 
+
+Evaluation. We enumerate all 91 2 completed states to compute the model distribution, target nor-malizer, and total variation distance exactly. All runs are executed on CPU. F.1.2 RESOURCE ACCOUNTING FOR THE FIXED -TOTAL -COMPUTE EXPERIMENTS 
+
+Table 4 reports the full-run budgets used in Figure 2, where D, Q, and U denote the numbers of terminal rollouts, value-model updates, and denoiser updates, respectively. For J phases, the total budgets D, Q, and U are divided approximately evenly across phases. Thus, changing J changes only their per-phase allocation, not the total compute budget.                
+
+> Compute level Rollouts DValue updates QDenoiser updates U
+> 0.1×32 ,000 1,600 1,000 0.3×96 ,000 4,800 3,000 1×320 ,000 16 ,000 10 ,000
+
+Table 4: Full-run compute budgets. F.1.3 ADDITIONAL VISUALIZATIONS 
+
+The following heat maps show the best number of phases at each compute level. Columns compare the pretrained distribution, exact target, and alignment variants; rows correspond to compute levels. 46 0.1 × 
+
+Pretrained core=0.001 
+
+Exact target core=0.945 
+
+First-order, J = 64 TV=0.050, core=0.919 
+
+Exact regression (gKL), J = 64 TV=0.048, core=0.924 
+
+Exact regression (L2), J = 64 TV=0.049, core=0.923 
+
+> 0.3 ×
+
+Pretrained core=0.001 
+
+Exact target core=0.945 
+
+First-order, J = 64 TV=0.022, core=0.930 
+
+Exact regression (gKL), J = 64 TV=0.021, core=0.932 
+
+Exact regression (L2), J = 64 TV=0.022, core=0.932 
+
+> 1 ×
+
+Pretrained core=0.001 
+
+Exact target core=0.945 
+
+First-order, J = 32 TV=0.012, core=0.939 
+
+Exact regression (gKL), J = 32 TV=0.010, core=0.942 
+
+Exact regression (L2), J = 64 TV=0.011, core=0.942 
+
+−8 −7 −6 −5 −4 −3 −2 −1 
+
+> log 10  probability per state
+
+Single mode: pretrained, exact target, and best-J models (target core mass 0.945) Figure 5: Best single-mode distributions at each compute level, with total variation and target-core mass. 47 0.1 × 
+
+Pretrained cores=0.001/0.001 
+
+Exact target cores=0.473/0.473 
+
+First-order, J = 64 TV=0.104, cores=0.424/0.473 
+
+Exact regression (gKL), J = 64 TV=0.093, cores=0.443/0.463 
+
+Exact regression (L2), J = 64 TV=0.092, cores=0.464/0.442 
+
+> 0.3 ×
+
+Pretrained cores=0.001/0.001 
+
+Exact target cores=0.473/0.473 
+
+First-order, J = 64 TV=0.048, cores=0.424/0.503 
+
+Exact regression (gKL), J = 64 TV=0.041, cores=0.435/0.494 
+
+Exact regression (L2), J = 8 TV=0.041, cores=0.448/0.471 
+
+> 1 ×
+
+Pretrained cores=0.001/0.001 
+
+Exact target cores=0.473/0.473 
+
+First-order, J = 32 TV=0.017, cores=0.481/0.462 
+
+Exact regression (gKL), J = 32 TV=0.017, cores=0.486/0.459 
+
+Exact regression (L2), J = 32 TV=0.016, cores=0.486/0.459 
+
+> 3 ×
+
+Pretrained cores=0.001/0.001 
+
+Exact target cores=0.473/0.473 
+
+First-order, J = 128 TV=0.011, cores=0.466/0.479 
+
+Exact regression (gKL), J = 64 TV=0.011, cores=0.480/0.465 
+
+Exact regression (L2), J = 64 TV=0.011, cores=0.479/0.467 
+
+−8 −7 −6 −5 −4 −3 −2 
+
+> log 10  probability per state
+
+Two modes: pretrained, exact target, and best-J models (target core mass 0.473/0.473) Figure 6: Best two-mode distributions at each compute level, with total variation and separate core masses for the two modes. 48 F.2 REGULATORY DNA EXPERIMENT 
+
+We use the Gosai regulatory-DNA benchmark and the pretrained masked diffusion model released with DRAKES (Wang et al., 2024), together with the data representation and evaluation protocol used by DRAKES and SDPO (Han et al., 2025). The goal is to generate enhancer sequences with high activity in the HepG2 cell line while preserving the other properties of active regulatory DNA. The benchmark contains approximately 700 ,000 regulatory sequences of length 200 base pairs with experimentally measured activity, and the masked diffusion model is pretrained on the full sequence set (Sahoo et al., 2024). We report the choices that allow to reproduce our experiments.                            
+
+> Tilt path
+> Regression variant Exact exponential-reward regression Number of phases J80
+> Tilt increment h0.25
+> Final tilt A20
+> Reported checkpoint Phase 80
+> On-policy samples
+> Training-bank size 65 ,536 per phase Validation-bank size 4,096 per phase Training-oracle queries 5,776 ,200 in total
+> Conditional soft value model
+> Optimizer and learning rate AdamW, 10 −4
+> Optimization budget 8,192 updates per phase Batch size 128
+> Warm-started quantities Parameters and optimizer state
+> Denoiser distillation
+> Optimizer and learning rate AdamW, 10 −5
+> Optimization budget 1,024 updates per phase Batch size 128
+> Carried across phases Parameters and optimizer state
+
+Table 5: Principal parameters and hyperparameters of the regulatory DNA experiment. 
+
+Reward models and evaluation. Following Wang et al. (2024), the dataset is divided into disjoint subsets on which two Enformer-based predictors of HepG2 activity are trained independently. The first predictor serves as the fine-tuning oracle, and its predictions provide the only reward signal used by IVT. The second predictor is never exposed during optimization and is used only to report 
+
+Pred-Activity . This separation assesses whether the improvements obtained during fine-tuning trans-fer to an independently trained activity predictor rather than merely exploiting the oracle used for optimization. The complementary metrics assess whether reward optimization preserves the reference sequence distribution. We compare the generated sequences with the top 0.1% of measured sequences ranked by activity and report the correlations of their 3-mer frequencies ( 3-mer Corr. ) and JASPAR motif frequencies ( JASPAR-Corr. ) (Castro-Mondragon et al., 2022). We also report the fraction classified as accessible chromatin ( ATAC-Acc. ) and the median approximate log-likelihood under the pre-trained diffusion model ( App-Log-Lik. ), estimated using the discrete-diffusion ELBO (Sahoo et al., 2024). None of these evaluation metrics is used during fine-tuning. 
+
+On-policy sequence banks. At the beginning of a phase, the current denoiser is frozen as the teacher and produces a fresh reward-labeled training bank together with a separate validation bank. Both banks are replaced at the next tilt phase. They are generated from the fully masked state using the standard ancestral sampler for the masked diffusion reverse process, with 32 reverse steps and batch size 128 . During optimization, sequences are sampled with replacement from the current bank, and corruption times are resampled for every batch using antithetic sampling on [10 −3, 1] .49 Conditional soft value model. The conditional soft value model uses the same convolutional backbone as the pretrained denoiser. It processes the sequence with 20 one-dimensional residual convolutional blocks, each using 128 hidden channels, and replaces the denoiser output projection by a four-token output head. Given a corrupted sequence, one forward pass produces an L × 4 table whose entry for position ℓ and token y estimates the log conditional exponential reward associated with assigning y at that position. 
+
+Initialization across phases. At the first phase, the conditional soft value backbone is initialized from the pretrained denoiser. Its output-head weights are initialized to zero, and every output bias is initialized to the log empirical mean of ehr on the first bank. At every later phase, both the conditional soft value parameters and their optimizer state are warm-started from the preceding phase. Once the conditional soft value model has been fitted and frozen, the next denoiser is distilled from the locally tilted target. The student is initialized from the current denoiser, and its optimizer state is likewise retained across phases. Both optimizers use zero weight decay, a gradient-norm threshold of 1, and no learning-rate schedule. Distillation uses neither a fixed-reference KL penalty nor a fine-tuning exponential moving average. 
+
+Exact final-position values. The conditional soft value model normally estimates an expectation over the possible clean completions of a corrupted sequence. However, when a sampled corrupted sequence contains only one masked position, choosing a candidate token uniquely determines the completed sequence, so this expectation can be evaluated exactly. We therefore fill the remaining position successively with A, C, G, and T, evaluate the reward of each completed sequence, and use the four resulting corrections directly in the categorical distillation target instead of using the conditional soft value prediction. These reward evaluations are included in the oracle-query budget reported in Table 5. 
+
+Training time. The IVT run uses one NVIDIA L40S GPU. The recorded wall-clock time is given in Table 7. F.3 PROTEIN INVERSE -FOLDING EXPERIMENT 
+
+We use the DRAKES protein inverse-folding benchmark (Wang et al., 2024), its released ProteinMPNN-based backbone-conditional discrete flow model (Dauparas et al., 2022; Campbell et al., 2024), and the Megascale stability data (Tsuboyama et al., 2023). We retain the data represen-tation, backbone splits, and fine-tuning and evaluation oracles used by DRAKES and SDPO (Han et al., 2025). The choices needed to reproduce our experiment are reported below. 
+
+Data splits and reward models. The DRAKES split contains 339 training backbones, together with ten validation and twelve test backbones that are disjoint from the training set. The validation and test backbones are not used to fit either the conditional soft value model or the denoiser. As in DRAKES, we use two separately trained ProteinMPNN-based stability predictors. The fine-tuning oracle, trained only on the Megascale training split, supplies the only reward labels used by IVT, whereas the evaluation oracle is never exposed during optimization and is used only to score the generated sequences. 
+
+Evaluation protocol. For each of three sampling seeds, we generate 128 sequences for each of the twelve held-out test backbones. Pred-ddG , computed by the evaluation oracle, measures the predicted stability improvement relative to the corresponding wild-type sequence, with larger values indicating higher predicted stability. To assess whether a generated sequence remains compatible with the conditioning structure, we fold it with ESMFold and compare the predicted structure with the target backbone using self-consistency RMSD ( scRMSD ) (Lin et al., 2023). Our primary metric is the fraction of sequences satisfying both Pred-ddG > 0 and scRMSD < 2 ˚A, which measures successful predicted stability improvement while preserving the target structure. We additionally report the individual success rates and the median Pred-ddG and scRMSD. 
+
+On-policy sequence banks. At the beginning of each phase, the current denoiser is frozen as the teacher and generates a new reward-labeled bank containing 12 sequences for each of the 339 
+
+50 Tilt path                                   
+
+> Regression variant Exponential-reward regression (E2) Number of phases J64
+> Tilt increment h2
+> Final tilt A128
+> Reported checkpoint Phase 64
+> On-policy samples
+> Training backbones 339
+> Samples per backbone 12 per phase Training-bank size 4,068 per phase Fine-tuning-oracle queries for training banks 260 ,352 in total
+> Conditional soft value model
+> Backbone architecture ProteinMPNN/FMIF Hidden dimension and graph layers 128 ;3encoder and 3decoder layers Optimizer and learning rate AdamW, 10 −4
+> Optimization budget 512 updates per phase Batch size 64
+> Warm-started quantities Parameters and optimizer state
+> Denoiser distillation
+> Optimizer and learning rate AdamW, 10 −5
+> Optimization budget 256 updates per phase Batch size 64
+> Carried across phases Parameters and optimizer state
+
+Table 6: Principal parameters and hyperparameters of the protein inverse-folding experiment. training backbones. Backbones therefore receive uniform weight, and the resulting training bank contains 4,068 sequences. The bank is discarded and regenerated at the following tilt phase. Sequences are generated from the fully masked state using the standard stochastic continuous-time sampler of the released FMIF model. We use 50 reverse steps, sampling temperature 0.1, and sampling batch size 32 . During optimization, examples are sampled with replacement from the current training bank. A new corruption time is drawn independently for every example and update, uniformly on [10 −2, 1] .
+
+Conditional soft value model. The conditional soft value model uses the same backbone-conditioned ProteinMPNN architecture as the pretrained FMIF denoiser, with hidden dimension 
+
+128 , three encoder layers, three decoder layers, and 30 nearest neighbors. The denoiser output pro-jection is replaced by a 21 -token value head. Given a target backbone and a corrupted sequence, one forward pass produces an L × 21 table. 
+
+Initialization across phases. At the first phase, the conditional soft value backbone is initialized from the pretrained denoiser. Its output-head weights are initialized to zero, and the output biases are initialized from the first training bank. At every subsequent phase, the conditional soft value parameters and their optimizer state are warm-started from the preceding phase. Once the conditional soft value model has been fitted and frozen, the current denoiser is updated by distillation from the locally tilted target. The student starts from the current denoiser, while its optimizer state is retained across phases. Both optimizers use zero weight decay, a gradient-norm threshold of 1, and no learning-rate schedule. Distillation uses neither a fixed-reference KL penalty nor an exponential moving average. 
+
+Training time. The IVT run uses one NVIDIA L40S GPU. The wall-clock time in Table 7 ex-cludes the subsequent ESMFold and scRMSD evaluation. 51 F.4 TRAINING BUDGETS 
+
+Table 7 reports the recorded wall-clock training times and training rollouts for the runs used in the compute comparison. The DRAKES budgets correspond to our reruns. DRAKES differentiates through the reward oracle, which helps explain why it uses fewer training rollouts under comparable wall-clock budgets.                      
+
+> DNA Proteins Method Training time (h) Training rollouts Training time (h) Training rollouts DRAKES 11 .41 128 ,000 4.87 50 ,300
+> DTM 10 .02 5,242 ,880 4.90 260 ,352
+> IVT 9.80 5,242 ,880 4.53 260 ,352
+> DGM 11 .10 5,242 ,880 4.86 260 ,352
+
+Table 7: Recorded wall-clock training times and training rollouts on the two biological benchmarks. F.5 SENTIMENT -CONTROLLED TEXT GENERATION EXPERIMENT 
+
+We use neutral OpenWebText prompts from Liu et al. (2021). Both methods use the same sampler and start from the 169 M-parameter OpenWebText MDLM (Sahoo et al., 2024) (kuleshov-group/mdlm-owt ). We use 30 tilting phases of size h = 4 , for a total tilt A = 120 ,and generate 48 continuation tokens in 16 steps. 
+
+Data splits and reward models. After retaining the last 12 GPT-2 tokens of each prompt and deduplicating them, we use 128 prompts for training and 114 for evaluation. A frozen SST-2 Distil-BERT classifier supplies the training reward. For evaluation, we sum the positive and very positive probabilities from a separate TabularisAI classifier. 
+
+Evaluation protocol. For the pretrained model and both final DTM and IVT checkpoints, we average each classifier’s scores over 32 continuations per held-out prompt. We group continuations within each prompt by cosine similarity of their embeddings (threshold 0.82 ) and count groups with at least one evaluation score of 0.5 or higher. 
+
+On-policy samples and denoiser fitting. Both methods generate fresh rollouts each phase, save eight states per trajectory, and select checkpoints by validation loss. We fine-tune the last two denoiser blocks and use a low-rank adapter for the output head. We use AdamW with a peak learning rate of 10 −6 for the blocks and 3 × 10 −5 for the adapter. At each phase, IVT uses 8,192 rollouts, 
+
+4,096 value-model updates, and 2,048 denoiser updates. The value-model learning rates are 3×10 −5
+
+for the blocks and 5 × 10 −4 for the head. For DTM, we set c = 1 .
+
+Training time. Each method takes approximately two hours on one NVIDIA L40S GPU. Over 
+
+30 phases, IVT generates 245 ,760 training rollouts and DTM generates 1,014 ,784 . As in the DNA and protein experiments, we tested DTM with the same rollout count as IVT. On the sentiment task, DTM performed better when we shifted more of its training budget from optimization to rollout generation. We report that setting. 52

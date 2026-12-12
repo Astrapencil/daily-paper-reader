@@ -1,0 +1,3970 @@
+SVIPE: Sequentially Verified Prior Elicitation for Guaranteed
+Knowledge-Driven Bayesian Inference
+Giulia Foroni
+giulia.foroni@inria.fr
+EPIONE team
+Université Côte d’Azur, INRIA center of Université Côte d’Azur,
+AI cluster 3IA Côte d’Azur, Institut de Biologie Valrose (IBV)
+Department of Nuclear Medicine, Centre Antoine Lacassagne
+2004 route des Lucioles BP 93, 06902 Sophia Antipolis Cedex, France
+Olivier Humbert
+olivier.humbert@univ-cotedazur.fr
+Université Côte d’Azur, INSERM, CNRS, Institut de Biologie Valrose (IBV)
+Department of Nuclear Medicine, Centre Antoine Lacassagne
+28, avenue de Valombrose, 06107 Nice Cedex 2, France
+Marco Lorenzi
+marco.lorenzi@inria.fr
+EPIONE team
+INRIA center of Université Côte d’Azur, AI cluster 3IA Côte d’Azur
+2004 route des Lucioles BP 93, 06902 Sophia Antipolis Cedex, France
+Abstract
+Prior elicitation from large language models (LLMs) offers a scalable alternative to expert-
+driven Bayesian workflow, but no existing framework offers formal guarantees that elicited
+knowledge will not degrade downstream Bayesian inference. We introduce Sequentially
+Verified Prior Elicitation (SVIPE), an agentic framework in which a Querying Agent, an
+Expert Agent, and a Verifier Agent interact in a closed loop: each knowledge claim generated
+by the Expert Agent must pass a calibrated evidence threshold enforced by the Verifier
+before it can update the prior distribution. We prove that SVIPE terminates in finite steps,
+monotonically improves the elicitation objective, and yields a prior that provably reduces
+labeled sample complexity relative to an uninformative baseline, while ensuring robustness
+to erroneous inputs. Experiments on real-world survival analysis benchmarks in oncology
+and cardiovascular disease confirm these theoretical properties and demonstrate consistent
+gains over unverified elicitation baselines, particularly in the low-data regime where prior
+quality most directly governs posterior behavior. SVIPE provides the first formal framework
+for knowledge-driven Bayesian inference with reliability guarantees.
+Keywords:
+prior elicitation, Bayesian survival analysis, calibrated verification, multi-agent
+systems, large language models
+1 Introduction
+Prior elicitation is the process of constructing a prior distribution in Bayesian statistics
+based on expert knowledge, literature findings, or domain assumptions Mikkola et al. (2024);
+O’Hagan et al. (2006); Kadane and Wolfson (1998). In critical application domains, such
+as in healthcare, elicited priors have been shown to regularize inference, guide parameter
+estimation, and enhance generalization, especially in typical settings with limited or noisy
+data Spiegelhalter et al. (2004).
+©2026 Giulia Foroni, Olivier Humbert, and Marco Lorenzi.
+License: CC-BY 4.0, see https://creativecommons.org/licenses/by/4.0/.
+arXiv:2612.05696v1  [cs.LG]  3 Dec 2026
+
+
+Foroni, Humbert, and Lorenzi
+Originally developed to formalize and encode domain-expert judgement in the form of
+probability distributions over quantities of interest (e.g., as implemented in structured elici-
+tation frameworks such as SHELF Gosling (2017)), prior elicitation has recently attracted
+renewed attention in light of efforts to automate the extraction of probabilistic knowledge from
+large language models (LLMs) Capstick et al. (2024). LLMs offer today an unprecedented
+opportunity to reduce the reliance on expert availability and to improve the consistency
+across elicitation tasks. Nevertheless, current approaches to automated prior elicitation
+typically assume that the elicited information is accurate and can be seamlessly incorporated
+into Bayesian models for downstream inference. Systematic verification of prior quality and
+reliability is generally neglected and is not treated as an explicit component of the elicitation
+pipeline. The reliance on LLMs for prior elicitation thus introduces novel risks and technical
+challenges. In particular, LLM-derived priors may be affected by hallucinations, fail to reflect
+the specific application context, and suffer from limited transparency and explainability Ji
+et al. (2023). Moreover, the knowledge encoded in LLMs may reflect incomplete, biased,
+or outdated training data, potentially propagating systematic errors into the elicited dis-
+tributions. Consequently, such priors may lack trustworthiness and could lead to harmful
+outcomes, especially in sensitive downstream settings, such as in healthcare applications.
+Existing prior elicitation frameworks provide no guarantee that expert knowledge, once
+encoded as a prior, will not harm downstream inference. In this work, we address this
+issue with Sequentially Verified Prior Elicitation (SVIPE), an agentic protocol in
+which a Querying Agent elicits structured knowledge claims from an Expert Agent, and
+an independent Verifier Agent (which can be automated or on a human-in-the-loop) filters
+each claim against a calibrated evidence threshold before it enters the prior. The resulting
+verified prior elicitation framework provides the first formal guarantees for knowledge-driven
+Bayesian inference: finite termination of the elicitation loop, soundness of the resulting prior
+under a tight Verifier calibration threshold, and reduction in labeled sample complexity
+relative to an uninformative baseline.
+Our framework is experimentally validated in two real-world clinical applications in the
+context of survival analysis for cancer and cardiovascular disease. In all these cases, the
+theoretical properties of SVIPE are empirically demonstrated, showing the concrete benefits
+of the verified elicitation loop in concrete sensitive tasks. To summarize, this paper makes
+the following key contributions:
+• Multi-Agent Prior Elicitation Protocol: We reformulate prior elicitation under an
+agentic protocol, in which elicitation is the result of the interaction between Querying
+Agent, Expert Agent and Verifier Agent.
+• Formal Guarantees for Knowledge-Driven Bayesian Inference: We establish
+formal guarantees for our framework: finite loop termination, monotonic objective
+improvement, and sample efficiency. Experimentally, we demonstrate a better general-
+ization, especially in the small sample size regime.
+• Application to Real-world Clinical Problems: We validate our framework in the
+survival analysis task in cancer and cardiovascular disease.
+2
+
+
+Sequentially Verified Prior Elicitation
+2 Related Work
+Prior elicitation is a foundational component of Bayesian inference with a long history of
+structured methodology O’Hagan et al. (2006); Mikkola et al. (2024). The Sheffield Elicitation
+Framework (SHELF) Gosling (2017) provides protocols for translating expert beliefs into
+probability distributions via quantile-based interviews, while Soares et al. (2024) discusses
+potential bottlenecks that limit the reliability of elicited priors. Aggregating multiple experts
+through pooling Cooke (1991) or consensus Kadane and Wolfson (1998) introduces further
+challenges: mathematical pooling may obscure individual uncertainty, and consensus is costly
+to scale. The use of large language models for automated prior elicitation has recently
+attracted attention Capstick et al. (2024). LLMs can approximate domain expertise and
+generate probabilistic outputs at scale, but their outputs are susceptible to hallucination,
+miscalibrated confidence, and outdated training data Ji et al. (2023). Mitigation strategies
+include retrieval-augmented generation, self-consistency checking and constitutional feedback
+Lewis et al. (2020); Wang et al. (2023); Bai et al. (2022), but none of these provide formal
+guarantees on the quality of the resulting prior distributions for downstream Bayesian
+inference. Robustness of Bayesian updating under misspecified or unreliable evidence has
+motivated adaptive Grünwald (2012) and coarsened posteriors Miller and Dunson (2019),
+which attenuate the influence of individual evidence through a scalar weight (analogous to the
+credibility weight γt adopted in our work). Unlike these approaches, SVIPE applies weighting
+at the level of individual knowledge claims rather than observations, and derives the required
+weight from a calibrated Verifier threshold γt with formal soundness guarantees. Sequential
+query selection for maximising information about model parameters has been studied in
+Bayesian experimental design Chaloner and Verdinelli (1995) and Bayesian active learning
+Houlsby et al. (2011), both of which use expected information gain as a query criterion. The
+product-of-experts framework Hinton (2002) provides the update rule we adopt, while related
+continual learning methods Parisi et al. (2019) address sequential knowledge accumulation
+but without verification or termination guarantees. SVIPE is the first framework to combine
+structured claim-level verification, formal soundness, finite termination, and quantified sample
+complexity reduction in a unified agentic protocol.
+3 Methods
+We introduce here Sequentially Verified Prior Elicitation (SVIPE), an agentic architecture
+designed to elicit informative priors with formal guarantees for knowledge-driven Bayesian
+inference.
+Let X = (X1, . . . , Xp) ∈X ⊆Rp denote the observed data, Y ∈Y the target space,
+F = {fθ : X →Y|θ ∈Θ} the model class and let θ ∈Θ represent the model parameters. In
+a Bayesian setting, inference proceeds by combining prior knowledge with observed data to
+compute the posterior distribution p(θ | X) ∝p(X | θ) p(θ), where p(θ) denotes the prior
+distribution.
+SVIPE is based on the interaction of three agents:
+3
+
+
+Foroni, Humbert, and Lorenzi
+Input:
+Context 
+definition
+Final Prior
+Agent A
+Stopping 
+criterion
+Generation 
+Query
+ACCEPT 
+or 
+REJECT
+Agent E
+New 
+Query
+CLARIFY
+threshold
+Agent V
+Figure 1: Overview of the SVIPE framework. The architecture consists of three interacting
+agents: a Querying agent (A), an Expert agent (E), and a Verifier agent (V). The
+outer loop models the iterative elicitation process, where A generates queries, E
+retrieves domain knowledge, and V evaluates and incorporates verified information
+into the prior. The inner loop captures the refinement phase between E and V,
+where claims are iteratively clarified and validated until a reliability threshold is
+met. This nested interaction progressively constructs an informative and verified
+prior distribution.
+Querying agent (A). Aims at eliciting the expert to update the prior with relevant
+information.
+Expert agent (E). Retrieves knowledge from the domain D in response to the queries.
+Verifier agent (V). Evaluates the reliability and consistency of the extracted knowl-
+edge.
+As illustrated in Figure 1, the framework operates as an iterative dialogue among the
+agents, progressively refining the prior distribution. The interaction is structured through
+two nested loops: the Outer Loop describes the interactions between agents A, E and V
+in updating the prior at each elicitation round; the Inner Loop describes the interaction
+between E and V in refining the elicited knowledge and establishing the reliability of the
+elicited information to be injected in the prior.
+3.1 Outer loop
+The Querying agent is defined as the tuple A = ⟨π(t), QA, Ft⟩, where π(t) denotes the current
+prior distribution over Θ, QA is the query generation mechanism, and Ft is the filtration
+generated by all events up to and including round t. At each iteration, the query agent
+generates a query qt+1 ∼QA(q | π(t), Ft) aimed at eliciting informative knowledge about
+θ. The query qt+1 is then passed to the Expert agent E, defined as E = ⟨DE, RE⟩, where
+DE denotes the agent’s knowledge base, and RE : Q →DE is a response function mapping
+queries to structured knowledge units. Upon a query request, the Expert produces a claim
+ct+1 = RE(qt+1), sampled from the space of admissible claims. After obtaining the claim
+ct+1 and associated auxiliary information from the Expert agent E, the Verifier agent V is
+4
+
+
+Sequentially Verified Prior Elicitation
+responsible for assessing the reliability of the elicited knowledge by assigning a confidence
+weight γt+1 ∈[0, 1]. Based on this evaluation, the Verifier agent produces an outcome Vt+1:
+Vt+1 = ACCEPT.
+The claim is accepted with an effective weight γt+1, and the prior
+is updated via the product of experts
+π(t+1)(θ) ∝π(t)(θ) · ϕct+1(θ)γt+1,
+(1)
+where ϕct+1(θ) is any non-negative measurable function of θ with finite normalising constant
+induced by the claim ct+1. For example, ϕct+1(θ) can take the form of parametric density
+(e.g. Gaussian likelihood), interval indicators, sigmoid/logit functions, exponential family or
+moment constraints.
+Vt+1 = REJECT. The claim is discarded, and its weight is set to zero, i.e., γt+1 = 0,
+leading to π(t+1)(θ) = π(t)(θ).
+Vt+1 = CLARIFY. the claim is considered insufficiently reliable for acceptance, yet not
+erroneous enough to be rejected. In this case, the Verifier requests additional clarification
+from the expert agent, initiating the Inner Loop.
+When a claim is accepted, the Verifier updates the prior distribution and passes it back
+to the Querying agent, which updates K(t+1)
+A
+, the set of claims accepted by the end of
+round t + 1, and initiates the next iteration. Ft+1 is updated under the filtration loop:
+Ft+1 = σ((c1, V1), (c2, V2), . . . , (ct+1, Vt+1)).
+3.2 Inner loop
+The scope of the Inner Loop is to produce a sequence of progressively refined claims
+{c(k)
+t }kmax
+k=0 , where at each inner iteration k the claim is updated with newly extracted
+information, c(k+1)
+t
+= c(k)
+t
+⊕cupdate
+t,k
+. Depending on the structure of the claims, the ⊕operator
+may correspond to merging independent estimates (e.g., pooling sample sizes), tightening
+uncertainty bounds (e.g., intersecting confidence intervals), or reconciling multiple statements
+into a consensus representation. In parallel, the Verifier maintains a dynamic confidence score
+γ(k)
+t
+associated with the current claim c(k)
+t
+. In particular, let γ(0)
+t
+be the initial confidence for
+claim ct. At each inner iteration k ≥0, an evidence retrieval mechanism returns an evidence
+unit et,k and the Verifier updates the confidence score via γ(k+1)
+t
+= Π[0,1]
+
+γ(k)
+t
++ ξt,k
+
+, where
+ξt,k ∈R is the confidence increment induced by et,k, and Π[0,1] denotes projection onto [0, 1].
+The inner loop terminates at the stopping time
+kstop
+△= inf
+n
+k ≥0 : γ(k)
+t
+≥γmin or k ≥kmax
+o
+.
+At termination, the verdict is defined as Vt = Accept, when γ(kstop)
+t
+≥γmin, or Vt = Reject
+otherwise.
+5
+
+
+Foroni, Humbert, and Lorenzi
+4 Theoretical analysis
+Let Rθ = E(X,Y ) [L(fθ(X), Y )] be the expected loss, and let R(π) = Eˆθ∼πRˆθ be the
+Bayesian Risk under prior π. Let µ(t) = Eπ(t)[θ] denote the mean of the prior distri-
+bution at the SVIPE iteration step t and Rµ be the expected loss computed at the prior
+mean, which we refer to as Mean Risk. Finally, we denote the change in Mean Risk as
+∆Rµ = Rµ(t+1) −Rµ.
+In the following section, we illustrate and discuss the theoretical properties of SVIPE.
+Complete proofs and discussions are available in Appendix A. Our analysis starts under the
+assumption of a strictly convex loss and it establishes that the SVIPE protocol is sound, in
+the sense that it does not increase expected risk when the Verifier is sufficiently accurate with
+respect to a given critical threshold. Under this setting, we first derive a soundness condition
+(Theorem 3) showing that each elicitation step improves the Mean Risk in expectation. This
+theory can be extended under a milder assumption on the loss by adopting an alternative
+definition of correctness based on Bayesian Risk (Theorem 5). We then compare in detail
+the two notions of soundness and discuss their implications. We also provide a closed-form
+approximation of the SVIPE critical threshold under a Gaussian prior and Gaussian con-
+straint update, yielding explicit expressions for squared error and Cox survival objectives
+(Appendix B).
+Next we link sample efficiency to Mean Risk gain, showing that the SVIPE prior reduces the
+number of labelled samples required to reach any fixed risk target.
+We then prove that both the outer elicitation loop and the inner evidence-gathering loop
+terminate under mild assumptions, including a finite evidence availability and information
+gain decay.
+Finally, we demonstrate the variance reduction property of SVIPE, which guarantees a
+decrease in predictive uncertainty at every iteration.
+4.1 Soundness for Mean Risk
+Definition 1 (Mean Correctness) A claim ct is correct if and only if ∆Rµ ≤0.
+Under this definition, a claim qualifies as correct exactly when incorporating it into the prior
+leads to a non-increase in the Mean Risk, i.e., when integrating the claim ct moves the point
+estimate µ(t) toward lower-risk regions of Θ.
+Assumption 2 (Calibrated mean credibility) Let Aµ
+t be the event that the claim ct is
+correct as per Definition 1, then p(Aµ
+t |Vt = Accept) = γt ≥γmin ≥γµ,∗
+t
+.
+This assumption states the Verifier is calibrated, i.e. that its accuracy is, in expectation,
+above a certain threshold γµ,∗
+t
+. In Appendix B, we provide an explicit derivation of the
+critical threshold γµ,∗
+t
+under Gaussian prior and Gaussian constraints, where it can be shown
+that γµ,∗
+t
+= 1
+2.
+Theorem 3 (Mean soundness) Under Assumption 2 and with γmin ≥γµ,∗
+t
+for all t, the
+SVIPE protocol produces mean estimates {µ(t)} satisfying:
+EV
+h
+Rµ(t+1)
+i
+≤EV
+h
+Rµ(t)
+i
+≤. . . ≤EV
+h
+Rµ(0)
+i
+= Rµ(0).
+(2)
+6
+
+
+Sequentially Verified Prior Elicitation
+Where the expectation EV is over the Verifier’s stochastic decisions over the randomness of
+the elicitation trajectory Ft across t rounds.
+Theorem 3 implies that integrating correct claims improves the expected Mean Risk at every
+iteration.
+4.2 Soundness for Bayesian Risk
+This section presents a new version of Theorem 3, built around an alternative definition of
+correctness. The full proof of the new formulation of the soundness theorem is presented in
+Appendix A.2. Finally, the section concludes with a comparison between the two notions of
+correctness.
+Firstly, let us introduce an alternative definition of correctness.
+Definition 4 (Covariance Correctness) A claim ct is correct if and only if
+Covπ(t−1)
+ ϕγt
+ct , Rθ
+
+≤0.
+Definition 4 implies that a correct claim increases the weight of low risk regions of Θ
+(minimizing Rθ). Equivalently, the claim is incorrect when the covariance is positive, and
+thus the constraint ϕt
+c pushes the prior away from a minimizer of Rθ.
+Under Assumption 2, and for a new calibration threshold γ∗, we can formulate an extension
+of the soundness theorem.
+Theorem 5 (Covariance soundness) Under the assumption that γt ≥γmin ≥γ∗, the
+SVIPE protocol produces priors {π(t)} satisfying:
+EV
+h
+R(π(t+1))
+i
+≤EV
+h
+R(π(t))
+i
+≤. . . ≤EV
+h
+R(π(0)i
+= R(π(0)).
+(3)
+where the expectation EV is over the Verifier’s stochastic decisions across the randomness of
+the elicitation trajectory Ft across t rounds.
+Theorem 5 implies that integrating correct claims improves the expected loss at every
+iteration.
+4.3 Comparison of correctness definitions
+In this section, we investigate the two notions of correctness to better understand their
+differences. Under Definition 1, the qualification of claim correctness has a direct geometric
+reading: the point estimate µ(t) is only updated in directions that do not raise Rµ. Under
+Definition 4, instead, we can define as correct those claims that increases the weight of low
+risk (minimizing Rθ) regions of Θ.
+In what follows, our analysis is based on the Gaussian case associated with Assumption 6.
+This case is motivated and satisfied by our experimental setup (Section 6 and Appendix D).
+Assumption 6 (Univariate Gaussian updates) The initial prior is a product of inde-
+pendent univariate Gaussians,
+π(0)(θ) =
+p
+Y
+j=1
+N
+ µ(0)
+j , σ2 (0)
+ii
+
+,
+i.e.
+Σ(0) = diag
+ σ2 (0)
+11
+, . . . , σ2 (0)
+pp
+
+≻0.
+7
+
+
+Foroni, Humbert, and Lorenzi
+At round t, an accepted claim ct acts on a single coordinate i ∈{1, . . . , p} through the
+univariate Gaussian constraint
+ϕγt
+ct (θ) = exp
+ 
+−
+ eT
+i θ −µct
+2
+2˜τ 2
+t
+!
+,
+˜τ 2
+t = τ 2
+ct
+γt
+,
+where µct ∈R is the centre of the claim, τ 2
+ct ∈(0, ∞) its stated variance, and γt ∈(0, 1] the
+Verifier’s credibility weight.
+Under Assumptions 6, the precision update (43) adds the diagonal term ˜τ −2
+t+1eie⊤
+i , so by
+induction π(t) = N
+ µ(t), Σ(t)
+with Σ(t) diagonal for every t ≥0. In particular, π(t) is
+symmetric about µ(t), and an update on coordinate i, reduces exactly to the univariate form
+(Equations (43)-(44), Appendix C), while leaving all other components unchanged:
+σ2 (t+1)
+ii
+=
+σ2 (t)
+ii
+˜τ 2
+t+1
+σ2 (t)
+ii
++ ˜τ 2
+t+1
+,
+∆µi = σ2 (t)
+ii
+ µct+1 −µ(t)
+i
+
+σ2 (t)
+ii
++ ˜τ 2
+t+1
+.
+µ(t+1)
+j
+= µ(t)
+j ,
+σ2 (t+1)
+jj
+= σ2 (t)
+jj
+,
+∀j̸ = i.
+We also rely on the following assumption:
+Assumption 7 (Smoothness and strict convexity of the expected loss) The expected
+risk R is twice continuously differentiable and strictly convex.
+To proceed with our analysis, we note that, by construction, we have:
+Eπ(t)[θ] = µ(t),
+Covπ(t)(θ) = Σ(t).
+We also recall that:
+R(π(t)) := Eθ∼π(t)[Rθ],
+where Rθ is the expected loss.
+Our goal is to express this expected risk in terms of R evaluated at the prior mean µ(t). Let
+δ := θ −µ(t), so by construction:
+Eπ(t)[δ] = 0,
+Eπ(t)[δδT ] = Σ(t).
+Starting from a second-order Taylor expansion:
+Rθ = R(µ(t) + δ) ∼Rµ(t) + ∇RT
+µ(t)δ + 1
+2δT H(µ(t))δ + O(∥δ∥3),
+(4)
+where H(µ(t)) is the Hessian of R at µ(t). Applying Eπ(t)[·] to all terms:
+Eπ(t)[Rθ] = Rµ(t) + ∇RT
+µ(t) Eπ(t)[δ]
+| {z }
+=0
++1
+2Eπ(t)[δT H(µ(t))δ].
+(5)
+Since δT Hδ is a scalar, it is equal to its own trace and trace is cyclic:
+δT Hδ = Tr(δT Hδ) = Tr(HδδT ).
+8
+
+
+Sequentially Verified Prior Elicitation
+Taking the expectation:
+E[δT Hδ] = Tr(HE[δδT ]) = Tr(HΣ(t)).
+We finally note that the third-order term of (4) vanishes in expectation for symmetric priors
+(satisfied by our particular case of Gaussian priors).
+Now, substituting into Equation (5), we obtain:
+R(π(t)) ∼
+Rµ(t)
+| {z }
+Mean Risk
++ 1
+2Tr(H(µ(t))Σ(t))
+|
+{z
+}
+variance penalty
+.
+(6)
+By examining the Bayesian Risk change ∆R(t+1) across iterations, we note that it can
+decrease even with claims leading to increase of Mean Risk.
+∆R(t+1) = R(π(t+1)) −R(π(t)) = Rµ(t+1) −Rµ(t) + 1
+2Tr(HΣ(t+1)) −1
+2Tr(HΣ(t)).
+(7)
+The change of the expected loss ∆R is indeed the contribution of two terms: the difference
+of Mean Risk and the difference of variance penalty.
+Variance penalty. As an accepted claim updates a single coordinate i, shrinking σ2
+ii
+through the harmonic-mean update while leaving every other entry of Σ(t) fixed, so the
+induced change in the penalty is:
+1
+2Tr(HΣ(t+1)) −1
+2Tr(HΣ(t)) = 1
+2Hii∆σ2
+ii,
+(8)
+Where
+σ2 (t+1)
+ii
+=
+σ2 (t)
+ii
+˜τ 2
+t+1
+σ2 (t)
+ii
++ ˜τ 2
+t+1
+⇒∆σ2
+ii = σ2 (t+1)
+ii
+−σ2 (t)
+ii
+= −
+(σ2 (t)
+ii
+)2
+σ2 (t)
+ii
++ ˜τ 2
+t+1
+≤0.
+Since H is semidefined positive from Assumption 7, the penalty change (8) is negative,
+with magnitude depending only on the credibility-adjusted claim variance ˜τ 2
+t+1 = τ 2
+ct+1/γt+1
+(Appendix C). When prior is diffuse (large σ2 (t)
+ii
+) and the new claim is tight (small ˜τ 2
+t+1),
+∆σ2
+ii ∝−σ2 (t)
+ii
+is large and this term may dominate the total change ∆R(t+1).
+Mean Risk. By Assumptions 6, an update on coordinate i leaves all other coordinates
+of µ(t) and Σ(t) unchanged, so the analysis reduces to a univariate problem along i. We
+therefore drop the index i and write µ(t), σ2 (t), ∇R and H for µ(t)
+i , σ2 (t)
+ii
+, ∇iR and Hii.
+Now we study the change in the Mean Risk induced by a new claim through a second-order
+Taylor expansion:
+∆R(t+1)
+µ
+= Rµ(t+1) −Rµ(t) = ∇Rµ(t)∆µ + 1
+2H(µ(t))(∆µ)2 + o((∆µ)2),
+(9)
+where, according to the Gaussian update rule (Appendix C), we introduce a new claim ct+1,
+with mean µct+1:
+∆µ = µ(t+1) −µ(t) = σ2 (t)(µct+1 −µ(t))
+σ2 (t) + ˜τ 2
+t+1
+.
+9
+
+
+Foroni, Humbert, and Lorenzi
+Contrasting this expression directly with the variance penalty one, here the leading term
+is ∇R∆µ, which is first-order in the mean shift and carries the claim direction through
+sign(∆µ) = sign(µct+1 −µ(t)
+i ).
+Therefore, the first-order term ∇R∆µ is negative (risk decreases) exactly when the claim
+moves the mean opposite to the gradient, i.e. down the descent direction.
+The second-order term 1
+2H(µ(t))(∆µ)2 ≥0 is always harmful, penalising the magnitude of
+the move regardless of direction (the overshoot penalty). This term is direction-independent.
+Comparison of the two notions.
+The two definitions of correctness, Definitions 1
+and 4, measure fundamentally different things: covariance correctness is direction-insensitive
+and detects a general gain of information, while mean correctness is direction-sensitive and
+detects claim validity to improve the expected risk.
+4.3.1 Overshooting safeguard
+Gradient alignment implies ∇Rµ(t)∆µ = −|∇Rµ(t)||∆µ| and, to guarantee improvement, we
+need ∆R(t+1)
+µ
+= −|∇Rµ(t)||∆µ| + 1
+2H(µ(t))(∆µ)2 < 0.
+We note that direction sensitivity is conditional on the second order expansion, i.e. it survives
+as long as the first-order term dominates the (direction-independent) overshoot penalty,
+whenever
+∇Rµ(t)
+∆µ
+ >
+1
+2H(µ(t))(∆µ)2.
+For this reason, in what follows we introduce an overshoot safeguard. Rather than integrating
+any accepted claim ct as it is, we admit it into the prior only if it satisfies the no-overshoot
+condition
+|∆µ| <
+2
+∇Rµ(t)
+
+Hii(µ(t)) .
+(10)
+When |∆µ| violates this bound, we truncate the claim to the first value so that Equation 10
+is satisfied.
+4.4 Sample Efficiency
+In this section we analyze the property of the SVIPE priors in reducing sample-size complexity
+relative to an uninformative baseline, under Assumptions 6 and 7. Proofs of the results in
+this section are given in Appendix A.3.
+By Assumption 6 and Equation (43), the prior at round t is exactly π(t) = N
+ µ(t), Σ(t)
+,
+and its precision matrix decomposes as
+ Σ(t)−1 =
+ Σ(0)−1 + eΛ(t),
+eΛ(t) :=
+t
+X
+j=1
+γj
+τ 2cj
+eije⊤
+ij,
+(11)
+where ij denotes the coordinate targeted by the claim cj, and rejected rounds contribute
+nothing since γj = 0. Both terms are diagonal, so Σ(t) is diagonal: the initial precision is
+augmented, coordinate by coordinate, by the credibility-weighted precisions γj/τ 2
+cj = 1/˜τ 2
+j of
+the claims accepted on that coordinate. Throughout this Section, since the results below
+10
+
+
+Sequentially Verified Prior Elicitation
+hold at every round t ≥0, we drop the superscript t from our notation. Writing Jn for the
+total observed Fisher information, the posterior precision after n observations is
+An := Σ−1 + Jn,
+(12)
+and the SVIPE posterior mean is the precision-weighted blend
+µ(n)
+post = A−1
+n
+
+Σ−1 µ + Jnˆθn
+
+,
+(13)
+where ˆθn denote the maximum likelihood estimator on n observations and for simplicity we
+write µ(t) as µ. Under the regularity conditions of Andersen and Gill (1982), ˆθn is consistent
+for the optimum θ⋆and asymptotically normal, ˆθn ≈N
+ θ⋆, J−1
+n
+
+.
+Equation (13) shows that the posterior mean relies on the elicited information when data
+are scarce (Jn small) and on the MLE ˆθn as data accumulate.
+Theorem 8 Under Assumptions 6 and 7 and taking expectations over the data, the expected
+excess Mean Risk relative to µ(n)
+post gives
+E
+
+Rµ(n)
+post
+
+−R(θ⋆) =
+1
+2 b⊤
+n H bn
+|
+{z
+}
+distance from θ∗
++
+1
+2 Tr
+ H Cov(µ(n)
+post)
+
+|
+{z
+}
+variance across data
+,
+(14)
+where
+bn = A−1
+n Σ−1 µ −θ⋆
+,
+Cov(µ(n)
+post) = A−1
+n JnA−1
+n
+(15)
+are, respectively, the bias (systematic pull of the estimate toward the elicited mean) and the
+covariance of the posterior mean. The bias vanishes exactly when µ = θ⋆.
+4.4.1 The posterior-spread bound and its monotonicity
+The two terms in (14) behave differently as information accumulates. In this section we
+analyze their properties, depending on the sample-size n. We first introduce the posterior-
+spread penalty defined as
+V (An) :=
+1
+2 Tr(HA−1
+n ).
+(16)
+The following inequality holds:
+Theorem 9 (Posterior-spread penalty) Under Assumptions 6 and 7, the variance con-
+tribution in (14) is bounded by the posterior-spread penalty at every sample size:
+1
+2 Tr
+ H Cov(µ(n)
+post)
+
+≤V (An).
+(17)
+Moreover, V (An) is strictly decreasing in An, since every unit of information, whether elicited
+or observed, strictly increases the precision.
+As a consequence, V (An) is a valid upper bound on the excess mean risk whenever µ = θ⋆
+(unbiased estimate), and it decreases, as precision increases, with every accepted claim
+(monotonic variance reduction, Section 4.6) or additional observation.
+This observation leads to the following result on the sample-size complexity reduction
+of the SVIPE prior. We assume that the observed information grows linearly with the sample
+size (Assumption 10).
+11
+
+
+Foroni, Humbert, and Lorenzi
+Assumption 10 The observed information Jn grows linearly with the number of subjects:
+Jn = n ¯J,
+where ¯J ≻0 is the per-subject Fisher information at θ⋆.
+This holds asymptotically for standard Cox model regularity conditions, since n−1Jn →¯J in
+probability (Andersen and Gill, 1982).
+Theorem 11 (Effective sample size) Suppose µ = θ⋆, let Assumptions 6, 7 and 10 hold.
+To attain any fixed target value of the posterior-spread bound V (An), the SVIPE prior requires
+fewer observations than the baseline π(0) = N(µ(0), Σ(0)) by
+n0 −nn = ¯J−1eΛ ⪰0,
+(18)
+where eΛ is defined in (11). In the Gaussian setting (Assumption 6), per covariate i, each
+accepted claim of type ct on coordinate i contributes
+nprior,i = γt/τ 2
+ct
+¯Jii
+= 1/˜τ 2
+t
+¯Jii
+(19)
+equivalent observations, larger for a more credible claim (larger γt) and smaller for a covariate
+that the data already describe well (larger ¯Jii).
+When µ̸ = θ⋆, the bias in (14) no longer vanishes, as it shrinks as data accumulate (since
+bn = A−1
+n Σ−1(µ(t) −θ⋆) →0 as Jn →∞), but more slowly than the variance. In this case,
+the variance saving is always non-negative, but SVIPE is advantageous while this saving
+outweighs the bias cost (low-data regime) and is overtaken once enough observations arrive.
+4.5 Finite termination
+We conclude our theory by providing termination conditions for both outer and inner loops.
+Outer Loop termination.
+Definition 12 (Expected Information Gain) Given posterior π(t−1) and candidate ques-
+tion qt, the expected information gain is
+EIG(qt)
+△= E
+h
+KL(π(t)||π(t−1))|Ft−1
+i
+,
+where the expectation is over the stochastic expert response and Verifier verdict induced by
+asking qt.
+Assumption 13 (Finite elicitation capacity) There exists a constant C < ∞such that
+the mutual information I(θ; W1:∞) ≤C, where W1:∞
+△= (W1, W2, . . .) denotes the full infinite
+transcript all events Wt = (ct, Vt). We call C the information capacity of the elicitation.
+12
+
+
+Sequentially Verified Prior Elicitation
+Definition 14 (EIG stopping rule) Fix a threshold ε > 0. The outer loop stops at the
+first round n at which the maximum achievable EIG falls below ε:
+n
+△= inf
+
+t ≥1 : max
+q∈Qt EIG(q) ≤ε
+
+.
+(20)
+Equivalently, for all t < n: EIG(qt) > ε.
+Theorem 15 (Capacity-Based Information-Theoretic Termination) Under Assump-
+tion 13 and the EIG stopping rule (20) at threshold ϵ > 0, the SVIPE outer loop terminates
+almost surely and:
+E[n] ≤C
+ϵ .
+Inner Loop termination.
+While in Section 3.2, we say that the inner loop terminates at kmax, in Appendix A.5 we
+provide additional bounds for the termination of the inner loop based on a set of increasingly
+permissive assumptions. In particular, we can derive a general demonstration based on an
+equivalent EIG bound stopping rule as for the outer loop:
+Theorem 16 (EIG-based inner loop termination) Let γµ,∗
+t
+denote the (latent) critical
+threshold of the claim. Define the inner-loop expected information gain at step k as the
+conditional mutual information between the critical threshold and the history of evidence units
+(et,k) across inner iterations:
+EIGinner(k)
+△= I
+ γµ,∗
+t
+; et,k | et,0, . . . , et,k−1
+
+.
+(21)
+Assume the total information capacity is finite: I(γµ,∗
+t
+; Et) ≤Cinner < ∞. Under the stopping
+rule that halts when EIGinner(k) ≤εinner, the expected number of retrieved evidence units
+satisfies
+E[kstop] ≤Cinner
+εinner
+.
+(22)
+4.6 Variance reduction
+In this section, we formulate a theorem relative to variance reduction, under Assumption 6.
+Intuitively, each prior update incorporates additional information and reduces the dispersion
+on the predictions, leading to a more concentrated predictive distribution.
+Theorem 17 (Variance Reduction for Linear Predictions) Under the Gaussian prior
+and Gaussian constraint update, for every covariate vector x ∈Rp and every round t:
+Varπ(t+1)(θT x) ≤Varπ(t)(θT x),
+where the equality holds on rejected rounds.
+13
+
+
+Foroni, Humbert, and Lorenzi
+5 Practical Implementation
+We illustrate practical instantiations of the SVIPE framework in two real-world predictive
+tasks: overall survival in metastatic lung cancer treated with immunotherapy Reck et al.
+(2016), and in the Framingham Heart Study (FHS) cohort Tsao and Vasan (2015). For each
+task, a set of clinically relevant covariates was identified in collaboration with clinical domain
+experts. The elicitation targeted both direction and magnitude of the covariates effect on
+the hazard function, expressed as a Gaussian prior on the corresponding log-hazard-ratio
+parameter θi and base survival probability.
+Querying agent. With the assistance of domain experts, we designed structured prompts en-
+coding clinically relevant queries for each covariate and prediction task. Each prompt specifies
+the clinical context, the covariate of interest, and the type of information requested. Repre-
+sentative examples of these prompts are provided at https://gitlab.inria.fr/gforoni/
+svipe.git. At each outer-loop iteration, the query agent selects the next covariate to elicit
+and instantiates the corresponding prompt.
+Expert agent. Two alternative Expert agents were deployed: Claude Sonnet 4.6 An-
+thropic (2026) and GPT-5.5 OpenAI (2026). Given a query prompt, the model retrieved
+relevant published evidence from PubMed, synthesised the retrieved information, and pro-
+duced a structured response comprising: (i) a point estimate and uncertainty range for the
+log-hazard-ratio θi, encoding the elicited prior, and (ii) the supporting published references
+from which the estimate was derived.
+Verifier agent. The Verifier role was performed by a clinical domain expert, which assessed
+each elicited claim and its supporting evidence according to a structured scoring rubric.
+The rubric establishes the SVIPE credibility score γt ∈[0, 1] based on two primary criteria:
+1) Source credibility: the type and quality of the supporting evidence retrieved from
+PubMed is scored on an ordinal scale reflecting evidence hierarchy. Systematic reviews and
+meta-analyses receive the highest weight, followed by randomised controlled trials, prospective
+cohort and retrospective studies, and single case reports; 2) Quantitative precision: the
+quality of the retrieved quantitative information is assessed, including the specificity of the
+reported effect size, the availability of confidence intervals or standard errors, the sample size
+of the supporting study, and the degree of alignment between the study population and the
+target clinical cohort. The final score γt is a weighted combination of these two criteria. A
+claim receiving γt above a minimum threshold γmin = 1
+2 is accepted and used to update the
+prior via equation (1); otherwise the Verifier either requests clarification (initiating the inner
+loop) or rejects the claim. The full scoring rubric and worked examples for both clinical
+tasks are provided in Appendix E and F.
+Resulting prior. Each accepted claim ct on covariate i is converted to a Gaussian prior
+N(µct, τ 2
+ct) and the prior is updated according to the Gaussian constraint update. The final
+elicited prior π(n) is a multivariate Gaussian N(µ(n), Σ(n)) over the log-hazard-ratio vector
+θ. Covariates for which no credible evidence was found, or for which all claims were rejected,
+retain the uninformative base prior N(0, σI).
+14
+
+
+Sequentially Verified Prior Elicitation
+Code availability. SVIPE implementation and elicited priors will be available at https:
+//gitlab.inria.fr/gforoni/svipe.git. The MLC dataset is proprietary data while the
+Framingham data is publicly available at the project’s url 1. All experiments were conducted
+on Intel Xeon E5-2680 v2 CPUs hosted in computing nodes of our institutional cluster.
+6 Experiments
+In our experiments, we focus on the regression coefficients θi associated with the linear
+predictor θ⊤X in the survival model. Each coefficient θi corresponds to a clinically relevant
+covariate of interest. The experiments are conducted using 10-fold cross-validation, with an
+60/20/20 train/validation/test split. Additional details on the practical elicitation procedure
+and Verifier configuration are reported in Appendices D, E and F. We evaluate two Expert
+agents, Claude Sonnet 4.6 and GPT-5.5; a comparison between the respective elicited priors
+is provided at https://gitlab.inria.fr/gforoni/svipe.git, together with the prompts
+used. All experiments were performed with PyMC version 5.25.1 Abril-Pla et al. (2023);
+PyMC Developers (2025).
+6.1 Datasets
+We evaluate the proposed framework on two clinical datasets.
+Metastatic Lung Cancer (MLC). This dataset from the hospital Centre Antoine La-
+cassagne (France)2 consists of a cohort of 214 metastatic lung cancer patients treated with
+immunotherapy, where the event of interest is overall survival within 18 months. The data
+include 7 baseline clinical covariates.
+Framingham Heart Study (FHS). This is a publicly available longitudinal cohort
+of 4435 subjects designed to investigate cardiovascular risk factors Tsao and Vasan (2015).
+In our experiments, we predict overall survival at 22 years and use 14 standard demographic
+and clinical covariates.
+The effectiveness of the SVIPE protocol was assessed by evaluating: i) soundness (Theorem
+3 and 5), ii) variance reduction (Theorem 17), iii) sample efficiency and overall predictive
+performance of the SVIPE parameters compared to those resulting from the uninformative
+and unverified prior (prior elicited without the verification step), iv) ablation study on the
+Verifier and v) experimental analysis of the Verifier calibration threshold γµ,∗
+t
+. To evaluate
+the performance, we consider two standard survival analysis metrics, concordance index
+(C-index) and integrated Brier score (IBS), together with Bayesian Risk and Mean Risk.
+Soundness.
+In Figure 2, we report the empirical validation of (Mean Risk) soundness
+on both MLC and FHS datasets and Experts. Starting from the uninformative prior, the
+Mean Risk is recomputed after each SVIPE iteration as new feature-specific priors are
+incorporated. To ensure that the observed behavior does not depend on a particular elici-
+1. https://www.framinghamheartstudy.org/fhs-for-researchers/data-available-overview/.
+2. https://www.centreantoinelacassagne.org/.
+15
+
+
+Foroni, Humbert, and Lorenzi
+I. Claude Sonnet 4.6
+A. Soundness on MLC
+3.14
+3.12
+Mean risk
+partial
+3.08
+3.06
+3.10
+3.04
+3.02
+3.00
+0
+1
+t
+2
+3
+4
+SVIPE iterations
+t
+II. GPT-5.5
+A. Soundness on MLC
+3.14
+3.12
+Mean risk
+3.08
+3.10
+3.06
+3.04
+0
+1
+2
+3
+4
+SVIPE iterations
+5
+5
+Soundness
+t
+0.12
+0.10
+0.08
+​
+0.04
+0.02
+0.00
+−0.02
+−0.04
+7
+0.06
+μ,*
+6
+Soundness
+t
+0.25
+0.20
+0.15
+​
+μ,*
+0.10
+0.05
+0.00
+7
+6
+μ,*
+t
+t
+​|Δμ| / (4|∇​
+​ < 0 at 1 of 7 rounds, shaded over [t, t+1]
+ii
+​R|)Δγ​
+i
+t
+Mean risk
+B. Soundness on FHS
+6.60
+6.55
+6.50
+6.45
+6.40
+6.35
+0
+1
+2
+3
+4
+t
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+0.4
+0.3
+0.2
+​
+μ,*
+0.1
+0.0
+−0.1
+Soundness
+t
+SVIPE iterations
+t
+t
+Mean risk
+partial
+B. Soundness on FHS
+6.60
+6.59
+6.58
+6.57
+6.56
+6.55
+6.54
+6.53
+6.52
+6.51
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+SVIPE iterations
+10
+11
+12
+13
+14
+0.2
+0.1
+0.0
+​
+μ,*​
+μ,*
+−0.1
+−0.2
+−0.3
+Soundness
+t
+μ,*
+t
+t
+Figure 2: Mean-risk soundness across SVIPE iterations, starting from uninformative π(0),
+for both the Expert agents. At each round we also report the difference between
+the empirical Verifier accuracy γt (median value, green) and the empirical critical
+threshold γµ,∗
+t
+. The red region indicates the interval over which the calibration
+assumption 2 is violated.
+When this assumption does not hold, it is usually
+reported an increase on the averaged Mean Risk.
+tation trajectory, the experiment is repeated under 10 random permutations of the feature
+integration order, and the reported curve correspond to the average across runs. Together
+with the averaged Mean Risk, we also report the difference between the median empirical
+Verifier accuracy γt and the median empirical critical threshold γµ,∗
+t
+at each round. γt is
+the running fraction of accepted claims whose asserted direction agrees with the descent
+direction, γt = ncorrect/naccepted, following the Definition 1 of correctness. This empirical
+quantification of γt is thus an estimate of the calibration of the Verifier. γµ,∗
+t
+is estimated
+round-by-round with the formula derived in the Appendix B.
+In the MLC dataset, we observe a consistent, monotonic decrease in the expected Mean Risk
+across all rounds. In the FHS dataset, in the case of Claude Sonnet 4.6, there are 3 rounds
+(out of 14) where the expected Mean Risk increases, and, in the case of GPT-5.5, 7 out of 14.
+This can be explained by the breakdown of Assumption 2: when γt < γµ,∗
+t
+, the calibration
+hypothesis on the Verifier no longer holds, invalidating the SVIPE’s soundess guarantee. As
+a result, we could appreciate a corresponding increase in the Mean Risk. This behavior is
+particularly evident in the GPT-5.5 FHS case.
+16
+
+
+Sequentially Verified Prior Elicitation
+50
+Bayesian risk
+40
+30
+20
+10
+0
+0
+1
+π​(0)
+II. GPT-5.5
+A. Soundness vs Variance on MLC
+5.73
+5.16
+Bayesian risk
+3.45
+4.59
+4.02
+2.88
+0
+I. Claude Sonnet 4.6 
+A. Soundness vs Variance on MLC 
+(0)
+π
+​
+1
+2
+3
+4
+5
+SVIPE iterations
+2
+3
+4
+SVIPE iterations
+5
+Soundness
+Variance
+Soundness
+Variance
+6
+6
+7
+7
+6.55
+6.54
+6.53
+6.52
+6.51
+6.50
+Variance
+(n)
+Bayesian risk
+B. Soundness vs Variance on FHS 
+20.4
+17.6
+14.8
+12.0
+9.2
+6.4
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+SVIPE iterations
+11
+12
+13
+14
+14.00
+13.50
+13.00
+12.50
+12.00
+11.50
+Variance
+13.00
+12.98
+12.96
+12.94
+12.92
+12.90
+12.88
+Variance
+B. Soundness vs Variance on FHS 
+260.00
+250.00
+10.87
+Bayesian risk
+9.90
+8.93
+7.96
+6.99
+6.02 0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+(0)
+π​
+SVIPE iterations
+11
+12
+13
+14
+13.93
+13.87
+13.81
+13.75
+13.69
+13.63
+Variance
+(0)
+π
+​
+Soundness
+Variance
+Soundness
+Variance
+(n)
+Figure 3: Monotone variance reduction and soundness under covariance correctness, on the MLC
+and FHS datasets, for both Claude Sonnet 4.6 and GPT-5.5 Experts. Starting from the
+uninformative prior π(0), we track the average predictive variance of the linear predictor
+θ⊤x and the Bayesian Risk at every SVIPE iteration. Across both datasets and both
+Experts, both quantities decrease monotonically at every iteration, in agreement with
+Theorem 17 and Theorem 5.
+Monotone variance reduction and soundness under covariance correctness defi-
+nition.
+Figure 3 reports the empirical validation of both the variance-reduction property
+(Theorem 17) and the soundness property under the covariance-correctness Definition 4
+(Theorem 5), on the MLC and FHS datasets, for both Claude Sonnet 4.6 and GPT-5.5
+Experts. Starting from the uninformative prior π(0), we track the average predictive variance
+of the linear predictor θ⊤x (red) and the Bayesian Risk (green) as each feature-specific claim
+is incorporated. To ensure that the observed behaviour does not depend on a particular
+elicitation trajectory, the experiment is repeated under 10 random permutations of the feature
+integration order, and the reported curves correspond to the average across runs. Across both
+datasets and both Experts, we observe a consistent, monotonic decrease in both quantities
+over successive iterations, in agreement with Theorems 17 and 5. In particular, differently
+from the case of mean-correctness Definition 1 (Figure 2), the soundness property holds
+empirically under the covariance correctness Definition 4. This underlines how the elicited
+claims are always informative in terms of the variance penalty term, but not necessarily in
+17
+
+
+Foroni, Humbert, and Lorenzi
+I. Claude Sonnet 4.6 
+A. C-index and IBS on MLC
+0.7
+0.6
+C-index
+0.5
+0.4
+0.3
+II. GPT-5.5
+A. C-index and IBS on MLC
+0.65
+0.60
+C-index
+0.55
+0.50
+0.45
+C-index
+IBS
+C-index
+IBS
+B. C-index and IBS on FHS
+0.6
+0.8
+0.7
+0.5
+0.4
+IBS
+C-index
+0.6
+0.5
+0.3
+0.4
+0.2
+0.3
+B. C-index and IBS on FHS
+0.6
+0.8
+0.5
+0.4
+IBS
+C-index
+0.6
+0.7
+0.3
+0.5
+0.2
+0.4
+C-index
+IBS
+C-index
+IBS
+1.0
+0.8
+0.6
+0.4
+IBS
+0.2
+0
+0.8
+0.6
+0.4
+IBS
+0.2
+0.0
+Figure 4: Predictive performance of SVIPE on the MLC and FHS datasets, in the case
+of Claude Sonnet 4.6 (I) and GPT-5.5 (II) Experts. Performance are reported
+in terms of C-index and IBS. SVIPE achieves its strongest improvements in the
+low-data regime (MLC dataset), while maintaining a favorable trade-off between
+discrimination and calibration.
+terms of the Mean Risk, confirming that the two definitions of correctness measure different
+aspects of soundness.
+Performance evaluation and sample efficiency.
+In this Section, we assess the elicited
+prior and the resulting posterior via two sets of metrics: C-index and IBS, then Bayesian
+and Mean Risk.
+Figure 4 compares the predictive results on both datasets under six configurations: the prior
+predictive distribution under the uninformative prior π(0), the SVIPE-elicited prior π(n), and
+the unverified prior π(u) (prior obtained without applying the verification step), together
+with the corresponding posterior predictive distributions φ(θ | X, π(0)), φ(θ | X, π(n)), and
+φ(θ | X, π(u)). All results are reported using 10-fold cross-validation and show 95% confidence
+intervals.
+Panel I shows that, already at the prior level, parameters sampled from the SVIPE prior
+(θ ∼π(n)) yield C-index and IBS values close to those achieved by the posterior optimized
+under the uninformative prior (θ ∼φ(θ | X, π(0))). In MLC dataset, the unverified prior
+π(u), by contrast, performs markedly worse than π(n) at both the prior and posterior level.
+The posterior under the SVIPE prior (θ ∼φ(θ|X, π(n))) achieves the best results overall.
+18
+
+
+Sequentially Verified Prior Elicitation
+Panel II, consistently with Panel I, shows that SVIPE-elicited prior (θ ∼π(n)) and posterior
+φ(θ | X, π(n)) achieve the best trade-off between discrimination and calibration.
+On FHS, the three posteriors achieve nearly identical performance. This is expected given
+the size of the data set (4435 subjects): with this many observations the likelihood dominates
+the prior, so the posterior becomes largely insensitive to how the prior was specified. The
+benefit of an informative prior is therefore concentrated in the low-data regime, as the MLC
+results show.
+Figure 5 investigates the performances of the posterior generated by SVIPE-elicited prior,
+comparing predictive performance as a function of the training sample size N. We report both
+Mean Risk (A) and Bayesian Risk (B) on held-out data for posterior relative to three priors:
+the uninformative baseline π(0) (red, φ(θ|X, π(0))), the SVIPE-elicited informative prior
+π(n) (blue, φ(θ|X, π(n))), and an unverified prior π(u), built from the same claims extracted
+from the literature but without the verification step, (orange, φ(θ|X, π(u))). Results are
+reported for both Claude Sonnet 4.6 (Panels I and III) and GPT-5.5 (Panels II and IV), on
+the MLC (Panels I and II) and FHS (Panels III and IV) datasets. All curves report the mean
+performance across 10-fold cross-validation, with shaded regions denoting 95% confidence
+intervals.
+For Claude Sonnet 4.6 on MLC (Panel I), the posterior related to SVIPE-elicited prior
+consistently achieves lower risk than the uninformative baseline, with the largest gains
+observed in the low-data regime. In particular, the Bayesian Risk of the SVIPE prior is
+already close to its asymptotic level at approximately N ≈35 samples, while the posterior
+related to the uninformative baseline requires substantially more observations to reach a
+comparable level. The posterior based on unverified prior φ(θ|X, π(u)), in contrast, provides
+no comparable improvement and exhibits consistently higher risk.
+The same qualitative behavior is observed on FHS with Claude Sonnet 4.6 (Panel III),
+although the differences between the priors become smaller as the sample size increases. In
+both datasets, the advantage of the SVIPE prior is most evident when training data are
+scarce, illustrating its ability to reduce the number of observations required to achieve a
+given level of predictive performance.
+Results obtained with GPT-5.5 as the Expert model (Panels II and IV) are qualitatively
+consistent with those obtained with Claude Sonnet 4.6. The SVIPE prior generally improves
+predictive performance relative to the uninformative baseline, particularly in the low-data
+regime, although the magnitude of the improvement is less pronounced. For high-data regime,
+the uninformative prior achieves a lower Mean Risk than the SVIPE-elicited one. This
+behaviour is fully explained by the analysis of Section 4.4: data discrepancy is large enough
+that the bias cost exceeds the variance saving within the observed sample-size range.
+Ablation study.
+In this paragraph, we conduct an ablation on the Verifier’s role. We report
+the concordance index (C-index), integrated Brier score (IBS), Mean Risk, and Bayesian
+19
+
+
+Foroni, Humbert, and Lorenzi
+I. Claude Sonnet 4.6 on MLC
+A. Performances on Mean Risk
+4.0
+partial
+3.8
+Mean  risk
+3.4
+3.6
+3.2
+3.0
+2.8
+Mean risk
+60
+80
+100
+N (training sample size)
+II. GPT-5.5 on MLC
+A. Performances on Mean Risk
+partial
+3.5
+3.4
+3.3
+3.2
+3.1
+3.0
+2.9
+2.8
+120
+60
+80
+100
+N (training sample size)
+III. Claude Sonnet 4.6 on FHS
+A. Performances on Mean Risk
+120
+40
+40
+40
+50
+60
+70
+80
+140
+140
+Bayesian risk
+B. Performances on Bayesian Risk
+4.2
+4.0
+3.8
+3.6
+3.4
+3.2
+3.0
+Bayesian risk
+(n)
+B. Performances on Bayesian Risk
+3.7
+3.6
+3.5
+3.4
+3.3
+3.2
+3.1
+3.0
+2.9
+B. Performances on Bayesian Risk
+40
+40
+60
+80
+100
+N (training sample size)
+60
+80
+100
+N (training sample size)
+120
+120
+140
+140
+6.7
+partial
+6.6
+Mean risk
+6.4
+6.3
+6.5
+6.2
+6.1
+0
+partial
+6.9
+6.8
+Mean risk
+6.4
+6.7
+6.6
+6.5
+6.3
+6.2
+6.1
+0
+1000
+1500
+2000
+N (training sample size)
+IV. GPT-5.5 on FHS
+A. Performances on Mean Risk
+2500
+500
+500
+100
+1000
+1500
+2000
+N (training sample size)
+2500
+100
+150
+150
+200
+200
+250
+250
+300
+300
+3000
+3000
+Bayesian risk
+B. Performances on Bayesian Risk
+8.0
+7.5
+7.0
+6.5
+7.4
+Bayesian risk
+6.8
+6.6
+7.2
+7.0
+6.4
+6.2
+0
+0
+500
+500
+(n)
+1000
+1500
+2000
+N (training sample size)
+2500
+100
+1000
+1500
+2000
+N (training sample size)
+2500
+100
+150
+200
+200
+250
+300
+3000
+3000
+Figure 5: SVIPE-posterior performance on the MLC and FHS datasets, in the case of Claude
+Sonnet 4.6 and GPT-5.5 Expert. The figure reports the Mean (A) and Bayesian
+(B) Risk on held-out data as a function of the training sample size N, comparing
+the posterior under the uninformative prior φ(θ | X, π(0)), the SVIPE-elicited prior
+φ(θ | X, π(n)), and the unverified variant φ(θ | X, π(u)). Shaded regions denote
+one 95%CI across cross-validation folds.
+Risk, each averaged with 95% confidence intervals over 10 cross-validation folds.
+We ablate on individual components of the SVIPE protocol itself (Tables 1 and 2):
+• Uninformative prior π(0) (no elicitation)
+20
+
+
+Sequentially Verified Prior Elicitation
+Table 1: Ablation on the Verifier, MLC dataset. Best result on held-out test data in bold (±
+95% CI over 10 folds). The default model is Sonnet 4.6.
+Configuration
+C-index
+IBS
+Mean Risk
+Bayesian Risk
+Uninformative π0
+0.50 (0.49–0.50)
+0.45 (0.44–0.45)
+3.14 (3.06–3.22)
+5.61 (5.40–5.82)
+Direct LLM
+0.60 (0.58–0.62)
+0.27 (0.25–0.29)
+3.14 (3.01–3.28)
+3.13 (3.05–3.20)
+Retrieval-only
+0.39 (0.36–0.41)
+0.36 (0.34–0.38)
+4.03 (3.70–4.34)
+4.31 (4.04–4.58)
+Wrong prior
+0.36 (0.34–0.37)
+0.32 (0.29–0.34)
+3.45 (3.34–3.52)
+3.48 (3.44–3.52)
+Random γ
+0.55 (0.53–0.57)
+0.27 (0.26–0.29)
+3.09 (3.06–3.12)
+3.44 (3.27–3.61)
+No clarification (kmax = 0)
+0.56 (0.53–0.58)
+0.26 (0.24–0.27)
+3.11 (2.99–3.22)
+3.20 (3.13–3.27)
+SVIPE (GPT-5.5)
+0.63 (0.61–0.64)
+0.24 (0.23–0.25)
+3.04 (2.92–3.13)
+3.09 (3.03–3.14)
+SVIPE (Claude Sonnet 4.6)
+0.64 (0.63–0.66)
+0.22 (0.21–0.23)
+3.00 (2.90–3.09)
+3.01 (2.95–3.07)
+Table 2: Ablation on the Verifier, FHS dataset. Best result on held-out test data in bold (±
+95% CI over 10 folds). The default model is Sonnet 4.6.
+Configuration
+C-index
+IBS
+Mean Risk
+Bayesian Risk
+Uninformative π0
+0.50 (0.49–0.50)
+0.49 (0.47–0.51)
+6.59 (6.59–6.60)
+257.58 (235.47–279.69)
+Direct LLM
+0.61 (0.60–0.62)
+0.84 (0.83–0.84)
+6.29 (6.25–6.33)
+6.30 (6.29–6.32)
+Retrieval-only
+0.51 (0.51–0.52)
+0.83 (0.82–0.83)
+19.08 (14.05–26.34)
+20.73 (17.96–23.50)
+Wrong prior
+0.29 (0.28–0.29)
+0.16 (0.16–0.17)
+8.00 (7.91–8.06)
+8.00 (7.97–8.04)
+Random γ
+0.60 (0.56–0.64)
+0.43 (0.37–0.49)
+6.37 (6.29–6.44)
+8.04 (7.36–8.73)
+No clarification (kmax = 0)
+0.71 (0.71–0.72)
+0.44 (0.43–0.46)
+6.35 (6.30–6.40)
+6.37 (6.35–6.39)
+SVIPE (GPT-5.5)
+0.56 (0.55–0.57)
+0.37 (0.35–0.39)
+6.55 (6.51–6.59)
+7.04 (6.99–7.09)
+SVIPE (Claude Sonnet 4.6)
+0.71 (0.71–0.72)
+0.32 (0.31–0.33)
+6.34 (6.28–6.40)
+6.36 (6.33–6.38)
+• Direct LLM . Baseline that queries the Expert agent without retrieving information
+from the literature
+• Retrieval-only.
+Baseline that integrates every retrieved claim unfiltered, with no
+verification step (γ = 1)
+• Wrong prior. Baseline that deliberately inverts the elicited claim means.
+• Random γ. Random weights are introduced, instead of the ones established by the
+expert. We replace the Verifier scores with i.i.d. random weights U ∼(0.1, 0.9) for each
+covariate. The sampled γ both determines which claim is selected (verified (refined by
+the inner loop), initial claim (non refined by the inner loop), or uninformative) and
+scales its uncertainty exactly as in the main pipeline. We repeat this procedure for 10
+independent runs.
+• No clarification (kmax = 0). Starting from the initial unverified claim, the Verifier
+performs a single verification step without retrieving additional evidence (kmax = 0),
+thereby preventing any further claim refinement.
+The experiment shows that integrating every retrieved claim with γ = 1, thus removing the
+Verifier altogether, produces a large performance drop across all metrics. The integration of
+unfiltered literature claims leads to unreliable or mismatched claims entering the prior with
+full weight and pull it away from low-risk regions. Compared to SVIPE (Claude Sonnet 4.6),
+21
+
+
+Foroni, Humbert, and Lorenzi
+Retrieval-only incurs a Mean Risk increase of 34.3% and a Bayesian Risk increase of 43.2%
+on MLC, and 200.9% and 225.9% respectively on FHS.
+In addition, in FHS, replacing the Verifier’s scores with random weights has a smaller impact,
+in terms of performance degradation: Mean Risk changes little (+0.5%), whereas Bayesian
+Risk rises more evidently (+26.4%). Since the two quantities differ by the variance penalty
+1
+2Tr
+ H(µ(t))Σ(t)
+(Equation (6)), calibrated weights act mainly through the prior covariance.
+Without calibrated scores, accepted claims still push the mean prior toward a reasonable
+estimate, hence the modest rise in Mean Risk, but fail to shrink Σ(t) appropriately at each
+step t. The prior covariance thus remains overinflated, and the variance penalty drives the
+Bayesian Risk up accordingly.
+Removing the clarification step of the inner loop (kmax = 0) has little effect on FHS, but a
+marked effect on MLC (−12.5% in C-index, compared to Claude Sonnet 4.6), showing that
+clarification remains beneficial, especially in the low sample size regime.
+The ablation also show that inserting wrong prior (Wrong prior) is the most damaging
+changes in terms of c-index (−43.8% on MLC, −59.2% on FHS) and IBS (+45.5% on MLC,
+−50.0% on FHS, meaning that is always predicting the majority class event).
+The Direct LLM baseline is competitive on the risk metrics, and on FHS even attains a
+slightly lower Bayesian Risk than SVIPE (−0.8% on Mean Risk and −0.9% on Bayesian
+Risk), but it is clearly worse in discrimination and calibration (in FHS, −14.1% in c-index
+and +162.5% in IBS). The Expert’s knowledge alone is therefore not sufficient for building
+an informative prior.
+Lastly, running SVIPE with GPT-5.5 as the Expert preserves most of the gains on MLC,
+but not on FHS. On FHS, GPT-5.5 returned no accepted claim for AGE, PREVSTRK and
+PREVAP, which therefore retain the uninformative prior (see Supplementary materials).
+Leaving AGE uninformative is particularly costly, since it is the strongest risk factor elicited
+by Claude Sonnet 4.6 (see Supplementary materials).
+Experimental analysis of γµ,∗
+t
+.
+This section provides a practical assessment of the
+correctness threshold γµ,∗
+t
+and verifies that the computed correctness label agrees with
+ground truth. We design 3 experiments, where γµ,∗
+t
+is computed in closed form for the Cox
+partial loglikelihood on the training data (Equation (38), Appendix B). In this case, since
+γµ,∗
+t
+is bounded below by 1
+2 but unbounded above as |∇iRµ(t)| →0, its distribution across
+rounds and coordinates is right-skewed. We therefore summarise it by its median ˜γµ,∗on
+both MLC and FHS.
+a)
+We design controlled-injection experiments, where we control the fraction of correct
+claims δ ∈{0.1, . . . , 0.9} we retrieve from the elicitation process. Each injection setting δ
+is repeated 10 times and the wrong claims are modelled as the symmetric negation of the
+elicited mean of the original correct claims (Definition 24, Appendix B). The idea is to bypass
+the Verifier and directly admit a fraction δ of correct claims together with a fraction 1 −δ of
+incorrect ones. In this way, the empirical correctness probability γt, computed as
+γt = P(Aµ
+t | Vt = Accept) = number of mean-correct claims
+number of accepted claims
+,
+is set externally and independent from the Verifier.
+This experiment allow us to check whether the computed threshold γµ,∗
+t
+predicts the value of γt
+22
+
+
+Sequentially Verified Prior Elicitation
+A: MLC Mean risk by Injected Claim Ratio
+median 0.68
+5.1
+5.0
+Mean risk
+4.9
+4.8
+4.7
+uninformative baseline
+4.6
+0.0
+0.0
+0.2
+0.2
+0.4
+0.4
+0.6
+0.6
+0.8
+0.8
+1.0
+1.0
+0.9
+0.8
+0.7
+0.6
+0.5
+0.4
+0.3
+0.2
+0.1
+B: FHS Mean risk by Injected Claim Ratio
+median 0.61
+10.0
+Mean risk
+9.5
+9.0
+8.5
+8.0
+uninformative baseline
+0.0
+0.2
+0.4
+0.6
+0.8
+0.9
+0.8
+0.7
+0.6
+0.5
+0.4
+0.3
+0.2
+0.1
+1.0
+Figure 6: Controlled-injection test: final Mean Risk as a function of the empirical γt =
+P(Aµ
+t | Vt = Accept) of mean-correct accepted claims. Mean Risk drops below the
+uninformative baseline as the computed threshold ˜γµ,∗is crossed.
+at which the Mean Risk resulting from the elicited prior falls below that of the uninformative
+baseline. We run the controlled-injection test, plotting at the end of every run the pair
+γt = P(Aµ
+t | Vt = Accept) and Mean Risk Rµ (Figure 6).
+The graph shows that the Mean Risk decreases with the resulting γt = P(Aµ
+t | Vt = Accept)
+in our runs, dropping below the uninformative-prior baseline approximately as P(Aµ
+t | Vt =
+Accept) crosses the computed median threshold ˜γµ,∗≈0.68 (MLC) and ˜γµ,∗≈0.61 (FHS);
+see Figure 6.
+b)
+Under the same setting of a), we assess the relationship between γt (depending only on
+the Verifier) and γµ,∗
+t
+(depending only on local geometry of the loss).The controlled fraction of
+wrong claims 1 −δ simulate a progressively uncalibrated Verifier. As a result, the calibration
+assumption 2, γt = P(Aµ
+t | Vt = Accept) ≥γµ,∗
+t
+should not hold anymore. This is confirmed
+by the results of Table 3, showing that the proportion of accepted claims satisfying the
+calibration Assumption 2 tracks the percentage of corrected claims δ (ranging from 1 −14%
+at low δ to 43 −67% at high δ on MLC, and similarly on FHS). Consequently, since γµ,∗
+t
+depends only from the local geometrical properties of the loss, this experiment demonstrates
+the validity of Assumption 2 in guaranteeing high-quality claims injected in the model.
+Dataset
+δ
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+MLC
+3%
+1%
+11%
+14%
+13%
+43%
+47%
+54%
+67%
+FHS
+4%
+2%
+4%
+9%
+29%
+41%
+53%
+52%
+60%
+Table 3: Proportion of accepted claims satisfying P(Aµ
+t | Vt = Accept) ≥γµ,∗
+t
+across δ values
+for the MLC and FHS datasets.
+c)
+We rerun the original SVIPE experiment while varying the acceptance floor γmin ∈
+{0.1, . . . , 0.9}. As a consequence, for low values of γmin, almost every initial claim will be
+accepted, while for high values of γmin almost every claim will be rejected and the prior will
+become closer to the uninformative one. Each change in value of γmin is repeated 10 times
+23
+
+
+Foroni, Humbert, and Lorenzi
+MLC: C-index while varying 
+optimum
+C-index
+0.65
+0.60
+0.55
+uninformative baseline
+covariates
+4
+6
+2
+0
+0.2
+0.4
+FHS: C-index while varying 
+0.70
+C-index
+0.60
+0.50
+uninformative baseline
+covariates
+10
+15
+5
+0
+0.2
+0.4
+median 0.68
+0.6
+0.8
+median 0.61
+optimum
+0.6
+0.8
+MLC: IBS while varying 
+median 0.68
+0.24
+uninformative baseline
+0.23
+IBS
+0.22
+0.21
+covariates
+4
+6
+2
+0
+optimum
+0.2
+0.4
+0.6
+0.8
+FHS: IBS while varying 
+0.130
+uninformative baseline
+0.125
+IBS
+0.120
+0.115
+0.110
+covariates
+10
+15
+5
+0
+median 0.61
+optimum
+0.2
+initial claim
+0.4
+0.6
+informative (SVIPE)
+0.8
+uninformative
+MLC: Mean risk while varying 
+median 0.68
+4.75
+uninformative baseline
+Mean Risk
+4.65
+4.70
+4.60
+covariates
+4
+6
+2
+0
+optimum
+0.2
+0.4
+0.6
+0.8
+FHS: Mean risk while varying 
+median 0.61
+8.20
+uninformative baseline
+Mean Risk
+8.00
+8.10
+7.90
+covariates
+10
+15
+5
+0
+optimum
+0.2
+0.4
+0.6
+0.8
+Figure 7: C-index, IBS and Mean Risk as a function of the acceptance floor γmin on MLC and
+FHS; the dashed line marks the uninformative baseline. For each value of γmin, we
+also report the number of covariates whose final prior is associated with an initial
+(non-refined) claim (orange), a refined (SVIPE) claim (blue), or an uninformative
+claim (green).
+and point estimates are means over repetitions. We report the C-index, IBS and Mean Risk
+of each resulting prior, showing that γµ,∗
+t
+lies within the range of acceptance floors that is
+optimal in practice.
+The C-index is maximised, and the IBS and Mean Risk minimised, for γmin ∈[0.5, 0.7] on
+MLC and γmin ∈[0.4, 0.7] on FHS, ranges that contain the respective median thresholds
+˜γµ,∗(Figure 7). Below this range, almost all initial claims are accepted without refinement
+(the claim is accepted without initializing the inner loop), and the resulting prior, while still
+better than the uninformative baseline, is suboptimal. Above it, most claims are rejected
+and all metrics return toward the uninformative baseline. Hence ˜γµ,∗is predictive, in the
+sense that it falls within the range of acceptance floors that yields optimal performance.
+7 Discussion
+SVIPE addresses a central limitation of automated prior elicitation: while modern language
+models can efficiently extract and synthesize domain knowledge from the scientific literature,
+the reliability of the generated information remains uncertain. We tackle this challenge by
+separating knowledge generation from verification and by integrating each accepted claim
+through a weighted probabilistic update, where the influence of the claim is controlled by
+its estimated epistemic reliability. This results in a prior refinement procedure that is both
+scalable and auditable, while remaining grounded in Bayesian principles. Each update to
+the prior can be traced back to individual claims and their associated weights, defining
+a principled human-in-the-loop framework where practitioners can audit the elicitation
+24
+
+
+Sequentially Verified Prior Elicitation
+process and identify potential sources of error. This is particularly important in high-stakes
+applications, where controlling the provenance and reliability of prior information is critical.
+In the current instantiation of SVIPE, the Verifier role is performed by a human clinical expert,
+which represents the primary bottleneck to scalability. Automating the verification step is a
+natural direction for future work, though it would require additional formal guarantees on
+the resulting calibration. On the theoretical side, we characterised when the SVIPE elicited
+prior yields a Mean Risk gain over the uninformative baseline. On the practical side, the
+performance gains from SVIPE may diminish at large sample sizes, particularly when the
+data reveal a mismatch between the population-level evidence underlying elicitation and the
+target cohort. In data-rich settings, the posterior is increasingly dominated by the likelihood,
+reducing the prior’s influence, a pattern consistent with our empirical results on the FHS
+dataset. Finally, the variance-reduction guarantees are derived under Gaussian constraint
+updates and extensions to more general cases remain open.
+Acknowledgments and Disclosure of Funding
+This work was supported by the French government through the National Research Agency
+(ANR), via the 3IA Côte d’Azur institute (reference ANR-23-IACL-0001), the projects
+FED-OPS (ANR-24-IA52-0001), TRAIN (ANR-22-FAI1-0003) and the framework PEPR
+santé numerique (SSF-ML-DH). Experiments presented in this paper were carried out
+using the Grid’5000 testbed, supported by a scientific interest group hosted by Inria and
+including CNRS, RENATER and several universities as well as other organizations (see
+https://www.grid5000.fr). The authors declare no competing interests.
+25
+
+
+Foroni, Humbert, and Lorenzi
+Appendix A. Proofs
+A.1 Proof of Theorem 3
+Theorem 3 (Mean soundness) Under Assumption 2 and with γmin ≥γµ,∗
+t
+for all t, the
+SVIPE protocol produces mean estimates {µ(t)} satisfying:
+EV
+h
+Rµ(t+1)
+i
+≤EV
+h
+Rµ(t)
+i
+≤. . . ≤EV
+h
+Rµ(0)
+i
+= Rµ(0).
+(2)
+Where the expectation EV is over the Verifier’s stochastic decisions over the randomness of
+the elicitation trajectory Ft across t rounds.
+Proof Let denote by Rθ = E(X,Y ) [L(fθ(X), Y )] the expected loss, µ(t) = Eπ(t)[θ] the
+mean of the prior distribution at the SVIPE iteration step t and Rµ(t) the expected loss
+computed at the prior mean (Mean Risk). Finally, we denote the change in Mean Risk as
+∆R(t)
+µ = Rµ(t+1) −Rµ(t).
+We prove the theorem by induction.
+Step 1 (Conditional benefit and harm magnitudes). Let Aµ
+t denote the event that ct is
+mean-correct, and associated with µ, as per Definition 1. Therefore, Aµ
+t is precisely the event
+∆R(t)
+µ ≤0, and (Aµ
+t )c the event ∆R(t)
+µ > 0.. Define the conditional mean-risk magnitudes
+Cµ
+t
+:=
+−E
+
+∆R(t)
+µ | Aµ
+t , Vt = Accept
+
+≥0,
+C−µ
+t
+:=
+E
+
+∆R(t)
+µ | (Aµ
+t )c, Vt = Accept
+
+≥0,
+Thus Cµ
+t is the expected per-round decrease in Mean Risk from a mean-correct accepted
+claim, and C−µ
+t
+the expected increase from a mean-incorrect one.
+Step 2 (Expected change conditional on acceptance). We define Verifier’s per-round ac-
+curacy with respect to mean correctness as γt := P(Aµ
+t | Vt = Accept). By the law of total
+expectation over Aµ
+t we can state that
+EV
+
+∆R(t)
+µ | Vt = Accept
+
+=
+P(Aµ
+t | Vt = Accept) (−Cµ
+t ) + P((Aµ
+t )c | Vt = Accept) C−µ
+t
+=
+(1 −γt) C−µ
+t
+−γt Cµ
+t .
+(23)
+Setting (23) ≤0 and solving for γt yields the generalised critical threshold
+γt ≥
+C−µ
+t
+Cµ
+t + C−µ
+t
+△= γµ,∗
+t
+.
+(24)
+The explicit closed form of γµ,∗
+t
+under use cases considered in this paper is provided in
+Appendix B.
+Step 3 (Calibration implies non-increase).
+Under Assumption 2, γt ≥γmin ≥γµ,∗
+t
+for
+every t. Hence
+(1 −γt)C−µ
+t
+−γtCµ
+t = C−µ
+t
+−γt(Cµ
+t + C−µ
+t
+) ≤C−µ
+t
+−γµ,∗
+t
+(Cµ
+t + C−µ
+t
+) = 0,
+(25)
+26
+
+
+Sequentially Verified Prior Elicitation
+so that EV
+
+∆R(t) | Vt = Accept
+
+≤0.
+Step 4 (Induction).
+• Base case. µ(t+1) is deterministic and independent of the Verifier, so EV[Rµ(0)] = Rµ(0).
+• Inductive step. Assume EV[Rµ(t)] ≤EV[Rµ(t+1)]. By the law of total expectation,
+EV
+h
+Rµ(t+1)
+i
+=
+p(Vt+1 = Accept) EV
+h
+Rµ(t+1) | Vt+1 = Accept
+i
++
+p(Vt+1 = Reject) EV
+h
+Rµ(t+1) | Vt+1 = Reject
+i
+.
+On rejection, π(t+1) = π(t) and hence µ(t+1) = µ(t), so
+EV[Rµ(t+1) | Vt+1 = Reject] = EV[Rµ(t)].
+On acceptance, by step 3,
+EV
+h
+Rµ(t+1) | Vt+1 = Accept
+i
+= EV
+h
+Rµ(t)
+i
++EV
+h
+∆R(t+1)
+µ
+| Vt+1 = Accept
+i
+≤EV
+h
+Rµ(t)
+i
+.
+Combining both cases, EV
+h
+Rµ(t+1)
+i
+≤EV
+h
+Rµ(t)
+i
+.
+By induction over t = 0, 1, . . . , n −1:
+EV
+h
+Rµ(t+1)
+i
+≤EV
+h
+Rµ(t)
+i
+≤. . . ≤EV
+h
+Rµ(t+1)
+i
+= Rµ(t+1).
+A.2 Proof of Theorem 5
+Theorem 5 (Covariance soundness) Under the assumption that γt ≥γmin ≥γ∗, the
+SVIPE protocol produces priors {π(t)} satisfying:
+EV
+h
+R(π(t+1))
+i
+≤EV
+h
+R(π(t))
+i
+≤. . . ≤EV
+h
+R(π(0)i
+= R(π(0)).
+(3)
+where the expectation EV is over the Verifier’s stochastic decisions across the randomness of
+the elicitation trajectory Ft across t rounds.
+Proof Let’s denote by Rθ = E(X,Y ) [L(fθ(X, Y ))] the expected loss. We write R(π) =
+Eθ∼π[Rθ] and prove that EV[R(π(n))] ≤R(π(0)).
+We first note that
+R(π(t))
+=
+Z
+θ
+π(t−1)ϕγt
+ct
+Zt
+Rθdθ
+=
+Eπ(t−1) [ϕγt
+ct Rθ]
+Zt
+=
+Eπ(t−1) [ϕγt
+ct ] Eπ(t−1) [Rθ] + Covπ(t−1) (ϕγt
+ct , Rθ)
+Zt
+=
+Eπ(t−1) [Rθ] + Covπ(t−1) (ϕγt
+ct , Rθ)
+Zt
+,
+27
+
+
+Foroni, Humbert, and Lorenzi
+from which we obtain
+∆R(t) = R(π(t)) −R(π(t−1))
+=
+Covπ(t−1) (ϕγt
+ct , Rθ)
+Zt
+,
+where Zt = Eπ(t−1) [ϕγt
+ct ] > 0. Let’s now introduce the conditional covariance magnitudes
+Ct
+=
+−E [Covπ(t−1) (ϕγt
+ct , Rθ|At, Vt = Accept)]
+Zt
+≥0,
+C−
+t
+=
+E [Covπ(t−1) (ϕγt
+ct , Rθ|Ac
+t, Vt = Accept)]
+Zt
+≥0.
+By definition 4, Ct ≥0 measures the expected per-round risk improvement from a correct
+accepted claim, while C−
+t measures the expected worsening from an incorrect one.
+We have
+EV
+h
+∆R(t)|Vt = Accept
+i
+=
+P(At|Vt = Accept)(−Ct)
+(26)
++
+P(Ac
+t|Vt = Accept)C−
+t
+(27)
+=
+(1 −γt)C−
+t −γtCt,
+(28)
+where γt = P(At|Vt = Accept) is the Verifier per-round accuracy. Setting ((28)) ≤0 we
+obtain the condition:
+γt ≥
+C−
+t
+Ct + C−
+t
+△= γ∗
+t .
+(29)
+The parameter γ∗
+t is the generalised critical threshold: the minimum Verifier accuracy needed
+to guarantee expected risk non-increase at round t. See Appendix B for explicit computation
+of γ∗
+t . Under the calibration assumption, based on covariance correctness, we obtain:
+(1 −γt)C−
+t −γtCt
+=
+C−
+t −γt(Ct + C−
+t ) ≤C−
+t −γ∗
+t (Ct + C−
+t ) = 0,
+hence EV [∆R|Vt = Accept] ≤0.
+We now conclude the proof by induction.
+• Base case. We first note that EV
+
+R(π(0))
+
+= R(π(0)), since π(0) is deterministic and
+does not depend on the Verifier.
+• Inductive step. Assuming that EV
+
+R(π(t))
+
+≤EV
+
+R(π(0))
+
+, we show that EV
+
+R(π(t+1))
+
+≤
+EV
+
+R(π(t))
+
+.
+By the law of total expectation we have
+EV
+h
+R(π(t+1))
+i
+=
+p(Vt+1 = Accept)EV
+h
+R(π(t+1))|Vt+1 = Accept
+i
++
+p(Vt+1 = Reject)EV
+h
+R(π(t+1))|Vt+1 = Reject
+i
+.
+28
+
+
+Sequentially Verified Prior Elicitation
+We note EV
+
+R(π(t+1))|Vt+1 = Reject
+
+= EV
+
+R(π(t))
+
+, since in this case π(t+1) = π(t).
+Moreover, if Vt+1 = Accept we have
+EV
+h
+R(π(t+1))|Vt+1 = Accept
+i
+=
+EV
+h
+R(π(t))
+i
++ EV
+h
+∆R(t+1)|Vt+1 = Accept
+i
+≤
+R(π(t)).
+By induction over t = 0, 1, . . . , n −1, we prove the theorem:
+EV
+h
+R(π(t+1))
+i
+≤EV
+h
+R(π(t))
+i
+≤. . . ≤EV
+h
+R(π(0)i
+= R(π(0)).
+A.3 Proofs for Section 4.4
+Theorem 8 Under Assumptions 6 and 7 and taking expectations over the data, the expected
+excess Mean Risk relative to µ(n)
+post gives
+E
+
+Rµ(n)
+post
+
+−R(θ⋆) =
+1
+2 b⊤
+n H bn
+|
+{z
+}
+distance from θ∗
++
+1
+2 Tr
+ H Cov(µ(n)
+post)
+
+|
+{z
+}
+variance across data
+,
+(14)
+where
+bn = A−1
+n Σ−1 µ −θ⋆
+,
+Cov(µ(n)
+post) = A−1
+n JnA−1
+n
+(15)
+are, respectively, the bias (systematic pull of the estimate toward the elicited mean) and the
+covariance of the posterior mean. The bias vanishes exactly when µ = θ⋆.
+Proof We first start the proof by defining an analytical form for E[µ(n)
+post] and Cov(µ(n)
+post).
+Then, we use this information to develop the second-order expansion of R around θ⋆.
+Write (13) as µ(n)
+post = A−1
+n Σ−1µ
+|
+{z
+}
+fixed
++A−1
+n Jnˆθn. Only ˆθn depends from the data.
+Bias.
+Taking expectations and using E[ˆθn] = θ⋆,
+E[µ(n)
+post] −θ⋆= A−1
+n
+
+Σ−1µ(t) + Jnθ⋆
+−θ⋆
+= A−1
+n
+
+Σ−1µ(t) + Jnθ⋆
+−A−1
+n (Σ−1 + Jn)θ⋆
+= A−1
+n Σ−1 µ(t) −θ⋆
+.
+Covariance.
+Since the fixed part contributes nothing to the covariance,
+Cov(µ(n)
+post) = (A−1
+n Jn) Cov(ˆθn) (A−1
+n Jn)⊤.
+Substituting the standard result Cov(ˆθn) = J−1
+n
+and using symmetry of A−1
+n ,
+Cov(µ(n)
+post) = A−1
+n Jn · J−1
+n
+· JnA−1
+n
+= A−1
+n JnA−1
+n .
+29
+
+
+Foroni, Humbert, and Lorenzi
+Expected risk.
+Since θ⋆is the optimum of R, we have ∇R(θ⋆) = 0, and the second-order
+expansion of R around θ⋆gives, with H = ∇2R(θ⋆),
+R(µ(n)
+post) −R(θ⋆) ≈1
+2
+ µ(n)
+post −θ⋆⊤H
+ µ(n)
+post −θ⋆
+.
+Write µ(n)
+post −θ⋆= bn + εn, where εn := µ(n)
+post −E[µ(n)
+post] has zero mean and covariance
+Cov(µ(n)
+post). Expanding the quadratic form,
+ bn + εn
+⊤H
+ bn + εn
+
+= b⊤
+n H bn + 2 b⊤
+n H εn + ε⊤
+n H εn.
+Taking expectations, the cross term vanishes since E[εn] = 0, while, since a scalar equals its
+trace and the trace is cyclic,
+E
+
+ε⊤
+n H εn
+
+= E
+
+Tr
+ H εnε⊤
+n
+
+= Tr
+ H Cov(µ(n)
+post)
+
+.
+Therefore
+E
+
+R(µ(n)
+post)
+
+−R(θ⋆) ≈1
+2 b⊤
+n H bn + 1
+2 Tr
+ H Cov(µ(n)
+post)
+
+.
+Theorem 9 (Posterior-spread penalty) Under Assumptions 6 and 7, the variance con-
+tribution in (14) is bounded by the posterior-spread penalty at every sample size:
+1
+2 Tr
+ H Cov(µ(n)
+post)
+
+≤V (An).
+(17)
+Moreover, V (An) is strictly decreasing in An, since every unit of information, whether elicited
+or observed, strictly increases the precision.
+Proof We establish (17) in two steps, then prove strict monotonicity.
+Step 1 (Löwner bound on the covariance Horn and Johnson (1985)).
+Since
+An = Σ−1 + Jn with Σ−1 ⪰0, the data supply only part of the total precision: Jn ⪯An.
+Multiplying this inequality on both sides by A−1
+n
+gives
+Cov(µ(n)
+post) = A−1
+n JnA−1
+n
+⪯A−1
+n AnA−1
+n
+= A−1
+n .
+(30)
+Step 2 (Pass to the trace).
+For any H ⪰0, if B ⪯C then Tr(HB) ≤Tr(HC), since
+Tr(H(C −B)) = Tr(H1/2(C −B)H1/2) ≥0. Applying this to (30) with B = Cov(µ(n)
+post)
+and C = A−1
+n
+gives (17).
+Strict monotonicity.
+For any ε > 0 and unit vector v, adding εvv⊤to An strictly increases
+every eigenvalue of An, hence strictly decreases every eigenvalue of A−1
+n . Since H ≻0, the
+trace Tr(HA−1
+n ) = P
+i Σ−1
+i (H1/2A−1
+n H1/2) strictly decreases. Any elicited claim adds a
+rank-one positive-semidefinite term to Σ−1, hence to An; any additional observation increases
+Jn; both strictly lower V (An).
+30
+
+
+Sequentially Verified Prior Elicitation
+Theorem 11 (Effective sample size) Suppose µ = θ⋆, let Assumptions 6, 7 and 10 hold.
+To attain any fixed target value of the posterior-spread bound V (An), the SVIPE prior requires
+fewer observations than the baseline π(0) = N(µ(0), Σ(0)) by
+n0 −nn = ¯J−1eΛ ⪰0,
+(18)
+where eΛ is defined in (11). In the Gaussian setting (Assumption 6), per covariate i, each
+accepted claim of type ct on coordinate i contributes
+nprior,i = γt/τ 2
+ct
+¯Jii
+= 1/˜τ 2
+t
+¯Jii
+(19)
+equivalent observations, larger for a more credible claim (larger γt) and smaller for a covariate
+that the data already describe well (larger ¯Jii).
+Proof Fixing a target value of V (An) fixes a target total precision A⋆, because V (A) =
+1
+2Tr(HA−1) is strictly decreasing in A. Under Jn = n ¯J:
+• The baseline prior π(0) = N(µ(0), σIp) and the precision Σ(0) −1 = σIp; its total
+precision is A(0)
+n
+= σIp + n0 ¯J. It reaches A⋆when σIp + n0 ¯J = A⋆.
+• The SVIPE prior has precision Σ−1 = σIp + eΛ and the posterior precision is An =
+σIp + eΛ + nn ¯J. It reaches A⋆when σIp + eΛ + nn ¯J = A⋆.
+Subtracting the two equations cancels both σIp and A⋆, giving (n0 −nn) ¯J = eΛ, i.e.,
+n0 −nn = ¯J−1eΛ. Non-negativity follows because eΛ = P
+t(γt/τ 2
+ct) eite⊤
+it is a sum of positive-
+semidefinite rank-one matrices. Reading the i-th diagonal entry, using ˜τ 2
+t = τ 2
+ct/γt, gives (19).
+A.4 Proof of Theorem 15
+Theorem 18 (Expected information gain; Lindley, 1956) Let θ have prior density
+p(θ) and let X | θ have density p(x | θ), with prior predictive p(x) =
+R
+p(x | θ) p(θ) dθ.
+Then
+EX∼p(x)
+
+KL
+ p(θ | X) ∥p(θ)
+
+= I(θ; X).
+Lemma 19 (EIG as conditional mutual information) The EIG admits the equivalent
+representation:
+EIG(qt) = I(θ; Wt | Ft−1).
+Proof Recall that Wt = (ct, Vt) denotes the round-t transcript (Expert claim and Verifier
+verdict), so that Ft = σ(W1:t). Throughout, we condition on Ft−1.
+We apply Theorem 18 with X = Wt and conditioning on Ft−1.
+In this case, the prior is π(t−1)(θ) = p(θ | Ft−1), the posterior is π(t)(θ) = p(θ | Ft−1, Wt) =
+p(θ | Ft) and the marginal on Wt
+pt(w) =
+Z
+p(w | θ, Ft−1) π(t−1)(θ)dθ =
+Z
+p(w | θ, Ft−1) p(θ | Ft−1)dθ = pt(w | Ft−1).
+31
+
+
+Foroni, Humbert, and Lorenzi
+Therefore, the theorem derive from
+EWt∼pt
+
+KL
+ p(θ | Wt, Ft−1) ∥p(θ | Ft−1)
+
+= E
+h
+KL
+ π(t) ∥π(t−1)  Ft−1
+i
+= I(θ; Wt | Ft−1).
+Theorem 15 (Capacity-Based Information-Theoretic Termination) Under Assump-
+tion 13 and the EIG stopping rule (20) at threshold ϵ > 0, the SVIPE outer loop terminates
+almost surely and:
+E[n] ≤C
+ϵ .
+Proof By the chain rule for mutual information, for any deterministic horizon T:
+I(θ; W1:T )
+=
+T
+X
+t=1
+I(θ; Wt | W1:t−1)
+(31)
+=
+T
+X
+t=1
+I(θ; Wt | Ft−1)
+(32)
+=
+T
+X
+t=1
+EIG(qt),
+(33)
+where the final equality uses Lemma 19.
+We evaluate (33) at the random horizon n via the indicator representation:
+I(θ; W1:n)
+=
+∞
+X
+t=1
+EIG(qt) · 1[t ≤n],
+and take expectations and apply monotone convergence:
+E
+
+I(θ; W1:n)
+
+=
+∞
+X
+t=1
+E
+
+EIG(qt) · 1[t ≤n]
+
+.
+By the stopping rule, EIG(qt) > ε whenever t ≤n (i.e. the loop has not yet stopped).
+Therefore:
+E
+
+I(θ; W1:n)
+
+≥
+∞
+X
+t=1
+ε · P(t ≤n) = ε · E[n].
+(34)
+By the monotonicity of mutual information in the second argument:
+I(θ; W1:n) ≤I(θ; W1:∞) ≤C,
+(35)
+using Assumption 13. Combining (34) and (35):
+ε · E[n] ≤E
+
+I(θ; W1:n)
+
+≤C.
+Dividing by ε > 0 gives E[n] ≤C/ε. We conclude by observing that E[n] < ∞implies
+P(n = ∞) = 0, hence n < ∞almost surely.
+32
+
+
+Sequentially Verified Prior Elicitation
+A.5 Inner Loop Termination
+The inner loop operates on a single claim ct, iteratively retrieving evidence units to refine
+the claim and update its confidence score γ(k)
+t
+∈[0, 1]. Unlike the outer loop (which explores
+new knowledge propositions), the inner loop seeks to resolve a single claim by driving γ(k)
+t
+above an acceptance threshold or below a rejection threshold. We provide three termination
+results: a deterministic bound under finite evidence, a drift-based expected bound, and an
+information-theoretic bound.
+Inner-loop protocol.
+Let γ(0)
+t
+be the initial confidence for claim ct. At each inner iteration
+k ≥0, an evidence retrieval mechanism returns an evidence unit et,k and the Verifier updates
+the confidence score via
+γ(k+1)
+t
+= Π[0,1]
+
+γ(k)
+t
++ ξt,k
+
+,
+(36)
+where ξt,k ∈R is the confidence increment induced by et,k, and Π[0,1] denotes projection onto
+[0, 1].
+The inner loop terminates at the stopping time
+kstop
+△= inf
+n
+k ≥0 : γ(k)
+t
+≥γmin or k ≥kmax
+o
+.
+At termination, the verdict is defined as
+Vt =
+(
+Accept,
+γ(kstop)
+t
+≥γmin,
+Reject,
+γ(kstop)
+t
+< γmin
+and
+kstop = kmax.
+Assumptions.
+We introduce three groups of assumptions of increasing strength.
+1. (Finite evidence base.) For each query qt, the set of relevant evidence units is finite:
+|Et|
+△= |{e ∈DE : e is relevant to qt}| < ∞.
+2. (Non-redundant retrieval.) Evidence units are never retrieved twice:
+et,k /∈{et,0, . . . , et,k−1}
+∀k ≥1.
+3. (Bounded increments.) The increments are almost surely bounded:
+|ξt,k| ≤ξmax < ∞
+∀k.
+4. (Positive drift toward a terminal decision.) There exists δ > 0 such that whenever
+the process is undecided, i.e. γ(k)
+t
+< γmin,
+E[ξt,k | Ft,k] ≥δ,
+where Ft,k = σ(et,0, . . . , et,k) is the filtration induced by retrieved evidence.
+The inner loop is initiated only when γ(0)
+t
+< γmin, otherwise it terminates immediately and
+the claim is accepted at k = 0.
+33
+
+
+Foroni, Humbert, and Lorenzi
+A.5.1 Deterministic termination under finite evidence
+Proposition 20 (Deterministic termination) Under Assumptions 1–2, the inner loop
+halts after at most min(|Et|, kmax) evidence retrieval steps almost surely.
+Proof By Assumption 2, each inner iteration retrieves a distinct evidence unit from the
+finite set Et. Since |Et| < ∞by Assumption 1, after at most |Et| steps no further evidence
+can be retrieved. Additionally, the hard budget kmax enforces termination no later than step
+kmax. Hence the inner loop halts after at most min(|Et|, kmax) iterations almost surely.
+A.5.2 Expected termination under positive drift
+We now provide an expected stopping-time bound under a drift condition. This result is an
+instance of the additive drift theorem.
+Theorem 21 (Additive drift theorem; Kötzing and Krejca, 2019) Let (Xt)t∈N be a
+random process over R, let xmin > 0, and let T ≜inf{t | Xt < xmin}. Let D denote the
+smallest real interval that contains at least all values x ≥xmin that, for all t ≤T, any Xt
+can take. Suppose that
+1. X0 ≥xmin and, for all t ≤T, Xt ≥0;
+2. there is a monotonically increasing function h: D →R+ such that, for all t < T,
+Xt −E[Xt+1 | X0, . . . , Xt] ≥h(Xt).
+Then
+E[T | X0] ≤
+xmin
+h(xmin) +
+Z X0
+xmin
+1
+h(z) dz.
+Proposition 22 (Expected termination under drift) Assume 3–4. Let
+dk
+△= γmin −γ(k)
+t
+,
+denote the remaining acceptance gap. Then the expected stopping time satisfies
+E[kstop] ≤γmin −γ(0)
+t
++ ξmax
+δ
+.
+Proof Consider the process dk = γmin −γ(k)
+t
+. While the inner loop remains undecided, we
+have γ(k)
+t
+< γmin and thus dk > 0. From the update rule (36) and the fact that projection
+onto [0, 1] cannot decrease γ(k)
+t
+when ξt,k ≥0 in expectation, we obtain
+dk+1 = γmin −γ(k+1)
+t
+≤γmin −(γ(k)
+t
++ ξt,k) = dk −ξt,k.
+Taking conditional expectation given Ft,k and applying the drift assumption 4 gives
+E[dk+1 | Ft,k] ≤dk −δ.
+34
+
+
+Sequentially Verified Prior Elicitation
+Thus (dk) decreases by at least δ in conditional expectation at each undecided step. Since
+the increments are bounded by |ξt,k| ≤ξmax, the process may overshoot the boundary by at
+most ξmax at the final step.
+We can apply additive drift theorem: let Xk ≜dk + ξmax and xmin ≜ξmax. Before stopping
+Xk > xmin, and at the stopping step Xkstop ≥0 by Assumption 3. Applying Kötzing and
+Krejca (2019) with constant drift function h ≡δ gives E[kstop] ≤xmin/δ + (X0 −xmin)/δ =
+(d0 + ξmax)/δ.
+E[kstop] ≤d0 + ξmax
+δ
+= γmin −γ(0)
+t
++ ξmax
+δ
+.
+A.5.3 Information-theoretic termination
+We now give an alternative termination bound based on the information capacity of the
+evidence base.
+Theorem 16 (EIG-based inner loop termination) Let γµ,∗
+t
+denote the (latent) critical
+threshold of the claim. Define the inner-loop expected information gain at step k as the
+conditional mutual information between the critical threshold and the history of evidence units
+(et,k) across inner iterations:
+EIGinner(k)
+△= I
+ γµ,∗
+t
+; et,k | et,0, . . . , et,k−1
+
+.
+(21)
+Assume the total information capacity is finite: I(γµ,∗
+t
+; Et) ≤Cinner < ∞. Under the stopping
+rule that halts when EIGinner(k) ≤εinner, the expected number of retrieved evidence units
+satisfies
+E[kstop] ≤Cinner
+εinner
+.
+(22)
+Proof By the chain rule for mutual information,
+I(γµ,∗
+t
+; et,0, . . . , et,k) =
+k
+X
+j=0
+I(γµ,∗
+t
+; et,j | et,0, . . . , et,j−1) =
+k
+X
+j=0
+EIGinner(j).
+Evaluating at the stopping time and using the indicator representation,
+E
+
+I(γµ,∗
+t
+; et,0:kstop)
+
+=
+∞
+X
+j=0
+E[EIGinner(j) 1{j ≤kstop}] .
+By the stopping rule, EIGinner(j) > εinner whenever j ≤kstop, hence
+E
+
+I(γµ,∗
+t
+; et,0:kstop)
+
+≥εinner · E[kstop].
+By data processing, I(γµ,∗
+t
+; et,0:kstop) ≤I(γµ,∗
+t
+; Et) ≤Cinner. Combining yields
+εinner · E[kstop] ≤Cinner,
+which proves (22).
+35
+
+
+Foroni, Humbert, and Lorenzi
+A.6 Proof of Theorem 17
+Lemma 23 (Loewner Order under Gaussian Constraint Updates) Under the Gaus-
+sian constraint update:
+Σ(t+1) ⪯Σ(t)
+in the Loewner order,
+i.e. Σ(t) −Σ(t+1) is positive semidefinite. This holds
+1. for every accepted round,
+2. unconditionally of the Verifier’s verdict,
+3. without any assumption on the calibration of the Verifier or the correctness of the
+accepted claims.
+Proof By the Gaussian update rule of Appendix C:
+
+Σ(t+1)−1
+−
+
+Σ(t)−1
+= 1
+˜τ 2 eieT
+i ⪰0.
+Therefore:
+
+Σ(t+1)
+=
+
+(Σ(t))−1 + 1
+˜τ 2 eieT
+i
+−1
+⪯Σ(t).
+Theorem 17 (Variance Reduction for Linear Predictions) Under the Gaussian prior
+and Gaussian constraint update, for every covariate vector x ∈Rp and every round t:
+Varπ(t+1)(θT x) ≤Varπ(t)(θT x),
+where the equality holds on rejected rounds.
+Proof Since π(t) is Gaussian we have Varϕ(t)(θT x) = xT Σ(t)x. By Lemma 23, Σ(t+1) ⪯Σ(t),
+and therefore xT Σ(t+1)x ≤xT Σ(t)x for every x ∈Rp.
+Appendix B. Derivation of γµ,∗
+t
+and γ∗
+t for Squared Error Risk and Total
+Survival Likelihood
+We derive here explicit approximations of the two critical Verifier accuracy thresholds
+introduced in the paper: γµ,∗
+t
+, defined in Assumption 2, and γ∗
+t , defined in Theorem 5 and
+Eq. (29). We focus on the Gaussian constraint update case and show that γ∗
+t < 1
+2, while
+γµ,∗
+t
+> 1
+2, under the following explicit set of assumptions. We work under Assumptions 6
+and 7, with Definition 24 for define a incorrect claim and we apply the overshoot safeguard
+(Equation (10)).
+36
+
+
+Sequentially Verified Prior Elicitation
+Derivation of γµ,∗.
+We derive the threshold γµ,∗
+t
+of Assumption 2, instantiating the general
+per-round condition of the proof of Theorem 3 (Appendix A.1, Step 2) in closed form under
+the Gaussian constraint update.
+From the proof A.1, we can reintroduce the general conditional benefit and harm magnitudes,
+Cµ
+t := −E[∆R(t)
+µ | Aµ
+t , Vt = Accept],
+C−µ
+t
+:= E[∆R(t)
+µ | (Aµ
+t )c, Vt = Accept],
+and the resulting threshold, γt ≥C−µ
+t
+/(Cµ
+t + C−µ
+t
+) =: γµ,∗
+t
+(Equation (24)), which holds for
+any claim distribution. What remains is to evaluate Cµ
+t , C−µ
+t
+explicitly for the Gaussian
+constraint update.
+Recall the accepted-round change in the Mean Risk from the Taylor expansion of Sec-
+tion 4.3,
+∆R(t)
+µ = ∇iRµ(t−1) ∆µ + 1
+2Hii(µ(t−1))(∆µ)2,
+(37)
+and write, for a claim of fixed magnitude |∆µ|,
+g := |∇iRµ(t−1)| |∆µ| > 0,
+q := 1
+2Hii(µ(t−1))(∆µ)2 ≥0.
+We instantiate (Aµ
+t )c concretely via the symmetric negation model (Definition 24): the
+incorrect claim is the mirror of the correct one, inducing the mean shift −∆µ with unchanged
+magnitude |∆µ|.
+Definition 24 (Incorrect claim as symmetric negation) Let ct be a valid claim on co-
+ordinate i with centre µct, variance τ 2
+ct and credibility weight γt. We define its incorrect
+counterpart ¯ct as the mirror image of ct,
+µ¯ct := 2µ(t−1)
+i
+−µct,
+τ 2
+¯ct := τ 2
+ct,
+γ¯c
+t := γt.
+Consequently, by Equations (43)–(44),
+∆¯µi = −∆µi
+and
+∆¯σ2
+ii = ∆σ2
+ii,
+i.e. the incorrect claim induces a mean shift of the same magnitude in the opposite direction,
+but with the same variance shift.
+In the sense of Assumption 2, the correct claim moves the mean along the descent direction:
+∆R+
+µ = −g + q,
+∆R−
+µ = +g + q,
+for the correct and mirror-incorrect claim respectively. Under this model,
+Cµ
+t = −∆R+
+µ = g −q,
+C−µ
+t
+= ∆R−
+µ = g + q,
+consistent with Cµ
+t , C−µ
+t
+≥0 requiring Cµ
+t = g −q > 0. Substituting into the general
+threshold formula:
+γµ,∗
+t
+=
+C−µ
+t
+Cµ
+t + C−µ
+t
+=
+g + q
+(g −q) + (g + q) = g + q
+2g
+= 1
+2 + q
+2g = 1
+2 + Hii(µ(t−1)) |∆µ|
+4 |∇iRµ(t−1)|
+.
+(38)
+37
+
+
+Foroni, Humbert, and Lorenzi
+The threshold exceeds 1
+2 whenever q > 0, i.e. whenever Hii > 0 (always true under the
+working Assumption 7); it also requires Cµ
+t = g −q > 0, the no-overshoot condition
+|∆µ| <
+2 |∇iRµ(t−1)|
+Hii(µ(t−1)) ,
+without which even a correct claim can decrease the Mean Risk and the threshold degenerates.
+This is precisely the direction-sensitivity boundary already identified in Section 4.3; the
+condition under which ∆R(t)
+µ
+remains sensitive to claim direction. This request is always
+satisfied by the working assumption of applying the overshoot safeguard (Equation (10))
+throughout the elicitation process.
+Derivation of γ∗.
+We derive the threshold γ∗of Theorem 5, instantiating the general
+per-round condition of the proof of Theorem 5 (Appendix A.2) in closed form under the
+Gaussian constraint update.
+By the proof of Theorem 5 (Appendix A.2), the covariance between ϕγt
+ct and Rθ equals
+the change in Bayesian Risk induced by an accepted claim. Combining the Mean Risk
+expansion (9) with the variance-penalty change (7) gives
+Covπ(t−1)(ϕγt
+ct , Rθ)
+Zt
+= ∆R(t) ≈∇iRµ(t−1) ∆µ −1
+2Hii(µ(t−1))
+ ∆σ2 −(∆µ)2
+.
+(39)
+We introduce two assumptions:
+Assumption 25 (Gradient dominates curvature)
+|∇iRµ(t−1)| · |∆µ| > 1
+2Hii(µ(t−1)) · ∆σ2,
+where ∆σ2 △= σ2 (t−1)
+ii
+−σ2 (t)
+ii
+> 0. This constraint ensures that C−
+t > 0, i.e. incorrect claims
+are harmful in expectation.
+Assumption 26 (Small mean shift relative to variance reduction)
+(∆µ)2 < ∆σ2.
+We can thus prove the following property:
+Proposition 27 Under the working Assumptions6 and 7, and Assumptions 25–26, the
+first-order approximated critical threshold satisfies:
+γ∗
+t = 1
+2 −
+Hii(µ(t−1)) ∆σ2
+4 |∇iRµ(t−1)| · |∆µ|
+|
+{z
+}
+=: ηt−1 > 0
+< 1
+2.
+Proof By definition of gradient alignment (Definition 1), correct claims lead to
+∆µ · ∇iRµ(t−1) < 0.
+38
+
+
+Sequentially Verified Prior Elicitation
+Therefore the gradient term in (39) is negative.
+We now define g
+△= |∇iRµ(t−1) · ∆µ| = |∇iRµ(t−1)| · |∆µ| > 0.
+For the correct claim, Cov/Zt < 0 by Definition 4, therefore:
+Ct = −Covπ(t−1)(ϕγt
+ct , R)
+Zt
+≈g + 1
+2Hii(µ(t−1)) · ∆σ2 > 0.
+(40)
+For the incorrect claim under Definition 24 (symmetric negation) we have:
+C−
+t
+≈g −1
+2Hii(µ(t−1)) · ∆σ2 > 0,
+(41)
+where C−
+t > 0 follows from Assumption 25 (gradient dominates curvature).
+Adding (40) and (41), the curvature terms cancel:
+Ct + C−
+t
+≈2g = 2 |∇iRµ(t−1)| · |∆µ| > 0.
+(42)
+Substituting (41) and (42) into the definition of γ∗
+t given in Appendix A.2, Equation (29):
+γ∗
+t ≈g −1
+2Hii(µ(t−1)) ∆σ2
+2g
+= 1
+2 −Hii(µ(t−1)) ∆σ2
+4g
+= 1
+2 −
+Hii(µ(t−1)) ∆σ2
+4 |∇iRµ(t−1))| · |∆µ| := 1
+2 −ηt−1,
+where ηt−1 > 0.
+γ∗
+t and γµ,∗
+t
+approximation for Squared Error and Bayesian Risk
+Both critical
+thresholds are derived by approximating the risk change induced by an accepted claim via a
+local second-order expansion around the current mean µ(t): γ∗
+t is computed expanding the
+full Cox survival loss R(θ) (Equation (39)) and is dominated by the variance-penalty term,
+while γµ,∗
+t
+is computed expanding only the mean-quality term Rµ(t) along the coordinate
+updated by the claim (Equation (37)), using the gradient ∇iRµ(t) and curvature Hii(µ(t)).
+For squared error regression, both expansions are exact, since the risk is quadratic and the
+Taylor series truncates after the Hessian term with no remainder. For the Cox survival loss
+(partial and full likelihood), the risk is smooth, convex, and twice continuously differentiable,
+with bounded second derivatives on compact subsets of the parameter space Θ and feature
+space X under ∥X∥≤B and ∥θ∥≤M, so both expansions remain locally accurate and
+the overshoot term 1
+2Hii(∆µ)2 is well controlled for bounded update steps |∆µ|. In this
+regime, both thresholds are principled, computable approximations to the true critical Verifier
+accuracy: γ∗
+t can fall below 1
+2, while γµ,∗
+t
+always exceeds it.
+39
+
+
+Foroni, Humbert, and Lorenzi
+Appendix C. Gaussian prior update formula
+The prior for the parameters θ at round t is a multivariate:
+π(t)(θ) = N(θ; µ(t), Σ(t)) ∝exp
+
+−1
+2(θ −µ(t))T (Σ(t))−1(θ −µ(t))
+
+.
+We write σ(t)
+ij = [Σ(t)]ij for the (i, j) entry of the covariance matrix, and σ(t)
+i
+= Σ(t)ei for
+its i-th column, using the i-th standard basis vector ei ∈Rp. When an expert claim ct+1
+affecting coordinate i of θ is accepted at round t + 1, the corresponding Gaussian constraint
+with confidence weight γt+1 ∈(0, 1], with centre µct+1 ∈R, and scale ˜τt+1 > 0 is:
+ϕγt+1
+ct+1 (θ) = exp
+
+−(θi −µct+1)2
+2˜τ 2
+t+1
+
+,
+˜τ 2
+t+1 =
+τ 2
+ct+1
+γt+1
+.
+Using the i-th standard basis vector ei ∈Rp, we can write θi = eT
+i θ and express the constraint
+as a function of the full vector:
+ϕγt+1
+ct+1 (θ) = exp
+
+−(eT
+i θ −µct+1)2
+2˜τ 2
+t+1
+
+.
+The SVIPE update on Accept is:
+π(t+1)(θ) ∝π(t)(θ)ϕγt+1
+ct+1 (θ).
+Both π(t) and ϕγt+1
+ct+1 are exponentials of quadratics in θ. Their product is obtained by
+completing the square and is proportional to a Gaussian with updated precision and mean
+Bishop (2006); Murphy (2012):
+
+Σ(t+1)−1
+=
+
+Σ(t)−1
++
+1
+˜τ 2
+t+1
+eieT
+i ,
+(43)
+µ(t+1)
+=
+Σ(t+1)
+
+Σ(t)−1
+µ(t) + µct+1
+˜τ 2
+t+1
+ei
+
+.
+(44)
+Equations (43) and (44) can rewritten to match the univariate case. This formulation will
+be use into Sections 4.3 and 4.6.
+1
+σ2 (t+1)
+ii
+=
+1
+σ2 (t)
+ii
++
+1
+˜τ 2
+t+1
+⇒
+σ2 (t+1)
+ii
+=
+σ2 (t)
+ii
+˜τ 2
+t+1
+σ2 (t)
+ii
++ ˜τ 2
+t+1
+,
+(45)
+µ(t+1)
+i
+= ˜τ 2
+t+1 µ(t)
+i
++ σ2 (t)
+ii
+µct+1
+σ2 (t)
+ii
++ ˜τ 2
+t+1
+⇒
+∆µi := µ(t+1)
+i
+−µ(t)
+i
+= σ2 (t)
+ii
+ µct+1 −µ(t)
+i
+
+σ2 (t)
+ii
++ ˜τ 2
+t+1
+. (46)
+Appendix D. Survival analysis implementation
+We model survival using the Cox proportional hazards framework, where the hazard function
+is defined as
+h(t|x) = h0(t) · exp(θx).
+40
+
+
+Sequentially Verified Prior Elicitation
+Here, h0(t) denotes the baseline hazard, capturing the underlying risk of the event at time t
+in the absence of covariate effects. The term exp(θx) represents a multiplicative effect of the
+covariates, scaling the baseline hazard according to the covariate value.
+The aim of the SVIPE framework is to elicit information about the distributions of h0(t) and
+θ. Depending on the knowledge extracted, we can adapt the computation of the survival
+function accordingly.
+D.1 MLC dataset
+We construct patient-specific survival functions by anchoring on evidence from randomized
+controlled trials (RCTs). First, we identify an anchor trial whose population closely matches
+the target patient profile and extract the corresponding subgroup Kaplan–Meier estimate
+Sref(t), which serves as a baseline survival curve.
+We then adjust this reference curve to account for differences in patient covariates. Under
+the proportional hazards assumption, the hazard function satisfies h(t | x) = h0(t) exp(θx),
+implying that deviations from the reference profile xref induce a multiplicative shift in hazard:
+h(t | x) = href(t) · exp(θ∆x),
+where ∆x = x −xref.
+This translates into a transformation of the survival function:
+S(t | x) = Sref(t)exp(θ∆x).
+In practice, covariate-specific hazard ratios HR (and consequently θ) and Sref distribution are
+obtained from the elicitation framework (SVIPE), and combined to produce a personalized
+survival curve. This approach allows us to leverage published clinical evidence while adapting
+it to individual patient characteristics.
+Prior over the reference survival.
+We construct a prior over the reference survival func-
+tion Sref(t) starting from a Kaplan–Meier (KM) estimate. At each event time tj, conditional
+on nj individuals at risk, the number of events dj is modeled as dj ∼Binomial(nj, hj), where
+hj denotes the discrete hazard. The maximum likelihood estimator ˆhj = dj/nj is unbiased
+with variance hj(1 −hj)/nj.
+The KM estimator can be written as log ˆS(t) = P
+j:tj≤t log(1−ˆhj). Applying a delta-method
+approximation ((van der Vaart, 1998)) and exploiting independence across event times, we
+obtain:
+log ˆS(t) ≈N
+
+log S(t),
+X
+j:tj≤t
+dj
+nj(nj −dj)
+
+,
+which corresponds to Greenwood’s variance formula ((Klein and Moeschberger, 2003)).
+In practice, we reconstruct dj from the KM curve and nj (usually present in the papers) and
+define a Gaussian prior over log Sref(t). Samples from this prior are obtained by drawing
+from this Gaussian distribution.
+Prior over the HRs.
+The elicitation procedure provides estimates of HRs, which are then
+used to derive the coefficients θ of the proportional hazards model. Since HR = exp(θ∆x),
+taking the logarithm yields a linear relationship:
+θ = log(HR)
+∆x
+.
+41
+
+
+Foroni, Humbert, and Lorenzi
+To construct a principled prior over HRs while enforcing their positivity, we place a Gaussian
+prior on the log-hazard ratio. From the literature, we typically extract a point estimate of
+the HR together with its 95% confidence interval (CI). This naturally induces a Gaussian
+prior of the form:
+log(HR) ∼N(µ, σ2),
+where
+µ = log(HRmean),
+σ = log(CIupper) −log(CIlower)
+2 · 1.96
+.
+Thanks to these distributions, we are able to sample θ values.
+Two cases arise in practice.
+(i) Single-point HR: when only one hazard ratio comparing two groups is available, we
+directly obtain:
+θ = log(HR)
+∆x
+.
+(ii) Multiple HR points: when hazard ratios are available at different covariate levels, we
+estimate θ via a log-linear fit:
+θ = log(HR2) −log(HR1)
+x2 −x1
+,
+which corresponds to a finite-difference approximation of the slope. In this case, uncertainty
+is propagated from both HR estimates, yielding a Gaussian prior on θ.
+This construction enables a principled mapping from heterogeneous clinical evidence to
+coherent priors over model parameters, while explicitly accounting for uncertainty in the
+elicited quantities.
+D.2 FHS dataset
+In this case, the elicitor was not able to identify an appropriate anchoring randomized
+controlled trial (RCT). As a result, we revert to the standard formulation of the Cox
+proportional hazards model to construct the survival function. In particular, the survival
+function is expressed as:
+S(t | x) = S0(t)exp(θx),
+where S0(t) denotes the baseline survival function.
+Prior on the baseline survival.
+We construct a prior over the baseline survival function
+by leveraging parametric evidence from the literature. In particular, the study (PMID:
+23793713, (Hayes et al., 2013)) models the baseline hazard using a Gompertz distribution.
+The hazard, cumulative hazard, and survival functions are given by:
+h0(t) = exp(ϕt + λ),
+h(t | x) = exp(ϕt + λ + θx),
+H(t | x) = exp(ϕt) −1
+ϕ
+· exp(λ + θx),
+S(t | x) = exp (−H(t | x)) .
+42
+
+
+Sequentially Verified Prior Elicitation
+We place independent Gaussian priors on the Gompertz parameters ϕ and λ. Their values
+are reported in the study in terms of point estimates and standard errors, which can be
+directly mapped to normal distributions. This yields a principled and uncertainty-aware
+prior over the baseline survival function.
+D.3 Bayesian and Mean Risk
+For both the MLC and FHS datasets, the loss is the event-normalized negative partial
+loglikelihood of the Cox proportional hazards model.
+Let {(xk, Tk, δk)}N
+k=1 denote the
+covariate vectors xk ∈Rp, observed times Tk and event indicators δk ∈{0, 1}, let D =
+PN
+k=1 δk be the number of observed events, and let A(Tk) = {j : Tj ≥Tk} be the risk set at
+Tk. For a fixed parameter θ, the expected loss Rθ is
+R(θ) = −1
+D ℓ(θ) = −1
+D
+X
+k: δk=1
+
+x⊤
+k θ −log
+X
+j∈A(Tk)
+exp(x⊤
+j θ)
+
+,
+(47)
+Following Section 4, we report two quantities derived from (47). The Mean Risk Rµ(t) =
+R(µ(t)) is the loss evaluated at the prior mean. The Bayesian Risk R(π(t)) = Eθ∼π(t)[R(θ)]
+is the loss averaged over the prior, estimated by Monte Carlo as
+bR(π(t)) = 1
+S
+S
+X
+s=1
+R
+ θ(s)
+,
+θ(s) i.i.d.
+∼N
+ µ(t), Σ(t)
+.
+(48)
+Writing wj(θ) = exp(x⊤
+j θ) and ¯x(Tk; θ) = P
+j∈A(Tk) xj wj(θ)
+ P
+j∈A(Tk) wj(θ) for the risk-set
+weighted mean, the close forms of gradient and Hessian of (47) are
+∇R(θ) = −1
+D
+X
+k: δk=1
+ xk −¯x(Tk; θ)
+
+,
+(49)
+H(θ) = 1
+D
+X
+k: δk=1
+P
+j∈A(Tk) wj(θ)
+ xj −¯x(Tk; θ)
+ xj −¯x(Tk; θ)
+⊤
+P
+j∈A(Tk) wj(θ)
+.
+(50)
+Evaluated at θ = µ(t), the i-th entry of (49) and the diagonal entry Hii(µ(t)) give the
+quantities entering the Mean Risk expansion (37) and the threshold γµ,∗
+t
+(presented in
+Proposition 27).
+Appendix E. Weight Updating Rules
+To fully specify the prior distributions over the model parameters, it remains to define the
+weights γt associated with the accepted claims.
+This quantity is iteratively updated within the inner loop according to
+γ(k+1)
+t
+= Π[0,1]
+
+γ(k)
+t
++ ξt,k
+
+,
+as introduced in Section 3.2, where Π[0,1] denotes projection onto the interval [0, 1].
+43
+
+
+Foroni, Humbert, and Lorenzi
+Uninformative baseline.
+Every claim begins from the same uninformative baseline,
+γ(0)
+t
+= γbase,
+where γbase < γmin, so no claim is accepted without further evidence. The inner loop must
+accumulate sufficient positive increments to lift γ(k)
+t
+above γmin before an Accept verdict
+can be issued.
+Increment ξt,k.
+The increment is based on the type of evidence supporting the claim. We
+assign a credibility score α that reflects the epistemic reliability of the source, as specified in
+Table S1. This score is further adjusted by a correction factor Ccorrection, which accounts
+for the degree of approximation involved in the claim. Finally, ξt,k is set to be inversely
+proportional to the number of iterations K, preventing the cumulative contribution from
+rapidly saturating to 1 without sufficient certainty.
+The increment thus becomes:
+ξt,k = α + Ccorrection
+k + 2
+.
+Table S1: Source types and corresponding α value.
+Source type
+α
+Systematic meta-analysis
+1.00
+Randomized controlled trial
+0.85
+Prospective cohort study
+0.65
+Cross-sectional / retrospective
+0.45
+Mechanistic / theoretical argument
+0.35
+Expert opinion (no primary source)
+0.20
+Anecdotal / case report
+0.05
+The denominator k + 2 is a design choice with two motivations.
+First, since the inner loop starts at k = 0, the first increment is at most (α −Ccorrection)/2 ≤
+1/2, so no single source, not even a systematic meta-analysis, can saturate the confidence
+score on its own.
+Lastly, the steps 1/(k + 2) are not summable, PK
+k=0 1/(k + 2) →∞, so the step sizes alone
+never prevent acceptance: any sufficiently long sequence of supporting sources lifts γ(k)
+t
+above
+γmin, while each additional source contributes less than the previous one. Since later sources
+contribute less and less, so a long sequence of weak sources cannot easily push γt to saturation.
+We can identify the following rules for the Ccorrection value:
+• Unverifiable claim. If the claim cannot be located in the source, the Ccorrection value
+is collapsed to α. The idea is that non verifiable claim should not enter into the prior.
+• Derived claim. If the claim must be derived rather than read directly (e.g. by
+aggregating hazard ratios): Ccorrection = −0.05.
+44
+
+
+Sequentially Verified Prior Elicitation
+• Approximate or mismatched claim. If the derivation requires additional approx-
+imations (e.g. mapping a dichotomic variable into continuous one, by assigning a
+representative value to each group), or the claim does not exactly match the target
+quantity (e.g. progression-free rather than overall survival): Ccorrection = −0.10.
+• Explicitly supported claim. If the claim is directly and explicitly stated in the
+source: Ccorrection = +0.10.
+The inner loop terminates at kstop or when γ(k)
+t
+> γmin as defined in Section 3.2. The final
+score γ(final)
+t
+determines the verdict and, upon acceptance, weights the prior update (cf.
+Equation (1)).
+Appendix F. Example of Inner Loop
+In this section, we illustrate the behavior of the inner loop on the MLC dataset for the
+covariate ECOG. We set the thresholds γmin = 0.5, γbase = 0.1, and the maximum number
+of iterations to kmax = 10.
+Initial claim.
+The Verifier agent receives a claim from PMID: 27718847 (Reck et al., 2016)
+summarized into the Table S2.
+Table S2: Hazard ratios for progression free survival for different ECOG staus scores.
+ECOG
+HR (95% CI)
+0
+0.45 (0.26–0.77)
+1
+0.51 (0.35–0.73)
+Initialization of the first weight.
+The Verifier agent initiates the verification process by
+computing the initial increment ξt,0.
+The supporting evidence is drawn from a randomized controlled trial, yielding α = 0.85.
+However, the extracted knowledge pertains to progression-free survival rather than overall
+survival, which introduces a mismatch with the target quantity. Accordingly, a correction
+term Ccorrection = −0.1 is applied.
+The resulting initial weight is:
+γ(0)
+t
+= γbase + ξt,0 = 0.1 + 0.85 −0.1
+2
+= 0.475.
+Since γ(0)
+t
+< γmin and k = 0 < kmax, the claim is neither rejected nor accepted. Therefore,
+the inner loop is activated for further refinement.
+Inner loop.
+A new claim is proposed by the Expert agent based on PMID: 36725084
+(Ready et al., 2023), summarized in Table S3.
+Since hazard ratios (HRs) are not directly reported, they are approximated from the median
+survival times assuming an exponential survival model:
+S(tmedian) = 0.5 = exp(−HR · tmedian)
+⇒
+HR = −ln(0.5)
+tmedian
+.
+(51)
+45
+
+
+Foroni, Humbert, and Lorenzi
+Table S3: Overall survival (OS) by ECOG performance status.
+ECOG
+Median OS (months, 95% CI)
+0–1
+16.8 (14.6–22.4)
+2
+9.0 (5.5–12.9)
+The following step consists in updating the confidence weight associated with the claim. In
+this case, we have α = 0.85 and Ccorrection = −0.1.
+γ(1)
+t
+= γ(0)
+t
++ ξt,1 = 0.475 + 0.85 −0.1
+3
+= 0.725.
+Since γ(1)
+t
+≥γmin, the acceptance threshold is reached and the inner loop terminates.
+The last step consists in updating the claim.
+Since hazard ratios (HRs) are not directly reported, they are approximated following the
+Equation (51). The HRs from the two sources refer to different covariate contrasts, so before
+merging them we rescale both to a common contrast, the per-unit log-hazard θ = log(HR)/∆x.
+The hazard ratio of ECOG 2 relative to ECOG 0–1 is then the inverse ratio of the medians,
+HR = HRECOG2
+HRECOG0–1
+= tmedian, 0–1
+tmedian, 2
+= 16.8
+9.0 = 1.87,
+log HR = 0.624.
+Each log-rate inherits the standard error of the log-median:
+σECOG0–1 = log(22.4/14.6)
+2 · 1.96
+= 0.109,
+σECOG2 = log(12.9/5.5)
+2 · 1.96
+= 0.217.
+Treating the two cohorts as independent, SE(log HR) =
+q
+σ2
+ECOG0–1 + σ2
+ECOG2 = 0.243,
+which gives
+HR = 1.87,
+95% CI = exp
+ 0.624 ± 1.96 · 0.243
+
+= (1.16, 3.01).
+Representing the ECOG 0–1 group by x = 0.5, the contrast corresponds to ∆x = 1.5, so the
+per-unit log-hazard is θ = 0.624/1.5 = 0.416 with standard error 0.243/1.5 = 0.162.
+The claim update combines the two claims on the per-unit log-hazard scale through the univari-
+ate Gaussian update (Equations (45) and (46)). The initial claim gives θ1 = log(0.51/0.45) =
+0.125 with variance 0.2772 + 0.1882 = 0.112; the refined claim gives θ2 = 0.416 with variance
+0.1622 = 0.026. Hence
+τ 2
+c(1)
+t
+= 0.112 · 0.026
+0.112 + 0.026 = 0.0213,
+µc(1)
+t
+= 0.125 +
+0.112
+0.112 + 0.026 (0.416 −0.125) = 0.361,
+so the merged claim has mean 0.361 and standard error 0.146, i.e. an HR of 1.43 (1.08, 1.91)
+per ECOG unit.
+46
+
+
+Sequentially Verified Prior Elicitation
+Upon acceptance, the merged claim enters the prior with weight γ(1)
+t
+= 0.725, i.e. ˜τ 2
+t =
+0.0213/0.725 = 0.0294. Starting from the uninformative prior N(0, 1),
+σ(t+1)
+ii
+= 1 · 0.0294
+1 + 0.0294 = 0.0285,
+∆µi =
+1
+1 + 0.0294 (0.361 −0) = 0.350,
+giving the elicited prior θECOG ∼N(0.350, 0.1692), i.e. an HR of 1.42 (1.02, 1.98) per ECOG
+unit.
+47
+
+
+Foroni, Humbert, and Lorenzi
+References
+Oriol Abril-Pla et al. PyMC: A modern and comprehensive probabilistic programming
+framework in Python. PeerJ Computer Science, 9(e1516), 2023. doi: 10.7717/peerj-cs.1516.
+P. K. Andersen and R. D. Gill. Cox’s regression model for counting processes: A large sample
+study. The Annals of Statistics, 10(4):1100–1120, 1982.
+Anthropic. Claude Sonnet (v.4.6), May 5 2026. URL https://claude.ai. [Large language
+model].
+Yuntao Bai et al.
+Constitutional AI: Harmlessness from AI feedback.
+arXiv preprint
+arXiv:2212.08073, 2022.
+Christopher M Bishop. Pattern recognition and machine learning. Springer, 2006.
+Alexander Capstick, Raghu G. Krishnan, and Payam Barnaghi. AutoElicit: Using large
+language models for expert prior elicitation in predictive modelling.
+arXiv preprint
+arXiv:2411.17284, 2024.
+Kathryn Chaloner and Isabella Verdinelli. Bayesian experimental design: A review. Statistical
+Science, 10(3):273–304, 1995.
+Roger M. Cooke. Experts in Uncertainty: Opinion and Subjective Probability in Science.
+Oxford University Press, 1991.
+John Paul Gosling. Shelf: the sheffield elicitation framework. In Elicitation: The science
+and art of structuring judgement, pages 61–93. Springer, 2017.
+Peter D. Grünwald. The safe Bayesian: Learning the learning rate via the mixability gap. In
+Algorithmic Learning Theory (ALT), pages 169–183. Springer, 2012.
+A. J. Hayes, J. Leal, A. M. Gray, R. R. Holman, and P. M. Clarke. UKPDS outcomes model
+2: A new version of a model to simulate lifetime health outcomes of patients with type 2
+diabetes mellitus using data from the 30 year United Kingdom prospective diabetes study:
+UKPDS 82. Diabetologia, 56(9):1925–1933, 2013. doi: 10.1007/s00125-013-2940-y. PMID:
+23793713.
+Geoffrey E. Hinton. Training products of experts by minimizing contrastive divergence.
+Neural Computation, 14(8):1771–1800, 2002.
+Roger A. Horn and Charles R. Johnson. Matrix Analysis. Cambridge University Press, 1985.
+Neil Houlsby, Ferenc Huszár, Zoubin Ghahramani, and Máté Lengyel. Bayesian active
+learning for classification and preference learning. arXiv preprint arXiv:1112.5745, 2011.
+Ziwei Ji et al. Survey of hallucination in natural language generation. ACM Computing
+Surveys, 55(12):1–38, 2023.
+Joseph B. Kadane and Lara J. Wolfson. Experiences in elicitation. The Statistician, 47(1):
+3–19, 1998.
+48
+
+
+Sequentially Verified Prior Elicitation
+John P. Klein and Melvin L. Moeschberger. Survival Analysis: Techniques for Censored and
+Truncated Data. Springer, 2 edition, 2003. doi: 10.1007/b97377.
+Timo Kötzing and Martin S. Krejca. First-hitting times under drift. Theoretical Computer
+Science, 796:51–69, 2019.
+Patrick Lewis et al. Retrieval-augmented generation for knowledge-intensive NLP tasks. In
+Advances in Neural Information Processing Systems, volume 33, pages 9459–9474, 2020.
+D. V. Lindley. On a measure of the information provided by an experiment. The Annals of
+Mathematical Statistics, 27(4):986–1005, 1956.
+Petrus Mikkola et al. Prior knowledge elicitation: The past, present, and future. Bayesian
+Analysis, 19(4):1129–1161, 2024.
+Jeffrey W. Miller and David B. Dunson. Robust Bayesian inference via coarsening. Journal
+of the American Statistical Association, 114(527):1113–1125, 2019.
+Kevin P Murphy. Machine learning: a probabilistic perspective. MIT Press, 2012.
+Anthony O’Hagan et al. Uncertain Judgements: Eliciting Experts’ Probabilities. Wiley, 2006.
+OpenAI.
+GPT-5.5,
+April
+23
+2026.
+URL
+https://openai.com/index/
+introducing-gpt-5-5/. [Large language model].
+German I. Parisi, Ronald Kemker, Jose L. Part, Christopher Kanan, and Stefan Wermter.
+Continual lifelong learning with neural networks: A review. Neural Networks, 113:54–71,
+2019.
+PyMC Developers. PyMC v5.25.1, 2025. URL https://doi.org/10.5281/zenodo.4603970.
+Version 5.25.1.
+Neal E. Ready, Clarisse Audigier-Valette, Jonathan W. Goldman, Enriqueta Felip, Tudor-
+Eliade Ciuleanu, María Rosario García Campelo, Kevin Jao, Fabrice Barlesi, Stéphanie
+Bordenave, Erika Rijavec, Laszlo Urban, Jean-Sébastien Aucoin, Cristina Zannori, Karim
+Vermaelen, Osvaldo Arén Frontera, Alessandra Curioni Fontecedro, Amparo Sánchez-
+Gastaldo, Oscar Juan-Vidal, Helena Linardou, Elena Poddubskaya, David R. Spigel,
+Samreen Ahmed, Michele Maio, Sunney Li, Han Chang, Joseph Fiore, Angelic Acevedo,
+and Luis Paz-Ares. First-line nivolumab plus ipilimumab for metastatic non-small cell
+lung cancer, including patients with ECOG performance status 2 and other special
+populations: CheckMate 817. Journal for ImmunoTherapy of Cancer, 11(2), 2023. doi:
+10.1136/jitc-2022-006127. PMID: 36725084.
+Martin Reck et al. Pembrolizumab versus chemotherapy for PD-L1-positive non-small-cell
+lung cancer. New England Journal of Medicine, 375:1823–1833, 2016.
+Marta Soares, Abigail Colson, Laura Bojke, Salah Ghabri, Osvaldo Ulises Garay, Jenna K
+Felli, Karen Lee, Elizabeth Molsen-David, Oswaldo Morales-Napoles, Victoria A Shaffer,
+et al. Recommendations on the use of structured expert elicitation protocols for healthcare
+decision making: a good practices report of an ispor task force. Value in Health, 27(11):
+1469–1478, 2024.
+49
+
+
+Foroni, Humbert, and Lorenzi
+David J. Spiegelhalter, Keith R. Abrams, and Jonathan P. Myles. Bayesian Approaches to
+Clinical Trials and Health-Care Evaluation. Wiley, 2004.
+Connie W Tsao and Ramachandran S Vasan. Cohort profile: The framingham heart study
+(fhs): overview of milestones in cardiovascular epidemiology. International journal of
+epidemiology, 44(6):1800–1813, 2015.
+A. W. van der Vaart.
+Asymptotic Statistics.
+Cambridge University Press, 1998.
+doi:
+10.1017/CBO9780511802256.
+Xuezhi Wang et al. Self-consistency improves chain of thought reasoning in language models.
+In International Conference on Learning Representations, 2023.
+50

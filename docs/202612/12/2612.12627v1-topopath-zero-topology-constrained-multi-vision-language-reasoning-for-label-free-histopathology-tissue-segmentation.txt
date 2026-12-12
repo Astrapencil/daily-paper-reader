@@ -1,0 +1,509 @@
+Title: TopoPath-Zero: Topology-Constrained Multi-Vision-Language Reasoning for Label-Free Histopathology Tissue Segmentation
+
+URL Source: https://arxiv.org/pdf/2612.12627v1
+
+Published Time: Fri, 11 Dec 2026 17:30:01 GMT
+
+Number of Pages: 9
+
+Markdown Content:
+# TopoPath-Zero: Topology-Constrained Multi-Vision-Language Reasoning for Label-Free Histopathology Tissue Segmentation 
+
+Guodong Pan 1,3 , Hualong Zhang 1,3 , Zihan Huan 1,3 , Siyang Feng 1,3 , Yang Zheng 4, Rushi Lan 1,2 ∗,Xipeng Pan 1,3  
+
+> 1
+
+Guangxi Key Laboratory of Image and Graphic Intelligent Processing, Guilin University of Electronic Technology, Guilin 541004, China  
+
+> 2
+
+International Joint Research Laboratory of Spatio-temporal Information and Intelligent Location Services, Guilin University of Electronic Technology, Guilin 541004, China  
+
+> 3
+
+School of Computer Science and Information Security, Guilin University of Electronic Technology, Guilin 541004, China  
+
+> 4
+
+Institute of Automation, Chinese Academy of Sciences, Beijing 100190, China rslan@guet.edu.cn 
+
+Abstract 
+
+Zero-shot histopathology tissue segmentation reduces depen-dence on costly pixel-level annotations, making it valuable for scalable computational pathology. However, existing VLM-based methods struggle with morphological and staining vari-ations, often producing fragmented masks, confusing simi-lar tissues, and missing tumor-associated stroma. To address these challenges, we propose TopoPath-Zero, a training-free multi-VLM reasoning framework for label-free histopathol-ogy tissue segmentation. Specifically, Multi-VLM Seman-tic Arbitration integrates complementary zero-shot predic-tions from pathology VLMs through fixed class-aware rout-ing, reducing model-specific semantic bias without target su-pervision. To restore morphologically plausible tissue struc-tures, Stain-Topology Refinement combines H&E stain cues, image-adaptive class prototypes, and multi-scale superpix-els to conservatively correct locally inconsistent regions. Finally, Source-Aware Dual-DINO Rescue exploits frozen DINO feature spaces to recover missed stromal regions using source-dependent conversion rules and pathology plausibil-ity gates, followed by class-aware topology cleanup. Experi-ments on LUAD-HistoSeg and GCSS-WSSS demonstrate that TopoPath-Zero outperforms existing zero-shot segmentation methods. 
+
+Introduction 
+
+Histopathological tissue segmentation delineates tumor ep-ithelium, necrosis, lymphoid tissue, and tumor-associated stroma for quantitative analysis of the tumor microenvi-ronment. However, obtaining dense masks requires pathol-ogists to trace irregular tissue boundaries under substan-tial variations in morphology, staining, and scanner re-sponse. Although pathology foundation models and self-supervised pretraining have improved representation trans-ferability (Wang et al. 2023a; Chen et al. 2024; Lu et al. 2024), reliable dense prediction without target annotations remains challenging. Existing label-efficient paradigms re-duce but do not eliminate supervision. As summarized in Fig. 1, semi-supervised methods retain a subset of dense masks (Chen et al. 2021; Yang et al. 2023), weakly super-vised methods rely on coarse annotations (Han et al. 2022; 
+
+> ∗
+
+Corresponding author. Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. (b) Weakly Supervised Semantic Segmentation    
+
+> Images With Weak Annotations
+> Model
+> Train
+> (a) Semi-Supervised Semantic Segmentation
+> Few Labeled Images
+> Train
+> Many Unlabeled Images
+> TE
+> NEC
+> LYM
+> (c) Zero-shot Semantic Segmentation
+> Train
+> Images With Seen-Class Annotations
+> TE
+> LYM
+> (d) TopoPath-Zero(Ours)
+> Unlabeled Images Text Prompts
+> Model
+> Model
+> Model
+> ＋
+> Only-Inference
+> Tumor epithelium …
+> Necrosis …
+> Lymphocyte …
+> Stroma …
+> Prediction Test Images
+> Test Images Prediction
+> Test Images Prediction
+> TE
+> LYM
+> NEC
+> TAS
+> Prediction Test Images
+
+Figure 1: Comparison of label-efficient tissue segmentation paradigms. (a) Semi-supervised segmentation trains on few pixel-wise annotated and many unlabeled images. (b) Weakly supervised segmentation uses coarse rather than dense pixel-level annotations. (c) Conventional zero-shot segmentation learns from seen-class pixel annotations and class semantics to transfer to unseen classes. (d) TopoPath-Zero combines un-labeled H&E images and tissue text prompts for training-free inference without target annotations or task-specific training. Feng et al. 2025; Li et al. 2026), and conventional zero-shot segmentation learns dense localization from seen-class masks before transfer (Zhou et al. 2023; Tang et al. 2025). In contrast, our setting permits no target annotations, task-specific training, or test-time optimization. Vision–language models (VLMs) provide a potential route toward this strict setting. CLIP supports language-guided visual transfer (Radford et al. 2021), and open-vocabulary methods convert image–text similarity into dense predictions (Rao et al. 2022; Ding et al. 2022; Zhou et al. 2023; Cho et al. 2024; Qin et al. 2023; Wang et al. 2024). Nevertheless, most existing methods still learn from seen-class masks, while su-arXiv:2612.12627v1 [cs.CV] 8 Dec 2026 pervised predictors (Xie et al. 2021; Cheng et al. 2022) and SAM (Kirillov et al. 2023) also derive their spatial priors from mask supervision. Pathology-specific models such as CONCH and CPLIP narrow the image–text domain gap (Lu et al. 2024; Javed et al. 2024), but their frozen similarity maps remain fragmented and spatially imprecise. Moreover, intra-class morphological variation and cross-class similar-ity in H&E images cause different VLMs to produce com-plementary yet conflicting errors. Self-supervised ViTs pro-vide label-free appearance consistency (Caron et al. 2021; He et al. 2022; Zhou et al. 2021; Oquab et al. 2024), but visual similarity alone may also propagate incorrect seman-tic labels. Label-free segmentation must therefore integrate language semantics, stain morphology, and self-supervised structure without allowing uncertain evidence to overwrite reliable predictions. Accordingly, we propose TopoPath-Zero, a training-free framework that integrates fixed class-aware multi-VLM ar-bitration, H&E stain-topology refinement, and VLM-guided TAS growth. Complementary Dual-DINO and source-aware DINOv3 rescue (Siméoni et al. 2026) recover missed stroma under pathology plausibility constraints, followed by class-aware topology cleanup. The main contributions are summarized as follows: 
+
+• To the best of our knowledge, we are the first to formu-late zero-shot histopathology tissue segmentation without target annotations or task-specific training as label-free multi-source reasoning. 
+
+• We propose interpretable Multi-VLM Semantic Arbi-tration, stain-topology refinement, coarse-to-fine TAS growth, and complementary Dual-DINO/DINOv3 rescue without learned fusion. 
+
+• Experiments on LUAD-HistoSeg and GCSS-WSSS demonstrate that our method outperforms state-of-the-art zero-shot segmentation methods, while producing more accurate and coherent tissue masks. 
+
+Related Work 
+
+Zero-Shot and Open-Vocabulary Semantic Segmentation 
+
+CLIP establishes language-guided transfer to unseen visual concepts (Radford et al. 2021). LSeg extends this alignment to pixel representations, while DenseCLIP introduces pixel– text matching and contextual prompting (Li et al. 2022; Rao et al. 2022). Building on CLIP, ZegCLIP, CAT-Seg, Mask-Adapted CLIP, SAN, and DeOP improve unseen-category segmentation through adaptation, cost aggregation, or train-able mask modules (Zhou et al. 2023; Cho et al. 2024; Liang et al. 2023; Xu et al. 2023; Han et al. 2023). Region-centric methods instead decouple grouping and classifica-tion, unify segmentation tasks, or learn universal segment embeddings (Ding et al. 2022; Qin et al. 2023; Wang et al. 2024). In medical segmentation, AcZeroTS further improves text–mask consistency through multimodal alignment (Tang et al. 2025). Despite these advances, most methods train dense com-ponents on labeled seen categories. Mask-Adapted CLIP and USE use mined or curated segment–text pairs, whereas SegGPT relies on heterogeneous mask supervision and in-context mask examples (Wang et al. 2023b). In pathol-ogy, AcZeroTS reduces annotation by active selection but still trains on selected seen-class masks (Tang et al. 2025); ZSPMLG learns local-to-global experts from seen categories for text-guided transfer (Ye et al. 2026). Thus, these methods support open-vocabulary inference but not our “strict zero-shot” setting: no target annotations, task-specific segmen-tation training, or test-time optimization, with all encoders frozen (Fig. 1). 
+
+Pathology Foundation Models and Training-Free Refinement 
+
+Pathology foundation models provide domain-specific se-mantic and structural priors. CONCH and CPLIP learn vision–language alignment from pathology image–text data (Lu et al. 2024; Javed et al. 2024), whereas UNI and RetCCL acquire transferable representations through large-scale self-supervision (Wang et al. 2023a; Chen et al. 2024). DINO, MAE, and iBOT similarly learn transferable patch features (Caron et al. 2021; He et al. 2022; Zhou et al. 2021). For WSI question answering, HistoSelect retrieves relevant tissue re-gions coarse-to-fine (Huang et al. 2026), while DINOv2 pro-vides robust appearance features (Oquab et al. 2024). Never-theless, frozen VLM affinities remain fragmented and class-biased, and visual similarity alone cannot reliably distinguish tumor, lymphoid tissue, necrosis, and stroma. TopoPath-Zero addresses these limitations by treating VLM semantics, H&E morphology, superpixel topology, and self-supervised structure as complementary evidence. Fixed class-aware arbitration and conservative rescue gates repair fragmented boundaries and recover missed stroma without adapter tuning, pseudo-label training, or test-time optimiza-tion. 
+
+Method 
+
+Overview 
+
+As shown in Fig. 2, given an H&E image I and tissue set C,TopoPath-Zero predicts Y ∈ { 0, . . . , |C|} H×W , where 0 de-notes background. Six frozen pathology VLM configurations and two derived masks form eight candidates. Fixed arbitra-tion, stain-topology refinement, TAS growth, two frozen-DINO rescues, and topology cleanup successively update the mask while copying unmatched labels forward. No stage uses target labels, parameter updates, adapters, or test-time optimization. The pipeline is conservative: VLMs determine tissue iden-tity, stain and superpixel cues correct local inconsistencies, and self-supervised features recover stroma. Each stage up-dates eligible pixels and copies all others forward, preventing morphology from overriding unsupported semantics. Mod-ules exchange only masks, image statistics, and cosine pref-erence maps, so each change can be traced to a semantic nomination and local plausibility test. Image       
+
+> Text Prompts
+> TE NEC TAS
+> Negative
+> Multi-scale Crops
+> 32 48
+> 64 80 112
+> 14 ×14
+> Grid
+> Crop Embeddings
+> Positive Text Prototypes
+> Cosine
+> Similarity
+> Initial Text Scores
+> Strict Hybrid Prototype Construction
+> Pseudo-class + Margin
+> Full Prototype
+> All pseudo-class crops
+> Robust Prototype
+> High-margin crop core
+> Negative Text Prototypes
+> Multi-scale Score Aggregation
+> Full
+> Robust
+> Text-only Text-only Logits
+> Whole-image Embedding
+> Global Presence Gating
+> Active Class Vector
+> Gate
+> Text-only
+> Logits
+> Argmax over
+> Active Classes
+> Retain
+> TAS Pixels
+
+Selection 
+
+> PathGen Hybrid Tissue Mask
+> PathGen-CLIP-L Mask
+> Image
+
+Eight Candidate Masks for Stage 2 
+
+Fixed VLM 
+
+Arbitration         
+
+> Multi-VLM →TAS
+> PLIP →TE
+> LYM →TE/NEC
+> NEC →TE/TAS
+> Class-wise Fixed Routing
+> H
+> E
+> Density
+> Saturation
+> Texture
+> Fused Mask
+
+Clean Bright-BG 
+
+Prior 
+
+> Image
+> BG Replacement
+
+H&E Stain –Topology 
+
+Refinement  
+
+> SLIC Superpixels
+> TE NEC
+> TAS LYM
+
+Stain-refined 
+
+VLM-guided TAS Region Growth 
+
+TAS Proposal  Image 
+
+> TAS Region Growth
+
+Refined Mask 
+
+Stage 1 Frozen Multi-VLM Zero-shot Evidence Generation 
+
+Stage 2 Pathology-aware Multi-VLM Refinement 
+
+> PathGen-CLIP-L
+> PathGen-CLIP-L
+> PathGen-CLIP-L
+> PathGen Hybrid
+> Tissue Mask
+
+Text Encoder 
+
+Image Encoder 
+
+Image Encoder      
+
+> Image
+> Token Token
+> Score Score
+> Weighted
+> Fusion
+> TE →TAS
+> Rescue
+> Token
+> TE NEC TAS LYM
+> Global-rescued Mask
+> Global-rescued Mask
+
+Final Mask 
+
+TE /LYM/NEC 
+
+→TAS 
+
+> LYM
+> Refined
+> Mask
+
+TAS-Protected Hole Filling Class Seeds BG 
+
+> Extraction
+
+SLIC  Boundary 
+
+Recovery 
+
+Gating 
+
+> Eosin / Density
+
+Stage 3 Frozen DINO Rescue & Topology Cleanup   
+
+> DINOv2 DINOv3 DINOv3
+> Near-TAS Region
+> BG-replaced Mask
+
+Figure 2: TopoPath-Zero overview. Six frozen pathology VLM configurations produce six masks, while SLIC refinement and a BiomedCLIP–QuiltNet ensemble provide two derived masks. The resulting evidence undergoes class-aware arbitration, stain-topology refinement, TAS growth, Dual-DINO rescue, and topology cleanup. All stages run without target annotations or parameter updates. 
+
+Frozen Multi-VLM Semantic Evidence 
+
+Multi-scale semantic fields. For a frozen VLM Ml, the affinity between crop xsi at scale s and class prompt qc is 
+
+asi,l,c = cos  Norm( ElI (xsi )) , Norm( ElT (qc))  . (1) Placing the crop scores on the sampling grid gives Asl,c , from which the dense multi-scale field is obtained as 
+
+Al,c (u) = 1
+
+|S| 
+
+X
+
+s∈S 
+
+Up  Asl,c 
+
+ (u), (2) where Up is bilinear interpolation. All configurations share a 14 × 14 grid and S = {32 , 48 , 64 , 80 , 112 }, making their fields directly comparable without learned projection. Small crops preserve narrow tissue boundaries, whereas larger crops provide context for distinguishing morphologically similar compartments. Averaging the aligned fields retains both cues and avoids choosing a dataset-specific operating scale. 
+
+Strict hybrid anchor. PathGen-CLIP-L serves as the an-chor. At scale s, its text scores assign each crop i to a pseudo-class ˆcsi with top-two margin msi . For each class c,let Isc = {i | ˆcsi = c}. We construct a full prototype from all assigned crops and, when |I sc | ≥ 4, a robust prototype from the max(4 , ⌈|I sc |/2⌉) highest-margin crops: 
+
+pf,s c = Norm 
+
+ X
+
+i∈I sc
+
+vsi
+
+ , pr,s c = Norm 
+
+ X
+
+i∈I r,s c
+
+msi vsi
+
+ .
+
+(3) The hybrid crop score averages text and visual-prototype evidence: 
+
+F q,s i,c = 12
+
+asi,c + cos( vsi , p q,s c ) , q ∈ { f, r }. (4) Classes without assigned crops retain their text prototypes; small sets use the full branch’s mean. Robust fields serve TE/TAS and full fields serve the more heterogeneous NEC/-LYM. A whole-image branch marks class c as active when 
+
+cos( g, t +
+
+c ) − cos( g, t −
+
+c ) ≥ 0; inactive classes are excluded only from the text-only logits. Let Y f , Y r , and Y pres denote the full, robust, and presence-gated predictions, respectively. The resulting anchor is 
+
+Ybase (u) = 
+
+
+
+TAS , Y pres (u) = TAS ,Y r (u), Y r (u) ∈ { TE , TAS },Y f (u), otherwise .
+
+(5) Thus, presence gating changes only TAS, while robust and full prototypes trade confidence against intra-class coverage. The eight-mask pool comprises the PathGen anchor; BiomedCLIP, PathCLIP, PLIP, and QuiltNet predictions; SLIC-refined PathGen-CLIP-L (Achanta et al. 2012); an equal-probability BiomedCLIP–QuiltNet ensemble; and PathGen-CLIP-B. The pool therefore contains six frozen VLM configurations and two derived masks, rather than eight independent VLMs. 
+
+Fixed Multi-VLM Semantic Arbitration 
+
+Starting from the PathGen anchor, the fixed operator Yfuse =
+
+R(Ycand ) applies the eight ordered class-specific rules below once, without learned weights or target-task calibration. For GCSS-WSSS, we retain the same ordered routing structure but instantiate it in the native GCSS-WSSS tax-onomy. The semantic correspondence used to transfer the routing structure is ϕ(TE) = TUM , ϕ(LYM) =LS , ϕ(TAS) = DS , ϕ(NEC) = NEC .Let Y (0) G = Y Gbase denote the initial GCSS-WSSS predic-tion. The corresponding routing update is 
+
+Y (k)G (u) = 
+
+(cdst G,k , u ∈ ΩG,k ,Y (k−1) G (u), otherwise , YG,fuse = Y (8) G ,
+
+(6) where the destination classes are  cdst G,1, . . . , c dst G,8
+
+ =(DS , DS , TUM , DS , TUM , TUM , NEC , DS) .Specifically, the GCSS-WSSS routing sets are 
+
+ΩG,1 = {u | Y GBiomed (u) = DS },
+
+ΩG,2 = {u | Y GPathCLIP (u) = DS },
+
+ΩG,3 = {u | Y GPLIP (u) = TUM },
+
+ΩG,4 = {u | Y GSLIC -PGL (u) = DS },
+
+ΩG,5 = {u | Y (4) G (u) = LS , Y GQuilt (u) = TUM },
+
+ΩG,6 = {u | Y (5) G (u) = NEC , Y GBQ (u) = TUM },
+
+ΩG,7 = {u | Y (6) G (u) = LS , Y GPGB (u) = NEC },
+
+ΩG,8 = {u | Y (7) G (u) = NEC , Y GPLIP (u) = DS }. (7) The GCSS-WSSS-specific SM class has no direct coun-terpart in the LUAD taxonomy and is therefore han-dled separately by expert majority consensus. Let E de-note the set of expert predictions and define VSM (u) = P 
+
+> e∈E
+
+IY G 
+
+> e
+
+(u) = SM .The final GCSS-WSSS prediction is 
+
+YGCSS −WSSS (u) = 
+
+
+
+SM , VSM (u) > |E| 
+
+2 ,YG,fuse (u), otherwise .
+
+(8) Therefore, TUM, LS, DS, and NEC follow the transferred ordered-routing rules, whereas SM is assigned only when it receives a strict majority of the expert predictions. Ties and non-majority cases retain the ordered-routing result. 
+
+Bright-background replacement. Because the VLMs predict only tissue classes, bright background is extracted from grayscale intensity G as B = RemoveSmall  1[G > τg ]; τa
+
+.Pixels in B become background; other background pre-dictions take the nearest tissue label. We use τg = 200 and remove bright components below 50 pixels. 
+
+Stain-Topology Refinement and TAS Growth 
+
+Stain-topology correction. The descriptor h(u) =[H(u), E (u), D (u), S (u), T (u)] contains hematoxylin, eosin, nuclear density, saturation, and texture. Channels use image-wise robust normalization, with density derived from Otsu-thresholded hematoxylin. Median prototypes μc use eroded class cores and require 32 pixels. For each SLIC region Gj , the morphological distance to class c is 
+
+dj,c = 15
+
+med u∈Gj h(u) − μc
+
+σ
+
+> 22
+
+, (9) where σ lower-bounds the image-wise median absolute de-viation by 0.08 . Only superpixels below 98% class purity are tested against valid classes in a 9 × 9 neighborhood. Replacement requires the stain-density gate Πc and margin 
+
+η = 0 .35 :
+
+c∗ = arg min 
+
+> c∈N j
+
+dj,c ,dj,c ∗ + 0 .35 < d j,c cur ,
+
+Πc∗ (Gj ) = 1 .
+
+(10) Pure regions and invalid prototypes remain unchanged; mor-phology therefore corrects only locally implausible mixed regions. All normalization statistics and class prototypes are computed within the current image. Consequently, the cor-rection adapts to slide-specific stain intensity without im-porting target-set statistics or comparing a test image with other cases. 
+
+VLM-guided TAS growth. To recover TAS regions ab-sorbed by TE, the raw PathGen-CLIP-L TAS prediction pro-vides an independent proposal: 
+
+Ωnom = {u | Ystain (u) = TE , Y PGL (u) = TAS }. (11) Nominations within an 11 ×11 TAS dilation are inserted first. We then augment h with orientation coherence and process coarse-to-fine SLIC partitions. A neighboring TE-dominated region Gsj is converted only if 
+
+dsj, TAS + ηsj < d sj, TE , Πs
+
+> TAS
+
+(Gsj ) = 1 . (12) Only TE → TAS is allowed. Supported/unsupported margins are 0.08 /0.22 coarsely and −0.03 /0.12 finely. Eosin, den-sity, and fine-scale coherence gates prevent unconstrained expansion; the negative margin applies only to proposal-supported boundaries. Restricting nominations to TE pixels makes TAS recovery directional: the VLM identifies candi-date omissions, whereas multiscale morphology determines their admissible extent across coarse and fine partitions. Pro-posal support relaxes only boundary margins and never by-passes stain, density, or coherence gates, so uncertain seman-tic evidence cannot directly overwrite other tissue classes. LUAD-HistoSeg GCSS-WSSS Method mIoU mDice fg-mIoU PA mIoU mDice fg-mIoU PA OpenCLIP ViT-B/16 (Cherti et al. 2023) 28.90 40.54 20.59 47.28 15.11 24.19 15.95 33.30 BiomedCLIP (Zhang et al. 2023) 41.88 57.36 36.82 59.17 21.11 33.39 23.16 38.04 PLIP (Huang et al. 2023) 31.08 45.42 23.32 42.51 15.46 25.96 16.38 27.83 QuiltNet (Ikezogwo et al. 2023) 40.11 53.74 34.60 57.44 18.80 29.97 20.38 32.53 PathCLIP (Zheng et al. 2025) 39.52 55.00 33.87 54.25 15.30 25.47 16.19 26.25 PathGen-CLIP-B (Sun et al. 2025) 41.31 55.49 36.11 59.01 20.24 31.71 22.11 32.58 PathGen-CLIP-L (Sun et al. 2025) 50.24 66.01 47.27 67.76 33.94 49.04 38.96 57.12 EM-Dirichlet (Martin et al. 2024) 41.74 57.25 36.64 59.04 21.69 34.09 23.85 38.31 Hard-EM-Dirichlet (Martin et al. 2024) 41.82 57.32 36.74 59.29 22.27 34.88 24.55 39.37 
+
+TopoPath-Zero 58.21 73.52 57.35 72.81 35.01 49.62 39.84 57.84 
+
+Table 1: Comparison with frozen and transductive zero-shot tissue segmentation methods on LUAD-HistoSeg and GCSS-WSSS. mIoU and mDice denote class-averaged intersection over union and Dice score, respectively; fg-mIoU excludes the background class, and PA denotes pixel accuracy. The best result for each metric is shown in bold. 
+
+Frozen DINO Rescue and Topology Cleanup 
+
+Dual-DINO global rescue. Because local growth cannot recover disconnected stroma, we pool Ygrow onto frozen DINO token grids and construct image-adaptive prototypes from high-purity class tokens: 
+
+pd,c = Norm X
+
+> k
+
+ρc,k 1[ρc,k ≥ γ]fd,k 
+
+!
+
+,
+
+∆d,c →TAS (u) = cos( fd(u), p d, TAS ) − cos( fd(u), p d,c ).
+
+(13) Here, d indexes DINOv2/DINOv3, and ρc,k is the fraction of class c in the mask cell aligned with normalized to-ken fd,k . Tokens with ρc,k ≥ 0.55 form per-encoder TE/-TAS prototypes. Their preference maps are combined as 
+
+∆global = ∆ DINOv2 + 1 .4∆ DINOv3 , without directly mixing the two feature spaces. The global rescue is 
+
+Yglobal (u) = 
+
+(
+
+TAS , Ygrow (u)=TE , 
+
+> ∆global (u)>δ g
+
+,Ygrow (u), otherwise , (14) where δg = −0.0025 . Without a connectivity constraint, this branch recovers distant TE-confused stroma. The subsequent source-aware branch revisits TE and additionally handles NEC and LYM near existing TAS. The two encoders remain in separate feature spaces: only their normalized preference margins are combined. DINOv2 contributes stable global structure, while the stronger DINOv3 field supplies finer tissue discrimination; neither feature map is projected or trained for the target task. Thus, frozen DINO evidence enters only after semantic and morphological refinement. 
+
+Source-aware rescue and cleanup. A second branch con-structs image-adaptive DINOv3 prototypes for all four tissue classes from Yglobal . Let 
+
+ΩTAS = {u | Yglobal (u) = TAS },
+
+N 11 TAS = Dilate(Ω TAS ; K11 ),K11 = 111 ×11 .
+
+(15) For c ∈ { TE , NEC , LYM }, a c → TAS conversion is ac-cepted only if 
+
+∆DINOv3 ,c →TAS (u) > δ c,u ∈ N 11 TAS ,E(u) ≥ τe, D(u) ≤ τd.
+
+(16) Margins for TE, NEC, and LYM are 0.005 , 0.05 , and 0.03 ;gates require eosin above the 30th percentile and density be-low the 78th percentile. The neighborhood restriction con-fines conversions to established stromal context. Cleanup relabels TE/NEC/LYM components below 56 
+
+pixels using a 13 ×13 ring. Under the configured TAS thresh-old of 18 pixels, the protection rule retains TAS components of 4–17 pixels and relabels only smaller ones. Background holes up to 128 pixels are filled, producing Yfinal . This asym-metric cleanup removes isolated noise while preserving small stromal structures and regularizing tissue connectivity. Ap-plying cleanup last avoids disturbing earlier class-aware de-cisions. 
+
+Experiments 
+
+Experimental Setup 
+
+Datasets. We evaluate on two public H&E datasets: 307 LUAD-HistoSeg patches labeled as TE, NEC, LYM, and TAS (Han et al. 2022), and 314 released GCSS-WSSS test patches with TUM, LS, DS, SM, and NEC (Feng et al. 2025). GCSS-WSSS “other” pixels are merged with background. The datasets differ in organ, stain, and taxonomy. 
+
+Zero-shot Protocol. All models remain frozen throughout evaluation. We use no target training images, pixel- or image-level labels, support masks, or test-time optimization. Tissue categories are specified only by text prompts, and ground truth is accessed only to report mIoU, mDice, fg-mIoU, PA, and class-wise IoU. 
+
+Implementation Details. We implement TopoPath-Zero in PyTorch on one RTX 3090 using the six frozen VLM con-figurations, DINOv2, and DINOv3 defined in the Method Image GT Ours BiomedCLIP PLIP QuiltNet PathCLIP PathGen-CLIP-B PathGen-CLIP-L EM-Dirichlet Hard-EM-Dirichlet OpenCLIP 
+
+> LUAD-HistoSeg GCSS
+
+Figure 3: Qualitative comparison. LUAD-HistoSeg: TE (red), NEC (green), LYM (blue), TAS (orange); GCSS-WSSS: TUM (red), LS (green), DS (blue), SM (orange), NEC (purple). White denotes background or BG/OTR. 
+
+Components LUAD-HistoSeg GCSS-WSSS Variant SA STR GDR SDR TC mIoU mDice fg-mIoU PA mIoU mDice fg-mIoU PA PathGen-CLIP-L ✗ ✗ ✗ ✗ ✗ 50.00 65.58 46.64 67.47 33.94 49.04 38.96 57.12 
+
++ semantic arbitration ✓ ✗ ✗ ✗ ✗ 56.99 72.42 55.70 71.41 34.10 48.86 38.77 56.76 
+
++ stain-topology refinement ✓ ✓ ✗ ✗ ✗ 57.20 72.63 56.10 71.84 34.15 48.89 38.81 56.81 
+
++ global Dual-DINO rescue ✓ ✓ ✓ ✗ ✗ 58.09 73.42 57.21 72.81 34.17 48.90 38.84 56.80 
+
++ source-aware DINOv3 rescue ✓ ✓ ✓ ✓ ✗ 58.15 73.48 57.29 72.78 34.77 49.45 39.55 57.54 
+
+TopoPath-Zero ✓ ✓ ✓ ✓ ✓ 58.21 73.52 57.35 72.81 35.01 49.62 39.84 57.84 
+
+Table 2: Evaluated cumulative component ablation. SA: semantic arbitration; STR: stain-topology refinement including VLM-guided TAS growth; GDR: global Dual-DINO rescue; SDR: source-aware DINOv3 rescue; TC: topology cleanup. For GCSS-WSSS, the shared downstream operators use the fixed role correspondence TUM ↔TE, LS ↔LYM, DS ↔TAS, and NEC ↔NEC; SM retains the strict-majority semantic arbitration result. section. Crops use {32 , 48 , 64 , 80 , 112 } pixels on a 14 ×14 
+
+grid. Dual-DINO rescue uses γ = 0 .55 and ∆DINOv2 +1.4∆ DINOv3 ; source-aware margins are 0.005 /0.05 /0.03 
+
+with an 11 -pixel TAS window. 
+
+Comparison with Zero-Shot Methods 
+
+We compare TopoPath-Zero with nine frozen or trans-ductive zero-shot baselines, including general-purpose and pathology-specific VLMs and two EM-Dirichlet variants. The strongest individual frozen model, PathGen-CLIP-L, achieves 50.24% and 33.94% mIoU on LUAD-HistoSeg and GCSS-WSSS, respectively. TopoPath-Zero raises these to 58.21% and 35.01%, yielding gains of 7.97 and 1.07 per-centage points. These results demonstrate the advantage of combining frozen semantic cues with structural refinement over using a single VLM. Fig. 3 further shows reduced frag-mentation and class confusion, with more coherent tissue regions and clearer boundaries. 
+
+Ablation Studies 
+
+We conduct ablations with the same frozen models, prompts, and inference settings to examine the contribution of each component. 
+
+Core components. Table 2 presents cumulative results with the same PathGen-CLIP-L initialization. mIoU progres-sively increases from 50.00% to 56.99%, 57.20%, 58.09%, 58.15%, and 58.21% on LUAD-HistoSeg, and from 33.94% to 34.10%, 34.15%, 34.17%, 34.77%, and 35.01% on GCSS-WSSS, despite slight fluctuations in other metrics after early stages. Semantic arbitration yields the largest gain on LUAD-HistoSeg, while source-aware rescue and topology cleanup contribute most on GCSS-WSSS, refining uncertain regions without disrupting reliable predictions. Fusion strategy mIoU mDice fg-mIoU PA Anchor only 50.00 65.58 46.64 67.47 Anchor + BiomedCLIP 48.43 63.83 45.00 66.28 Uniform score avg. 48.43 63.83 45.00 66.28 Majority voting 48.87 64.29 45.21 66.43 Fixed class-aware SA 56.99 72.42 55.70 71.41 
+
+SA + refinement 58.21 73.52 57.35 72.81 
+
+Table 3: Ablation of zero-shot semantic fusion strategies on LUAD-HistoSeg. Anchor denotes PathGen-CLIP-L; SA denotes semantic arbitration. All variants use frozen VLMs without target labels. mIoU (%) Variant STC Nom. Growth LUAD GCSS Semantic arbitration ✗ ✗ – 56.99 34.10 Stain correction ✓ ✗ – 56.96 34.12 
+
++ VLM nomination ✓ ✓ – 57.06 34.13 
+
++ coarse growth ✓ ✓ C 57.14 34.14 Full refinement ✓ ✓ C+F 57.20 34.15 Table 4: Ablation of stain-topology correction (STC) and VLM-guided TAS/DS growth. All variants start from the same semantic-arbitration mask and are evaluated before DINO rescue. Nom. denotes PathGen-CLIP-L nomination; C and F denote coarse and fine SLIC growth. 
+
+Semantic arbitration. To distinguish model diversity from evidence routing, Table 3 compares five fusion configu-rations. Adding BiomedCLIP or uniformly averaging scores reduces mIoU from 50.00% to 48.43%, while majority voting slightly recovers it to 48.87%. Fixed class-aware arbitration raises mIoU to 56.99%, confirming tissue-dependent source reliability. Further refinement yields 58.21% mIoU, 73.52% mDice, 57.35% fg-mIoU, and 72.81% PA. Unlike averaging or voting, fixed routing preserves class-specialized predic-tions and protects reliable evidence from weaker sources, improving region recognition and structural delineation. 
+
+Stain-topology refinement and region growth. Table 4 shows that stain-topology correction slightly reduces LUAD-HistoSeg mIoU from 56.99% to 56.96%, while improving GCSS-WSSS from 34.10% to 34.12%. VLM nomination and coarse-to-fine SLIC growth progressively raise mIoU to 57.20% and 34.15%, respectively, yielding gains of 0.21 and 0.05 percentage points over semantic arbitration. These re-sults indicate that VLM nomination recovers candidate omis-sions, while stain and regional constraints restrict expansion to morphologically compatible regions. 
+
+Frozen-DINO rescue and conversion gates. Table 5shows that DINOv3 slightly outperforms DINOv2, while their combination raises mIoU to 58.09% and 34.17% on LUAD-HistoSeg and GCSS-WSSS. Adding source-aware DINOv3 rescue with stain and neighborhood gates produces the full results of 58.15% and 34.77%, improving over no mIoU (%) Variant GDR SDR Gates LUAD GCSS No rescue – ✗ – 57.20 34.15 DINOv2 GDR D2 ✗ – 57.74 34.16 DINOv3 GDR D3 ✗ – 57.82 34.16 Dual-DINO GDR D2 +D3 ✗ – 58.09 34.17 
+
++ DINOv3 SDR D2 +D3 ✓ – 58.11 34.50 
+
++ Stain gate D2 +D3 ✓ S 58.13 34.65 Full rescue D2 +D3 ✓ S+N 58.15 34.77 Table 5: Ablation of global DINO rescue (GDR), source-aware DINOv3 rescue (SDR), and conversion gates. All vari-ants use the same stain/region-refined mask and are evaluated before topology cleanup. D2/D3 denote DINOv2/DINOv3; S/N denote stain/neighborhood gates. mIoU (%) Cleanup setting Protect Fill LUAD GCSS No cleanup ✗ ✗ 58.15 34.77 Uniform relabeling ✗ ✗ 58.10 34.72 Class-aware relabeling ✗ ✗ 58.17 34.82 
+
++ TAS/DS protection ✓ ✗ 58.19 34.91 Full cleanup ✓ ✓ 58.21 35.01 Table 6: Ablation of topology cleanup using the same source-aware DINO output. Relabeling operates on components; Protect retains small supported TAS/DS components, and Fill denotes background-hole filling. DINO rescue by 0.95 and 0.62 percentage points, respec-tively. This confirms the complementary value of Dual-DINO evidence and conservative source-aware conversion. 
+
+Topology cleanup. Table 6 shows that uniform component relabeling slightly degrades performance, while class-aware thresholds, TAS/DS protection, and background-hole filling progressively improve it. Full cleanup achieves 58.21% and 35.01% mIoU on LUAD-HistoSeg and GCSS-WSSS, with gains of 0.06 and 0.24 percentage points over no cleanup, respectively, highlighting the importance of preserving valid small stromal structures during topology regularization. 
+
+Conclusion 
+
+We present TopoPath-Zero, a training-free framework for zero-shot histopathology tissue segmentation. It integrates class-aware multi-VLM arbitration, stain-guided structural refinement, local prototype reasoning, and DINO-based se-mantic rescue to refine frozen VLM predictions at infer-ence, without target annotations. On LUAD-HistoSeg and GCSS-WSSS, it consistently outperforms individual pathol-ogy VLMs and label-free transductive baselines. Limitations include evaluation on only two adenocarcinoma datasets and inference cost exceeding a single VLM forward pass. Future work will extend to more organs, stains, and scanners, and develop efficient uncertainty-aware calibration. Acknowledgments 
+
+This work was supported in part by the Guangxi Natural Science Foundation (Nos. AB25069496, 2024GXNSFFA010014) and the National Natural Sci-ence Foundation of China (Nos. 62672143, 82360356, T2541065). 
+
+References 
+
+Achanta, R.; Shaji, A.; Smith, K.; Lucchi, A.; Fua, P.; and Süsstrunk, S. 2012. SLIC Superpixels Compared to State-of-the-Art Superpixel Methods. IEEE Transactions on Pattern Analysis and Machine Intelligence , 34(11): 2274–2282. Caron, M.; Touvron, H.; Misra, I.; Jégou, H.; Mairal, J.; Bojanowski, P.; and Joulin, A. 2021. Emerging properties in self-supervised vision transformers. In Proceedings of the IEEE/CVF international conference on computer vision ,9650–9660. Chen, R. J.; Ding, T.; Lu, M. Y.; Williamson, D. F.; Jaume, G.; Song, A. H.; Chen, B.; Zhang, A.; Shao, D.; Shaban, M.; et al. 2024. Towards a general-purpose foundation model for computational pathology. Nature medicine , 30(3): 850–862. Chen, X.; Yuan, Y.; Zeng, G.; and Wang, J. 2021. Semi-supervised semantic segmentation with cross pseudo super-vision. In Proceedings of the IEEE/CVF conference on com-puter vision and pattern recognition , 2613–2622. Cheng, B.; Misra, I.; Schwing, A. G.; Kirillov, A.; and Gird-har, R. 2022. Masked-attention mask transformer for univer-sal image segmentation. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition ,1290–1299. Cherti, M.; Beaumont, R.; Wightman, R.; Wortsman, M.; Ilharco, G.; Gordon, C.; Schuhmann, C.; Schmidt, L.; and Jitsev, J. 2023. Reproducible scaling laws for contrastive language-image learning. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition ,2818–2829. Cho, S.; Shin, H.; Hong, S.; Arnab, A.; Seo, P. H.; and Kim, S. 2024. Cat-seg: Cost aggregation for open-vocabulary semantic segmentation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition ,4113–4123. Ding, J.; Xue, N.; Xia, G.-S.; and Dai, D. 2022. Decou-pling zero-shot semantic segmentation. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition , 11583–11592. Feng, S.; Zhang, H.; Zhao, X.; Shi, L.; Liu, Z.; Lan, R.; Shi, L.; and Pan, X. 2025. Wave-aware Weakly Super-vised Histopathological Tissue Segmentation with Cross-scale Logits Distillation. IEEE Transactions on Medical Imaging .Han, C.; Lin, J.; Mai, J.; Wang, Y.; Zhang, Q.; Zhao, B.; Chen, X.; Pan, X.; Shi, Z.; Xu, Z.; et al. 2022. Multi-layer pseudo-supervision for histopathology tissue semantic seg-mentation using patch-level classification labels. Medical Image Analysis , 80: 102487. Han, C.; Zhong, Y.; Li, D.; Han, K.; and Ma, L. 2023. Open-vocabulary semantic segmentation with decoupled one-pass network. In Proceedings of the IEEE/CVF International Conference on Computer Vision , 1086–1096. He, K.; Chen, X.; Xie, S.; Li, Y.; Dollár, P.; and Girshick, R. 2022. Masked autoencoders are scalable vision learners. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition , 16000–16009. Huang, W.; Lyu, W.; Lou, P.; Hu, Q.; Hu, X.; Abousamra, S.; Han, W.; Guo, R.; Zhou, J.; Chen, C.; et al. 2026. Act Like a Pathologist: Tissue-Aware Whole Slide Image Reasoning. Huang, Z.; Bianchi, F.; Yuksekgonul, M.; Montine, T. J.; and Zou, J. 2023. A visual–language foundation model for pathol-ogy image analysis using medical twitter. Nature medicine ,29(9): 2307–2316. Ikezogwo, W. O.; Seyfioglu, M. S.; Ghezloo, F.; Geva, D. S. C.; Mohammed, F. S.; Anand, P. K.; Krishna, R.; and Shapiro, L. 2023. Quilt-1m: One million image-text pairs for histopathology. arXiv preprint arXiv:2306.11207 .Javed, S.; Mahmood, A.; Ganapathi, I. I.; Dharejo, F. A.; Werghi, N.; and Bennamoun, M. 2024. Cplip: Zero-shot learning for histopathology with comprehensive vision-language alignment. In Proceedings of the IEEE/CVF con-ference on computer vision and pattern recognition , 11450– 11459. Kirillov, A.; Mintun, E.; Ravi, N.; Mao, H.; Rolland, C.; Gustafson, L.; Xiao, T.; Whitehead, S.; Berg, A. C.; Lo, W.-Y.; et al. 2023. Segment anything. In Proceedings of the IEEE/CVF international conference on computer vision ,4015–4026. Li, B.; Weinberger, K. Q.; Belongie, S.; Koltun, V.; and Ranftl, R. 2022. Language-driven semantic segmentation. Li, Y.; Pinetz, T.; Hölzel, M.; Toma, M.; and Effland, A. 2026. Semantic Segmentation for Histopathology using Learned Regularization based on Global Proportions. International Journal of Computer Vision , 134(6): 287. Liang, F.; Wu, B.; Dai, X.; Li, K.; Zhao, Y.; Zhang, H.; Zhang, P.; Vajda, P.; and Marculescu, D. 2023. Open-vocabulary se-mantic segmentation with mask-adapted clip. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition , 7061–7070. Lu, M. Y.; Chen, B.; Williamson, D. F.; Chen, R. J.; Liang, I.; Ding, T.; Jaume, G.; Odintsov, I.; Le, L. P.; Gerber, G.; et al. 2024. A visual-language foundation model for computational pathology. Nature medicine , 30(3): 863–874. Martin, S.; Huang, Y.; Shakeri, F.; Pesquet, J.-C.; and Ben Ayed, I. 2024. Transductive zero-shot and few-shot clip. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , 28816–28826. Oquab, M.; Darcet, T.; Moutakanni, T.; Vo, H.; Szafraniec, M.; Khalidov, V.; Fernandez, P.; Haziza, D.; Massa, F.; El-Nouby, A.; et al. 2024. Dinov2: Learning robust visual fea-tures without supervision. Transactions on Machine Learn-ing Research Journal .Qin, J.; Wu, J.; Yan, P.; Li, M.; Yuxi, R.; Xiao, X.; Wang, Y.; Wang, R.; Wen, S.; Pan, X.; et al. 2023. Freeseg: Unified, universal and open-vocabulary image segmentation. In Pro-ceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , 19446–19455. Radford, A.; Kim, J. W.; Hallacy, C.; Ramesh, A.; Goh, G.; Agarwal, S.; Sastry, G.; Askell, A.; Mishkin, P.; Clark, J.; et al. 2021. Learning transferable visual models from natural language supervision. In International conference on machine learning , 8748–8763. PmLR. Rao, Y.; Zhao, W.; Chen, G.; Tang, Y.; Zhu, Z.; Huang, G.; Zhou, J.; and Lu, J. 2022. Denseclip: Language-guided dense prediction with context-aware prompting. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition , 18082–18091. Siméoni, O.; Vo, H. V.; Seitzer, M.; Baldassarre, F.; Oquab, M.; Jose, C.; Khalidov, V.; Szafraniec, M.; Yi, S. E.; Rama-monjisoa, M.; Massa, F.; Haziza, D.; Wehrstedt, L.; Wang, J.; Darcet, T.; Moutakanni, T.; Sentana, L.; Roberts, C.; Vedaldi, A.; Tolan, J.; Brandt, J.; Couprie, C.; Mairal, J.; Jégou, H.; Labatut, P.; and Bojanowski, P. 2026. DINOv3. Transactions on Machine Learning Research .Sun, Y.; Zhang, Y.; Si, Y.; Zhu, C.; Zhang, K.; Shui, Z.; Li, J.; Gong, X.; Lyu, X.; Lin, T.; et al. 2025. Pathgen-1.6 m: 1.6 million pathology image-text pairs generation through multi-agent collaboration. In International Conference on Learning Representations , volume 2025, 94611–94653. Tang, J.; Zhou, J.; Qian, B.; Wan, P.; Zuo, Y.; Shao, W.; and Zhang, D. 2025. AcZeroTS: Active Learning for Zero-shot Tissue Segmentation in Pathology Images. In Proceedings of the IEEE/CVF International Conference on Computer Vi-sion , 23508–23518. Wang, X.; Du, Y.; Yang, S.; Zhang, J.; Wang, M.; Zhang, J.; Yang, W.; Huang, J.; and Han, X. 2023a. RetCCL: Clustering-guided contrastive learning for whole-slide im-age retrieval. Medical image analysis , 83: 102645. Wang, X.; He, W.; Xuan, X.; Sebastian, C.; Ono, J. P.; Li, X.; Behpour, S.; Doan, T.; Gou, L.; Shen, H.-W.; et al. 2024. Use: Universal segment embeddings for open-vocabulary image segmentation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , 4187–4196. Wang, X.; Zhang, X.; Cao, Y.; Wang, W.; Shen, C.; and Huang, T. 2023b. Seggpt: Towards segmenting everything in context. In Proceedings of the IEEE/CVF international conference on computer vision , 1130–1140. Xie, E.; Wang, W.; Yu, Z.; Anandkumar, A.; Alvarez, J. M.; and Luo, P. 2021. SegFormer: Simple and efficient design for semantic segmentation with transformers. volume 34, 12077–12090. Xu, M.; Zhang, Z.; Wei, F.; Hu, H.; and Bai, X. 2023. Side adapter network for open-vocabulary semantic segmentation. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition , 2945–2954. Yang, L.; Qi, L.; Feng, L.; Zhang, W.; and Shi, Y. 2023. Re-visiting weak-to-strong consistency in semi-supervised se-mantic segmentation. In Proceedings of the IEEE/CVF con-ference on computer vision and pattern recognition , 7236– 7246. Ye, Y.; Yuan, J.; Tang, J.; Wan, P.; Sun, L.; Sheng, J.; Zhang, D.; and Shao, W. 2026. Foundation Model based Zero-shot Tissue Segmentation of Pathological Images via the Mixture of Local-to-Global Experts. IEEE Transactions on Image Processing .Zhang, S.; Xu, Y.; Usuyama, N.; Xu, H.; Bagga, J.; Tinn, R.; Preston, S.; Rao, R.; Wei, M.; Valluri, N.; et al. 2023. Biomedclip: a multimodal biomedical foundation model pre-trained from fifteen million scientific image-text pairs. arXiv preprint arXiv:2303.00915 .Zheng, S.; Cui, X.; Sun, Y.; Li, J.; Li, H.; Zhang, Y.; Chen, P.; Jing, X.; Ye, Z.; and Yang, L. 2025. Benchmarking pathclip for pathology image analysis. Journal of Imaging Informatics in Medicine , 38(1): 422–438. Zhou, J.; Wei, C.; Wang, H.; Shen, W.; Xie, C.; Yuille, A.; and Kong, T. 2021. ibot: Image bert pre-training with online tokenizer. Zhou, Z.; Lei, Y.; Zhang, B.; Liu, L.; and Liu, Y. 2023. Zegclip: Towards adapting clip for zero-shot semantic seg-mentation. In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition , 11175–11185.

@@ -1,0 +1,1197 @@
+FragMCTS: Fragment-Constrained LLM Sampling Guided by MCTS for
+Multi-Objective Molecule Generation
+Hao Tuo1,2, Xuanning Hu1,2, Xueyan Liu1,2,∗, Bo Yang1,2,∗
+1College of Computer Science and Technology, Jilin University, Changchun, China
+2Key Laboratory of Symbolic Computation and Knowledge Engineering of Ministry of Education, Jilin University,
+Changchun, China
+xueyanliu@jlu.edu.cn, ybo@jlu.edu.cn
+Abstract
+Multi-objective molecule generation aims to design molecules
+that simultaneously satisfy multiple properties, which has gar-
+nered significant attention due to its potential for improv-
+ing therapeutic efficacy, safety, and resistance mitigation. For
+this task, fragment-based methods offer chemically meaning-
+ful and interpretable generation units. However, existing ap-
+proaches typically rely on predefined fragment libraries and
+rule-based assembly templates, restricting exploration to a
+closed fragment space. Accordingly, we propose FragMCTS,
+a fragment-based multi-objective molecule generation frame-
+work that couples Pareto-aware Monte Carlo Tree Search
+(MCTS) with LLM-based molecular sampling. By using
+LLMs as open-ended fragment-conditioned molecular sam-
+plers, FragMCTS introduces new fragments from generated
+molecules to progressively expand the fragment library dur-
+ing search, while Pareto-aware MCTS uses multi-objective
+feedback to guide generation toward promising subspaces.
+Together, these components form a closed loop of subspace se-
+lection, molecular sampling, evaluation, and fragment-space
+expansion, enabling progressive and goal-directed exploration
+beyond the initial fragment space. Experiments on challenging
+dual-target and multi-property benchmarks show that FragM-
+CTS achieves state-of-the-art multi-objective solution quality
+and effectively expands the explored fragment space. Fur-
+ther structural analyses suggest that the constrained fragments
+participate in predicted protein-ligand interactions, providing
+interpretable fragment-level guidance for molecular design.
+Code — https://github.com/TH1052638958/FragMCTS
+Introduction
+Molecule generation for drug design is inherently a multi-
+objective optimization problem. A promising candidate
+is expected to satisfy multiple pharmacological require-
+ments simultaneously (Gangwal and Lavecchia 2025; Ash
+et al. 2025), including target potency, selectivity, drug-
+likeness, synthetic accessibility, and favorable ADMET pro-
+files. These objectives are often conflicting, which makes
+drug design inherently a process of balancing trade-offs
+across multiple criteria.
+∗Corresponding author.
+Copyright © 2027, Association for the Advancement of Artificial
+Intelligence (www.aaai.org). All rights reserved.
+Deep generative models have enabled a variety of com-
+putational strategies for molecule generation. These strate-
+gies operate at different structural granularities. Many fine-
+grained methods generate molecules at the token or atom
+level (Liu et al. 2025; Blaschke et al. 2020; Yang et al. 2024),
+while fragment-based approaches use larger molecular sub-
+structures as generation units. The former typically involves
+long sequences of local decisions. In such sequential gen-
+eration, early suboptimal choices may constrain subsequent
+steps and affect the quality of final molecules (Jin, Barzilay,
+and Jaakkola 2018; Gao et al. 2025). The latter (Chen et al.
+2024; Southiratn et al. 2025) provides a more chemically
+meaningful alternative by using molecular fragments, such
+as functional groups or pharmacophoric motifs, as genera-
+tion units. This design better aligns with medicinal chemistry,
+where many molecular properties and protein-ligand interac-
+tions are strongly influenced by key fragments. By using frag-
+ments as building blocks, these methods can improve chem-
+ical interpretability and reduce the number of fine-grained
+decisions required to construct complete molecules.
+However, existing fragment-based methods are often built
+on predefined fragment libraries and rule-based assembly
+templates. While this design improves controllability and
+chemical validity, it also restricts exploration to a closed
+fragment space, making the search highly dependent on the
+coverage of the initial fragment library. This limitation is
+particularly problematic for multi-objective molecule gener-
+ation, where high-quality trade-off solutions may lie in di-
+verse regions of chemical space. Restricting generation to a
+predefined fragment space may therefore limit the attainable
+Pareto front and exclude promising trade-offs that require
+structural motifs absent from the predefined library.
+Benefiting from large-scale pretraining on chemical and
+textual data, Large Language Models (LLMs) can encode
+broad chemical priors for generating chemically plausible
+molecules, and have been increasingly applied to drug dis-
+covery tasks (Murakumo et al. 2023). Their instruction-
+following capability provides a potential mechanism for
+fragment-constrained generation: given a set of required frag-
+ments, LLMs can generate complete molecules containing
+these fragments while introducing additional structural mo-
+tifs. Importantly, this process is not merely fragment concate-
+nation or linker design. This capability suggests that LLMs
+can serve as open-ended samplers for fragment-constrained
+arXiv:2612.16789v1  [cs.AI]  10 Dec 2026
+
+
+chemical subspaces rather than simply assembling prede-
+fined building blocks. This open-ended constrained sampling
+provides a potential mechanism for expanding molecular ex-
+ploration beyond fixed fragment libraries.
+However, open-ended fragment-conditioned sampling by
+LLMs does not automatically lead to goal-directed optimiza-
+tion. Although LLMs can generate valid molecules under
+fragment constraints, this sampling capability alone does
+not determine which subspaces are promising for multi-
+objective optimization. Therefore, the key challenge is how
+to guide such open-ended fragment-conditioned sampling
+toward promising regions under multiple objectives.
+To address this challenge, we propose FragMCTS, a
+fragment-based framework that couples Pareto-aware Monte
+Carlo Tree Search (MCTS) with LLM-based molecular sam-
+pling for multi-objective molecule generation. Pareto-aware
+MCTS selects promising fragment-constrained subspaces
+according to multi-objective feedback, while the LLM gen-
+erates complete molecules conditioned on the selected frag-
+ments. The generated molecules are evaluated and decom-
+posed to expand the fragment library, forming a closed loop
+that enables goal-directed exploration beyond fixed fragment
+spaces. Our key contributions are summarized as follows:
+• We employ LLMs as fragment-constrained chemical sub-
+space samplers and dynamically expand the fragment li-
+brary to enable open-ended chemical space exploration.
+• We introduce Pareto-aware MCTS to provide goal-
+directed guidance for LLM-based molecular sampling,
+enabling FragMCTS to identify promising fragment-
+constrained subspaces under multiple objectives.
+• Experiments demonstrate that FragMCTS achieves state-
+of-the-art performance, while visualization analyses show
+that preserved key fragments participate in impor-
+tant protein–ligand interactions, providing interpretable
+fragment-level guidance for molecular design.
+Related Works
+Multi-objective Molecule Generation
+With the development of AI-driven drug design, molecule
+generation has increasingly been formulated as a multi-
+objective optimization task, aiming to jointly optimize po-
+tency, safety, and pharmacokinetic properties. Early meth-
+ods such as JT-VAE (Jin, Barzilay, and Jaakkola 2018)
+optimize molecules in continuous latent spaces, but the
+search process lacks explicit chemical interpretability. REIN-
+VENT (Blaschke et al. 2020) formulates SMILES generation
+as a reinforcement learning problem, yet typically combines
+multiple objectives into a scalar reward, which may obscure
+trade-offs among competing properties. Recent methods, in-
+cluding PMMG (Liu et al. 2025) and ParetoDrug (Yang et al.
+2024), introduce Pareto-aware mechanisms to better preserve
+multi-objective trade-offs. However, these methods mainly
+operate at the atom level, where long generation trajecto-
+ries and chemically unstable intermediates may lead to error
+accumulation and limit the quality of generated molecules.
+Fragment-based Molecule Generation
+Fragment-based molecule generation provides more inter-
+pretable and chemically meaningful design units by treat-
+ing functional groups or pharmacophoric motifs as building
+blocks. TransPharmer (Xie et al. 2025) represents molecules
+as pharmacophore graphs and applies a GPT-based genera-
+tive model, while DiffLinker (Igashov et al. 2024) uses dif-
+fusion models to connect given molecular fragments. These
+methods are effective for motif-conditioned generation or
+fragment linking, but are not designed for multi-objective
+optimization. Other approaches combine fragment assem-
+bly with search or learning strategies. AIxFuse (Chen et al.
+2024) integrates active learning and reinforcement learning
+with predefined growth anchors, and CombiMOTS (Southi-
+ratn et al. 2025) uses tree search with reaction templates for
+synthesis-aware assembly. Although these frameworks im-
+prove controllability and chemical feasibility, they largely
+rely on static fragment libraries and predefined assembly
+rules, restricting exploration to a closed fragment space.
+Large Language Models for Molecule Generation
+LLMs have recently attracted attention in molecular design
+due to their broad chemical priors and instruction-following
+capabilities. LMLF (Brahmavar et al. 2024) iteratively re-
+fines molecules toward improved binding affinity, CIDD uses
+reflection-based feedback to revise candidates, ELILLM (Hu
+et al. 2026a) searches in the embedding space of LLMs, and
+K-BTS (Hu et al. 2026b) closes the drug discovery loop
+through an LLM-based bi-level Thompson sampling frame-
+work. These methods demonstrate the potential of LLMs for
+molecular optimization, but mainly focus on single-objective
+settings. MOLLEO (Wang et al. 2025) further incorporates
+LLMs into genetic algorithms as chemistry-aware crossover
+and mutation operators, using target property names and
+scores as prompts. However, such prompt-level guidance
+provides only implicit optimization signals, especially for
+novel target-related tasks where property names or numer-
+ical scores may not fully convey biological constraints. In
+this work, FragMCTS uses Pareto-aware MCTS to provide
+explicit optimization guidance for LLM-based molecular
+sampling. Instead of relying on prompt-level signals alone,
+FragMCTS leverages multi-objective feedback to direct the
+LLM toward promising fragment-constrained subspaces.
+Method
+We propose FragMCTS, a fragment-based framework for
+multi-objective molecule generation. As illustrated in Fig-
+ure 1, FragMCTS formulates molecule generation as a search
+process over fragment-constrained chemical subspaces. Fig-
+ure 2 presents the overall workflow, which integrates Pareto-
+aware tree search with LLM-based molecular sampling. The
+following sections describe the construction of the search
+tree and the detailed generation process.
+Fragment-Based Chemical Space Search Tree
+As shown in Figure 1, unlike atom-level generation methods,
+where each node usually corresponds to a partial molecule,
+each node in our search tree represents an implicit chemical
+
+
+Figure 1: Fragment-Based Chemical Space Search Tree. The
+root node S0 represents the unconstrained global chemical
+space. Each branch adds a fragment constraint to the current
+node, thereby defining a more specific chemical subspace.
+subspace defined by a set of accumulated fragment con-
+straints, which allows FragMCTS to search over chemically
+meaningful regions. Let X denote the global chemical space,
+and each fragment Fi defines a structural constraint on gen-
+erated molecules. We define an indicator function ϕ(m, F)
+to determine whether molecule m contains fragment F:
+ϕ(m, F) =
+{︃1,
+if molecule m contains fragment F,
+0,
+otherwise.
+(1)
+For a tree node s, we denote by C(s) the set of fragment
+constraints accumulated along the path from the root to s.
+The chemical subspace represented by node s is defined as
+Ω(s) = {m ∈X | ϕ(m, F) = 1, ∀F ∈C(s)}. There-
+fore, Ω(s) contains all molecules that satisfy the fragment
+constraints associated with node s. The root node s0 repre-
+sents the unconstrained chemical space, where C(s0) = ∅
+and Ω(s0) = X. Starting from the root, the search tree
+is expanded by adding new fragment constraints. Specif-
+ically, given a node s and a candidate fragment Fi, a
+child node s′ is created by updating the constraint set as
+C(s′) = C(s) ∪{Fi}. Accordingly, the child node corre-
+sponds to a more specific chemical subspace: Ω(s′) ⊆Ω(s).
+Thus, a path from the root to a node(s0 to sk) defines a
+sequence of increasingly constrained chemical subspaces:
+X = Ω(s0) ⊇Ω(s1) ⊇· · · ⊇Ω(sk). Each fragment nar-
+rows the accessible chemical space and guides generation
+toward molecules containing more specific structural motifs.
+Pareto Monte Carlo Tree Search Based on LLMs
+Based on the fragment-based chemical space search tree,
+FragMCTS employs a Pareto-aware Monte Carlo Tree Search
+algorithm to identify promising fragment-constrained sub-
+spaces under multiple objectives as shown in Figure 2.
+Given M objectives, each generated molecule m is eval-
+uated by external property oracles and assigned a reward
+vector: r(m) = [f1(m), f2(m), . . . , fM(m)], where fj(m)
+denotes the value of the j-th objective. The goal is to generate
+a set of molecules that approximates the Pareto front. Each
+MCTS iteration consists of four stages: selection, path-wise
+expansion, simulation, and backpropagation.
+Selection
+Starting from the root node s0, FragMCTS recur-
+sively selects child nodes according to a Pareto-aware Upper
+Confidence Bound(UCB). For a child node s′ of node s, we
+define the node-level UCB vector as
+U(s′) =
+1
+|A(s′)|
+∑︂
+m∈A(s′)
+r(m) + λ
+√︄
+log(N(s))
+N(s′)
+1,
+(2)
+where A(s′) stores molecules sampled from the subspace
+Ω(s′), λ is the exploration coefficient, N(s) represents the
+visiting count of s and 1 is an all-one vector. The first term fa-
+vors subspaces that have historically generated high-quality
+molecules, while the second term encourages exploration of
+less visited subspaces. Instead of scalarizing multiple objec-
+tives into a single reward during selection, we identify the
+non-dominated child nodes according to their UCB vectors
+and randomly select one of them for traversal. This process
+is repeated until a path from the root is obtained.
+Path-Wise Expansion
+In the fragment-constrained search
+tree, each node represents a chemical subspace, while the
+fragment library is dynamically updated during search.
+Therefore, expanding only the selected leaf node, as in con-
+ventional MCTS, may limit exploration: newly discovered
+fragments can only be incorporated into the deepest sub-
+space, leaving broader ancestor subspaces constrained by ear-
+lier fragment choices. To overcome this limitation, FragM-
+CTS expands every node along the selected path using the
+current fragment library F(t) and generated molecule set
+D(t). At initialization, a set of valid molecules is randomly
+sampled to form D(0). These molecules are evaluated and
+decomposed to construct the initial fragment library F(0).
+For each fragment F ∈F(t), we define the fragment-level
+UCB vector as
+U(F) =
+1
+|M(F)|
+∑︂
+m∈M(F )
+r(m) + λ
+√︄
+log(|D(t)|)
+|M(F)| 1, (3)
+where M(F) = {m ∈D(t)|ϕ(m, F) = 1} stores gener-
+ated molecules containing fragment F. For node si ∈P, we
+identify the non-dominated fragments to form the candidate
+set G(t)(si). However, path-wise expansion may introduce
+many chemically implausible subspaces, because not every
+fragment can be reasonably combined with the accumulated
+constraints of a node. Therefore, FragMCTS further uses the
+LLM as a feasibility filter. Given the current constraint set
+C(si), the LLM identifies fragments that can be plausibly in-
+corporated into molecules satisfying the current constraints:
+G(t)
+filtered(si) = LLM(Prompt(G(t)(si)|C(si))).
+(4)
+For each filtered fragment F ∈G(t)
+filtered(si), FragMCTS
+creates a new child node s′ by updating the constraint set:
+C(s′) = C(si) ∪{F}. The new node s′ therefore represents
+a more constrained chemical subspace Ω(s′) ⊆Ω(si).
+
+
+Figure 2: Overview of the FragMCTS Framework. FragMCTS follows a four-stage iterative cycle over fragment-constrained
+chemical subspaces. During Selection, non-dominated child nodes are selected by node-level Pareto-UCB. In Expansion,
+candidate fragments are chosen by fragment-level Pareto-UCB from the fragment library, which records fragments, associated
+molecules, and oracle-evaluated reward vectors, and filtered by the LLM for compatibility with the current subspace to create
+feasible child nodes for the nodes in the selection path. During Simulation, the LLM samples complete molecules satisfying
+the selected fragment constraints. Finally, in Backpropagation, generated molecules are evaluated by oracles and the rewards
+are used to update the node-level Pareto-UCB, and generated molecules are decomposed to update the fragment library and
+fragment-level Pareto-UCB, forming a closed loop that guides the search toward the Pareto front.
+Simulation
+After expansion, each newly created node s′
+represents an implicit fragment-constrained chemical sub-
+space Ω(s′). Since this subspace cannot be enumerated di-
+rectly, FragMCTS uses the LLM as a molecular sampler.
+Specifically, the accumulated fragment constraints C(s′) are
+converted into a prompt, and the LLM generates a set of
+complete molecules conditioned on these constraints:
+D(s′) ∼LLM(Prompt(C(s′))),
+(5)
+where D(s′) denotes the molecules sampled from node s′. In
+this stage, the LLM is not required to understand the detailed
+optimization objectives or infer target-specific design direc-
+tions. Its role is constrained molecular sampling: generating
+chemically valid molecules that contain the specified frag-
+ments. The multi-objective optimization signal is provided
+by external oracles after generation.
+Backpropagation
+For each evaluated molecule m, its re-
+ward vector r(m) is propagated back to the nodes associated
+with its generation path. For every ancestor node s on the
+corresponding path, FragMCTS updates the visit count and
+molecule archive: N(s) ←N(s)+1 , A(s) ←A(s)∪{m}.
+This update allows subsequent selection steps to favor
+fragment-constrained subspaces that consistently produce
+molecules with strong Pareto trade-offs. In addition to updat-
+ing tree statistics, FragMCTS further expands the fragment
+library. Each valid generated molecule is decomposed into
+fragments B(m) using BRICS (Degen et al. 2008), which
+cleaves synthetically accessible bonds. Newly discovered
+fragments are added to the evolving fragment library:
+F(t+1) = F(t) ∪B(m).
+(6)
+The UCB vector of nodes U(s) and fragments U(F) are
+then updated according to the occurrence and reward statis-
+tics of fragments discovered during the search. As a re-
+sult, fragments extracted from high-quality molecules are
+more likely to guide future expansion. Through this process,
+Pareto-aware MCTS provides explicit search guidance over
+fragment-constrained chemical subspaces, while the LLM
+performs constrained molecular sampling within selected
+subspaces. The generated molecules are evaluated and de-
+composed to enrich the fragment library, forming a closed
+loop of subspace selection, molecular sampling, oracle evalu-
+ation, and fragment-space expansion, enabling goal-directed
+exploration beyond fixed fragment libraries.
+Experiments
+To validate the effectiveness of FragMCTS, we conduct com-
+prehensive experiments from three aspects. We first perform
+detailed comparisons with existing methods using quantita-
+tive metrics to assess the overall multi-objective optimiza-
+tion performance. We then conduct ablation studies to ver-
+ify the necessity of each key component in FragMCTS. Fi-
+
+
+nally, through a representative case study, we demonstrate
+the ability of FragMCTS to provide interpretable guidance
+for molecular design and highlight its potential for practical
+drug discovery applications.
+Experimental Settings
+Benchmarks
+Since binding affinity to target proteins is
+the primary objective in drug design, we evaluate FragM-
+CTS on two widely used dual-target benchmarks: GSK3β-
+JNK3 (McCubrey et al. 2014; Koch, Gehringer, and Laufer
+2015) are pivotal targets in the treatment of neurodegenera-
+tive diseases, such as Alzheimer’s disease, where dual-target
+inhibition has been proposed to provide superior therapeu-
+tic outcomes compared to single-target therapies. DHODH-
+RORγt (Chen et al. 2021; Mao et al. 2021) are key targets
+in immune-mediated inflammatory diseases, and their si-
+multaneous inhibition has been investigated for autoimmune
+disorder treatment.
+Beyond target affinity, candidates must also satisfy mul-
+tiple pharmacological requirements. Following PMMG (Liu
+et al. 2025), we further extend the dual-target benchmarks by
+incorporating five drug-likeness-related objectives: Perme-
+ability, which reflects the ability of molecules to cross bi-
+ological membranes; Metabolic Stability, which measures
+resistance to enzymatic degradation; Toxicity, which evalu-
+ates potential toxicological liabilities; QED, which quantifies
+drug-likeness based on multiple molecular descriptors; and
+SA, which estimates synthetic accessibility.
+For target-specific binding affinity, we use smina (Koes,
+Baumgartner, and Camacho 2013) to compute docking
+scores. QED and SA are calculated using RDKit. Following
+the protocols of ChemTS (Ishida et al. 2023) and PMMG (Liu
+et al. 2025), we use pre-trained predictors to evaluate Perme-
+ability, Metabolic Stability, and Toxicity trained on datasets
+curated from ChEMBL and the Therapeutics Data Com-
+mons (TDC). To make different objectives comparable, all
+raw scores are normalized to [0, 1] using Gaussian modifiers.
+Baselines
+We evaluate FragMCTS against seven SOTA
+multi-objective molecule generation baselines, spanning
+latent-space optimization: JTVAE (Jin, Barzilay, and
+Jaakkola 2018); atom-by-atom growth: MARS (Xie et al.
+2021), REINVENT (Blaschke et al. 2020), PMMG (Liu
+et al. 2025), ParetoDrug (Yang et al. 2024); fragment-based
+combinatorial frameworks: CombiMOTS (Southiratn et al.
+2025), AIxFuse (Chen et al. 2024).
+Evaluation metrics
+All evaluated methods were standard-
+ized to generate 10,000 molecules. The implementation de-
+tails are provided in the Appendix. To rigorously quantify the
+quality and chemical validity of the generated molecules, we
+utilize two primary evaluation metrics. Hypervolume (HV):
+This metric measures the volume of the objective space cov-
+ered by the non-dominated set, serving as a comprehensive
+indicator of both convergence and the spread of the solutions.
+R2-distance: This measures the distance from the objective
+vectors of generated molecules to the origin. In our maxi-
+mization framework, this distance serves as a proxy for the
+overall average quality of the results, where higher values
+reflect the ability of the model to generate molecules that
+maximize multiple objectives simultaneously.
+Main Results
+Performance on multi-objective trade-off
+As illustrated
+in Table 1, FragMCTS achieves the highest HV, indicating a
+better overall trade-off between solution quality and coverage
+in the objective space. And the highest average R2-distance
+further validates the overall high quality of the resulting
+solution set. Notably, we further evaluated the molecules
+generated by FragMCTS under the dual-target-only setting
+on the remaining pharmacological properties, denoted as
+FragMCTS-DT. Although FragMCTS-DT was optimized
+solely for target affinity and did not explicitly incorporate
+general pharmacological property constraints during gen-
+eration, it still outperformed most baselines, achieving the
+second-best results across the board. This phenomenon can
+be attributed to the domain knowledge of the drug-like chem-
+ical space within the LLM. By leveraging these learned pri-
+ors, the model naturally biases its generation toward candi-
+dates with favorable drug-likeness, enabling the production
+of high-quality solutions even when guided only by target-
+specific objectives.
+Reference Pareto Front
+To further analyze the quality of
+Pareto fronts, we quantify the number of solutions iden-
+tified by each method on two types of Pareto fronts: the
+within-method Pareto front and the reference Pareto front.
+The within-method Pareto front consists of non-dominated
+solutions within the generated set of each individual method.
+In contrast, the reference Pareto front is constructed by ex-
+tracting non-dominated solutions from the aggregated pool
+of generated molecules across all evaluated methods. Since
+the true Pareto front of the underlying chemical space is
+unknown, this reference front serves as an empirical approx-
+imation that enables cross-method comparison and provides
+a stronger benchmark than any single within-method front.
+As shown in Figure 3, all methods generate many
+molecules on their respective within-method Pareto fronts,
+indicating their ability to identify diverse trade-off solutions.
+However, a precipitous decline in the number of solutions of
+baseline methods when evaluating from their within-method
+Pareto front to the reference Pareto front. This indicates that
+these methods are confined to the sub-optimal regions of the
+chemical space, making redundant exploration on within-
+method Pareto fronts. While FragMCTS identifies the highest
+number of solutions on the reference Pareto front, demon-
+strating its stronger ability to explore promising regions of the
+chemical space and identify competitive trade-off solutions.
+More importantly, 84% (1329/1584) points located on the
+within-method Pareto front are also retained on the reference
+Pareto front. The high overlap suggests that FragMCTS does
+not merely produce solutions that are locally non-dominated
+within its own generated set, but discovers trade-off solu-
+tions that remain competitive under cross-method compari-
+son. This indicates that FragMCTS provides a closer empir-
+ical approximation to the true Pareto front.
+Analysis of Fragment-Constrained Sampling
+To fur-
+ther examine whether FragMCTS truly performs fragment-
+
+
+Table 1: Performance comparison across different target pairs and baselines from 3 runs.
+Task
+Method
+GSK3β-JNK3
+DHODH-RORγt
+HV↑
+R2-Dis↑
+HV↑
+R2-Dis↑
+Dual-target
+JTVAE
+0.2886±0.0061
+0.1395±0.0025
+0.1837± 0.0091
+0.0817±0.0027
+MARS
+0.2076±0.0044
+0.1732±0.0014
+0.3131±0.0093
+0.2314±0.0015
+REINVENT
+0.8427±0.0052
+0.2096±0.0012
+0.7269±0.0086
+0.3921±0.0017
+PMMG(2025)
+0.3533±0.0039
+0.1568±0.0019
+0.1923±0.0066
+0.0957±0.0051
+ParetoDrug(2024)
+0.1975±0.0053
+0.1568±0.0022
+0.6471±0.0093
+0.4112±0.0037
+CombiMOTS(2025)
+0.4571±0.0025
+0.1634±0.0017
+0.7248±0.0059
+0.3159±0.0024
+AIxFuse(2024)
+0.7173±0.0048
+0.2419±0.0019
+0.7834±0.0078
+0.3972±0.0033
+FragMCTS
+0.9118±0.0069
+0.2658±0.0014
+0.8087±0.0052
+0.4245±0.0051
+Dual-target
+Multi-property
+JTVAE
+0.0621±0.0012
+0.9921±0.0092
+0.0196±0.0017
+1.0523±0.0078
+MARS
+0.0719±0.0025
+0.9122±0.0072
+0.0692±0.0021
+1.1405±0.0094
+REINVENT
+0.0795±0.0105
+0.8927±0.0093
+0.1537±0.0075
+0.2459±0.0071
+PMMG(2025)
+0.0081±0.0075
+0.9872±0.0121
+0.0049±0.0027
+1.0154±0.0082
+ParetoDrug(2024)
+0.0042±0.0021
+0.7541±0.0085
+0.0721±0.0035
+1.0254±0.0071
+CombiMOTS(2025)
+0.0874±0.0041
+0.9821±0.0075
+0.0948±0.0059
+1.1241±0.0084
+AIxFuse(2024)
+0.0844±0.0051
+0.8769±0.0094
+0.1428±0.0035
+0.9874±0.0059
+FragMCTS-DT
+0.1294±0.0031
+1.0652±0.0051
+0.1742±0.0041
+1.2105±0.0084
+FragMCTS
+0.2471±0.0059
+1.2835±0.0079
+0.2812±0.0025
+1.3627±0.0074
+Figure 3: Number of points located in the Pareto Front.
+constrained chemical subspace sampling, we compare it
+with AIxFuse and CombiMOTS using three fragment-level
+metrics. The first metric is the Constraint Satisfaction
+Rate(CSR), which measures the proportion of generated
+molecules that contain the given constraint fragments. We
+further define the Soft CSR, which measures the proportion
+of generated molecules that retain at least half of the struc-
+tural information of the constraint fragments. The third met-
+ric is the New-Fragment Introduction Rate(NFIR), which
+measures the proportion of generated molecules that contain
+additional fragments beyond the given constraints.
+As shown in Table 2, AIxFuse and CombiMOTS achieve
+a constraint satisfaction rate of 100%, since they rely on
+rule-based fragment assembly or template-based recombi-
+nation, where the input fragments are explicitly preserved
+during molecule construction. FragMCTS achieves a CSR
+Table 2: Analysis of fragment constraint satisfaction and new-
+fragment introduction.
+Method
+CSR
+Soft CSR
+NFIR
+AIxFuse
+100.0%
+100%
+0.0%
+CombiMOTS
+100.0%
+100%
+0.0%
+FragMCTS
+87.6%
+100%
+94.1%
+of 87.6%, indicating that the LLM can satisfy most fragment
+constraints without relying on hard-coded assembly rules.
+Its Soft CSR further reaches 100%, showing that the non-
+strictly matched molecules still retain substantial structural
+information from the given fragments. This soft constraint-
+following behavior enables FragMCTS to explore fragment-
+related variants rather than being restricted to exact fragment
+matches, thereby improving robustness and expanding the
+accessible chemical space.
+More importantly, FragMCTS shows a substantially higher
+ability to introduce new fragments. Its NFIR reaches 94.1%,
+whereas AIxFuse and CombiMOTS both obtain 0%. A
+nonzero NFIR indicates structural exploration beyond the
+conditioning fragments. We further compared fragments ex-
+tracted from generated Pareto-front molecules against Enam-
+ine’s catalog of approximately 2.86 million building blocks.
+Of these fragments, 42.75% were absent, supporting the dis-
+covery of promising structures beyond this extensive col-
+lection. In contrast, the baselines’ zero NFIR reflects their
+predefined fragment assembly mechanisms, which cannot
+introduce new fragments into subsequent searches. This re-
+striction increases their dependence on the initial fragment
+library and reference ligands used for fragment selection.
+
+
+Table 3: Result of ablation studies.
+Methods
+DT+MP
+MP
+DeepSeek-V3
+0.0059
+0.5472
+DeepSeek-R1
+0.0062
+0.5547
+ChatGPT
+0.0064
+0.5530
+FragMCTS-DT
+0.1281
+0.4779
+FragMCTS(DeepSeek-V3)
+0.2468
+0.8023
+FragMCTS(DeepSeek-R1)
+0.2400
+0.8041
+FragMCTS(ChatGPT)
+0.2412
+0.7987
+FragMCTS(Fixed library)
+0.0964
+0.4971
+FragMCTS(Leaf-only Expansion)
+0.1472
+0.7039
+Ablation Study
+We conduct ablationstudies ontheGSK3β-JNK3 pairbench-
+mark to evaluate the contribution of each module. HV is re-
+ported under two settings: the dual-target with multi-property
+objective setting (DT+MP) and the multi-property-only set-
+ting (MP), as shown in Table 3. To validate the neces-
+sity of PMCTS, we conducted an experiment using the
+LLM (DeepSeek-V3, DeepSeek-R1 and ChatGPT) to gener-
+ate molecules independently, without PMCTS-directed tree
+exploration. The results reveal that the generated molecules
+achieve low HV of target-specific objectives while achiev-
+ing high HV of general chemical properties. This obser-
+vation confirms that LLMs, having been trained on ex-
+tensive chemical databases, possess a strong inherent bias
+toward the drug-like chemical space, which also justifies
+the rationale for employing LLMs as chemical space sam-
+plers. We further evaluate FragMCTS-DT, which uses only
+dual-target objectives during generation and is then evalu-
+ated under the full DT+MP setting. Compared with LLM-
+only generation, FragMCTS-DT achieves a clear improve-
+ment in target-related metric, demonstrating the importance
+of target-specific objective guidance. Meanwhile, although
+FragMCTS-DT does not explicitly optimize general phar-
+macological properties, it still maintains reasonable MP per-
+formance, suggesting that the LLM provides useful drug-
+like chemical priors during molecular sampling. We also
+conducted a comparative analysis by substituting the LLM
+in FragMCTS with DeepSeek-v3, DeepSeek-r1, and Chat-
+GPT. The result demonstrates that the choice of LLMs does
+not significantly impact the overall performance, demonstrat-
+ing high robustness. Replacing the dynamic fragment library
+with a fixed library and restricting expansion to leaf nodes
+also degrades performance, which highlights the importance
+of both dynamic fragment feedback and path-wise expansion.
+Case Study
+To further evaluate FragMCTS in a practical drug design sce-
+nario beyond standard benchmarks, we conduct a case study
+on KRAS mutant-selective molecule generation. KRAS
+plays essential roles in normal cellular signaling, whereas
+its oncogenic mutants are key drivers of human cancers.
+Therefore, an important design objective is to inhibit disease-
+associated KRAS mutants while avoiding strong binding to
+Figure 4: Case study of a generated multi-mutant KRAS
+inhibitor interacting with targets. The fragment constraints
+used during generation are highlighted.
+wild-type KRAS. We select three prevalent KRAS mutants,
+G12D, G12V, and G12C, as target proteins, and use wild-
+type KRAS as a de-targeting protein to guide generation. As
+shown in Figure 4, the generated molecule achieves strong
+predicted binding affinities toward the three KRAS mutants,
+while exhibiting much weaker affinity to wild-type KRAS,
+indicating favorable mutant selectivity. The interaction anal-
+ysis further shows that the generated molecule preserves
+the constrained fragments that contribute to mutant bind-
+ing. More importantly, the LLM does not simply concate-
+nate the input fragments; it introduces an additional scaffold
+between them. This newly generated fragment also forms in-
+teractions with mutant KRAS pockets, improving the bind-
+ing complementarity of the molecule. After evaluation, such
+newly introduced structural motifs can be decomposed and
+added back to the fragment library, providing high-potential
+fragments for subsequent exploration. These results demon-
+strate that FragMCTS can perform goal-directed sampling
+in fragment-constrained subspaces while progressively ex-
+panding the fragment space with potential novel motifs.
+Conclusion
+We proposed FragMCTS, a fragment-based framework for
+multi-objective molecule generation. By coupling Pareto-
+aware Monte Carlo Tree Search with LLM-based molecu-
+lar sampling, FragMCTS enables goal-directed molecular
+sampling within fragment-constrained chemical subspaces.
+Through extensive evaluations, FragMCTS demonstrates
+strong performance compared to existing baselines and pro-
+vides interpretable fragment-level guidance for molecular de-
+sign. Despite these advances, the goal-directed capability of
+FragMCTS mainly comes from external heuristic feedback
+rather than the LLM itself. Future work will explore how
+to enhance the task-level understanding of LLMs, allowing
+them to better connect fragment structures with pharmaco-
+logical objectives and protein–ligand interactions.
+
+
+Acknowledgements
+This work was supported by the National Natural Science
+Foundation of China under Grant U22A2098, and Grant
+62676166; the Key Science and Technology Development
+Plan of Jilin Province under Grant No.20240302078GX;
+and the Scientific and Technological Innovation Project of
+Changbaishan Laboratory, Jilin Province under Grant No.
+CBS2026006-04.
+References
+Ash, J. R.; Wognum, C.; Rodríguez-Pérez, R.; Aldeghi, M.;
+Cheng, A. C.; Clevert, D.-A.; Engkvist, O.; Fang, C.; Price,
+D. J.; Hughes-Oliver, J. M.; et al. 2025. Practically significant
+method comparison protocols for machine learning in small
+molecule drug discovery. Journal of chemical information
+and modeling, 65(18): 9398–9411.
+Blaschke, T.; Arús-Pous, J.; Chen, H.; Margreitter, C.; Tyr-
+chan, C.; Engkvist, O.; Papadopoulos, K.; and Patronov, A.
+2020. REINVENT 2.0: an AI tool for de novo drug de-
+sign. Journal of chemical information and modeling, 60(12):
+5918–5922.
+Brahmavar, S. B.; Srinivasan, A.; Dash, T.; Krishnan, S. R.;
+Vig, L.; Roy, A.; and Aduri, R. 2024. Generating novel leads
+for drug discovery using LLMs with logical feedback. In
+Proceedings of the AAAI conference on artificial intelligence,
+volume 38, 21–29.
+Chen, J.-A.; Ma, H.; Liu, Z.; Tian, J.; Lu, S.; Fang, W.; Ze,
+S.; Lu, W.; Xie, Q.; Huang, J.; et al. 2021. Discovery of
+orally available retinoic acid receptor-related orphan recep-
+tor γ-t/dihydroorotate dehydrogenase dual inhibitors for the
+treatment of refractory inflammatory bowel disease. Journal
+of Medicinal Chemistry, 65(1): 592–615.
+Chen, S.; Xie, J.; Ye, R.; Xu, D. D.; and Yang, Y. 2024.
+Structure-aware dual-target drug design through collabora-
+tive learning of pharmacophore combination and molecular
+simulation. Chemical Science, 15(27): 10366–10380.
+Degen, J.; Wegscheid-Gerlach, C.; Zaliani, A.; and Rarey, M.
+2008. On the art of compiling and using’drug-like’chemical
+fragment spaces. ChemMedChem, 3(10): 1503.
+Gangwal, A.; and Lavecchia, A. 2025. Artificial intelligence
+in natural product drug discovery: current applications and
+future perspectives. Journal of medicinal chemistry, 68(4):
+3948–3969.
+Gao, B.; Huang, Y.; Liu, Y.; Xie, W.; He, B.; Tan, H.; Ma,
+W.-Y.; Zhang, Y.-Q.; and Lan, Y. 2025. CIDD: Collaborative
+Intelligence for Structure-Based Drug Design Empowered
+by LLMs. In The Thirty-ninth Annual Conference on Neural
+Information Processing Systems.
+Hu, X.; Li, A.; Xing, Q.; Ji, J.; Tuo, H.; and Yang, B.
+2026a. Empowering llms for structure-based drug design
+via exploration-augmented latent inference. In Proceedings
+of the ACM Web Conference 2026, 4244–4255.
+Hu, X.; Tuo, H.; Ji, J.; Li, A.; Xing, Q.; and Yang, B. 2026b.
+Steering Large Language Models through the DMTA Cy-
+cle: Structure-Based Drug Design via Knowledge-Driven
+Bi-Level Thompson Sampling. In Forty-third International
+Conference on Machine Learning.
+Igashov, I.; Stärk, H.; Vignac, C.; Schneuing, A.; Satorras,
+V. G.; Frossard, P.; Welling, M.; Bronstein, M.; and Correia,
+B. 2024.
+Equivariant 3D-conditional diffusion model for
+molecular linker design. Nature Machine Intelligence, 6(4):
+417–427.
+Ishida, S.; Aasawat, T.; Sumita, M.; Katouda, M.; Yoshizawa,
+T.; Yoshizoe, K.; Tsuda, K.; and Terayama, K. 2023.
+ChemTSv2: Functional molecular design using de novo
+molecule generator. WIREs Computational Molecular Sci-
+ence.
+Jin, W.; Barzilay, R.; and Jaakkola, T. 2018. Junction tree
+variational autoencoder for molecular graph generation. In
+International conference on machine learning, 2323–2332.
+PMLR.
+Koch, P.; Gehringer, M.; and Laufer, S. A. 2015. Inhibitors
+of c-Jun N-terminal kinases: an update. Journal of medicinal
+chemistry, 58(1): 72–95.
+Koes, D. R.; Baumgartner, M. P.; and Camacho, C. J. 2013.
+Lessons learned in empirical scoring with smina from the
+CSAR 2011 benchmarking exercise. Journal of chemical
+information and modeling, 53(8): 1893–1904.
+Liu, Y.; Zhu, Y.; Wang, J.; Hu, R.; Shen, C.; Qu, W.; Wang,
+G.; Su, Q.; Zhu, Y.; Kang, Y.; et al. 2025. A Multi-Objective
+Molecular Generation Method Based on Pareto Algorithm
+and Monte Carlo Tree Search. Advanced Science, 2410640.
+Mao, C.; Liu, X.; Zhang, Y.; Lei, G.; Yan, Y.; Lee, H.; Kop-
+pula, P.; Wu, S.; Zhuang, L.; Fang, B.; et al. 2021. DHODH-
+mediated ferroptosis defence is a targetable vulnerability in
+cancer. Nature, 593(7860): 586–590.
+McCubrey, J. A.; Davis, N. M.; Abrams, S. L.; Montalto, G.;
+Cervello, M.; Basecke, J.; Libra, M.; Nicoletti, F.; Cocco,
+L.; Martelli, A. M.; et al. 2014. Diverse roles of GSK-3:
+Tumor promoter–tumor suppressor, target in cancer therapy.
+Advances in biological regulation, 54: 176–196.
+Murakumo, K.; Yoshikawa, N.; Rikimaru, K.; Nakamura, S.;
+Furui, K.; Suzuki, T.; Yamasaki, H.; Nishigaya, Y.; Takagi,
+Y.; and Ohue, M. 2023. LLM drug discovery challenge: A
+contest as a feasibility study on the utilization of large lan-
+guage models in medicinal chemistry. In AI for Accelerated
+Materials Design-NeurIPS 2023 Workshop.
+Southiratn, T.; Koo, B.; Lu, Y.; and Kim, S. 2025. Com-
+biMOTS: Combinatorial Multi-Objective Tree Search for
+Dual-Target Molecule Generation.
+In Forty-second Inter-
+national Conference on Machine Learning.
+Wang, H.; Skreta, M.; Ser, C.-T.; Gao, W.; Kong, L.; Strieth-
+Kalthoff, F.; Duan, C.; Zhuang, Y.; Yu, Y.; Zhu, Y.; et al.
+2025.
+Efficient evolutionary search over chemical space
+with large language models. In International Conference
+on Learning Representations, volume 2025, 51694–51727.
+Xie, W.; Zhang, J.; Xie, Q.; Gong, C.; Ren, Y.; Xie, J.; Sun,
+Q.; Xu, Y.; Lai, L.; and Pei, J. 2025. Accelerating discovery of
+bioactive ligands with pharmacophore-informed generative
+models. Nature communications, 16(1): 2391.
+Xie, Y.; Shi, C.; Zhou, H.; Yang, Y.; Zhang, W.; Yu, Y.; and
+Li, L. 2021. Mars: Markov molecular sampling for multi-
+objective drug discovery. arXiv preprint arXiv:2103.10432.
+
+
+Yang, Y.; Chen, G.; Li, J.; Li, J.; Zhang, O.; Zhang, X.; Li, L.;
+Hao, J.; Wang, E.; and Heng, P.-A. 2024. Enabling target-
+aware molecule generation to follow multi objectives with
+Pareto MCTS. Communications Biology, 7(1): 1074.
+
+
+Appendix
+Implementation details
+Pseudocode of FragMCTS
+Algorithm 1 summarizes the overall workflow of FragM-
+CTS. The detailed definitions of node-level Pareto-UCB,
+fragment-level Pareto-UCB, LLM-based feasibility filtering,
+and reward backpropagation are provided in the main text.
+Algorithm 1: FragMCTS
+1: Input: Initial molecular pool D0; number of iterations
+T; objective oracles {fj}M
+j=1;
+2: Output: Generated molecule set D(T )
+3: Evaluate molecules in D(0) using objective oracles
+4: Decompose molecules in D(0) by BRICS to construct
+the initial fragment library F(0)
+5: Initialize the root node s0 with C(s0) = ∅
+6: Initialize node archives and visit counts using D(0)
+7: for t = 1 to T do
+8:
+Selection
+9:
+Select a path P = (s0, s1, . . . , sL) from the root using
+Node-level UCB
+10:
+Path-Wise Expansion
+11:
+Initialize the set of newly created nodes Snew ←∅
+12:
+for each node si ∈P do
+13:
+Select candidate fragments G(t)(si) from F(t) us-
+ing Fragment-level UCB
+14:
+Filter candidate fragments by LLM.
+15:
+for each fragment F ∈G(t)
+filtered(si) do
+16:
+Create a child node s′ with C(s′) = C(si) ∪{F}
+17:
+Add s′ to the search tree and Snew
+18:
+end for
+19:
+end for
+20:
+Simulation
+21:
+Initialize the newly generated molecule set D(t)
+new ←∅
+22:
+for each newly created node s′ ∈Snew do
+23:
+Generate molecules conditioned on C(s′)
+24:
+Add valid generated molecules to D(t)
+new
+25:
+end for
+26:
+Backpropagation
+27:
+for each molecule m ∈D(t)
+new do
+28:
+Evaluate m with oracles to obtain its reward vector
+29:
+Update the archives and visit counts of nodes on
+the generation path of m
+30:
+Decompose m by BRICS.
+31:
+end for
+32:
+Update the generated molecule set
+33:
+Update the fragment library
+34: end for
+35: return D(T )
+Computing Resource.
+The experiments were done using an Intel(R) Xeon(R) CPU
+E5-2673 v4 @ 2.30GHz. For the LLM component, we rely
+on API based access provided by the service provider, which
+requires no local computational resources.
+Hyperparameters
+Molecule Docking.
+We use smina (Koes, Baumgartner,
+and Camacho 2013) to compute the affinity between the
+compounds and the target protein. Docking was conducted
+in a ligand-based localization mode, where the docking box
+was centered on the position of the reference ligand in the
+corresponding protein–ligand complex. The box size was
+uniformly set to 10 × 10 × 10 Å
+3 across all targets to ensure
+consistent evaluation settings. Target structures and bind-
+ing center coordinates are curated through the Protein Data
+Bank (PDB), and ligand preparation is made with Maestro.
+The PDB IDs of target proteins are: GSK3β (6Y9S), JNK3
+(4WHZ), RORγt (5NTP), DHODH (6QU7), KRAS-wild-
+type (6MBT), KRAS-G12D (7RPZ), KRAS-G12V (8AZZ),
+KRAS-G12C (6OIM).
+Normalization.
+To normalize all objective functions into
+the range of [0, 1] and reformulate the multi-attribute opti-
+mization as a consistent maximization problem, we employ
+Gaussian normalization following (Liu et al. 2025). For the
+objectives to be maximized, we use the max gaussian func-
+tion:
+Normal(x|µ, σ) =
+{︄
+1
+if x ≥µ
+1
+√
+2πσexp(−(x−µ)2
+2σ2
+)
+if x < µ (7)
+For the objectives to be minimal, we use the min gaussian
+function:
+Normal(x|µ, σ) =
+{︄
+1
+if x ≤µ
+1
+√
+2πσexp(−(x−µ)2
+2σ2
+)
+if x > µ (8)
+Following the aforementioned settings(Liu et al. 2025;
+Ishida et al. 2023), the Light Gradient Boosting Machine
+(LightGBM) was employed to predict the permeability,
+metabolic stability, and toxicity properties. The model takes
+Morgan fingerprints as input features. For performance eval-
+uation, the model was trained on datasets retrieved from
+ChEMBL and the Therapeutics Data Commons (TDC). As
+illustrated in Figure 5, the high Spearman correlation coef-
+ficients between the predicted values and ground truth la-
+bels demonstrate the model’s robust predictive capacity for
+these three attributes, confirming its suitability as an objec-
+tive function for molecule optimization.
+Prompt for LLMs
+We define the LLM as an expert medicinal chemist specializ-
+ing in molecular architecture. To enable informed fragment
+selection based on the current state, the LLM is prompted
+to output specific indices from a provided fragment candi-
+date list, thereby facilitating a structured explanation of its
+decision-making process, as illustrated in Figure 6. To enable
+the LLM to sample molecules within the defined chemical
+subspace, we provide the current node state as context, al-
+lowing for adaptive and autonomous molecule generation, as
+illustrated in Figure 7.
+
+
+Figure 5: Correlation plots of the predicted objective values for test data and corresponding experimental values.
+Figure 6: Prompt for explanation.
+Table 4: Runtime.
+Methods
+Valid
+Unique
+Runtime
+PMMG
+92.71%
+82.75%
+179h
+CombiMOTS
+100%
+95.41%
+102h
+AIxFuse
+100%
+92.34%
+125h
+FragMCTS
+95.47%
+97.52%
+77h
+Additional Experiment
+Analysis of Runtime, Molecular Validity, and
+Uniqueness
+As shown in Table 4, FragMCTS achieves high validity,
+the highest uniqueness, and the shortest runtime among the
+compared methods. During inference, LLM API latency is
+the primary runtime bottleneck.
+Table 5: Different thresholds of CSR
+Threshold
+CSR
+50%
+100%
+60%
+99.1%
+70%
+97.6%
+80%
+94.9%
+90%
+91.5%
+100%
+87.6%
+Different thresholds of CSR
+Table 5 indicates that most generated molecules preserve the
+constraint fragments. Analysis of molecules that violate the
+fragment constraints showed that deviations involved posi-
+tional changes, additions, or deletions of carbon atoms in
+acyclic chains, while ring structures remained intact. These
+results support that these deviations have a limited impact on
+the properties.
+
+
+Figure 7: Prompt for simulation.
+Table 6: Evaluation results.
+Methods
+HV
+R2
+Reinvent
+0.0749 ± 0.0089
+0.8534±0.0082
+PMMG
+0.0092±0.0041
+0.9894±0.0114
+CombiMOTS
+0.0821±0.0039
+0.9549±0.0068
+FragMCTS
+0.2517±0.0062
+1.2869±0.0081
+Evaluation with different function
+o assess potential oracle overfitting, we reevaluated the gen-
+erated molecules using ADMETlab and the Vinardo scoring
+function, neither used during optimization. As shown in Ta-
+ble 6 FragMCTS maintains the best performance, providing
+evidence that its gains generalize beyond the optimization
+oracles.
+Property Distribution and Trade-Off Analysis
+Figures 8 and 9 illustrate the property distributions of
+molecules generated under dual-target and multi-attribute
+constraints. Notably, while FragMCToT does not consistently
+achieve the optimum across every individual property, it
+excels in navigating the trade-offs between competing ob-
+jectives, thereby yielding the highest Hypervolume (HV).
+Furthermore, the concentration of all attributes within the
+high-drug-likeness range underscores the framework’s sig-
+nificant potential for practical drug discovery applications.
+Analysis of Chemical Space Exploration
+Dynamic Search Trajectory in Chemical Space
+To in-
+vestigate the evolutionary trajectory of our model, we visual-
+ize the generated molecules across four sequential stages:
+the first 2000, 2000–4000, 4000–6000, and 6000–10000
+molecules alongside the final Pareto front. By applying t-
+SNE dimensionality reduction to the molecule fingerprints
+(Figures 10 and 11), we observe the search dynamics of dif-
+ferent frameworks.
+Notably, FragMCToT exhibits a clear and progressive ex-
+pansion into vast, previously uncharted chemical regions,
+demonstrating its powerful exploration capability. In con-
+trast, baselines like CombiMOTS and AIxFuse tend to cluster
+within localized, known regions, failing to push the bound-
+aries of the objective space. This visual evidence underscores
+the effectiveness of our PMCTS-guided heuristic in breaking
+out of local optima to discover novel chemical scaffolds.
+Structural Novelty Relative to the Initial Library
+To val-
+idate the exploration capability of our model, we computed
+the structural similarity between the generated molecules and
+the initial library (Figure 12). The results indicate that our
+method can effectively navigate into novel regions, whereas
+baseline methods remain confined within the chemical space
+defined by the initial library. A more intuitive t-SNE anal-
+ysis in Appendix illustrates the dynamic search trajectory
+of FragMCToT: it initially traverses uncharted regions of the
+chemical space to ensure broad exploration, before progres-
+sively converging onto the vicinity of the Pareto frontier.
+This behavior underscores a robust balance between global
+exploration and local exploitation. By performing objective-
+directed exploration of novel chemical spaces, our method
+can identify high-affinity candidates without the need for
+active inhibitors as references, which is suitable for the chal-
+lenges of drug design against novel or understudied targets.
+
+
+Figure 8: Normalized distributions of the generated molecules in dual-target multi-objective task targeting GSK3β-JNK3.
+
+
+Figure 9: Normalized distributions of the generated molecules in dual-target multi-objective task targeting DHODH-RORγt.
+
+
+Figure 10: TSNE analysis in different phases targeting DHODH-RORγt.
+
+
+Figure 11: TSNE analysis in different phases targeting GSK3β-JNK3.
+
+
+Figure 12: Structural similarity between generated molecules and the initial library. A lower similarity indicates that the search
+process is less constrained by the reference library, demonstrating superior exploration capability in uncharted chemical space.

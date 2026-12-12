@@ -1,0 +1,548 @@
+Title: PR-Agent: A Collaborative Multi-Agent System with Proposal-to-Resolution Reasoning for Few-Shot Medical Image Segmentation
+
+URL Source: https://arxiv.org/pdf/2612.10922v1
+
+Published Time: Tue, 08 Dec 2026 05:58:07 GMT
+
+Number of Pages: 12
+
+Markdown Content:
+# PR-Agent: A Collaborative Multi-Agent System with Proposal-to-Resolution Reasoning for Few-Shot Medical Image Segmentation 
+
+# Zijie Shen 1, Aiwen Liu 2, Ahmad Muhammad 1, Chengguang Zhu 2∗
+
+> 1
+
+University of Electronic Science and Technology of China, Chengdu, 611731, Sichuan, China 
+
+> 2
+
+Micro-Intelligence, Shanghai, 201100, China {shen.shenzijie795, nevereverinsomnia, Ahmadjameel7171, chengguang.zhusjtu}@gmail.com 
+
+Abstract 
+
+Few-shot medical image segmentation (FSMIS) aims to seg-ment unseen targets from only a few annotated examples. Existing training-free methods primarily rely on visual corre-spondence to transfer support annotations, making them vul-nerable to appearance variations and visually similar distrac-tors. Although multimodal large language models (MLLMs) provide semantic reasoning capabilities, directly applying them to training-free FSMIS is often unstable and susceptible to hallucinations. To address these limitations, we propose PR-Agent, a training-free collaborative multi-agent frame-work based on proposal-to-resolution reasoning. Rather than making open-ended spatial predictions, PR-Agent constructs compact slice and point proposals from support-guided vi-sual evidence and employs MLLMs to resolve them through constrained reasoning. Four specialized agents collaborate on key-slice selection, target localization, segmentation, and ver-ification. A verification-driven feedback mechanism further evaluates segmentation quality and support–query semantic consistency, enabling unreliable predictions to be iteratively corrected before error propagation. Extensive experiments on eleven tasks across three medical image datasets demonstrate that PR-Agent achieves state-of-the-art overall performance among training-free FSMIS methods and substantially out-performs existing MLLM-based segmentation agents. 
+
+# Introduction 
+
+Few-shot medical image segmentation (FSMIS) aims to seg-ment anatomical structures or lesions using only a few an-notated support examples (Lim et al. 2025; Dissanayake et al. 2026). This paradigm is particularly valuable in med-ical imaging, where pixel-level annotations are costly and expertise-intensive (Ma et al. 2024, 2025). However, vari-ations across patients, devices, and imaging protocols can cause substantial appearance differences in the same struc-ture, while different structures may appear visually simi-lar, making reliable support–query correspondence challeng-ing (Teng et al. 2024; Tang et al. 2025; Cheng et al. 2025). In this work, we consider a more challenging training-free 
+
+1-way 1-shot setting: segmenting an entire query sequence 
+
+> ∗
+
+Corresponding author. Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. 
+
+Figure 1: Limitations of using MLLMs in segmentation tasks. (a) Open-ended generation may produce unstable point co-ordinates, leading to substantially different segmentation re-sults. (b) MLLMs may hallucinate spatial predictions that are inconsistent with their reasoning and visual evidence. from a single annotated support image, where the target typ-ically appears only within a short contiguous range. Despite rapid advances, the field remains constrained by the mis-match between the need for fine-grained segmentation and the coarse spatial guidance provided by few support images. To avoid task-specific retraining, existing training-free FS-MIS methods typically integrate multiple pretrained vision models into a straightforward workflow (Zhang et al. 2023; He et al. 2025; Zhu and Zhang 2026). They first feed the support and query images into a shared visual backbone, such as DINOv2 (Oquab et al. 2024), and then match vi-sual features between the annotated support region and the query image to generate spatial prompts for SAM-series mod-els (Kirillov et al. 2023; Ravi et al. 2024). However, substan-tial appearance variations and inter-structure similarities can cause purely visual matching to focus on background clutter or visually similar distractors, resulting in misplaced prompts and inaccurate segmentation (Yoon, Park, and Lee 2026). Multimodal large language models (MLLMs) have demonstrated strong capabilities in semantic reasoning, vi-sual understanding, and vision–language grounding, provid-ing a promising way to complement purely appearance-based correspondence in training-free FSMIS (Lai et al. 2024; Ren et al. 2024; Rasheed et al. 2024; You et al. 2024; Li et al. 2024). However, directly applying MLLMs to training-free FSMIS remains unreliable for two reasons: 1) the open-ended nature of MLLM generation can lead to unstable spatial arXiv:2612.10922v1 [cs.CV] 7 Dec 2026 predictions. For example, existing MLLM-based segmen-tation agents, such as MedSAM-Agent and IBISAgent, rely on MLLMs to generate coordinate-based point or box ac-tions for invoking promptable segmentation models (Liu et al. 2026a; Jiang et al. 2026b). When asked to localize the same target, the MLLM may generate different point locations across repeated inferences. Such variations can be particularly detrimental to segmentation, as illustrated in Fig-ure 1(a), where small differences in point locations result in substantially different segmentation masks; and 2) MLLMs are prone to hallucinations, producing spatial predictions that may not be faithfully grounded in the visual evidence (Bai et al. 2025; Huang et al. 2025a). Although MedSAM-Agent and IBISAgent support multi-turn mask refinement, their in-teractions are primarily driven by the current prediction and segmentation-tool feedback, without a dedicated verification mechanism that explicitly checks whether the predicted re-gion is semantically consistent with the support target. As shown in Figure 1(b), an MLLM may correctly reason about the target identity and anatomical location but still place its prompt on a visually plausible yet incorrect structure. With-out explicit support–query consistency verification, such hal-lucinated target localization may persist through subsequent refinement and eventually propagate across the query se-quence. These aforementioned limitations motivate the develop-ment of a reliable spatial reasoning framework that grounds semantic reasoning in visual evidence, constrains the spa-tial decision space, and verifies intermediate predictions before error propagation. Consequently, we propose PR-Agent , a collaborative Proposal-to-Resolution Reasoning multi-Agent system consisting of four specialized agents for key-slice selection, target localization, segmentation, and verification. These agents collaborate through two core de-signs: 1) to mitigate the instability of open-ended MLLM generation, we introduce a proposal-to-resolution strategy for both slice selection and target localization. Instead of di-rectly making unconstrained spatial predictions, the MLLM resolves among visual proposals constructed from image evi-dence, thereby constraining its decision space and improving prediction stability; and 2) to mitigate MLLM hallucinations, we introduce verification-driven feedback, where a Verifica-tion Agent evaluates segmentation quality and support–query semantic consistency, and routes unreliable predictions back for point-prompt refinement or key-slice reselection. This closed-loop collaboration enables erroneous decisions to be corrected before they propagate across the query sequence. In summary, our contributions are fourfold: 
+
+• We introduce PR-Agent , a training-free collaborative multi-agent system for FSMIS that coordinates four spe-cialized agents without parameter updates. 
+
+• We develop proposal-to-resolution reasoning for slice selection and target localization, replacing unstable open-ended MLLM generation with constrained resolution over visual proposals for more stable spatial decision-making. 
+
+• We introduce verification-driven feedback to identify unreliable or hallucinated predictions and enable targeted correction before error propagation. 
+
+• Through comprehensive evaluations on eleven segmenta-tion tasks across three datasets, PR-Agent achieves state-of-the-art overall performance in training-free FSMIS. 
+
+# Related Work 
+
+Few-Shot Image Segmentation 
+
+Few-shot image segmentation (FSS) aims to segment unseen targets from a few annotated support examples and can be broadly categorized into training-based and training-free 
+
+approaches. Training-based methods typically learn transfer-able support–query correspondence through episodic train-ing, including prototype-based representation learning and query-aware feature interaction (Wang et al. 2019; Ouyang et al. 2022; Hansen et al. 2022; Shen et al. 2023; Zhu et al. 2023; Cheng et al. 2024; Teng et al. 2024; Huang et al. 2025b; Tang et al. 2025; Cheng et al. 2025). Although effective, they require task-specific training and may suffer from limited generalization under substantial domain shifts. In contrast, training-free methods leverage pretrained foundation mod-els to transfer support annotations without parameter up-dates (He et al. 2025; Zhao et al. 2025). Existing approaches mainly derive spatial prompts from support–query feature correspondence (Zhang et al. 2023; Ayzenberg, Giryes, and Greenspan 2024; Liu et al. 2024; Xu et al. 2024), with recent studies further improving support–query matching, prompt initialization, and prompt refinement (Mao et al. 2025; Zu et al. 2025; Zhu and Zhang 2026; Liu et al. 2026b). Neverthe-less, these methods remain largely dependent on visual simi-larity, making them vulnerable to appearance variations and visually similar distractors. Our work complements visual correspondence with semantic reasoning and verification-driven correction for more reliable training-free FSS. 
+
+MLLM-based Agentic Segmentation 
+
+Recent advances in MLLMs have enabled agentic segmen-tation systems that decompose segmentation into multi-step visual reasoning, target localization, tool invoca-tion, and iterative refinement. Existing studies have ex-plored such paradigms for image and video segmentation through keyframe reasoning, candidate-region selection, col-laborative multi-agent reasoning, and reasoning–reflection loops (Kao, Tai, and Tang 2026; Jiang et al. 2026a; Hao et al. 2026). Similar ideas have been extended to biomedical imaging, where agent-based frameworks employ MLLMs to coordinate segmentation tools, verify targets, and iter-atively refine predictions (Jiang et al. 2026b; Liu et al. 2026a; Ge et al. 2026). Despite their effectiveness, these methods can still suffer from unstable spatial generation and unverified hallucinated decisions. Our PR-Agent ad-dresses these issues through proposal-constrained reasoning and verification-driven feedback. 
+
+# Methodology 
+
+Task Definition 
+
+Given an annotated support image–mask pair (Is, M s) and a query sequence Iq = {Itq }Tt=1 , training-free few-shot med-ical image segmentation aims to predict the corresponding Figure 2: Overview of the proposed PR-Agent framework. Four specialized agents (Selection, Localization, Segmentation, and Verification) collaborate in a closed-loop workflow. The Selection and Localization Agents perform proposal-to-resolution reasoning to obtain a key slice and point prompts for SAM2, while the Verification Agent performs quality and consistency checks to route unreliable predictions back for prompt refinement or key-slice reselection. mask sequence ˆMq = { ˆM tq }Tt=1 without task-specific train-ing or parameter updates. Instead of treating inference as a single-pass transfer from the support annotation to the query sequence, we formulate it as an iterative refinement process. At iteration k, the inter-mediate state is defined as 
+
+x(k) =
+
+
+
+t(k), P+,(k), P−,(k), ˆM t(k)
+
+> q
+
+
+
+, (1) where t(k) is the selected key slice, P+,(k) and P−,(k) are the positive and negative point prompts, and ˆM t(k) 
+
+> q
+
+is the corresponding segmentation. The state is updated through collaborative reasoning and verification feedback: 
+
+x(k+1) = A
+
+
+
+x(k); Is, M s, Iq
+
+
+
+, (2) until a reliable key-slice prediction is obtained and propa-gated to the entire query sequence. 
+
+Overall Architecture 
+
+As shown in Figure 2, PR-Agent consists of four collaborative agents. The Selection Agent identifies a representative key slice, the Localization Agent generates target-aware point prompts, and the Segmentation Agent predicts the corre-sponding mask. The Verification Agent evaluates the current result and either accepts it, refines the point prompts, or triggers key-slice reselection. Through this feedback loop, PR-Agent progressively updates the intermediate inference state without parameter optimization. 
+
+Selection Agent The Selection Agent Aselect identifies a representative target-containing query slice. To avoid directly comparing all query slices with an MLLM, it first constructs a compact proposal set according to support–query similarity and then resolves these proposals using semantic reasoning and inter-slice continuity. 
+
+Proposal Construction. Given the support feature map 
+
+Fs, the target prototype is obtained by masked average pool-ing: 
+
+ps =
+
+P 
+
+> u
+
+Ms(u)Fs(u)
+
+P 
+
+> u
+
+Ms(u) . (3) A dense cosine similarity map is computed between ps and each query feature map. The query sequence is divided into 
+
+N consecutive intervals, and the slice with the highest sim-ilarity response in each interval is retained to form the pro-posal set C = {cn}Nn=1 .
+
+Proposal Resolution. The proposed slices are presented to the MLLM in sequence order. For each proposal cn, the Figure 3: Visualization of point proposal construction in the Localization Agent. (a) Dense support–key similarity map of the selected key slice. (b) All local maxima extracted from the similarity map. (c) Local maxima retained after distance-based non-maximum suppression, which removes spatially redundant responses. (d) Final TopK point proposals ranked by their similarity scores. agent predicts whether the target is present by jointly con-sidering target appearance and inter-slice continuity. Among the target-containing proposals, the clearest and most com-plete slice is selected as the key slice t(k). The target range is estimated from the first and last positive proposals. 
+
+Feedback-driven Proposal Renewal. If the current key-slice prediction is rejected by the Verification Agent, the Selection Agent renews the proposals within the estimated target range while excluding the interval containing the re-jected slice. A new key slice t(k+1) is then selected, thereby updating the slice-selection decision. 
+
+Localization Agent The Localization Agent Aloc converts support–query similarity into reliable point prompts. Instead of directly asking the MLLM to predict coordinates, it first extracts candidate points from the similarity map and then lets the MLLM determine their semantic labels. 
+
+Proposal Construction. Given the key-slice similarity map St(k) 
+
+> q
+
+, candidate points are obtained as shown in Fig-ure 3: 
+
+P = TopK 
+
+
+
+NMS 
+
+
+
+LocalMax 
+
+
+
+St(k)
+
+> q
+
+ 
+
+. (4) Local maximum detection captures high-response locations, while distance-based NMS removes spatially redundant can-didates. 
+
+Proposal Resolution. The candidate points are marked on the key slice and presented to the MLLM. Each point pi is assigned a binary label yi, producing 
+
+P+,(k) = {pi | yi = 1 }, P−,(k) = {pi | yi = 0 }. (5) 
+
+Feedback-driven Prompt Refinement. If the predicted mask fails quality verification, the Verification Agent pro-vides an additional candidate point. The Localization Agent determines its positive or negative label and updates the cor-responding prompt set for re-segmentation. 
+
+Segmentation Agent Given the current key slice and point prompts, the Segmentation Agent Aseg employs SAM2 to predict 
+
+ˆM t(k) 
+
+> q
+
+= SAM2 
+
+
+
+It(k) 
+
+> q
+
+, P+,(k), P−,(k)
+
+. (6) Once accepted by the Verification Agent, the key-slice mask is propagated bidirectionally through the query sequence us-ing the memory mechanism of SAM2 to obtain ˆMq .
+
+Verification Agent The Verification Agent Averify con-trols the iterative refinement of PR-Agent. Given the current prediction, it performs two-stage verification: quality verifi-cation and support–key consistency verification. 
+
+Quality Verification. The agent first checks whether the predicted mask completely covers the target while excluding non-target regions. If false-positive regions are detected, the least similar point inside the predicted mask is selected: 
+
+pnew = arg min   
+
+> u∈ˆMt(k)
+> q
+
+St(k) 
+
+> q
+
+(u). (7) If the target is incompletely segmented, the most similar point outside the predicted mask is selected: 
+
+pnew = arg max   
+
+> u / ∈ˆMt(k)
+> q
+
+St(k) 
+
+> q
+
+(u). (8) The new point is returned to the Localization Agent for prompt refinement, followed by re-segmentation. Within each trial, this mask refinement is performed for at most N1
+
+attempts. If the prediction still fails quality verification, the current trial is terminated and the Selection Agent is invoked to select a new key slice for the next trial. 
+
+Support–Key Consistency Verification. A prediction passing quality verification is further compared with the sup-port target to determine whether both regions represent the same semantic object. If consistent, the current key-slice prediction is accepted and propagated through the query se-quence. Otherwise, the current trial is terminated and a new trial is initiated through key-slice reselection. The overall inference process allows at most N2 trials, where each trial starts from a selected key slice and in-cludes its localization, segmentation, and up to N1 mask refinement attempts. If no prediction passes both verification stages within N2 trials, the candidate whose masked query prototype has the highest cosine similarity to the support prototype is selected as the final key-slice prediction. 
+
+# Experiments 
+
+Experimental Setup 
+
+Datasets We evaluate PR-Agent on eleven segmentation tasks across three publicly available medical image datasets, covering abdominal and cardiac structures in CT and MRI. 
+
+• Abd-MRI. The abdominal MRI dataset is derived from the ISBI 2019 Combined Healthy Abdominal Organ Seg-mentation (CHAOS) Challenge (Kavur et al. 2021). We evaluate four organs: the spleen, liver, left kidney (LK), and right kidney (RK). 
+
+• Abd-CT. The abdominal CT dataset is obtained from the MICCAI 2015 Multi-Atlas Abdomen Labeling Chal-lenge (Landman et al. 2015). We evaluate the same four abdominal organs as in Abd-MRI. Method Abd-MRI Abd-CT Card-MRI Mean RK LK Liver Spleen RK LK Liver Spleen LV-MYO LV-BP RV 
+
+Training-based Methods 
+
+ALPNet 86.12 80.73 72.88 69.42 74.10 74.81 74.36 78.42 68.21 83.46 81.62 76.74 ADNet 82.34 75.67 70.86 75.78 70.62 68.73 73.84 78.19 64.82 86.35 78.06 75.02 QNet 83.08 76.11 75.06 76.31 69.78 68.04 6.58 60.31 66.38 88.72 78.84 68.11 RPTNet 81.95 75.32 68.24 75.48 73.86 75.94 73.62 79.08 65.71 87.18 79.43 75.98 PGRNet 87.18 82.74 72.41 73.59 74.36 75.21 77.43 78.04 67.91 88.76 80.83 78.04 GMRD 83.26 85.08 73.84 75.05 66.12 69.83 76.84 75.16 67.56 89.41 81.18 76.67 DSPNet 87.61 83.16 72.63 74.07 74.99 73.87 78.61 79.64 65.34 87.21 80.26 77.94 DIFD 85.86 80.58 74.61 76.74 74.89 74.81 78.95 79.41 68.29 88.47 81.21 78.53 
+
+Training-free Methods 
+
+PerSAM 8.14 7.26 24.73 12.64 5.11 4.83 23.94 13.68 11.24 21.18 17.65 13.67 Matcher 59.72 51.31 56.84 54.18 38.41 44.26 48.63 33.78 37.83 51.22 47.17 47.58 ProtoSAM 73.48 68.72 78.21 75.56 63.88 62.47 81.96 64.72 41.45 67.25 67.60 67.75 MAUP 75.68 71.89 63.91 60.77 74.82 69.54 77.29 63.49 61.03 85.21 80.44 71.28 
+
+MLLM-based Methods 
+
+CoT-RVS 47.86 76.20 67.54 70.91 53.21 67.63 64.05 48.33 24.21 40.78 30.96 53.79 MedSAM-Agent 21.06 18.74 45.21 73.19 82.13 81.27 84.59 87.66 56.89 85.35 73.57 64.51 IBISAgent 55.80 30.73 44.27 19.06 58.01 16.87 83.95 18.98 34.80 79.05 51.03 44.78 
+
+PR-Agent 90.33 86.92 82.16 78.19 84.41 83.78 88.43 89.98 66.98 86.91 82.94 83.73 
+
+Table 1: Performance comparison on the Abd-MRI, Abd-CT, and Card-MRI datasets in terms of Dice. Methods are grouped into training-based FSMIS methods, training-free FSMIS methods, and MLLM-based segmentation agents. 
+
+• Card-MRI. The cardiac MRI dataset is obtained from the MICCAI 2019 Multi-Sequence Cardiac MRI Segmenta-tion Challenge (Zhuang 2019). We evaluate three cardiac structures: left ventricular myocardium (LV-MYO), left ventricular blood pool (LV-BP), and right ventricle (RV). 
+
+Implementation Details 
+
+Following the 1-way 1-shot FSMIS protocol, we conduct five-fold cross-validation at the volume level (Cheng et al. 2025). In each run, training-based methods are trained on four folds and evaluated on the held-out fold. The central slice of the first volume in the test fold is used as support, while the remaining volumes serve as queries for all methods. Results are averaged across runs. All slices are resized to 256 × 256 ,converted to three channels, and evaluated using Dice. PR-Agent uses Qwen3.7-Max (Qwen Team 2026) via the Qwen API as the default MLLM backbone and SAM2 as the promptable segmentation model. All pretrained parameters remain frozen during inference, which is conducted on two NVIDIA RTX 3090 GPUs. We set N = 8 for the Selection Agent and K = 5 for TopK proposal selection in the Lo-calization Agent. For the Verification Agent, the maximum numbers of quality-refinement attempts and key-slice trials are set to N1 = 3 and N2 = 2 , respectively. 
+
+Comparison Methods and Protocols 
+
+We compare PR-Agent with representative training-based and training-free FSMIS methods, as well as MLLM-based segmentation agents. All MLLM-based agents are evalu-ated in a zero-shot manner. For CoT-RVS (Kao, Tai, and Tang 2026), we replace its base MLLM with Qwen3.7-Max. MedSAM-Agent (Liu et al. 2026a) and IBISAgent (Jiang et al. 2026b) use their officially released pretrained weights; as they do not support key-frame selection or sequence prop-agation, we provide the middle slice of the target-containing sequence for segmentation and propagate the predicted mask using SAM2. More implementation details, including the prompts and inference settings, are provided in the Appendix. 
+
+Main Results 
+
+Table 1 reports the quantitative comparison across three datasets. PR-Agent achieves the best overall performance, with a mean Dice of 83.73% . Compared with the strongest training-based method, DIFD, PR-Agent improves the mean Dice by 5.20 percentage points (83.73% vs. 78.53%), de-spite requiring no task-specific training. Compared with the best training-free FSMIS method, MAUP, the improve-ment further increases to 12.45 points. PR-Agent also sub-stantially outperforms existing MLLM-based segmentation agents. Compared with MedSAM-Agent, the strongest base-line in this group, PR-Agent improves the mean Dice by 
+
+19.22 points (83.73% vs. 64.51%). On Card-MRI, although PR-Agent falls slightly short of the best training-based results on LV-MYO and LV-BP, it achieves the highest performance on both tasks among all training-free FSMIS methods and MLLM-based segmentation agents. Moreover, while existing agents show considerable performance variations across dif-ferent organs and datasets, PR-Agent maintains consistently strong performance. These results demonstrate the effective-ness of PR-Agent and its proposal-to-resolution reasoning with verification-driven refinement, achieving state-of-the-art overall performance for training-free FSMIS. 
+
+Ablation Studies 
+
+MLLM Proposal Resolution vs. Visual Similarity To isolate the contribution of MLLM reasoning from SAM2 Slice Selection Point Selection Dice (%) Max-Sim (MS) Proto-Sim (PS) 26.8 
+
+Aselect Proto-Sim (PS) 31.5 Max-Sim (MS) Aloc 73.2 
+
+Aselect Aloc 80.5 
+
+Table 2: MLLM proposal resolution vs. visual-similarity heuristics on Abd-MRI with fixed candidates and SAM2 propagation (verification disabled). Method Dice (3 Runs, %) Range Change (%) Var. OE 36.79/44.81/41.78 8.02 92.50 0.0148 PR 68.02/68.21/68.46 0.44 11.25 0.0003 
+
+Table 3: Repeated-run stability of Proposal-to-Resolution (PR) vs. Open-Ended coordinate generation (OE) across 3 runs on 80 matched 2D support–query pairs. propagation, we fix the candidate slices/points and SAM2 propagation while disabling verification, comparing Aselect 
+
+and Aloc against visual-similarity heuristics (max-similarity slice MS and higher foreground/background prototype sim-ilarity PS). As shown in Table 2, pure visual similarity (MS+PS) achieves only 26.8% Dice despite using identical SAM2 propagation. Replacing PS with Aloc raises Dice to 73.2%, and further adding Aselect reaches 80.5% (since non-target structures can exhibit higher visual similarity than the true target). Additional ablations on slice-proposal construc-tion ( Ssim vs. Scenter : 84.40% vs. 82.93%) and support-slice position (83.50%–84.40% across relative positions 1/6–5/6)are reported in the Appendix. 
+
+Stability over Open-Ended Generation To directly eval-uate prediction stability, we compare Proposal-to-Resolution (PR) against Open-Ended coordinate generation (OE) us-ing the same backbone across three repeated runs on 80 matched random 2D support–query pairs. As shown in Ta-ble 3, PR achieves much higher and more consistent Dice (68.02%–68.46%, range 0.44 points) than OE (36.79%– 44.81%, range 8.02 points), while reducing selection change rate from 92.50% to 11.25% and coordinate variance from 0.0148 to 0.0003. 
+
+Effect of MLLM Backbones To investigate the sensitiv-ity of PR-Agent to the underlying MLLM, we replace the default Qwen3.7-Max with Qwen3.6-Plus and Kimi-K2.5 while keeping all other components unchanged. The results are reported in Table 4. PR-Agent maintains a mean Dice be-tween 83.81% and 84.40% across the three MLLMs, demon-strating that its performance is not tied to a specific model. Qwen3.7-Max achieves the highest mean Dice of 84.40%, outperforming Qwen3.6-Plus and Kimi-K2.5 by 0.21 and 0.59 percentage points, respectively. Meanwhile, Qwen3.6-Plus performs best on the LK, while Kimi-K2.5 achieves the highest Dice on the spleen, indicating minor model-specific variations across anatomical targets. Based on its superior overall performance, Qwen3.7-Max is adopted as the default MLLM RK LK Liver Spleen Mean Qwen3.6-Plus 90.21 87.56 82.05 76.93 84.19 Kimi-K2.5 90.09 87.48 79.22 78.46 83.81 Qwen3.7-Max 90.33 86.92 82.16 78.19 84.40 
+
+Table 4: Effect of different MLLM backbones on Abd-MRI. 
+
+Vqual Vcon RK LK Liver Spleen Mean 
+
+✓ ✓ 90.33 86.92 82.16 78.19 84.40 
+
+✗ ✓ 89.47 86.11 77.93 77.18 82.67 
+
+✗ ✗ 85.96 82.74 76.81 76.42 80.48 Table 5: Effect of functions in the Verification Agent on Abd-MRI. MLLM in the remaining experiments. 
+
+Effect of the Verification Agent We evaluate both ver-ification stages in Table 5 and analyze verifier reliability on Abd-MRI (full summary table in Appendix). Removing quality verification Vqual drops mean Dice from 84.40% to 82.67% (most noticeably on Liver, 82.16% to 77.93%), and further removing consistency verification Vcon drops it to 80.48%. Using Dice > 0.9 as a strict per-call correctness criterion, Vqual was invoked 171 times (69 accepted, 102 re-jected; excluding 3 rule-rejected cases): it rejects 66/79 low-quality masks (false-accept rate 13/79 = 16.46%) while con-servatively rejecting 36/92 high-quality masks (false-reject rate 36/92 = 39.13%). Because Vqual filters out most low-quality predictions upstream, 56/69 masks reaching Vcon 
+
+are already high-quality, leaving only 13 low-quality cases; hence Vcon exhibits a high percentage false-accept rate (7/13 = 53.85%) due to the small negative denominator, while re-jecting 6/13 remaining errors with near-zero false rejections (1/56 = 1.79%, 62 accepted / 7 rejected overall). Impor-tantly, conservative false rejections in Vqual rarely degrade final accuracy: among 56 rejected key slices, 44 executed point refinement (12 terminated early due to duplicate can-didate points), improving Dice in 24/44 (54.55%) cases (20 decreased). Even when all trials fail and fallback is trig-gered (18/80 = 22.50% cases), fallback selects the highest prototype-similarity candidate already produced by earlier agents rather than an unguided prediction, yielding a net +3.92 Dice gain over disabling verification. 
+
+Effect of Retry Budgets We study the effect of retry bud-gets on Abd-MRI (full breakdown in Appendix), where N1
+
+denotes maximum mask refinement attempts per key slice and N2 denotes maximum key-slice trials. Removing ver-ification ( N1 = 0 , N 2 = 1 ) drops mean Dice to 80.48% (63 s per volume), whereas (N1, N 2) = (3 , 2) improves it to 84.40% (102 s). Further increasing budgets to (3 , 3) or (5 , 3) 
+
+yields only marginal gains (84.63% at 119 s and 84.69% at 128 s), so we adopt (3 , 2) as the default accuracy–efficiency trade-off. Figure 4: Qualitative visualization of the Verification Agent for correcting over-segmented liver predictions. 
+
+Qualitative Analysis 
+
+Verification-driven Refinement As shown in Figure 4, the Verification Agent effectively refines imperfect initial pre-dictions. In the illustrated liver case, the initial point prompt produces an over-segmented mask containing irrelevant sur-rounding regions. The Verification Agent first identifies the unsatisfactory prediction through quality verification and provides feedback for refinement. It then performs consis-tency verification to assess whether the refined mask remains semantically aligned with the target indicated by the support image. Through this iterative verification process, PR-Agent 
+
+Figure 5: Qualitative comparison of our PR-Agent with MedSAM-Agent and IBISAgent. progressively removes irrelevant regions and obtains a more accurate liver segmentation. 
+
+Comparison with MLLM-based Agents Figure 5 com-pares PR-Agent with MedSAM-Agent and IBISAgent on two representative cases. In the right ventricle segmentation case, MedSAM-Agent incorrectly includes surrounding anatomi-cal structures, while IBISAgent segments an incorrect organ. In contrast, PR-Agent accurately localizes the right ventricle and produces a cleaner mask. In the Abd-MRI left-kidney case, PR-Agent precisely segments the target organ, whereas both competing agents mistakenly segment the right kidney. These results further demonstrate that PR-Agent better pre-serves both segmentation quality and target consistency than existing MLLM-based agents. 
+
+# Conclusion 
+
+We introduce PR-Agent, a training-free collaborative multi-agent system for few-shot medical image segmentation, which integrates proposal-to-resolution reasoning into key-slice selection and target localization to improve the re-liability of spatial decision-making. We also propose a verification-driven feedback mechanism that performs qual-ity and semantic-consistency verification to refine unreliable predictions and mitigate error propagation. Extensive experi-ments across eleven segmentation tasks on three public med-ical image datasets validate the effectiveness of PR-Agent. Furthermore, experiments with different MLLM backbones demonstrate that our framework is flexible and can be readily integrated with various pre-trained MLLMs. Acknowledgments 
+
+This work was supported in part by the Jiangsu Province High-Level Innovative Entrepreneurial Talent Introduction Plan, the Changzhou Longcheng Talent Program under Grant No. CQ20250117, and the National Natural Science Foun-dation of China under Grant No. 62371283. 
+
+# References 
+
+Ayzenberg, L.; Giryes, R.; and Greenspan, H. 2024. Proto-SAM: One-Shot Medical Image Segmentation With Foun-dational Models. arXiv:2407.07042. Bai, Z.; Wang, P.; Xiao, T.; He, T.; Han, Z.; Zhang, Z.; and Shou, M. Z. 2025. Hallucination of Multimodal Large Language Models: A Survey. arXiv:2404.18930. Cheng, Z.; Wang, S.; Long, Y.; Zhou, T.; Zhang, H.; and Shao, L. 2025. Dual Interspersion and Flexible Deployment for Few-Shot Medical Image Segmentation. IEEE Transac-tions on Medical Imaging , 44(6): 2732–2744. Cheng, Z.; et al. 2024. Few-Shot Medical Image Segmen-tation via Generating Multiple Representative Descriptors. 
+
+IEEE Trans. Med. Imaging , 43(6): 2202–2214. Dissanayake, T.; et al. 2026. Few-Shot Learning for Medi-cal Image Segmentation: A Review and Comparative Study. 
+
+ACM Comput. Surv. , 58(1): 1–36. Ge, R.; Wang, D.; Zhu, H.; Li, Z.; Chen, Y.; and He, Y. 2026. Understanding From Human Perspective: A Multi-agent Sys-tem for Interactive Egocentric Medical Image Segmentation. arXiv:2607.17341. Hansen, S.; Gautam, S.; Jenssen, R.; and Kampffmeyer, M. 2022. Anomaly Detection-Inspired Few-Shot Medical Image Segmentation through Self-Supervision with Supervoxels. 
+
+Med. Image Anal. , 78: 102385. Hao, C.; Xu, J.; Du, J.; Ye, S.; Qiao, Z.; Cun, X.; Wang, G.; Zheng, X.; and Yu, Z. 2026. Seg-Agent: Test-Time Multi-modal Reasoning for Training-Free Language-Guided Seg-mentation. arXiv:2605.12953. He, X.; Hu, Y.; Zhou, Z.; Jarraya, M.; and Liu, F. 2025. Few-Shot Adaptation of Training-Free Foundation Model for 3D Medical Image Segmentation. arXiv:2501.09138. Huang, L.; Yu, W.; Ma, W.; Zhong, W.; Feng, Z.; Wang, H.; Chen, Q.; Peng, W.; Feng, X.; Qin, B.; and Liu, T. 2025a. A Survey on Hallucination in Large Language Models: Prin-ciples, Taxonomy, Challenges, and Open Questions. ACM Trans. Inf. Syst. , 43(2). Huang, W.; et al. 2025b. Prototype-Guided Graph Reasoning Network for Few-Shot Medical Image Segmentation. IEEE Trans. Med. Imaging , 44(2): 761–773. Jiang, H.; Liang, T.; Zheng, W.-S.; and Hu, J.-F. 2026a. Refer-Agent: A Collaborative Multi-Agent System with Reasoning and Reflection for Referring Video Object Segmentation. arXiv:2602.03595. Jiang, Y.; Li, Q.; Xu, B.; Sun, H.; Ding, C.; Dong, J.; Cai, Y.; Zhang, X.; and Yin, J. 2026b. IBISAgent: Reinforcing Pixel-Level Visual Reasoning in MLLMs for Universal Biomedical Object Referring and Segmentation. arXiv:2601.03054. Kao, S.-H.; Tai, Y.-W.; and Tang, C.-K. 2026. CoT-RVS: Zero-Shot Chain-of-Thought Reasoning Segmentation for Videos. arXiv:2505.18561. Kavur, A. E.; et al. 2021. CHAOS Challenge - Combined (CT-MR) Healthy Abdominal Organ Segmentation. Med. Image Anal. , 69: 101950. Kirillov, A.; et al. 2023. Segment Anything. arXiv:2304.02643. Lai, X.; Tian, Z.; Chen, Y.; Li, Y.; Yuan, Y.; Liu, S.; and Jia, J. 2024. LISA: Reasoning Segmentation via Large Language Model. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 9579– 9589. Landman, B.; et al. 2015. MICCAI Multi-Atlas Labeling Beyond the Cranial Vault – Workshop and Challenge. In 
+
+Proc. MICCAI Multi-Atlas Labeling Beyond Cranial Vault – Workshop and Challenge , volume 5, 12. Munich, Germany. Li, Z.; Xu, Q.; Zhang, D.; Song, H.; Cai, Y.; Qi, Q.; Zhou, R.; Pan, J.; Li, Z.; Vu, V. T.; Huang, Z.; and Wang, T. 2024. GroundingGPT: Language Enhanced Multi-modal Ground-ing Model. arXiv:2401.06071. Lim, J. Y.; Lim, K. M.; Lee, C. P.; and Tan, Y. X. 2025. A Review of Few-Shot Image Classification: Ap-proaches, Datasets and Research Trends. Neurocomputing ,649: 130774. Liu, S.; Bao, L.; Yang, Q.; Geng, W.; Zheng, B.; Li, C.; Chen, W.; Peng, H.; and Yuan, Y. 2026a. MedSAM-Agent: Empow-ering Interactive Medical Image Segmentation with Multi-turn Agentic Reinforcement Learning. arXiv:2602.03320. Liu, Y.; et al. 2024. Matcher: Segment Anything with One Shot Using All-Purpose Feature Matching. arXiv:2305.13310. Liu, Y.; et al. 2026b. SynPo: Boosting Training-Free Few-Shot Medical Segmentation via High-Quality Negative Prompts. In Medical Image Computing and Computer As-sisted Intervention – MICCAI 2025 , volume 15964, 594–603. Springer. ISBN 978-3-032-04970-4 978-3-032-04971-1. Ma, J.; Yang, Z.; Kim, S.; Chen, B.; Baharoon, M.; Fal-lahpour, A.; Asakereh, R.; Lyu, H.; and Wang, B. 2025. MedSAM2: Segment Anything in 3D Medical Images and Videos. arXiv:2504.03600. Ma, J.; et al. 2024. Segment Anything in Medical Images. 
+
+Nat. Commun. , 15(1): 654. Mao, X.; et al. 2025. One Polyp Identifies All: One-Shot Polyp Segmentation with SAM via Cascaded Priors and It-erative Prompt Evolution. arXiv:2507.16337. Oquab, M.; Darcet, T.; Moutakanni, T.; Vo, H.; Szafraniec, M.; Khalidov, V.; Fernandez, P.; Haziza, D.; Massa, F.; El-Nouby, A.; Assran, M.; Ballas, N.; Galuba, W.; Howes, R.; Huang, P.-Y.; Li, S.-W.; Misra, I.; Rabbat, M.; Sharma, V.; Synnaeve, G.; Xu, H.; Jegou, H.; Mairal, J.; La-batut, P.; Joulin, A.; and Bojanowski, P. 2024. DI-NOv2: Learning Robust Visual Features without Supervi-sion. arXiv:2304.07193. Ouyang, C.; et al. 2022. Self-Supervised Learning for Few-Shot Medical Image Segmentation. IEEE Trans. Med. Imag-ing , 41(7): 1837–1848. Qwen Team. 2026. Qwen3.7: The Agent Frontier. https: //qwen.ai/blog?id=qwen3.7. Accessed: 2026-08-01. Rasheed, H.; Maaz, M.; Shaji, S.; Shaker, A.; Khan, S.; Cholakkal, H.; Anwer, R. M.; Xing, E.; Yang, M.-H.; and Khan, F. S. 2024. GLaMM: Pixel Grounding Large Multi-modal Model. In 2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 13009–13018. Ravi, N.; et al. 2024. SAM 2: Segment Anything in Images and Videos. arXiv:2408.00714. Ren, Z.; Huang, Z.; Wei, Y.; Zhao, Y.; Fu, D.; Feng, J.; and Jin, X. 2024. PixelLM: Pixel Reasoning with Large Mul-timodal Model. In Proceedings of the IEEE/CVF Confer-ence on Computer Vision and Pattern Recognition (CVPR) ,26374–26383. Shen, Q.; Li, Y.; Jin, J.; and Liu, B. 2023. Q-Net: Query-Informed Few-Shot Medical Image Segmentation. arXiv:2208.11451. Tang, S.; et al. 2025. Few-Shot Medical Image Segmenta-tion with High-Fidelity Prototypes. Med. Image Anal. , 100: 103412. Teng, P.; et al. 2024. Beyond Singular Prototype: A Pro-totype Splitting Strategy for Few-Shot Medical Image Seg-mentation. Neurocomputing , 597: 127990. Wang, K.; Liew, J. H.; Zou, Y.; Zhou, D.; and Feng, J. 2019. PANet: Few-shot Image Semantic Segmentation with Proto-type Alignment. In 2019 IEEE/CVF International Confer-ence on Computer Vision (ICCV) , 9196–9205. IEEE. ISBN 978-1-7281-4803-8. Xu, J.; Li, X.; Yue, C.; Wang, Y.; and Guo, Y. 2024. SAM-MPA: Applying SAM to Few-shot Medical Image Segmentation using Mask Propagation and Auto-prompting. arXiv:2411.17363. Yoon, E.; Park, T.; and Lee, J. 2026. Training-Free Few-Shot Segmentation via Vision-Language Guided Prompting. In 
+
+Proceedings of the IEEE/CVF Winter Conference on Appli-cations of Computer Vision (WACV) , 6517–6526. You, H.; Zhang, H.; Gan, Z.; Du, X.; Zhang, B.; Wang, Z.; Cao, L.; Chang, S.-F.; and Yang, Y. 2024. Ferret: Refer and Ground Anything Anywhere at Any Granularity. In The Twelfth International Conference on Learning Representa-tions .Zhang, R.; et al. 2023. Personalize Segment Anything Model with One Shot. arXiv:2305.03048. Zhao, L.; Chen, X.; Chen, E. Z.; Liu, Y.; Chen, T.; and Sun, S. 2025. Retrieval-Augmented Few-Shot Medical Image Segmentation With Foundation Models. IEEE Transactions on Neural Networks and Learning Systems , 36(10): 17693– 17701. Zhu, Y.; Wang, S.; Xin, T.; and Zhang, H. 2023. Few-Shot Medical Image Segmentation via a Region-Enhanced Proto-typical Transformer. In International Conference on Medical Image Computing and Computer-Assisted Intervention , 271– 280. Springer. Zhu, Y.; and Zhang, H. 2026. MAUP: Training-free Multi-Center Adaptive Uncertainty-Aware Prompting for Cross-Domain Few-Shot Medical Image Segmentation. In Med-ical Image Computing and Computer Assisted Intervention – MICCAI 2025 , volume 15966, 326–336. Springer. ISBN 978-3-032-04980-3 978-3-032-04981-0. Zhuang, X. 2019. Multivariate Mixture Model for Myocar-dial Segmentation Combining Multi-Source Images. IEEE Trans. Pattern Anal. Mach. Intell. , 41(12): 2933–2946. Zu, H.; Ge, J.; Xiao, H.; Xie, J.; Zhou, Z.; Meng, Y.; Ni, J.; Niu, J.; Zhang, L.; Ni, L.; and Yang, H. 2025. Rethink-ing Few-Shot Medical Image Segmentation by SAM2: A Training-Free Framework with Augmentative Prompting and Dynamic Matching. arXiv:2503.04826. Appendix to “PR-Agent: A Collaborative Multi-Agent System with Proposal-to-Resolution Reasoning for Few-Shot Medical Image Segmentation” 
+
+Figure 6: Qualitative comparison with representative FSMIS methods across eleven segmentation tasks. PR-Agent pro-vides more complete masks and better suppresses visually similar non-target regions. 
+
+# More Qualitative Analysis 
+
+Figure 6 presents a qualitative comparison of PR-Agent with three representative FSMIS methods, including DSPNet, DIFD, and ProtoSAM, across all eleven segmentation tasks. In the abdominal cases, competing methods often produce incomplete masks, inaccurate boundaries, or false-positive regions caused by visually similar surrounding structures. In contrast, PR-Agent generally yields more complete target regions with cleaner boundaries and is less likely to incor-Verification Metric Count Rate (%) 
+
+Vqual False Accept 13 / 79 16.46 
+
+Vqual False Reject 36 / 92 39.13 
+
+Vcon False Accept 7 / 13 53.85 
+
+Vcon False Reject 1 / 56 1.79 Mask Repair Success 24 / 44 54.55 Fallback Triggered 18 / 80 22.50 Table 6: Verification Agent error counts, refinement success, and fallback statistics on Abd-MRI ( Dice > 0.9 correctness criterion). 
+
+N1 N2 RK LK Liver Spleen Mean Time (s) 0 1 85.96 82.74 76.81 76.42 80.48 63 3 2 90.33 86.92 82.16 78.19 84.40 102 3 3 90.48 87.13 82.55 78.36 84.63 119 5 3 90.55 87.18 82.65 78.38 84.69 128 Table 7: Effect of different retry budgets and per-volume inference time on Abd-MRI. rectly segment anatomically similar distractors. For cardiac structures with relatively complex shapes and ambiguous boundaries, PR-Agent better preserves the structural con-tinuity of the target while reducing leakage into adjacent tissues or chambers. These visual comparisons demonstrate that PR-Agent provides more reliable target localization, im-proved segmentation completeness, and stronger semantic consistency across different anatomical structures and imag-ing modalities. 
+
+# Additional Ablation Studies and Baseline Specifications 
+
+Verification Agent Statistics 
+
+Table 6 summarizes the detailed Verification Agent decision statistics on Abd-MRI using Dice > 0.9 as a strict per-call correctness criterion (excluding 3 rule-rejected cases in 
+
+Vqual ). For mask repair, 44 of 56 rejected key slices executed point refinement (12 stopped early due to duplicate candidate points), improving final Dice in 24/44 cases. 
+
+Effect of Retry Budgets 
+
+Table 7 reports the per-organ Dice scores and average per-volume inference time under different retry budgets (N1, N 2)
+
+on Abd-MRI, where N1 denotes the maximum number of mask refinement attempts per key slice and N2 denotes the maximum number of key-slice trials. Setting (N1, N 2) = (3 , 2) achieves a strong accuracy–efficiency balance (84.40% mean Dice at 102 s), whereas larger budgets such as (3 , 3) Strategy RK LK Liver Spleen Mean 
+
+Scenter 89.41 85.36 79.78 77.17 82.93 
+
+Ssim 90.33 86.92 82.16 78.19 84.40 
+
+Table 8: Effect of proposal construction function in the Se-lection Agent on Abd-MRI. Position RK LK Liver Spleen Mean 
+
+1/6 89.98 86.55 79.70 77.78 83.50 
+
+2/6 90.18 86.75 81.18 78.05 84.04 
+
+3/6 90.33 86.92 82.16 78.19 84.40 
+
+4/6 90.14 86.70 80.95 77.99 83.95 
+
+5/6 89.91 86.49 79.84 77.86 83.53 Table 9: Effect of different support-slice positions on Abd-MRI. The support position is normalized within the target-containing slice range. and (5 , 3) bring only marginal improvements at noticeably higher latency. 
+
+Effect of Slice Proposal Construction 
+
+We further investigate the proposal construction strategy in the Selection Agent. As shown in Table 8, Scenter selects the center slice of each predefined gap as the proposal, whereas 
+
+Ssim selects the slice with the highest support–query similar-ity within each gap. Replacing Ssim with Scenter decreases the mean Dice from 84.40% to 82.93%, with the largest degradation of 2.38 percentage points on Liver. These results indicate that similarity-based selection yields more informa-tive slice proposals than fixed-position sampling, facilitating subsequent target localization and segmentation. 
+
+Effect of Support-Slice Position 
+
+We investigate the sensitivity of PR-Agent to the position of the annotated support slice. Specifically, we normalize the target-containing range of the support sequence and select the support slice at five relative positions, namely 1/6, 2/6, 3/6,
+
+4/6, and 5/6, while keeping all other settings unchanged. As shown in Table 9, selecting the central slice at 3/6 achieves the best mean Dice of 84.40%. Moving the support slice to-ward either boundary results in only a moderate performance decrease, with mean Dice scores of 83.50% and 83.53% at 
+
+1/6 and 5/6, respectively. In particular, RK, LK, and Spleen remain stable across different support positions, with vari-ations of less than 0.5 percentage points. Liver is relatively more sensitive to support selection, decreasing from 82.16% at the center to 79.70% and 79.84% near the two bound-aries. This may be attributed to the larger variation in its cross-sectional appearance and visible extent across slices. Overall, these results demonstrate that PR-Agent is robust to support-slice selection. 
+
+Sensitivity to Proposal Hyperparameters (N, K )
+
+On Abd-MRI, varying the number of slice proposals N ∈{6, 8, 10 } (with K = 5) yields mean Dice scores of                   
+
+> Method Backbone Init Calls Time (s) MedSAM-Agent Qwen3-VL (SFT) OE 2.3 152.9 IBISAgent Qwen2.5-VL (SFT) OE 17.1 131.7 CoT-RVS Qwen3.7-Max+seg-zero OE 2.0 43.8 PR-Agent Qwen3.7-Max P2R 6.4 102.2
+
+Table 10: Summary of MLLM-based baseline configurations and average per-volume inference overhead on Abd-MRI. All use query images, target text, and SAM2; PR-Agent addition-ally uses a support image–mask pair. OE: open-ended; P2R: proposal-to-resolution. 82.90%, 84.40%, and 83.81%, respectively, while varying 
+
+K ∈ { 4, 5, 6} (with N = 8 ) yields 83.55%, 84.40%, and 84.68%. This relative stability supports our default choice of 
+
+N = 8 and K = 5 .
+
+MLLM Baseline Configurations and Inference Cost 
+
+Table 10 summarizes the MLLM backbones, prompt-initialization paradigms, average MLLM calls, and per-volume inference times of all MLLM-based segmentation agents evaluated on Abd-MRI. 
+
+# More Details of Verification Procedure 
+
+Algorithm 1 summarizes the verification-driven dual-loop refinement procedure. The outer loop performs at most N2
+
+key-slice trials. In each trial, the Selection Agent first deter-mines a key slice t(n), after which the Localization and Seg-mentation Agents generate the point prompts and the corre-sponding mask ˆM t(n) 
+
+> q
+
+. The inner loop then performs at most 
+
+N1 prompt-refinement attempts. If the mask fails quality ver-ification Vqual , an additional point pnew is selected from the support–query similarity map and returned to the Localiza-tion Agent for prompt updating and re-segmentation. Once the mask passes quality verification, Vcon further evaluates its semantic consistency with the support target. A prediction passing both verification stages is accepted and propagated through the query sequence using SAM2. Otherwise, the current key slice is rejected and the Selection Agent initiates a new trial. If no prediction passes both verification stages within N2 trials, PR-Agent selects the candidate with the highest cosine similarity between the masked query proto-type and the support prototype for sequence propagation. 
+
+# Evaluation Protocol for MLLM-Based Agent Baselines 
+
+All MLLM-based agent baselines are evaluated in a zero-shot manner, without task-specific fine-tuning on the evalu-ated FSMIS datasets. To ensure a consistent comparison, all methods receive exactly the same textual prompt: “Find the 
+
+<target name > in the image, which represents the anatom-ical name.” Here, <target name > is replaced by the name of the anatomical structure to be segmented, such as liver ,
+
+spleen , left kidney , or right ventricle .Algorithm 1 Verification-Driven Dual-Loop Refinement 
+
+Require: Support pair (Is, M s), query sequence Iq , retry budgets N1 and N2
+
+Ensure: Predicted mask sequence ˆMq
+
+1: C ← ∅, R ← ∅
+
+2: for n = 1 to N2 do 
+
+3: t(n) ← A select (Is, M s, Iq ; R) ▷ Selection 
+
+4: (P+,(0) , P−,(0) ) ← A loc (Is, M s, I t(n) 
+
+> q
+
+)
+
+5: for k = 0 to N1 do 
+
+6: ˆM t(n) 
+
+> q
+
+← A seg (It(n) 
+
+> q
+
+, P+,(k), P−,(k)) ▷ Segment 
+
+7: C ← C ∪ 
+
+n 
+
+t(n), ˆM t(n)
+
+> q
+
+o 
+
+8: if Vqual 
+
+ ˆM t(n)
+
+> q
+
+
+
+= 1 then 
+
+9: if Vcon 
+
+
+
+(Is, M s), (It(n) 
+
+> q
+
+, ˆM t(n) 
+
+> q
+
+)
+
+
+
+= 1 then 
+
+10: return Propagate SAM2 
+
+ ˆM t(n) 
+
+> q
+
+, Iq
+
+
+
+11: else 
+
+12: break ▷ Reselect key slice 
+
+13: end if 
+
+14: else if k < N 1 then 
+
+15: if false-positive regions are detected then 
+
+16: pnew ← arg min   
+
+> u∈ˆMt(n)
+> q
+
+St(n) 
+
+> q
+
+(u)
+
+17: else 
+
+18: pnew ← arg max   
+
+> u / ∈ˆMt(n)
+> q
+
+St(n) 
+
+> q
+
+(u)
+
+19: end if 
+
+20: (P+,(k+1) , P−,(k+1) ) ←Aloc (pnew ; P+,(k), P−,(k)) ▷ Update 
+
+21: else 
+
+22: break ▷ Reselect key slice 
+
+23: end if 
+
+24: end for 
+
+25: R ← R ∪ { t(n)} ▷ Proposal renewal 
+
+26: end for 
+
+27: x∗ ← arg max  
+
+> x∈C
+
+cos ( ps, pq (x)) ▷ Fallback selection 
+
+28: return Propagate SAM2 
+
+ ˆM (x∗), Iq
+
+
+
+CoT-RVS. CoT-RVS is originally designed for zero-shot referring video object segmentation. We treat each medical image sequence as an ordered slice sequence and directly apply its video segmentation pipeline. For a fair comparison with PR-Agent, we replace its original MLLM backbone with Qwen3.7-Max, which is also used as the default MLLM in our method. The remaining inference settings follow its original implementation. 
+
+MedSAM-Agent and IBISAgent. MedSAM-Agent and IBISAgent are designed for zero-shot evaluation on single-image medical segmentation and do not provide key-slice selection or sequence-level mask propagation. To adapt them to the medical image sequence setting, we manually select the middle slice of the target-containing range as their input. This setting provides both methods with a representative slice in which the target is present, thereby avoiding addi-tional performance degradation caused by the absence of a key-slice selection mechanism. Each agent first produces a segmentation mask for the selected slice. The resulting mask is then used as the initialization for SAM2 and prop-agated bidirectionally across the query sequence to obtain the final sequence-level prediction. Their officially released pretrained weights remain frozen throughout evaluation.

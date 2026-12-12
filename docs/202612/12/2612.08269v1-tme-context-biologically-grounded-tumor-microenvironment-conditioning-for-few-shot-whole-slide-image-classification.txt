@@ -1,0 +1,459 @@
+Title: TME-Context: Biologically Grounded Tumor Microenvironment Conditioning for Few-Shot Whole-Slide Image Classification
+
+URL Source: https://arxiv.org/pdf/2612.08269v1
+
+Published Time: Tue, 08 Dec 2026 01:18:28 GMT
+
+Number of Pages: 10
+
+Markdown Content:
+# TME-Context: Biologically Grounded Tumor Microenvironment Conditioning for Few-Shot Whole-Slide Image Classification 
+
+## Dibaloke Chanda Praveen Madiraju Department of Computer Science, Marquette University 
+
+{dibaloke.chanda, praveen.madiraju }@marquette.edu 
+
+## Abstract 
+
+Cancer diagnosis and subtyping rely on interpreting tis-sue architecture, cellular morphology, and spatial organi-zation in histopathology images. Automating this assess-ment is challenging because gigapixel slides contain het-erogeneous tissue and expert-labeled training data are of-ten limited. Under few-shot supervision, whole-slide im-age (WSI) models must therefore learn which visual ev-idence matters from a small number of labeled patients. Our insight is that quantitative descriptions of the tissue composition, cellular populations, and spatial organiza-tion observed in each slide can provide explicit, slide-specific context for prediction. In this work, we intro-duce TME-Context , a framework for incorporating quan-titative tumor-microenvironment measurements into few-shot WSI classification. The framework comprises three main variants: TC-LR , which predicts directly from quan-titative TME measurements; TC-Fusion , which combines TME-derived and native WSI model predictions; and TC-Adapter , which uses TME measurements to condition proto-type or semantic-query representations within frozen visual models. We evaluate these variants across four TCGA co-horts, six architecture families, and two visual encoders us-ing five patient-disjoint folds. In 16-shot experiments, TC-LR, TC-Fusion50, TC-FusionVal, and TC-Adapter outper-form the native WSI baselines in 39/48, 47/48, 43/48, and 37/48 configurations, respectively. These findings highlight the predictive value of biological signals captured by quan-titative TME measurements and their potential to comple-ment learned WSI representations. 
+
+## 1. Introduction 
+
+Whole-slide image (WSI) classification requires learn-ing diagnostically relevant patterns from gigapixel images using supervision available primarily at the slide level. Multiple-instance learning [5, 21, 25, 26] (MIL) addresses this challenge by representing each slide as a bag of patch embeddings and learning an aggregation function for slide-level prediction. Vision–language [3] approaches introduce pathology knowledge through textual descriptions [12, 19], prototype-guided aggregation [7, 19] and cross-scale align-ment [8]. More recent methods further adapt semantic guid-ance to individual slides [11, 24]. Together, these develop-ments highlight the importance of informative priors for learning from limited WSI supervision. These approaches motivate a complementary question: 
+
+Can aggregation also benefit from an explicit description of the tissue and cellular organization observed in each indi-vidual slide? Such guidance would connect the model’s se-mantic representations to measurable properties of the spec-imen. Many of the visual properties described in pathology lan-guage can be expressed quantitatively. Tissue proportions summarize slide composition, cell densities characterize lo-cal populations and neighborhood measurements describe relationships between tumor, immune, and stromal cells. Together, these measurements provide a structured account of the tumor and its surrounding microenvironment [2]. Re-sources such as OpenTME [6] make these H&E-derived measurements available at cohort scale through automated tissue segmentation, cell classification, and spatial analysis. This creates an opportunity to study whether a compact numerical description of the observed slide can guide a few-shot WSI model toward relevant visual evidence. Be-cause these measurements are computed from the same his-tology image, their role is to expose structured informa-tion that may be difficult to learn from sparse slide-level description. Following this insight, we introduce TME-Context , a framework for incorporating quantitative tumor-microenvironment (TME) measurements into few-shot WSI arXiv:2612.08269v1 [cs.CV] 4 Dec 2026 classification. The following are some related works that motivate the need for such an approach. 
+
+Tumor Microenvironment Profiling from Histopathology. Recent advances in computational pathology (CPath) have enabled quantitative characteriza-tion of the TME directly from H&E stained WSIs. Early approaches, such as Lunit SCOPE [13, 14], character-ized spatial immune infiltration and identified inflamed, immune-excluded, and immune-desert phenotypes. Diao et al. [4] introduced 607 human-interpretable image features capturing cellular composition, tissue morphology, and spatial relationships. Moving beyond explicit cell and tissue measurements, HistoTME [15] employed weakly supervised learning to predict cell-type-specific transcrip-tomic signatures from WSIs, while HistoTME-v2 [16] extended this approach to pan-cancer TME profiling and spatial localization. More recently, Atlas H&E-TME [20] enabled large-scale tissue, cellular, and spatial profiling, with OpenTME [6] providing precomputed quantitative TME representations for TCGA cohorts. While these approaches demonstrate the feasibility of extracting biologically meaningful TME infor-mation from routine histology, their primary emphasis is on microenvironment characterization or molecular phenotype prediction. In contrast, our work investigates how quantitative, slide-specific TME measurements can serve as complementary contextual information for few-shot WSI classification. 
+
+Biologically Informed Representations for Computa-tional Pathology. Recent studies have demonstrated the value of incorporating biologically meaningful information into CPath models. SPoTLIghT [10] integrates histopathol-ogy and transcriptomic data to infer spatial cellular distri-butions and derive 96 interpretable features characterizing TME organization, demonstrating their utility for prognos-tic prediction. Similarly, COMPASS [18] introduces a concept-bottleneck foundation model that represents tumor–immune interactions through 44 biologically grounded concepts de-rived from transcriptomic profiles, enabling interpretable immunotherapy response prediction across cancer types. Moving toward multimodal WSI classification, TEMI [22] leverages transcriptomic supervision to align histopathological and molecular representations, improving molecular subtype identification. Collectively, these studies highlight the potential of bi-ologically informed representations to enhance predictive modeling beyond morphology alone. Building on this di-rection, we investigate whether quantitative, slide-specific TME characteristics, including tissue composition, cellular populations, and spatial organization, can provide comple-mentary context for few-shot WSI classification. Unlike ap-proaches relying on transcriptomic supervision or learned linguistic concepts, our framework uses measured TME features derived directly derived from H&E WSIs. This ap-proach has the advantage of not relying on molecular data availability, which is costly to obtain. In summary, the following are our contributions: • Quantitative TME as slide-specific biological context. 
+
+We introduce TME-Context , a framework that leverages quantitative measurements of tissue composition, cellular populations, and spatial organization for few-shot whole-slide classification through standalone TME-based pre-diction, probability-level fusion with native WSI models, and gated conditioning of native visual or semantic repre-sentations. • A comprehensive evaluation across architectures and cohorts. We evaluate four TCGA cohorts, six WSI ar-chitecture families, and two visual encoders using five patient-disjoint folds. This research examines the value of quantitative TME context across different cancer sub-typing tasks, model architectures, and visual representa-tions. • Improved classification under limited supervision. We demonstrate that incorporating slide-specific TME con-text improves classification across most evaluated set-tings, with particularly strong gains in breast cancer sub-typing, highlighting the value of quantitative tissue orga-nization when labeled training data are scarce. 
+
+## 2. Methodology 
+
+In this section, we first describe the WSI representations and quantitative TME measurements used in our framework. We then introduce three TME-Context variants: TC-LR, TC-Fusion, and TC-Adapter, followed by the biological to-kenization and query-conditioning mechanisms underlying TC-Adapter. We further outline the native WSI architec-tures and conclude with the training objectives and matched controls used to evaluate the contribution of slide-specific biological context. 
+
+Study Cohorts and TME Profiles. We consider four can-cer cohorts from The Cancer Genome Atlas (TCGA) [23], each corresponding to a binary histopathological classi-fication task: lung cancer (NSCLC), distinguishing lung adenocarcinoma (LUAD) from lung squamous cell carci-noma (LUSC); breast cancer (BRCA), distinguishing inva-sive ductal carcinoma (IDC) from invasive lobular carci-noma (ILC); colorectal cancer (CRC), distinguishing ade-nocarcinoma not otherwise specified (NOS) from mucinous adenocarcinoma; and bladder cancer (BLCA), distinguish-ing non-papillary from papillary carcinoma. To characterize the tumor microenvironment, we lever-age OpenTME [6], a publicly accessible research dataset of precomputed quantitative TME profiles derived from TCGA WSIs. These profiles are generated using Atlas H&E-TME [20], a computational pathology application built on the Atlas pathology foundation model [1]. The underlying analysis pipeline performs tissue segmentation, cell detection and classification, and spatial neighborhood analysis, providing slide-level measurements of tissue mor-phology, cellular composition, and spatial organization. We use these measurements as complementary biological infor-mation alongside the visual representations extracted from each WSI. 
+
+Whole-Slide Image Representation. Given an WSI Ii,we extract tissue-containing patches at a set of magnifica-tions S. At each magnification s ∈ S , the slide is repre-sented by N (s) 
+
+> i
+
+patches, denoted as P(s) 
+
+> i
+
+= {P (s) 
+
+> i,n
+
+}N (s) 
+
+> i
+> n=1
+
+. We encode each patch using a pretrained visual encoder fθ to obtain its feature representation: 
+
+x(s) 
+
+> i,n
+
+= fθ (P (s) 
+
+> i,n
+
+) ∈ RDs (1) where θ denotes the encoder parameters and Ds is the re-sulting feature dimension. The patch embeddings at mag-nification s form a feature bag X(s) 
+
+> i
+
+= {x(s)
+
+> i,n
+
+}N (s) 
+
+> i
+> n=1
+
+. We de-note the complete WSI representation as Xi = {X(s) 
+
+> i
+
+}s∈S ,which serves as input to the downstream WSI model. 
+
+Quantitative TME Representation. TME measure-ments capture tissue architecture, cellular composition, and spatial interactions, including tertiary lymphoid structure (TLS) characteristics where available. We employ a com-mon panel of 62 features for NSCLC, CRC, and BLCA, and a morphology-focused panel of 64 features for BRCA. For slide i, we denote the TME measurements as ti ∈ Rd,where d ∈ {62 , 64 } is the number of features. These subsets were selected with assistance from GPT-6 As-tra, prompted to identify biologically relevant measure-ments from over 4, 500 quantitative readouts provided by OpenTME. We apply feature-specific transformations, including unit conversions and logarithmic scaling where appropriate. Missing values are replaced with training-set medians, and the resulting measurements are standardized as follows: 
+
+zij = btij − μj
+
+σj
+
+(2) where btij is the transformed and imputed value of feature j
+
+for slide i, and μj and σj denote its training-set mean and standard deviation, respectively. The resulting feature vec-tor zi ∈ Rd provides the normalized TME representation. All preprocessing statistics are estimated from the training set and applied unchanged during validation and testing. 
+
+TME-Context Variants. We investigate three ap-proaches for incorporating quantitative TME information into WSI classification. TC-LR employs an L2-regularized logistic regression classifier trained exclusively on the standardized TME feature vector zi. TC-Fusion combines the predictions of TC-LR with those of a native WSI classifier. Let pNative  
+
+> i
+
+and pLR  
+
+> i
+
+denote their respective class probability vectors for slide i. The fused prediction is obtained as: 
+
+pFusion  
+
+> i
+
+= (1 − α)pNative  
+
+> i
+
++ αpLR  
+
+> i
+
+(3) where α ∈ [0 , 1] controls the contribution of TME-based predictions. We consider two variants: TC-Fusion50 ,which assigns equal weights ( α = 0 .5), and TC-FusionVal ,which selects α using held-out validation patients. Unlike these approaches, which rely on TME-only clas-sification or prediction-level fusion, TC-Adapter incorpo-rates biological context directly into the native WSI model. Specifically, it transforms the standardized TME measure-ments into biologically grouped phenotype tokens and uses them to condition intermediate visual or semantic represen-tations through a trainable cross-attention module. The na-tive model remains frozen, allowing TC-Adapter to learn slide-specific biological conditioning without modifying its original parameters. 
+
+Native WSI Architectures. We consider six WSI classi-fication architectures representing different approaches to visual aggregation and vision-language learning. ViLa-MIL [19] uses multiscale visual representations and language-guided prototypes for slide-level classification, while MGPATH [12] combines prototype-based representa-tions with graph-based aggregation. FOCUS [7] employs semantic queries to identify informative patches and ag-gregate visual evidence, whereas MUSE [24] uses class-level semantic representations for sparse expert routing. 
+
+DyKo [11] incorporates retrieved conceptual knowledge into visual and semantic attention, while MSCPT [8] com-bines multiscale visual information with text-graph repre-sentations. Where applicable, pathology descriptions are encoded using the text encoder associated with the selected vision-language backbone (PLIP or CLIP-RN50): 
+
+Htext = E(b)text (Ptext ), b ∈ { PLIP , CLIP -RN50 } (4) where Ptext denotes the pathology descriptions and Htext 
+
+represents the resulting semantic embeddings. These embeddings are incorporated through architecture-specific mechanisms. Some architectures, such as DyKo , addition-ally employ extensive architecture-specific prompt and con-cept knowledge banks, which are abstracted from the gen-eral formulation for clarity. Further details on these repre-Figure 1. Overview of the TME-Context framework. (A) Native Baseline: Original vision-language WSI models integrate visual and language-derived representations through architecture-specific mechanisms. (B) TC-LR: Quantitative tumor microenvironment (TME) measurements from OpenTME are standardized and used to train an L2-regularized logistic regression classifier. (C) TC-Fusion: Native WSI and TC-LR class probabilities are combined through fixed-weight (TC-Fusion50) or validation-selected (TC-FusionVal) averaging.  
+
+> (D) TC-Adapter: Quantitative TME measurements are transformed into biologically grouped phenotype tokens that condition native visual or semantic queries through trainable cross-attention and gated residual adaptation. The conditioned representations are processed by the frozen architecture-specific model to produce slide-level predictions.
+
+sentations and their construction are provided in the Sup-plementary Material. Together, these architectures provide diverse aggregation mechanisms for investigating the effectiveness of TME-based conditioning. Across all architectures, the original model parameters, including native text encoders, remain frozen, and only the TME-conditioning module is trained. This preserves each model’s native computation while al-lowing slide-specific biological context to influence its ag-gregation process. 
+
+Biologically Grouped Phenotype Tokens. For TC-Adapter, we organize the standardized TME feature vec-tor zi into G = 16 predefined biological groups, capturing distinct aspects of tissue architecture, cellular composition, and spatial interactions. Let Gg denote the set of feature in-dices associated with the g-th group. We encode the corre-sponding measurements zi, Gg into an h-dimensional pheno-type token using a two-layer multilayer perceptron (MLP): 
+
+hig = LN  fτ (g)(zi, Gg ) + eg
+
+ (5) where fτ (g) denotes the MLP assigned to group g, eg ∈ Rh
+
+is a learnable group embedding, and LN represents layer normalization. We employ separate MLPs for tissue-related groups, while cellular and spatial groups share encoders within their respective families. The resulting tokens are stacked to form Hi = [ hi1, . . . , hiG ]⊤ ∈ RG×h.For the 62-feature panel, we construct five tissue/TLS to-kens and eleven cellular/spatial tokens, while the 64-feature BRCA panel uses six tissue-related and ten cellular/spatial tokens. These phenotype tokens provide slide-specific biological context for the subsequent query-conditioning mechanism. Further implementation details are provided in the Supplementary Material. Phenotype-Guided Query Conditioning. TC-Adapter incorporates slide-specific biological context by condi-tioning the native model’s prototype or semantic queries through gated cross-attention. Let Q(s) 
+
+> i
+
+∈ RKs×D denote the native queries for slide i at conditioning branch s, where 
+
+Ks is the number of queries and D is their feature dimen-sion. We project these queries into the h-dimensional phe-notype space and use multi-head attention to retrieve rele-vant biological information: 
+
+A(s) 
+
+> i
+
+= MHA 
+
+
+
+Q(s) 
+
+> i
+
+WP , H (s) 
+
+> i
+
+, H (s)
+
+> i
+
+
+
+(6) where WP ∈ RD×h is a learnable projection and H(s) 
+
+> i
+
+de-notes the phenotype tokens used by branch s. For multiscale prototype conditioning, we use the corresponding tissue-related or cellular/spatial tokens with learnable scale em-beddings, while semantic-query conditioning uses all six-teen tokens. We then project the attended features A(s) 
+
+> i
+
+∈ RKs×h
+
+back into the native feature space and update the queries through a gated residual connection: 
+
+eQ(s) 
+
+> i
+
+= Q(s) 
+
+> i
+
++ σ(as)A(s) 
+
+> i
+
+WR (7) where WR ∈ Rh×D is a learnable output projection and 
+
+σ(as) is a sigmoid-gated scalar controlling the contribution of biological context. We initialize σ(as) = 0 .1 and use 
+
+h = 128 , four attention heads, and dropout of 0.1. Mul-tiscale prototype conditioning employs separate gates for each branch, whereas semantic-query conditioning uses a shared gate. The conditioned queries eQ(s) 
+
+> i
+
+are passed to the native aggregation mechanism, whose parameters remain frozen. 
+
+Training and Optimization. We train the TME-Context variants under a common few-shot learning protocol. Let 
+
+Dtrain = {(Xi, zi, y i)}Ni=1 denote the training set of N
+
+WSIs, where yi is the ground-truth class label. Missing TME measurements are imputed using training-fold medi-ans, followed by standardization using training-fold statis-tics. For TC-LR , we optimize a linear classifier with weights 
+
+W and bias b using L2-regularized cross-entropy: 
+
+LLR = − 1
+
+N
+
+> N
+
+X
+
+> i=1
+
+log pLR  
+
+> i
+
+(yi) + λ∥W ∥2 
+
+> F
+
+(8) where pLR  
+
+> i
+
+= softmax( W zi + b) and λ controls the regu-larization strength. The regularization parameter is selected using validation data. For TC-Fusion , no additional model parameters are learned; the fusion weight α is either fixed at 
+
+0.5 or selected from {0, 0.25 , 0.5, 0.75 , 1} using validation data. For TC-Adapter , we use pre-extracted patch features from frozen visual encoders and retain the trained native WSI model Fθ0 without updating its parameters. Only the conditioning parameters ϕc are optimized. The conditioned predictions pAdapter  
+
+> i
+
+= Fθ0,ϕ c (Xi, zi) are trained using cross-entropy: 
+
+LAdapter = − 1
+
+N
+
+> N
+
+X
+
+> i=1
+
+log pAdapter  
+
+> i
+
+(yi) (9) We optimize the phenotype encoders and embeddings, cross-attention projections, and residual gates using Adam with a learning rate of 10 −4 and weight decay of 10 −5.All variants are evaluated under matched patient-disjoint folds. Validation data are used for regularization and fusion-weight selection, as well as architecture-specific checkpoint selection and early stopping. Further implementation de-tails are provided in the Supplementary Material. 
+
+Matched Controls. To assess whether improvements arise from slide-specific biological context rather than ad-ditional model capacity, we compare TC-Adapter against three matched controls. The Native baseline uses the origi-nal WSI model without TME conditioning. For the remain-ing conditions, we vary the biological input while preserv-ing the conditioning architecture. Given the standardized TME vector zi of slide i, we define: 
+
+ez(c) 
+
+> i
+
+=
+
+
+
+0, c = TC-Zero ,
+
+zπ(i), c = TC-Shuffled ,
+
+zi, c = TC-Adapter ,
+
+(10) where c denotes the experimental condition and π is a partition-specific permutation that assigns each slide a com-plete TME feature vector from a different patient within the same data partition. TC-Zero controls for additional train-able capacity, while TC-Shuffled preserves the distribution of TME measurements but disrupts their correspondence with the WSI. In contrast, TC-Adapter uses the slide’s ac-tual biological measurements. For each condition, we independently optimize the con-ditioning parameters ϕc while keeping the native model Fθ0
+
+frozen. All adapter conditions use identical architectures, initial parameter values, and training protocols, allowing us to assess the contribution of correctly matched biological context. 
+
+## 3. Results 
+
+3.1. Overall Classification Performance 
+
+We evaluate TME-Context across four TCGA cohorts (NSCLC, BRCA, CRC, and BLCA) to assess the contribu-tion of quantitative biological information to few-shot WSI Table 1. Patient-level AUROC (%) under 16 shots per class, averaged over five patient-disjoint folds. Colored superscripts show percentage-point change relative to the corresponding native WSI model (green: gain; red: loss). Bold and underlined values mark the highest and second-highest means within each architecture–encoder row, including controls. Cohort-specific TC-LR AUROCs are 78.70 (NSCLC), 83.41 (BRCA), 62.31 (CRC), and 65.49 (BLCA). ∆LR is the best of Fusion50, FusionVal, and Adapter minus TC-LR. Zero and Shuffled are adapter ablations. 
+
+Cohort Architecture Encoder Native Fusion50 FusionVal Adapter Zero Shuffled ∆LR 
+
+> NSCLC
+
+ViLa-MIL PLIP 84.99 86 .86 +1 .87 85 .86 +0 .87 85 .07 +0 .08 84 .76 −0.23 84 .98 −0.01 +8 .16 
+
+RN50 69.27 78 .34 +9 .07 79 .53 +10 .26 76 .69 +7 .42 69 .20 −0.07 65 .18 −4.09 +0 .83 
+
+MGPATH PLIP 77.26 82 .29 +5 .03 81 .93 +4 .67 80 .08 +2 .82 77 .54 +0 .28 75 .61 −1.65 +3 .59 
+
+RN50 67.93 80 .85 +12 .92 80 .50 +12 .57 78 .23 +10 .30 68 .98 +1 .05 57 .56 −10 .37 +2 .15 
+
+FOCUS PLIP 75.30 80 .99 +5 .69 81 .61 +6 .31 75 .90 +0 .60 74 .34 −0.96 74 .04 −1.26 +2 .91 
+
+RN50 64.33 75 .09 +10 .76 78 .56 +14 .23 63 .38 −0.95 65 .08 +0 .75 62 .78 −1.55 −0.14 
+
+MUSE PLIP 75.92 82 .60 +6 .68 82 .50 +6 .58 79 .81 +3 .89 76 .74 +0 .82 71 .81 −4.11 +3 .90 
+
+RN50 53.45 70 .02 +16 .57 76 .54 +23 .09 64 .91 +11 .46 53 .49 +0 .04 52 .36 −1.09 −2.16 
+
+DyKo PLIP 68.95 79 .86 +10 .91 80 .17 +11 .22 73 .45 +4 .50 68 .89 −0.06 69 .21 +0 .26 +1 .47 
+
+RN50 65.61 78 .26 +12 .65 77 .21 +11 .60 69 .99 +4 .38 65 .54 −0.07 63 .77 −1.84 −0.44 
+
+MSCPT PLIP 84.52 87 .12 +2 .60 85 .84 +1 .32 85 .47 +0 .95 85 .11 +0 .59 84 .54 +0 .02 +8 .42 
+
+RN50 63.43 75 .82 +12 .39 79 .97 +16 .54 78 .08 +14 .65 64 .62 +1 .19 62 .56 −0.87 +1 .27 
+
+> BRCA
+
+ViLa-MIL PLIP 75.12 80 .00 +4 .88 82 .90 +7 .78 81 .28 +6 .16 74 .94 −0.18 75 .71 +0 .59 −0.51 
+
+RN50 65.71 74 .99 +9 .28 83 .28 +17 .57 78 .05 +12 .34 65 .78 +0 .07 61 .93 −3.78 −0.13 
+
+MGPATH PLIP 71.55 78 .47 +6 .92 83 .52 +11 .97 80 .42 +8 .87 72 .65 +1 .10 70 .30 −1.25 +0 .11 
+
+RN50 58.48 73 .63 +15 .15 83 .12 +24 .64 81 .14 +22 .66 58 .34 −0.14 54 .41 −4.07 −0.29 
+
+FOCUS PLIP 66.64 76 .53 +9 .89 81 .29 +14 .65 69 .90 +3 .26 66 .32 −0.32 65 .60 −1.04 −2.12 
+
+RN50 60.25 71 .93 +11 .68 83 .16 +22 .91 61 .90 +1 .65 60 .06 −0.19 58 .36 −1.89 −0.25 
+
+MUSE PLIP 54.67 77 .25 +22 .58 79 .76 +25 .09 65 .62 +10 .95 55 .56 +0 .89 54 .87 +0 .20 −3.65 
+
+RN50 56.29 76 .74 +20 .45 80 .31 +24 .02 74 .20 +17 .91 57 .98 +1 .69 54 .36 −1.93 −3.10 
+
+DyKo PLIP 65.65 76 .93 +11 .28 81 .41 +15 .76 69 .32 +3 .67 66 .27 +0 .62 66 .25 +0 .60 −2.00 
+
+RN50 63.10 78 .88 +15 .78 83 .43 +20 .33 68 .49 +5 .39 63.10 63.10 +0 .02 
+
+MSCPT PLIP 67.89 75 .75 +7 .86 81 .63 +13 .74 82 .71 +14 .82 67 .84 −0.05 67 .39 −0.50 −0.70 
+
+RN50 60.33 73 .92 +13 .59 83 .41 +23 .08 82 .32 +21 .99 61 .38 +1 .05 58 .33 −2.00 0.00 
+
+> CRC
+
+ViLa-MIL PLIP 67.21 68 .37 +1 .16 66 .42 −0.79 66 .62 −0.59 67 .94 +0 .73 67 .89 +0 .68 +6 .06 
+
+RN50 62.77 65 .68 +2 .91 62 .07 −0.70 64 .49 +1 .72 62 .71 −0.06 63 .38 +0 .61 +3 .37 
+
+MGPATH PLIP 69.66 70 .11 +0 .45 69 .04 −0.62 65 .58 −4.08 70 .25 +0 .59 63 .79 −5.87 +7 .80 
+
+RN50 60.23 66 .36 +6 .13 61 .33 +1 .10 60 .01 −0.22 60 .27 +0 .04 61 .29 +1 .06 +4 .05 
+
+FOCUS PLIP 65.68 67 .30 +1 .62 65 .61 −0.07 67 .05 +1 .37 65 .38 −0.30 64 .61 −1.07 +4 .99 
+
+RN50 51.87 56 .96 +5 .09 58 .25 +6 .38 57 .77 +5 .90 55 .08 +3 .21 54 .88 +3 .01 −4.06 
+
+MUSE PLIP 63.79 67 .93 +4 .14 67 .37 +3 .58 62 .76 −1.03 63 .07 −0.72 63 .91 +0 .12 +5 .62 
+
+RN50 52.85 60 .58 +7 .73 60 .99 +8 .14 48 .74 −4.11 52 .83 −0.02 53 .09 +0 .24 −1.32 
+
+DyKo PLIP 67.96 68 .41 +0 .45 68 .05 +0 .09 65 .52 −2.44 67 .46 −0.50 62 .40 −5.56 +6 .10 
+
+RN50 57.28 64 .10 +6 .82 65 .75 +8 .47 58 .52 +1 .24 57 .00 −0.28 51 .99 −5.29 +3 .44 
+
+MSCPT PLIP 71.58 70 .36 −1.22 69 .16 −2.42 69 .22 −2.36 72 .62 +1 .04 72 .65 +1 .07 +8 .05 
+
+RN50 61.96 64 .97 +3 .01 62 .99 +1 .03 63 .49 +1 .53 61 .81 −0.15 62 .84 +0 .88 +2 .66 
+
+> BLCA
+
+ViLa-MIL PLIP 53.63 57 .73 +4 .10 55 .69 +2 .06 55 .12 +1 .49 53 .58 −0.05 53 .76 +0 .13 −7.76 
+
+RN50 59.28 61 .79 +2 .51 62 .78 +3 .50 59 .72 +0 .44 58 .64 −0.64 57 .98 −1.30 −2.71 
+
+MGPATH PLIP 52.74 57 .74 +5 .00 57 .61 +4 .87 56 .33 +3 .59 53 .04 +0 .30 53 .61 +0 .87 −7.75 
+
+RN50 50.40 57 .87 +7 .47 61 .91 +11 .51 58 .26 +7 .86 50 .42 +0 .02 45 .55 −4.85 −3.58 
+
+FOCUS PLIP 51.62 58 .24 +6 .62 59 .00 +7 .38 51 .61 −0.01 51.62 48 .71 −2.91 −6.49 
+
+RN50 55.29 60 .35 +5 .06 60 .70 +5 .41 51 .85 −3.44 53 .06 −2.23 53 .76 −1.53 −4.79 
+
+MUSE PLIP 57.06 60 .99 +3 .93 63 .21 +6 .15 58 .87 +1 .81 57 .29 +0 .23 57 .76 +0 .70 −2.28 
+
+RN50 56.48 62 .70 +6 .22 60 .72 +4 .24 58 .37 +1 .89 57 .00 +0 .52 56 .28 −0.20 −2.79 
+
+DyKo PLIP 48.60 59 .38 +10 .78 56 .06 +7 .46 52 .30 +3 .70 49 .13 +0 .53 49 .02 +0 .42 −6.11 
+
+RN50 58.57 61 .26 +2 .69 60 .96 +2 .39 59 .35 +0 .78 59 .72 +1 .15 59 .34 +0 .77 −4.23 
+
+MSCPT PLIP 55.82 60 .71 +4 .89 60 .60 +4 .78 58 .72 +2 .90 57 .61 +1 .79 56 .68 +0 .86 −4.78 
+
+RN50 62.58 67 .14 +4 .56 63 .13 +0 .55 62 .09 −0.49 62 .62 +0 .04 59 .00 −3.58 +1 .65 
+
+classification. Table 1 presents the results across six WSI architectures and two visual encoders (PLIP [9] and CLIP-RN50 [17]). Performance is reported as mean patient-level AUROC across five patient-disjoint folds, with 16 training examples per class. 
+
+Classification Performance. Incorporating quantitative TME information generally improves classification over the native WSI models. TC-Fusion50 achieves higher AU-ROC in 47 of 48 architecture–encoder–cohort configura-tions, while TC-FusionVal and TC-Adapter improve upon their native counterparts in 43 and 37 configurations, re-spectively. The largest gain is observed on BRCA with MUSE and PLIP, where TC-FusionVal improves AUROC from 54.67% to 79.76% (+25.09 percentage points). On NSCLC, TC-Fusion50 achieves the highest AUROC of 87.12% with MSCPT and PLIP. These results demonstrate that quantitative TME measurements can complement ex-isting WSI representations across diverse aggregation archi-tectures. 
+
+Interpretation and Insights. The benefit of combining visual and biological information varies across cancer co-horts. On NSCLC and CRC, the best TME-integrated con-figuration exceeds the TME-only TC-LR baseline in 9/12 and 10/12 comparisons, respectively. In contrast, TC-LR remains highly competitive on BRCA and BLCA, achiev-ing AUROCs of 83.41% and 65.49%, with integrated mod-els surpassing these references in only two and one config-urations, respectively. This suggests that the relative contri-bution of visual representations and quantitative TME mea-surements is task-dependent. The matched controls further distinguish improvements associated with biological context from those attributable to additional trainable capacity. TC-Adapter outperforms both TC-Zero and TC-Shuffled in 36 of 48 configurations, al-though these gains are not uniform across cohorts. Notably, on CRC with MSCPT and PLIP, the shuffled and zero-input controls outperform the actual TME-conditioned adapter. Together, these observations highlight the potential of bi-ological conditioning while emphasizing that its effective-ness depends on the underlying architecture and classifica-tion task. Table 2 summarizes the effectiveness of quantitative TME integration across different few-shot settings. At 16 shots, TC-LR, TC-Fusion50, TC-FusionVal, and TC-Adapter improve upon native baselines in 39/48, 47/48, 43/48, and 37/48 configurations, respectively, with mean AUROC gains of 9.32, 7.47, 8.86, and 4.32 percentage points. TC-Adapter additionally outperforms both Zero and Shuffled controls in 36/48 configurations, supporting the value of slide-specific biological signals. At 4 and 8 shots, TC-Fusion50 improves upon Native in 40/48 and 48/48 configurations, respectively, demonstrating the utility of TME measurements under limited supervision. 
+
+3.2. Feature-Family Ablation 
+
+To investigate the contribution of distinct biological charac-teristics to TME-based classification, we group the quantita-tive measurements into four feature families per cohort. Tis-sue architecture (14–16 features) captures relative areas of carcinoma, stroma, tumor core, and invasive-margin com-partments; cell composition (28 features) describes cell-type percentages and densities across seven cell types; and spatial interactions (12–16 features) quantify cellular re-lationships through ratios and minimum distances at two 
+
+Table 2. Summary of TME-Context performance. (A) Improve-ments over native WSI baselines at 16 shots. (B) TC-Adapter ver-sus Native and matched Zero/Shuffled controls. (C) Robustness across few-shot settings. Each shot setting includes 48 configu-rations across four cohorts, six architectures, and two encoders. 
+
+∆AUROC denotes mean improvement in percentage points.                               
+
+> A. Overall Performance (16-shot) Variant Wins / 48 ∆AUROC (pp)
+> TC-LR 39/48 +9.32 TC-Fusion50 47/48 +7.47 TC-FusionVal 43/48 +8.86 TC-Adapter 37/48 +4.32
+> B. Biological Conditioning (16-shot) Cohort vs. Native vs. Both Controls
+> NSCLC 11/12 11/12 BRCA 12/12 12/12
+> CRC 5/12 5/12 BLCA 9/12 8/12
+> Total 37/48 36/48 C. Few-Shot Robustness Shots / Class Fusion50 Wins Adapter Wins
+> 440/48 37/48 848/48 31/48 16 47/48 37/48
+
+neighborhood radii. The remaining measurements char-acterize tertiary lymphoid structures (TLS; 4 features) in NSCLC, CRC, and BLCA, or tissue geometry (8 features) in BRCA. In total, NSCLC, CRC, and BLCA contain 62 measurements each, while BRCA contains 64. 
+
+Figure 2. Feature-family ablation of quantitative TME mea-surements across four TCGA cohorts under the 16-shot setting. 
+
+Left: Patient-level AUROC (%) obtained by training TC-LR using each feature family independently. Right: Change in patient-level AUROC (percentage points) after removing each feature family and retraining TC-LR on the remaining measurements, relative to the full-panel baseline. Red indicates performance degrada-tion upon removal, suggesting a positive contribution from the excluded family, whereas green indicates improved performance. Results are averaged across five patient-disjoint folds. 
+
+We evaluate each family through two complementary TC-LR ablations under the 16-shot setting. Alone trains logistic regression using only the selected family, whereas 
+
+Without removes that family and retrains the classifier using the remaining measurements. Each refit uses fold-specific preprocessing and validation-selected regularization. Fig. 2 presents the standalone patient-level AUROC (left) and the change relative to the full-panel model after feature removal (right), averaged across five patient-disjoint folds. Spatial interactions emerge as the most informative stan-dalone family for NSCLC, achieving 84.25% AUROC com-pared with 78.70% for the full panel. Removing these fea-tures decreases AUROC by 7.94 percentage points. Simi-larly, spatial interactions achieve 82.69% AUROC indepen-dently in BRCA, with a 3.38-point reduction upon removal. In CRC, cell composition is most influential, achieving the highest standalone AUROC (62.64%) and producing the largest performance reduction when excluded (7.96 points). For BLCA, removing tissue architecture and cell composi-tion reduces AUROC by 3.15 and 3.01 points, respectively, indicating more distributed contributions. Interestingly, removing certain families improves per-formance, including cell composition in NSCLC (+1.71 points) and tissue architecture in CRC (+4.15 points). These findings suggest that some measurements may be redundant or less informative under limited supervision. Overall, the results highlight substantial cohort-specific differences in the predictive utility of biological features, motivating se-lective integration of quantitative TME context. 
+
+3.3. Redundancy of Quantitative TME Measure-ments 
+
+To examine statistical dependencies among quantitative TME measurements, we compute patient-level Spearman correlations across the four TCGA cohorts and hierarchi-cally cluster features using complete linkage and absolute correlation distance ( 1 − | ρ|). Fig. 3 visualizes the result-ing correlation matrices, with feature annotations indicating their corresponding biological families. The heatmaps reveal substantial but structured redun-dancy across all four cohorts, characterized by distinct blocks of positively and negatively correlated measure-ments. BRCA, CRC, and BLCA exhibit prominent clusters of strongly correlated features, whereas NSCLC displays a more heterogeneous correlation structure. Notably, sev-eral clusters contain measurements from different biolog-ical families, suggesting that distinct tissue characteristics may capture overlapping patient-level variation. Neverthe-less, regions of relatively weak correlation indicate that the feature panels also retain potentially complementary infor-mation. These observations provide additional context for the feature-family ablations, where excluding certain measure-ments improved classification performance. Although pair-   
+
+> Figure 3. Correlation structure of quantitative TME measure-ments across four TCGA cohorts. Patient-level Spearman cor-relation matrices with features hierarchically clustered using com-plete linkage and absolute correlation distance ( 1− | ρ|). Heatmap colors represent signed correlations, while annotation bars indi-cate biological feature families. Distinct correlation blocks reveal structured redundancy within and across feature families, high-lighting cohort-specific patterns of statistical dependence.
+
+wise correlations do not directly establish predictive redun-dancy, the observed dependencies suggest that including all biological measurements may introduce overlapping infor-mation under limited supervision. 
+
+3.4. Few-Shot Performance 
+
+We investigate the effect of training-set size on TME-Context using ViLa-MIL with PLIP across varying shot budgets. Fig. 4 compares the native model with TC-LR, TC-Fusion50, TC-FusionVal, and TC-Adapter. The bene-fits of TME integration vary across cohorts and supervision levels. In BRCA, TC-FusionVal substantially outperforms the native model at 4 shots (80.39% vs. 64.89% AUROC), while the performance gap narrows as more training sam-ples become available. In NSCLC, fusion provides mod-erate gains at intermediate shot counts, but performance converges at 64 shots. CRC exhibits mixed improvements, 4 8 16 32 64 50 60 70 80 90              
+
+> Patient AUROC (%)
+> NSCLC
+> 4816 32 64 60 75 90
+> BRCA
+> 4816
+> Shots per class
+> 48 56 64 72
+> Patient AUROC (%)
+> CRC
+> 4816 32
+> Shots per class
+> 40 50 60 70 80
+> BLCA
+> Native TC-LR TC-Fusion50 TC-FusionVal TC-Adapter
+
+Figure 4. Few-shot classification performance across four TCGA cohorts. Patient-level AUROC (%) of ViLa-MIL with PLIP across varying training shots per class. We compare the native WSI model, TME-only logistic regression (TC-LR), fixed-weight fusion (TC-Fusion50), validation-weighted fusion (TC-FusionVal), and TME-conditioned adaptation (TC-Adapter). Points indicate mean AUROC across five patient-disjoint folds, with error bars representing sample standard deviation. Re-sults demonstrate cohort and shot-dependent effects of integrating quantitative TME information. 
+
+whereas TC-LR remains particularly competitive in BLCA. Overall, these results highlight the cohort-dependent utility of quantitative TME information under limited supervision. 
+
+## References 
+
+[1] Maximilian Alber, Stephan Tietz, Jonas Dippel, Timo Mil-bich, Timoth´ ee Lesort, Panos Korfiatis, Moritz Kr¨ ugener, Beatriz Perez Cancer, Neelay Shah, Alexander M¨ ollers, et al. Atlas: A novel pathology foundation model by mayo clinic, charit \’e, and aignostics. arXiv preprint arXiv:2501.05409 ,2025. 3 [2] Nicole M Anderson and M Celeste Simon. The tumor mi-croenvironment. Current biology , 30(16):R921–R925, 2020. 1[3] Dibaloke Chanda, Milan Aryal, Masoud Ganjib, Anil Par-wani, and Nasim Yahya Soltani. A new era in computational pathology: A survey on foundation and vision-language models. Journal of Pathology Informatics , page 100714, 2026. 1 [4] James A Diao, Jason K Wang, Wan Fung Chui, Victo-ria Mountain, Sai Chowdary Gullapally, Ramprakash Srini-vasan, Richard N Mitchell, Benjamin Glass, Sara Hoffman, Sudha K Rao, et al. Human-interpretable image features de-rived from densely mapped cancer pathology slides predict diverse molecular phenotypes. Nature communications , 12 (1):1613, 2021. 2 [5] Michael Gadermayr and Maximilian Tschuchnig. Multi-ple instance learning for digital pathology: A review of the state-of-the-art, limitations & future potential. Computerized Medical Imaging and Graphics , 112:102337, 2024. 1 [6] Maaike Galama, Nina Kozar-Gillan, Christina Embacher, Todd Dembo, Cornelius B¨ ohm, Evelyn Ramberger, Julika Ribbat-Idel, Rosemarie Krupar, Verena Aumiller, Miriam H¨ agele, et al. OpenTME: An open dataset of ai-powered h&e tumor microenvironment profiles from TCGA. arXiv preprint arXiv:2604.12075 , 2026. 1, 2 [7] Zhengrui Guo, Conghao Xiong, Jiabo Ma, Qichen Sun, Lishuang Feng, Jinzhuo Wang, and Hao Chen. Focus: Knowledge-enhanced adaptive visual compression for few-shot whole slide image classification. In Proceedings of the Computer Vision and Pattern Recognition Conference , pages 15590–15600, 2025. 1, 3 [8] Minghao Han, Linhao Qu, Dingkang Yang, Xukun Zhang, Xiaoying Wang, and Lihua Zhang. MSCPT: Few-shot whole slide image classification with multi-scale and context-focused prompt tuning. IEEE Transactions on Medical Imaging , 2025. 1, 3 [9] Zhi Huang, Federico Bianchi, Mert Yuksekgonul, Thomas J Montine, and James Zou. A visual–language foundation model for pathology image analysis using medical twitter. 
+
+Nature medicine , 29(9):2307–2316, 2023. 6 [10] ´Oscar Lapuente-Santana, Joan Kant, and Federica Eduati. Integrating histopathology and transcriptomics for spatial tu-mor microenvironment profiling in a melanoma case study. 
+
+NPJ Precision Oncology , 8(1):254, 2024. 2 [11] Junjian Li, Hulin Kuang, Jin Liu, Hailin Yue, Mengshen He, and Jianxin Wang. Universal-to-specific: Dynamic knowledge-guided multiple instance learning for few-shot whole slide image classification. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 26614–26623, 2026. 1, 3 [12] Anh-Tien Nguyen, Duy Minh Ho Nguyen, Nghiem Tuong Diep, Trung Quoc Nguyen, Nhat Ho, Jacqueline Michelle Metsch, Miriam Cindy Maurer, Daniel Sonntag, Hani-bal Bohnenberger, and Anne-Christin Hauschild. MG-PATH: vision-language model with multi-granular prompt learning for few-shot wsi classification. arXiv preprint arXiv:2502.07409 , 2025. 1, 3 [13] Kyunghyun Paeng, Geunyoung Jung, Sarah Lee, Soo Youn Cho, Eun Yoon Cho, and Sang Yong Song. Pan-cancer anal-ysis of tumor microenvironment using deep learning-based cancer stroma and immune profiling in H&E images. Can-cer Research , 79(13 Supplement):2445–2445, 2019. 2 [14] Jonghanne Park, Hyung-Gyo Cho, Jewel Park, Grace Lee, Hye Sung Kim, Kyunghyun Paeng, Sanghoon Song, Ga-hee Park, Chan-Young Ock, and Young Kwang Chae. Arti-ficial intelligence–powered hematoxylin and eosin analyzer reveals distinct immunologic and mutational profiles among immune phenotypes in non–small-cell lung cancer. The American journal of pathology , 192(4):701–711, 2022. 2 [15] Sushant Patkar, Alex Chen, Alina Basnet, Amber Bixby, Rahul Rajendran, Rachel Chernet, Susan Faso, Prashanth Ashok Kumar, Devashish Desai, Ola El-Zammar, et al. Predicting the tumor microenvironment composi-tion and immunotherapy response in non-small cell lung cancer from digital histopathology images. NPJ Precision Oncology , 8(1):280, 2024. 2 [16] Sushant Patkar, Timothy R Rosean, Palak Patel, Stephanie Harmon, Peter Choyke, Tamara Jamaspishvili, and Baris Turkbey. Towards interpretable molecular and spatial analy-sis of the tumor microenvironment from digital histopathol-ogy images with histotme-v2. bioRxiv , pages 2025–06, 2025. 2[17] A Radford. Learning transferable visual models from natu-ral language supervision. arXiv preprint arXiv:2103.00020 ,2021. 6 [18] Wanxiang Shen, Intae Moon, Thinh H Nguyen, Michelle M Li, Yepeng Huang, Nitya Nair, Daniel Marbach, and Marinka Zitnik. Generalizable ai predicts immunotherapy outcomes across cancers and treatments. Nature Medicine ,pages 1–13, 2026. 2 [19] Jiangbo Shi, Chen Li, Tieliang Gong, Yefeng Zheng, and Huazhu Fu. ViLA-MIL: Dual-scale vision-language multi-ple instance learning for whole slide image classification. In 
+
+Proceedings of the IEEE/CVF Conference on Computer Vi-sion and Pattern Recognition , pages 11248–11258, 2024. 1, 3[20] Kai Standvoss, Miriam H¨ agele, Rosemarie Krupar, Ju-lika Ribbat-Idel, Jennifer Altsch¨ uler, Gerrit Erdmann, Hans Pinckaers, Evelyn Ramberger, Madleen Drinkwitz, ´Ad´ am N´ arai, et al. Atlas H&E-TME: Scalable ai-based tissue pro-filing at expert pathologist-level accuracy. arXiv preprint arXiv:2606.12346 , 2026. 2, 3 [21] Jun Wang, Yu Mao, Nan Guan, and Chun Jason Xue. Ad-vances in multiple instance learning for whole slide im-age analysis: Techniques, challenges, and future directions. 
+
+arXiv preprint arXiv:2408.09476 , 2024. 1 [22] Weiwen Wang, Xiwen Zhang, and Yuanyan Xiong. Transcriptomic-guided whole-slide image classification for molecular subtype identification. PLOS Computational Bi-ology , 22(2):e1013950, 2026. 2 [23] John N Weinstein, Eric A Collisson, Gordon B Mills, Kenna R Shaw, Brad A Ozenberger, Kyle Ellrott, Ilya Shmulevich, Chris Sander, and Joshua M Stuart. The cancer genome atlas pan-cancer analysis project. Nature genetics ,45(10):1113–1120, 2013. 2 [24] Jiahao Xu, Sheng Huang, Xin Zhang, Zhixiong Nan, Jiajun Dong, and Nankun Mu. Muse: Harnessing precise and di-verse semantics for few-shot whole slide image classifica-tion. arXiv preprint arXiv:2602.20873 , 2026. 1, 3 [25] Jikai Yu, Hongda Chen, Lianxin Hu, Boyuan Wu, Shicheng Zhou, Jiayun Zhu, Yizhen Jiang, Shuwen Han, and Ze-feng Wang. Exploring multi-instance learning in whole slide imaging: Current and future perspectives. Pathology-Research and Practice , 271:156006, 2025. 1 [26] Yuchen Zhang, Zeyu Gao, Kai He, Chen Li, and Rui Mao. From patches to WSIs: A systematic review of deep multiple instance learning in computational pathology. Information Fusion , 119:103027, 2025. 1

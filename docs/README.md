@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-11</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-12</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-11 09:45:02 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-12 10:31:27 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日筛读17篇论文（精读5、速读12），焦点落在AI科学推理与神经影像元分析标准化。最值得看的是9.0分的脑白质纤维束文献自动元分析标准化schema，以及8.0分的AI在反事实世界中进行视觉 grounding 科学推理。普通读者可先读这两篇精读摘要，再按兴趣追速读中的实验设计与自演化智能体记忆维护。</p>
+<p>今日筛出 19 篇论文，精读 7 篇、速读 12 篇，重点覆盖小模型幻觉检测与分子编辑。最值得看的是基于置信轨迹的早期幻觉检测（9.0/10）和奖励训练扩散桥实现可控分子编辑（9.0/10）；速读中 Fragment-Constrained MCTS 用于多目标分子生成（8.0/10）也值得关注。普通读者可先读这两篇精读论文的方法与实验部分，再按需扩展到 MCTS 分子生成方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">5 篇</strong>
+    <strong class="dpr-home-dashboard-count">7 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A standardized schema for automated meta-analysis of white-matter tracts literature">A standardized schema for automated meta-analysis of white-matter tracts literature</span></li><li><span class="dpr-home-dashboard-paper-title" title="Can AI Do Visually Grounded Scientific Reasoning in Counterfactual Worlds?">Can AI Do Visually Grounded Scientific Reasoning in Counterfactual Worlds?</span></li><li><span class="dpr-home-dashboard-paper-title" title="BC100-MultiSet: A Dataset and Multi-Task Framework for H&amp;E-based Breast Cancer Biomarker Prediction with Nuclear Maps for Morphological Interpretation">BC100-MultiSet: A Dataset and Multi-Task Framework for H&amp;E-based Breast Cancer Biomarker Prediction with Nuclear Maps for Morphological Interpretation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Early Hallucination Detection in Small Language Models via Confidence Trajectories">Early Hallucination Detection in Small Language Models via Confidence Trajectories</span></li><li><span class="dpr-home-dashboard-paper-title" title="Structure-preserving and controllable molecular editing with reward-trained diffusion bridges">Structure-preserving and controllable molecular editing with reward-trained diffusion bridges</span></li><li><span class="dpr-home-dashboard-paper-title" title="SVIPE: Sequentially Verified Prior Elicitation for Guaranteed Knowledge-Driven Bayesian Inference">SVIPE: Sequentially Verified Prior Elicitation for Guaranteed Knowledge-Driven Bayesian Inference</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>4</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>6</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,9 +94,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Robust Experimental Design Should Target Actions, Not Uncertainty">Robust Experimental Design Should Target Actions, Not Uncertainty</span></li><li><span class="dpr-home-dashboard-paper-title" title="Laminar: Querying Biology at Any Scale with Tissue Embedding Fields">Laminar: Querying Biology at Any Scale with Tissue Embedding Fields</span></li><li><span class="dpr-home-dashboard-paper-title" title="Guarding Memory Validity: Learning Joint Schema and Content Maintenance for Trustworthy Self-Evolving Agents">Guarding Memory Validity: Learning Joint Schema and Content Maintenance for Trustworthy Self-Evolving Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="FragMCTS: Fragment-Constrained LLM Sampling Guided by MCTS for Multi-Objective Molecule Generation">FragMCTS: Fragment-Constrained LLM Sampling Guided by MCTS for Multi-Objective Molecule Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Iterative Value-Guided Tilting for Fine-Tuning Discrete Diffusion Models">Iterative Value-Guided Tilting for Fine-Tuning Discrete Diffusion Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="MI-MMSearch: Multi-Image Vision Centric Benchmark for Multimodal Agentic Search">MI-MMSearch: Multi-Image Vision Centric Benchmark for Multimodal Agentic Search</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>10</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>11</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>1</strong></span></div>
 </section>
 </div>
 
