@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-12</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-13</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 11 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>7</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>9</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-12 10:31:27 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-13 08:36:08 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日筛出 19 篇论文，精读 7 篇、速读 12 篇，重点覆盖小模型幻觉检测与分子编辑。最值得看的是基于置信轨迹的早期幻觉检测（9.0/10）和奖励训练扩散桥实现可控分子编辑（9.0/10）；速读中 Fragment-Constrained MCTS 用于多目标分子生成（8.0/10）也值得关注。普通读者可先读这两篇精读论文的方法与实验部分，再按需扩展到 MCTS 分子生成方向。</p>
+<p>今日精选11篇AI前沿论文，精读2篇、速读9篇，聚焦AI科研助手的可信度与智能体落地。最值得关注的是《When to Trust Your AI Co-Scientist?》提出的闭环贝叶斯优化先验可靠性学习，以及字节跳动用“证据—计划—验证结果”约束大数据智能体的实践。普通读者可先看这两篇精读，理解AI助手何时可信、如何验证其输出。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">7 篇</strong>
+    <strong class="dpr-home-dashboard-count">2 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Early Hallucination Detection in Small Language Models via Confidence Trajectories">Early Hallucination Detection in Small Language Models via Confidence Trajectories</span></li><li><span class="dpr-home-dashboard-paper-title" title="Structure-preserving and controllable molecular editing with reward-trained diffusion bridges">Structure-preserving and controllable molecular editing with reward-trained diffusion bridges</span></li><li><span class="dpr-home-dashboard-paper-title" title="SVIPE: Sequentially Verified Prior Elicitation for Guaranteed Knowledge-Driven Bayesian Inference">SVIPE: Sequentially Verified Prior Elicitation for Guaranteed Knowledge-Driven Bayesian Inference</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="When to Trust Your AI Co-Scientist? Learning Prior Reliability in Closed-Loop Bayesian Optimization">When to Trust Your AI Co-Scientist? Learning Prior Reliability in Closed-Loop Bayesian Optimization</span></li><li><span class="dpr-home-dashboard-paper-title" title="Building a Contract-Guided Agent for Big Data at ByteDance: Evidence, Plans, and Verified Outcomes">Building a Contract-Guided Agent for Big Data at ByteDance: Evidence, Plans, and Verified Outcomes</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>6</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">9 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="FragMCTS: Fragment-Constrained LLM Sampling Guided by MCTS for Multi-Objective Molecule Generation">FragMCTS: Fragment-Constrained LLM Sampling Guided by MCTS for Multi-Objective Molecule Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Iterative Value-Guided Tilting for Fine-Tuning Discrete Diffusion Models">Iterative Value-Guided Tilting for Fine-Tuning Discrete Diffusion Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="MI-MMSearch: Multi-Image Vision Centric Benchmark for Multimodal Agentic Search">MI-MMSearch: Multi-Image Vision Centric Benchmark for Multimodal Agentic Search</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HarnessArch: An Agentic Framework for Requirement-driven Architecture Design and Exploration">HarnessArch: An Agentic Framework for Requirement-driven Architecture Design and Exploration</span></li><li><span class="dpr-home-dashboard-paper-title" title="BioWSP: LLM Agents are Strong Weight-space Programmers for Diverse Biomedical ML Tasks">BioWSP: LLM Agents are Strong Weight-space Programmers for Diverse Biomedical ML Tasks</span></li><li><span class="dpr-home-dashboard-paper-title" title="OmniPathBench: A Comprehensive Benchmark for Pathology MLLMs Across Visual Modalities and Clinical Tasks">OmniPathBench: A Comprehensive Benchmark for Pathology MLLMs Across Visual Modalities and Clinical Tasks</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>11</strong></span><span class="dpr-home-dashboard-tag">patho-omics <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">genai-agents <strong>9</strong></span></div>
 </section>
 </div>
 

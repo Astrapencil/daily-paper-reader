@@ -1,0 +1,1139 @@
+HarnessArch: An Agentic Framework for Requirement-driven
+Architecture Design and Exploration
+Libo Shen1, Rongliang Fu1,*, Shuo Ren1, Zhiyuan He1, Wei Xuan2,
+Zhenhua Zhu3, Junying Huang4, Xiaoming Chen4, Yu Wang3, and Tsung-Yi Ho1
+1The Chinese University of Hong Kong
+2Shenzhen University of Advanced Technology
+3Tsinghua University
+4Institute of Computing Technology, Chinese Academy of Sciences
+{lbshen24,sren,zyhe,tyho}@cse.cuhk.edu.hk,
+xuanwei@suat-sz.edu.cn
+{zhuzhenhua,yu-wang}@mail.tsinghua.edu.cn,
+{huangjunying,chenxiaoming}@ict.ac.cn
+Abstract— Architecture design space exploration (DSE) typ-
+ically assumes that experts have already selected an architec-
+ture through its simulator and defined the search problem.
+Automating these expert decisions remains challenging: direct
+generation with large language models (LLMs) struggles with
+routing among competing architecture families and constructing
+simulator-specific DSE workflows. We present HarnessArch, a
+framework that translates natural-language design requirements
+into concrete hardware configurations. It combines retrieved
+architectural knowledge with adversarial review to identify suit-
+able architecture families and their simulator backends, then
+constructs their DSE workflows using execution feedback to refine
+code and revise unsuitable selections. The resulting workflows
+integrate Bayesian optimization with LLM proposals informed
+by the requirements and search history to guide costly evalua-
+tions. Experiments across three LLMs show that retrieval and
+adversarial review improve requirement interpretation and can-
+didate selection, while retrieval and iterative feedback strengthen
+executable DSE construction. Search results demonstrate earlier
+progress toward high-quality designs with LLM-assisted BO
+and complementary architectural advantages across workloads.
+These findings support the feasibility of translating user intent
+into executable architecture exploration to identify hardware
+configurations that meet design requirements.
+I. INTRODUCTION
+Specialized architectures adapt computation, memory, and
+dataflow to workload needs [1], [2]. Alongside advances in
+agile implementation [3], architecture selection and exploration
+remain essential to meeting user requirements.
+Initial architecture selection often receives less attention than
+subsequent DSE algorithms, which typically assume a specified
+design problem [4]–[7]. Yet this preparation depends heavily
+on expertise in current practice. In Fig. 1(a), an architect in-
+terprets the workload and requirements, selects an appropriate
+architecture family and simulator backend, and defines search
+variables, evaluation, objectives, and constraints.
+LLMs can automate parts of this process, including mi-
+croarchitecture search, simulator assistance, and RTL gener-
+ation [8]–[10]. Extending this assistance to architecture-family
+selection, simulator routing, and DSE construction could con-
+nect user intent directly to hardware configurations.
+Direct LLM generation nevertheless struggles with archi-
+tecture selection. Coarse-grained requests in Fig. 1(b) read-
+ily distinguish CPU microarchitecture, accelerator design,
+*Corresponding author: Rongliang Fu (rongliangfu@outlook.com).
+User
+Requirements
+Expert
+Simulator
+Metrics
+Architecture 
+Spec.
+Search Space
+(a) Traditional Architecture DSE Workflow
+Architecture Simulator
+Evaluate Setup
+Goals/Constraints
+Focus of Prior Works
+Rely on expert experience
+(b) Coarse-grained routing
+(c) Fine-grained routing
+Natural language HW requests
+Natural language HW requests
+Explore a CPU 
+microarchitecture 
+with different 
+cache sizes and 
+branch predictors
+Design a systolic-
+array accelerator 
+for transformer 
+inference
+Evaluate end-to-
+end LLM 
+inference on a 
+multi-GPU system
+Low-latency CNN 
+inference under 
+tight bandwidth 
+constraints
+Energy-efficient  
+mapping for CNN 
+workloads
+Area-efficient 
+accelerator 
+design for CNN 
+workloads
+Different Abstraction Levels
+Same Accelerator Domain
+gem5
+CPU
+SCALE-Sim
+DNN Accel.
+LLMCompass
+LLM System
+MNSIM-2.0
+CIM Accel.
+SCALE-Sim
+DNN Accel.
+STONNE
+Dataflow Accel.
+Easy
+Hard
+100%
+100%
+100%
+49%
+31%
+29%
+DSE Algorithm
+Fig. 1. Motivation of HarnessArch.
+and multi-GPU serving through their abstraction levels [11]–
+[13]. In contrast, a CNN request can admit competing sys-
+tolic, reconfigurable-dataflow, and RRAM compute-in-memory
+architectures [14], [15]. Identifying suitable candidates re-
+quires architectural knowledge and interpretation of priorities;
+Fig. 1(c) shows lower direct-generation accuracy in this setting.
+Constructing DSE workflows requires mapping workloads
+and parameters to APIs, enforcing constraints, extracting met-
+rics, and integrating search. Large spaces and expensive sim-
+ulations further motivate Bayesian optimization (BO) [16].
+LLM-DSE [17] and LLAMBO [18] show how LLM domain
+knowledge can inform parameter selection and candidate sam-
+pling, motivating additional knowledge-guided proposals to
+improve BO’s search efficiency.
+HarnessArch connects these steps. Stage I uses retrieval-
+augmented generation (RAG) [19] and adversarial review to
+interpret requirements and retain suitable architectures rep-
+resented by candidate simulators. Stage II constructs their
+DSE workflows, using execution feedback to repair code or
+revise candidate selection. Stage III supplements BO with LLM
+proposals based on requirements and search history.
+The contributions of this work are as follows.
+• We formulate requirement-driven architecture-family selec-
+arXiv:2612.09503v1  [cs.AR]  6 Dec 2026
+
+
+tion and DSE, translating natural-language design intent into
+candidate backends, objectives, constraints, and executable
+hardware design spaces.
+• We
+develop
+HarnessArch,
+which
+combines
+retrieval-
+grounded adversarial reasoning, typed design contracts, and
+execution-guided workflow synthesis to connect semantic
+requirements with simulator-specific exploration.
+• We demonstrate HarnessArch across 5 simulator backends
+and 3 LLMs, showing improved requirement compilation
+and executable workflow synthesis, while LLM-assisted BO
+enables faster early progress under limited search budgets.
+II. PRELIMINARY AND MOTIVATION
+A. LLMs for Architecture Design
+LLMs support natural-language architecture exploration
+at several levels. ChatDSE targets microarchitecture param-
+eters [8]; gem5 Co-Pilot assists simulator use [9]; LU-
+MINA and LLM-DSE guide GPU and HLS exploration [17],
+[20]; ChatNeuroSim addresses compute-in-memory deploy-
+ment [21]; and Spec2RTL-Agent generates RTL from spec-
+ifications [10]. ArchAgent and Agentic Architect evolve
+microarchitectural policies using specified evaluators [22],
+[23], whereas CHIA provides composable, verified hard-
+ware/software design loops [24]. These advances motivate
+extending automation to the earlier task of interpreting user
+requirements, choosing architectures through their representa-
+tive simulators, and constructing exploration problems.
+B. Motivation for HarnessArch
+Early-stage chip design requires matching user intent to
+suitable architecture families and their simulator backends,
+followed by exploration of concrete configurations within the
+corresponding design spaces. LLMs can interpret requirements
+and generate exploration code, but successful automation also
+requires architectural knowledge and a means of keeping
+generated decisions consistent with the original design task.
+In Fig. 1(b), abstraction levels distinguish architectural di-
+rections. In Fig. 1(c), systolic, reconfigurable-dataflow, and
+compute-in-memory accelerators compete for the same work-
+load. Routing among these architecture families requires re-
+lating their capabilities and trade-offs to workload objectives
+and constraints. The lower direct-generation accuracy moti-
+vates retrieving relevant knowledge and explicitly challenging
+unsupported interpretations. Once candidates are selected, their
+simulator-specific interfaces and parameter rules introduce
+another difficulty: an appropriate architectural choice must be
+translated into a DSE program that faithfully implements the
+requirements and executes.
+A harness maintains state, invokes tools, checks outputs, and
+feeds failures back for revision. Stateful agent artifacts, agent–
+computer interfaces, and self-refinement illustrate this control
+pattern [25]–[27]; Harness-Bench further shows that model
+capability and harness configuration jointly affect perfor-
+mance [28]. This suggests a framework that supplies architec-
+tural evidence, scrutinizes requirement interpretations, and uses
+execution diagnostics to refine generated exploration programs.
+BOOM-Explorer and LLM-DSE select parameters within es-
+tablished design settings [4], [17]. The preceding routing
+among architecture families and simulator backends, together
+with construction of the corresponding DSE problem, create a
+further automation opportunity. Addressing these linked deci-
+sions motivates HarnessArch as a route from natural-language
+requirements to simulator-based hardware specification.
+III. PROBLEM FORMULATION
+A. Terminology
+Let L denote the user’s natural-language request and W its
+workload. The library M contains candidate simulators; each
+m ∈M represents one architecture family in this study. The
+subset ML contains backends whose represented architecture
+families support the workload and architectural requirements
+in L.
+For a candidate m, Sm denotes its design space and x ∈Sm
+a hardware-parameter vector specifies a concrete architecture
+instance within that family. Membership in Sm specifies al-
+lowed parameter choices; workload mapping and performance
+constraints can further restrict feasibility. The vector fm(x)
+contains evaluated objective values, such as latency, energy,
+and area, expressed in minimization form. Cm denotes hard
+constraints, and x |= Cm means that x satisfies them. The pref-
+erence ρ specifies objective priorities among feasible designs;
+T bounds search attempts, including unsuccessful candidate
+generation and evaluation.
+The set Fm contains feasible designs (m, x, fm(x)). ND
+retains designs nondominated in objective space, yielding the
+ideal Pareto set P∗. Its observed approximation within budget
+T is bPT . A selected design is denoted by d† = (m, x†), where
+x† is its hardware configuration.
+B. Problem Formulation
+Input:
+(1) A user request L, specifying workload, objectives, and
+constraints.
+(2) A candidate simulator library M, with each backend rep-
+resenting an architecture family and exposing a corresponding
+design space.
+(3) A search-attempt budget T.
+Output:
+An observed feasible Pareto set bPT of designs (m, x, fm(x)).
+When ρ determines a preferred design, the output also includes
+d† = (m, x†), where m identifies the selected architecture
+family and backend, and x† specifies its concrete hardware
+configuration.
+Constraints:
+(1) The selected candidate m ∈M must support the workload
+and architectural requirements in L.
+(2) Its configuration must satisfy x ∈Sm and all hard
+constraints Cm, including stated performance bounds.
+(3) Objectives compared across candidates must share metric
+definitions and evaluation assumptions.
+(4) Exploration must remain within budget T.
+Goal:
+
+
+Simulator 
+Library
+Stage I: Verified Requirement Compilation
+“Accelerator for 
+single image 
+ResNet-18, latency 
+<0.45 ms; area 
+<170 mm2.”
+LLMCompass
+gem5
+MNSIM 2.0
+STONNE
+SCALE-Sim
+...
+Requirement 
+Interpreter
+ Workload 
+Mapping
+Goal & Constraint 
+Extraction
+Ambiguity 
+Detection
+Backend Routing
+Adversarial
+Iteration
+Semantic 
+Verifier
+Schema
+Backend 
+Capability
+Constraint 
+Satisfiability
+Metric & 
+Evaluation 
+Grounding
+Stage II: Executable Workflow Synthesis
+Code
+Generator
+Adapter
+Binding
+Field
+Instantiation
+Adversarial
+Iteration
+Execution
+Verifier
+Syntax & 
+Imports
+API Contract
+Config 
+Legality
+Minimum 
+Dry-run
+Stage III: 
+LLM-Aided DSE
+User Requirement:
+DSE Engine
+LLM-Aided
+Sampling
+DSE 
+Algorithm
+Requirement-
+Aligned Results
+Feasible 
+Pareto Set
+Feasible 
+Design
+code
+Diagnostics
+Diagnostics
+Contract
+Template 
+Constrained
+Knowledge Support
+Architecture 
+capabilities
+Backend APIs
+Constraints
+Routing Evidence
+Workflow Evidence
+RAG
+Executable Incompatibility Feedback
+HarnessArch Framework
+(INPUTS)
+(OUTPUTS)
+Sampling Evidence
+Fig. 2. HarnessArch overview. Stage I interprets user requirements and selects candidate architectures through their simulators. Stage II constructs
+and validates executable DSE workflows, returning capability mismatches for candidate revision. Stage III explores hardware configurations
+using LLM-assisted BO and returns requirement-aligned designs. Each backend represents an architecture family. RAG supplies knowledge to
+Stages I, Stage II, and Stage III.
+Find feasible designs that best satisfy the objectives in L. The
+ideal multi-objective target over ML is
+P∗= ND
+[
+m∈ML
+Fm,
+Fm = {(m, x, fm(x)) : x ∈Sm, x |= Cm}.
+(1)
+Within T search attempts, ρ guides selection from bPT . An
+empty observed set means that no feasible design was found
+within the search budget.
+IV. METHOD
+A. Overview of HarnessArch
+Fig. 2 presents HarnessArch, which translates natural-
+language requirements into hardware configurations through
+simulator-based exploration. Given a request and a simulator
+library, Stage I interprets the workload, objectives, and con-
+straints, selects suitable candidates, and records each design
+problem in a requirement contract. Stage II converts these
+contracts into executable DSE workflows that generate con-
+figurations, invoke simulators, and extract metrics. Adversarial
+review refines interpretations and code; execution feedback
+repairs workflows or returns capability mismatches for can-
+didate revision. Stage III searches the resulting spaces with
+LLM-assisted BO, producing a feasible Pareto set and, when
+requirements resolve the trade-off, a selected architecture and
+its hardware parameters.
+To support interpretation and workflow construction, RAG
+retrieves evidence from knowledge base K, containing ar-
+chitecture descriptions, simulator documentation, parameter
+constraints, and adapter specifications. Architectural capabil-
+ities inform candidate selection, while API and parameter
+knowledge guides code generation. Diagnostics refine retrieval
+queries during revision. The requirement contract carries the
+workload, candidate, design space, objectives, constraints, and
+metric definitions between these steps.
+B. Stage I: Verified Requirement Compilation
+1) Requirement Interpreter: The interpreter extracts work-
+load W, objectives, hard constraints, and preference ρ from L.
+For each eligible candidate m ∈M, it proposes a contract
+ˆIm = (W, m, ˆSm, ˆCm, ˆOm, ˆρ, ˆDm),
+(2)
+Here hats denote compiled interpretations of the request. ˆOm
+specifies objective metrics and directions, and ˆDm specifies
+metric definitions, units, and evaluation boundaries. Ambiguity
+that changes workload or objective meaning requires clarifi-
+cation. Search-space restrictions must follow the request or
+supported architectural constraints.
+Requests fall into three classes:
+(1) Explicit architecture requests. A named architecture,
+such as CPU or compute-in-memory, can identify a single
+candidate in the library.
+(2) Qualitative optimization requests. An optimization di-
+rection is given without naming an architecture family.
+Architectural knowledge is used to rank compatible back-
+ends and retain plausible candidates, rather than making
+an irrevocable selection before numerical evaluation.
+(3) Numerical threshold requests. Numerical limits are given
+without naming an architecture. Multiple candidates may
+satisfy them and remain eligible for simulation.
+These classes respectively induce architecture-family restric-
+tion, knowledge-guided candidate ranking, and feasibility-
+preserving candidate retention. In all cases, Stage I determines
+an eligible backend set rather than numerical optimality.
+Admission retains at most K candidates for execution using
+request priorities and capability evidence. This ranking controls
+
+
+Algorithm
+1: Retrieval-grounded compilation and
+workflow verification.
+Input: Request L, libraries M, K, templates T , cap K,
+revision limits
+Output: Executable contracts/workflows V and diagnostics
+1 V ←∅; D ←∅;
+2 for each permitted compilation pass do
+3
+EI ←RETRIEVE(K, L, D);
+4
+Q ←INTERPRETANDVERIFY(L, M, EI, D);
+5
+if Q requires clarification or has no accepted candidate
+then
+6
+return diagnostics;
+7
+Retain unchanged workflows; admit untried contracts up
+to cap K;
+8
+D ←∅;
+9
+foreach newly admitted contract ˆIm do
+10
+EII ←RETRIEVE(K, L, ˆIm);
+11
+(Gm, zm) ←GENERATEANDVERIFY(ˆIm, Tm, EII);
+12
+Retain accepted (m, ˆIm, Gm) in V; add evidenced
+candidate incompatibilities to D;
+13
+if D = ∅then
+14
+break;
+15 return V and unresolved diagnostics;
+exploration cost rather than asserting numerical superiority;
+deferred candidates remain eligible for later admission.
+Let Melig be the compiled eligible set, Mexec the admitted
+set under cap K, and Mrun the candidates with verified
+workflows. Then
+Mrun ⊆Mexec ⊆Melig ⊆M,
+|Mexec| ≤K.
+(3)
+All eligible candidates are admitted when their count is within
+K; otherwise, ranking determines the evaluated subset.
+2) Semantic Verifier: The verifier checks workload fidelity,
+capability support, constraint preservation, and justified exclu-
+sions against the request and retrieved evidence. Deterministic
+checks enforce schema, domains, units, and static consistency;
+numerical feasibility remains unresolved. Let Rm ∈[0, 1] be
+the semantic review score under a fixed rubric and hI(m)
+indicate that all mandatory checks pass and no blocking issue
+remains. With review threshold τR, acceptance requires
+AcceptI(m) = hI(m) ∧[Rm ≥τR].
+(4)
+Evidence-supported diagnostics drive bounded revisions, and
+accepted interpretations become typed contracts. Semantic
+confidence cannot override a failed mandatory check.
+Adversarial review uses knowledge and constraints to expose
+unsupported choices, omissions, and inconsistencies, directing
+correction beyond independent generation without feedback or
+general self-revision.
+C. Stage II: Executable Workflow Synthesis
+1) Template-constrained Code Generator: For each admit-
+ted candidate, the generator combines ˆIm, retrieved workflow
+evidence, and template Tm into a script Gm. Adapter binding
+in Fig. 2 connects the simulator interface to the supplied
+optimizer. Generation instantiates workload, search-space, con-
+straint, and metric specifications while preserving the search
+procedure.
+Algorithm 2: LLM-aided BO across executable candi-
+dates.
+Input: Ready workflows V, budgets {Tm}, preference ˆρ
+Output: Observed Pareto front and preference-aligned
+design, or status
+1 if V = ∅then
+2
+return workflow diagnostics;
+3 foreach (m, ˆIm, Gm) ∈V do
+4
+Initialize history Hm within budget Tm;
+5
+while budget remains and stopping conditions are unmet
+do
+6
+Form BO and LLM proposals by Equation (5);
+7
+Count attempted candidates; evaluate parsed
+configurations in Sm and record outcomes in Hm;
+8
+Extract measured feasible designs b
+Fm;
+9 if metrics are incomparable then
+10
+return separate backend fronts;
+11 bPT ←ND S
+m b
+Fm;
+12 return front and representative if resolved by ˆρ; otherwise
+the corresponding status;
+2) Execution Verifier and feedback: The verifier checks syn-
+tax, imports, APIs, configuration legality, contract preservation,
+and a minimum execution probe. The reviewer uses workflow
+evidence to assess the same obligations. Acceptance requires
+mandatory checks and a semantic-review threshold; the probe
+establishes readiness, not DSE feasibility.
+Implementation errors, such as incorrect simulator API calls,
+return to the generator for repair; capability mismatches, such
+as a required workload operator that the selected simulator
+cannot model, return to Stage I for candidate reassessment
+or replacement. Changed contracts are reverified, while un-
+changed workflows are retained. Execution feedback guides
+local code repair and revisits candidate selection when a
+mismatch with the required simulator capabilities is identified.
+Algorithm 1 summarizes this refinement process.
+In Algorithm 1, Q is the proposed contract collection, D the
+diagnostics, EI, EII the retrieved evidence, and zm the work-
+flow verification outcome. The routines encapsulate adversarial
+revision and diagnostic-driven retrieval. Ready candidates are
+Mrun = {m : (m, ˆIm, Gm) ∈V}; both stages preserve the
+original requirement through evidence-supported repair.
+Large design spaces and CPU-based simulation with lim-
+ited acceleration make evaluation expensive. RAG, adversarial
+review, and feedback in Stages I and II screen candidate
+suitability and repair workflows before Stage III, reducing
+avoidable evaluations while retaining plausible alternatives.
+Numerical feasibility still requires simulation.
+D. Stage III: Verified LLM-Aided DSE
+The large number of design configurations and the cost of
+simulator evaluations motivate using BO as a suitable approach
+for architecture DSE [4]. BO guides sampling through a
+surrogate learned from numerical observations, but does not
+explicitly incorporate architectural knowledge or the semantic
+context of user requirements. We therefore supplement BO
+with configurations proposed by an LLM using retrieved
+domain knowledge, user requirements, and search history. This
+
+
+Independent
+Independent
++ RAG
+Iterative
+Iterative
++ RAG
+Adversarial
+Adversarial
++ RAG (Ours)
+DeepSeek-Flash
+GPT-5.6
+Opus-5
+0
+25%
+50%
+75%
+100%
+(a) Stage I: requirement compilation
+0
+25%
+50%
+75%
+100%
+Independent
+Independent
++ RAG
+Iterative
+Iterative
++ RAG
+Adversarial
+Adversarial
++ RAG (Ours)
+DeepSeek-Flash
+GPT-5.6
+Opus-5
+(b) Stage II: workflow synthesis
+Fig. 3. Stage I and Stage II comparisons on 45 requests per stage.
+Adversarial+RAG denotes HarnessArch. All methods use five gener-
+ation rounds. Stage II accuracy measures whether the final generated
+code runs successfully.
+combines BO’s data-driven sampling with knowledge-guided
+proposals to improve search efficiency.
+For each candidate, a Gaussian-process model uses its
+history Hm to propose xbo
+m through hypervolume-based (HV)
+acquisition. The LLM adds one configuration through πllm,
+conditioned on the requirement contract and the same history.
+ParseUnique retains parsed, unique configurations in Sm,
+producing
+Xm = ParseUnique
+
+{xbo
+m , πllm(ˆIm, Hm)}
+
+.
+(5)
+Malformed LLM output yields no configuration and is rejected
+before simulation. A parsed configuration in Sm can still vio-
+late workload mapping or measured-performance constraints in
+Cm; it is then infeasible. Failures without objective measure-
+ments supply diagnostics, not surrogate values. Initialization
+supplies observations for fitting. Simulator observations update
+a separate surrogate for each architecture.
+Algorithm 2 evaluates configurations under consistent work-
+load and PPA assumptions (under comparable workloads,
+precision, technology, units, and accounting boundaries) and
+aggregates feasible designs into a Pareto set. The framework
+then identifies hardware configurations that satisfy the user’s
+constraints and optimization goals, returning the Pareto set
+when multiple trade-offs remain.
+TABLE I. Proposed bounded native-parameter search spaces.
+Simulator
+Architecture type
+Space size∗
+SCALE-Sim
+Systolic-array accelerator
+4.76×1011
+LLMCompass
+GPU / LLM inference system
+1.69×1013
+gem5
+Out-of-order CPU / caches
+1.81×1016
+STONNE
+Reconfigurable dataflow / systolic
+6.02×105
+MNSIM-2.0
+RRAM compute-in-memory
+1.37×1016
+∗Counts under specified parameter bounds and architecture templates.
+TABLE II. Stage I and II token usage (k tokens).
+Stage Method
+Input Output
+Total
+I
+Independent
+3.005
+3.670
+6.675
+Independent+RAG
+14.870 14.420
+29.290
+Iterative
+3.005 10.325
+13.330
+Iterative+RAG
+14.870 19.950
+34.820
+Adversarial
+8.635 31.170
+39.805
+Adversarial+RAG
+32.480 69.635 102.115
+II
+Independent
+6.010 45.704
+51.714
+Independent+RAG
+12.845 59.206
+72.051
+Iterative
+21.437 44.303
+65.740
+Iterative+RAG
+25.178 58.686
+83.868
+Adversarial
+51.367 87.332 138.699
+Adversarial+RAG
+71.451 97.296 168.747
+V. EXPERIMENTAL RESULTS
+A. Evaluation Setup
+We select five simulators to represent candidate archi-
+tectures: SCALE-Sim [12], LLMCompass [13], gem5 [11],
+STONNE [14], and MNSIM-2.0 (referred to as MNSIM here-
+after) [15], with the library continuing to expand. TABLE I
+summarizes bounded native-parameter search spaces for these
+simulators. SCALE-Sim and STONNE provide cycle-accurate
+simulation of systolic and flexible-dataflow execution. SCALE-
+Sim has been compared with TPU v4 measurements [29];
+STONNE reports 0.14–3.10% cycle-count error (1.53% mean)
+against MAERI, SIGMA, and TPU RTL [14]. gem5 provides
+detailed timing and full-system CPU models with real-platform
+accuracy studies [30]. LLMCompass reports 10.9% operator-
+level and 4.1% end-to-end LLM latency error against A100,
+MI210, and TPUv3 [13], while MNSIM-2.0 reports 3.8–5.5%
+error against fabricated SRAM- and RRAM-PIM macros [15].
+Evaluations use aligned process technology and memory
+assumptions. We evaluate Stage I requirement compilation
+and Stage II workflow synthesis on 45 requests each. For
+DeepSeek-Flash, GPT-5.6, and Opus-5, we compare indepen-
+dent sampling, ordinary self-revision, and adversarial reviewer–
+generator iteration, with and without RAG. Every method has
+a budget of 5 generation rounds. Stage I measures compilation
+accuracy; Stage II measures final-code runnability. Reviewer
+calls and retrieved context affect token usage. For fairness,
+RAG excludes benchmark workload content and reference
+answers; workloads enter through user requests. Both roles
+share retrieved evidence.
+Requests are grounded in published design studies [6], [31]–
+[37]. They cover single and multiple objectives, explicit ar-
+chitectures, qualitative preferences, and numerical constraints,
+with one or multiple compatible backends. Each request is
+executed and calibrated with simulators to establish a reference
+for accuracy assessment. In TABLE II, we report DeepSeek-
+Flash average token usage in 5 rounds.
+We separately assess search efficiency on different work-
+loads & backends & seeds using LLM+BO, pure BO, NSGA-
+II, and LLM-only, with DeepSeek-Flash for both LLM-based
+methods. We then evaluate Stage III cross-architecture results
+using LLM+BO on AlexNet, ResNet-18, and VGG16.
+
+
+Shared initial designs
+LLM+BO
+Pure BO
+NSGA-II
+LLM-only
+1
+5
+10
+15
+20
+25
+30
+35
+40
+45
+Attempt
+Insufficient tiles
+Empty/non-JSON; Malformed string
++99% HV, converged
+ Initial HV
++93% HV, not converged
++98% HV, converged
++5% HV, not converged
+Valid
+Fig. 4. Search algorithm comparison: outcomes and observed HV
+progress over the first 50 attempts, including 16 shared initial can-
+didates. Malformed outputs fail before simulation; insufficient tiles
+indicate workload-mapping infeasibility.
+B. Stage I: Verified Requirement Compilation
+Fig. 3(a) shows that iteration improves on independent gen-
+eration, and adversarial review further improves the no-RAG
+results. RAG benefits every strategy; adversarial+RAG ranks
+highest for all three models. Retrieval addresses missing ca-
+pability knowledge, while review checks whether architecture
+choices and constraints follow from that evidence. DeepSeek-
+Flash leads, but the consistent improvement across models
+supports combining knowledge grounding with consistency
+checks. Accuracy concerns whether the selected candidates
+and formalized constraints match the reference request; their
+achievable PPA is subsequently determined by DSE.
+C. Stage II: Executable Workflow Synthesis
+In Fig. 3(b), independent+RAG trails feedback-based meth-
+ods, consistent with the need to correct errors after gen-
+eration. Feedback without RAG also falls short: revision
+benefits from simulator API and parameter knowledge to
+resolve execution errors. Opus-5 leads independent synthesis,
+whereas DeepSeek-Flash leads Stage I, showing distinct model
+strengths. Overall, the performance trend broadly follows the
+token usage in TABLE II. This suggests that, under the same
+number of generation rounds, methods that elicit greater
+token usage tend to better exploit the LLM’s capabilities.
+D. Search Algorithm Efficiency
+BO uses independent exact Gaussian-process surrogates
+for the objectives, implemented with BoTorch’s MixedSingle-
+TaskGP [38]. Objectives are standardized and hyperparameters
+fitted by marginal likelihood. Acquisition uses qLogNEHVI,
+the numerically stable log formulation of noisy expected hy-
+pervolume improvement [39], [40], evaluated with q = 1 over
+untried discrete candidates. After initialization, LLM+BO pro-
+poses one BO and one LLM candidate per batch; BO-only and
+LLM-only propose two from their respective sources. NSGA-
+II [41] uses a population of 16, two offspring, simulated-
+binary crossover (η = 15), polynomial mutation (η = 20),
+and rounding to discrete indices.
+Fig. 4 compares four methods on MNSIM for 3 different re-
+quests over 100 attempts, displaying the first 50 average results.
+Identical initialization with 16 configurations and observations
+ensures the same initial front and HV. Percentages indicate
+recovery of the best observed post-initial HV gain; malformed
+LLM outputs and infeasible mappings also consume attempts.
+10⁻¹
+10⁰
+10¹
+10³
+10⁰
+10³
+10⁶
+Latency (ms)
+Energy (µJ)
+Area (mm²)
+10⁻¹
+10⁰
+10¹
+10³
+10⁰
+10³
+10⁶
+Latency (ms)
+Energy (µJ)
+Area (mm²)
+MNSIM
+SCALE-Sim
+STONNE
+MNSIM
+SCALE-Sim
+STONNE
+(a) AlexNet
+10⁻¹
+10¹
+10³
+10⁴
+10⁰
+10³
+10⁶
+Latency (ms)
+Energy (µJ)
+Area (mm²)
+10⁻¹
+10¹
+10³
+10⁴
+10⁰
+10³
+10⁶
+Latency (ms)
+Energy (µJ)
+Area (mm²)
+MNSIM
+SCALE-Sim
+STONNE
+MNSIM
+SCALE-Sim
+STONNE
+(b) ResNet-18
+10⁻¹
+10¹
+10⁴
+10⁵
+10⁰
+10³
+10⁶
+Latency (ms)
+Energy (µJ)
+Area (mm²)
+10⁻¹
+10¹
+10⁴
+10⁵
+10⁰
+10³
+10⁶
+Latency (ms)
+Energy (µJ)
+Area (mm²)
+MNSIM
+SCALE-Sim
+STONNE
+MNSIM
+SCALE-Sim
+STONNE
+(c) VGG16
+Workload Backend
+HV↑Tokens (k)
+AlexNet
+MNSIM
+1.1446
+508.8
+SCALE-Sim 1.0121
+560.3
+STONNE
+1.0125
+505.2
+ResNet-18 MNSIM
+1.1279
+502.7
+SCALE-Sim 1.1193
+563.9
+STONNE
+1.0740
+502.5
+VGG16
+MNSIM
+1.1038
+499.3
+SCALE-Sim 1.1191
+544.6
+STONNE
+0.9394
+498.6
+(d) Observed HV and token cost
+Fig. 5. Simulator-based design validation: observed Pareto fronts and
+DeepSeek-Flash usage. HV uses pooled linear min–max scaling per
+workload and reference (1.05, 1.05, 1.05).
+LLM+BO recovers about 99% by attempt 21, while BO
+reaches 93% by attempt 25 and remains below 99% throughout
+the displayed interval. NSGA-II reaches a slightly higher HV
+at attempt 36. LLM-only produces many malformed outputs,
+recovering about 6% by attempt 50. LLM+BO thus reaches
+near-best quality earliest in this experiment.
+The spaces in TABLE I motivate sample-efficient black-box
+search. BO exploits observed responses, while LLM propos-
+als incorporate requirement semantics. Their complementarity
+improves early progress in this study, supporting efficient use
+of a limited simulation-attempt budget.
+E. Stage III: Cross-Architecture DSE and LLM Usage
+Using LLM+BO with DeepSeek-Flash, we validate that
+the generated workflows produce feasible designs and assess
+which candidate architectures satisfy different design goals. All
+three axes in Fig. 5(a)–(c) are minimized. Across workloads,
+SCALE-Sim reaches lower latency, supporting latency-oriented
+requests; STONNE occupies a smaller-area region, supporting
+tight area limits. MNSIM attains low energy but substantially
+larger area, suiting energy-oriented requests when area permits.
+These trends are consistent with local reuse in systolic arrays,
+compact reconfigurable fabrics, and reduced weight movement
+in RRAM compute-in-memory, respectively; memory and pe-
+ripheral overheads shape their trade-offs. Panel (d) reports
+Stage III DeepSeek-Flash context-token usage, including rea-
+soning, ranging from 498.6k to 563.9k per workload–simulator
+run, with similar consumption across backends.
+The distinct fronts support requirement-dependent selection.
+Under the reported normalization, MNSIM has greater joint
+HV coverage for AlexNet and ResNet-18, and SCALE-Sim
+for VGG16. These are promising multi-objective candidates,
+also validate the feasibility of HarnessArch.
+
+
+VI. CONCLUSION
+HarnessArch addressed the gap between natural-language
+design intent and executable architecture exploration. Results
+support RAG-grounded adversarial interpretation, execution-
+guided workflow repair, and LLM+BO for early search effi-
+ciency. Complementary PPA advantages show candidate prior-
+itization must reflect workload and user priorities, while final
+choices require numerical evaluation. The key is to separate
+semantic reasoning from numerical judgment: LLMs translate
+intent and guide exploration, while explicit contracts and
+simulator evidence determine acceptable designs.
+REFERENCES
+[1] T. Moreau, T. Chen, L. Vega, J. Roesch, E. Yan, L. Zheng, J. Fromm,
+Z. Jiang, L. Ceze, C. Guestrin, and A. Krishnamurthy, “A hard-
+ware–software blueprint for flexible deep learning specialization,” IEEE
+Micro, vol. 39, no. 5, pp. 8–16, 2019.
+[2] P. Mantovani, D. Giri, G. Di Guglielmo, L. Piccolboni, J. Zuckerman,
+E. G. Cota, M. Petracca, C. Pilato, and L. P. Carloni, “Agile soc
+development with open esp : Invited paper,” in Proc. ICCAD, 2020,
+pp. 1–9.
+[3] R. Bahr, C. Barrett, N. Bhagdikar, A. Carsello, R. Daly, C. Donovick,
+D. Durst, K. Fatahalian, K. Feng, P. Hanrahan, T. Hofstee, M. Horowitz,
+D. Huff, F. Kjolstad, T. Kong, Q. Liu, M. Mann, J. Melchert, A. Nayak,
+A. Niemetz, G. Nyengele, P. Raina, S. Richardson, R. Setaluri, J. Setter,
+K. Sreedhar, M. Strange, J. Thomas, C. Torng, L. Truong, N. Tsiskaridze,
+and K. Zhang, “Creating an agile hardware design flow,” in Proc. DAC,
+ser. DAC ’20, 2020.
+[4] C. Bai, Q. Sun, J. Zhai, Y. Ma, B. Yu, and M. D. Wong, “BOOM-
+Explorer: RISC-V BOOM microarchitecture design space exploration
+framework,” in Proc. ICCAD.
+IEEE, 2021, pp. 1–9.
+[5] Y. Feng and K. Ma, “Chiplet actuary: A quantitative cost model and
+multi-chiplet architecture exploration,” in Proc. DAC, 2022. [Online].
+Available: https://doi.org/10.1145/3489517.3530428
+[6] H. Liu, C. Bai, P. Xu, L. Yin, X. Yu, H.-L. Zhen, M. Yuan, T.-Y. Ho,
+and B. Yu, “LLMShare: Optimizing llm inference serving with hardware
+architecture exploration,” in Proc. DAC, 2025, pp. 1–7.
+[7] P. S. Nalla, E. Haque, Y. Liu, S. S. Sapatnekar, J. Zhang, C. Chakrabarti,
+and Y. Cao, “CLAIRE: Composable chiplet libraries for AI inference,”
+in Proc. DATE, 2025, pp. 1–7.
+[8] M. Tang, W. Chen, L. Wu, L. Huang, and K. Zeng, “ChatDSE: A
+zero-shot microarchitecture design space explorer powered by GPT4.0,”
+ACM Trans. Des. Autom. Electron. Syst., vol. 30, no. 4, Jul. 2025.
+[Online]. Available: https://doi.org/10.1145/3735640
+[9] Z. Fu, A. Manley, and M. Alian, “gem5 Co-Pilot: AI assistant agent for
+architectural design space exploration,” arXiv:2510.19577, 2025.
+[10] Z. Yu, M. Liu, M. Zimmer, Y. C. Lin, Y. Liu, and H. Ren, “Spec2RTL-
+Agent: Automated hardware code generation from complex specifications
+using LLM agent systems,” arXiv:2506.13905, 2025.
+[11] N. Binkert, B. Beckmann, G. Black, S. K. Reinhardt, A. Saidi, A. Basu,
+J. Hestness, D. R. Hower, T. Krishna, S. Sardashti, R. Sen, K. Sewell,
+M. Shoaib, N. Vaish, M. D. Hill, and D. A. Wood, “The gem5 simulator,”
+ACM SIGARCH Computer Architecture News, vol. 39, no. 2, pp. 1–7,
+2011.
+[12] R. Raj, S. Banerjee, N. Chandra, Z. Wan, J. Tong, Samajdhar, and T. Kr-
+ishna, “SCALE-Sim V3: a modular cycle-accurate systolic accelerator
+simulator for end-to-end system analysis,” in Proc. ISPASS, 2025, pp.
+186–200.
+[13] H. Zhang, A. Ning, R. B. Prabhakar, and D. Wentzlaff, “LLMCompass:
+Enabling efficient hardware design for large language model inference,”
+in Proc. ISCA, ser. ISCA ’24.
+IEEE Press, 2024, p. 1080–1096.
+[14] F. Mu˜noz-Mart´ınez, J. L. Abell´an, M. E. Acacio, and T. Krishna,
+“STONNE: Enabling cycle-level microarchitectural simulation for DNN
+inference accelerators,” in Proc. IISWC, 2021, pp. 201–213.
+[15] Z. Zhu, H. Sun, T. Xie, Y. Zhu, G. Dai, L. Xia, D. Niu, X. Chen,
+X. S. Hu, Y. Cao, Y. Xie, H. Yang, and Y. Wang, “MNSIM 2.0: A
+behavior-level modeling tool for processing-in-memory architectures,”
+IEEE Trans. Comput.-Aided Design Integr. Circuits Syst., vol. 42, no. 11,
+pp. 4112–4125, 2023.
+[16] B. Shahriari, K. Swersky, Z. Wang, R. P. Adams, and N. de Freitas,
+“Taking the human out of the loop: A review of bayesian optimization,”
+Proceedings of the IEEE, vol. 104, no. 1, pp. 148–175, 2016.
+[17] H. Wang, X. Wu, Z. Ding, S. Zheng, C. Wang, N. Prakriya, T. Nowatzki,
+Y. Sun, and J. Cong, “LLM-DSE: Searching accelerator parameters with
+LLM agents,” arXiv:2505.12188, 2025.
+[18] T. Liu, N. Astorga, N. Seedat, and M. van der Schaar, “Large language
+models to enhance bayesian optimization,” in Proc. ICLR, 2024.
+[19] Y. Gao, Y. Xiong, X. Gao, K. Jia, J. Pan, Y. Bi, Y. Dai, J. Sun,
+M. Wang, and H. Wang, “Retrieval-augmented generation for large
+language models: A survey,” arXiv:2312.10997, 2024.
+[20] T. Zhang, R. Ma, S. Xu, Y. Xiong, and P. Cheng, “LUMINA:
+LLM-guided GPU architecture exploration via bottleneck analysis,”
+arXiv:2603.05904, 2026.
+[21] M.-Y. Lee and S. Yu, “ChatNeuroSim: An LLM agent framework for au-
+tomated compute-in-memory accelerator deployment and optimization,”
+arXiv:2603.08745, 2026.
+[22] R. Gupta, A. Jain, A. Gonzalez, A. Novikov, P.-S. Huang, M. Balog,
+M. Eisenberger, S. Shirobokov, N. V˜u, M. Dixon, B. Nikoli´c, P. Ran-
+ganathan, and S. Karandikar, “ArchAgent: Agentic AI-driven computer
+architecture discovery,” arXiv:2602.22425, 2026.
+[23] A. Blasberg, V. Kypriotis, and D. Skarlatos, “Agentic architect: An agen-
+tic AI framework for architecture design exploration and optimization,”
+arXiv:2604.25083, 2026.
+[24] A. Cui, F. Hermida-Rivera, J. Toubes, R. Gupta, J. Fang, C. L. Zhang,
+E. Schwarz, J. Kim, Y. S. Shao, B. Nikolic, C. W. Fletcher, and
+S. Karandikar, “CHIA: An open-source framework for principled, agen-
+tic AI-driven hardware/software co-design research,” arXiv:2606.27350,
+2026.
+[25] X. Ning, K. Tieu, D. Fu, T. Wei, Z. Li, Y. Bei, J. Zou, M. Ai, Z. Liu, T.-
+W. Li, L. Chen, Y. Zhao, K. Yang, B. Li, C. Qian, G. Li, X. Lin, Z. Zeng,
+R. Qiu, S. Chen, Y. Sun, X. Yang, R. Wang, R. Pan, C. Yang, D. Zhang,
+L. Fang, Z. Cui, Y. Cao, P. Chen, D. Sun, R. Chen, M. Srinivasan,
+N. Mathur, Y. Xia, H. Li, H. Yan, P. Lu, L. Zhang, T. Zhang, H. Tong,
+and J. He, “Code as agent harness,” arXiv:2605.18747, 2026.
+[26] J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan,
+and O. Press, “SWE-agent: Agent-computer interfaces enable automated
+software engineering,” in Adv. Neural Inf. Process. Syst., vol. 37, 2024.
+[Online]. Available: https://openreview.net/forum?id=mXpq6ut8J3
+[27] A. Madaan, N. Tandon, P. Gupta, S. Hallinan, L. Gao, S. Wiegreffe,
+U. Alon, N. Dziri, S. Prabhumoye, Y. Yang, S. Gupta, B. P.
+Majumder,
+K.
+Hermann,
+S.
+Welleck,
+A.
+Yazdanbakhsh,
+and
+P.
+Clark,
+“Self-Refine:
+Iterative
+refinement
+with
+self-feedback,”
+in
+Adv.
+Neural
+Inf.
+Process.
+Syst.,
+vol.
+36,
+2023.
+[On-
+line].
+Available:
+https://proceedings.neurips.cc/paper files/paper/2023/
+hash/91edff07232fb1b55a505a9e9f6c0ff3-Abstract-Conference.html
+[28] Y. Yao, X. Tan, C.-H. Liu, Y. Li, Z. Wang, W. Yu, Z. Tan, Y. Tian,
+G. Zhao, L. Sun, X. Zhang, and T. Yang, “Harness-Bench: Mea-
+suring harness effects across models in realistic agent workflows,”
+arXiv:2605.27922, 2026.
+[29] J. Dang, R. Raj, C. Man, J. Tong, and T. Krishna, “SCALE-Sim TPU:
+Validating and extending SCALE-Sim for TPUs,” arXiv:2603.22535,
+2026.
+[30] A. Butko, R. Garibotti, L. Ost, and G. Sassatelli, “Accuracy evaluation
+of GEM5 simulator system,” in Proc. ReCoSoC, 2012, pp. 1–7.
+[31] D. Li, S. Yao, Y.-H. Liu, S. Wang, and X.-H. Sun, “Efficient design
+space exploration via statistical sampling and AdaBoost learning,” in
+Proc. DAC, 2016, pp. 142:1–142:6.
+[32] C. Bai, J. Huang, X. Wei, Y. Ma, S. Li, H. Zheng, B. Yu, and Y. Xie,
+“ArchExplorer: Microarchitecture exploration via bottleneck analysis,”
+in Proc. MICRO, 2023, pp. 268–282.
+[33] K. C. Loong, S. Han, S. Liu, N. Lin, and Z. Wang, “RNC: Efficient
+RRAM-aware NAS and compilation for DNNs on resource-constrained
+edge devices,” in Proc. ICCD, 2024, pp. 154–161.
+[34] Y. Zhu, Z. Zhu, G. Dai, F. Tu, H. Sun, K.-T. Cheng, H. Yang, and
+Y. Wang, “PIM-HLS: An automatic hardware generation tool for het-
+erogeneous processing-in-memory-based neural network accelerators,” in
+Proc. DAC, 2023, pp. 1–6.
+[35] M. H. Amin, M. Mohammadi, and R. Zand, “Multi-objective neural
+architecture search for in-memory computing,” in Proc. ISVLSI, 2024,
+pp. 343–348.
+[36] H. Sun, Z. Zhu, C. Wang, X. Ning, G. Dai, H. Yang, and Y. Wang,
+“Gibbon: An efficient co-exploration framework of NN model and
+processing-in-memory architecture,” IEEE Trans. Comput.-Aided Design
+Integr. Circuits Syst., vol. 42, no. 11, pp. 4075–4089, 2023.
+
+
+[37] M. H. Amin, M. Mohammadi, J. D. Bakos, and R. Zand, “CrossNAS:
+A cross-layer neural architecture search framework for PIM systems,” in
+Proc. GLSVLSI, 2025, pp. 334–340.
+[38] M. Balandat, B. Karrer, D. R. Jiang, S. Daulton, B. Letham, A. G.
+Wilson, and E. Bakshy, “BoTorch: A framework for efficient monte-
+carlo bayesian optimization,” in Adv. Neural Inf. Process. Syst., vol. 33,
+2020, pp. 21 524–21 538.
+[39] S. Daulton, M. Balandat, and E. Bakshy, “Parallel bayesian optimization
+of multiple noisy objectives with expected hypervolume improvement,”
+in Adv. Neural Inf. Process. Syst., vol. 34, 2021, pp. 2187–2200.
+[40] S. Ament, S. Daulton, D. Eriksson, M. Balandat, and E. Bakshy,
+“Unexpected improvements to expected improvement for bayesian opti-
+mization,” in Adv. Neural Inf. Process. Syst., vol. 36, 2023, pp. 20 577–
+20 612.
+[41] K. Deb, A. Pratap, S. Agarwal, and T. Meyarivan, “A fast and elitist
+multiobjective genetic algorithm: NSGA-II,” IEEE Trans. Evol. Comput.,
+vol. 6, no. 2, pp. 182–197, 2002.

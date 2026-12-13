@@ -1,0 +1,1779 @@
+Preprint. Under review.
+WHEN TO TRUST YOUR AI CO-SCIENTIST?
+LEARNING PRIOR RELIABILITY
+IN CLOSED-LOOP
+BAYESIAN OPTIMIZATION
+Sukwon Yun∗
+Xiaojian Chen∗
+Su-In Lee
+Paul G. Allen School of Computer Science & Engineering, University of Washington
+{sukwon,xchen172,suinlee}@cs.washington.edu
+ABSTRACT
+AI “co-scientists” can accelerate scientific discovery by proposing experimental
+candidates using knowledge distilled from scientific literature and other pretrain-
+ing data. However, their guidance can be unreliable on under-studied targets, and
+the extent to which a model has relevant knowledge of a given target is generally
+unknown in advance. To address this, we propose HARIBO, a simple and inter-
+pretable framework that learns the reliability of an AI co-scientist’s prior from
+experimental observations. Specifically, HARIBO adds the prior as a single fea-
+ture in a Bayesian optimization (BO) surrogate and learns its coefficient through
+ridge regression with a closed-form solution. This coefficient provides a direct,
+interpretable measure of the prior’s contribution beyond the candidate features,
+allowing the surrogate to exploit, ignore, or invert its guidance. Across gene per-
+turbation, protein variant effects, and antibody developability, with priors from
+LLM agents and domain-specific foundation models, HARIBO improves on BO
+when the prior is informative and matches it when uninformative. Under a sys-
+tematically misleading prior, it learns to reverse the guidance and remains above
+BO, while the evaluated prior-weighting baselines fall below it. HARIBO achieves
+these results with a prior obtained only once before experiment, using 32–34×
+fewer calls and 28–234× fewer tokens on gene screens than querying the agent
+every round. By learning prior reliability from experimental feedback, HARIBO
+enables AI co-scientists to enter discovery loops more safely and efficiently.
+1
+INTRODUCTION
+The new wave of AI “co-scientists” promises to accelerate scientific discovery by proposing bio-
+logical hypotheses, experimental designs, and candidate interventions (Wang et al., 2023; Gottweis
+et al., 2026; Swanson et al., 2025; Ghareeb et al., 2026; Bran et al., 2023; Boiko et al., 2023). Build-
+ing on a long line of work on automating scientific hypothesis generation and experimentation (King
+et al., 2004), this promise is especially compelling in closed-loop discovery, such as pooled CRISPR
+perturbation screens (Dixit et al., 2016; Wang & Doudna, 2023; Przybyla & Gilbert, 2022), protein
+engineering, and antibody optimization, where researchers iteratively propose candidates, perform
+costly experiments, and refine the next round of designs. Given the limited experimental budget,
+selecting informative candidates in each round is important for efficient discovery. AI co-scientists
+can support this process by drawing on knowledge distilled from scientific literature to complement
+the experimental observations collected during the campaign (Hu et al., 2025; Hou & Ji, 2024).
+However, the usefulness of this knowledge varies across targets, particularly when the relevant lit-
+erature is limited. As shown in Fig. 1, the same AI co-scientist proposes only real genes for a
+well-studied target but fabricates 26 of 64 candidates (41%) for an under-studied phenotype, with-
+out indicating which candidates are unreliable. To examine whether the model can recognize such
+errors, we mix real genes with plausible but nonexistent gene symbols and ask it to rate each gene’s
+knockout effect on a scale of 0–10. On the niche screen, the model assigns scores of at least 5 to 28%
+of the fabricated genes (Table 1). Thus, asking the model to evaluate candidates does not reliably
+∗Equal contribution.
+1
+arXiv:2612.08735v1  [cs.LG]  5 Dec 2026
+
+
+Preprint. Under review.
+(a) IFNG (well-studied)
+(b) Scharenberg22 (niche)
+Figure 1: AI Co-Scientist hallucinates more as cover-
+age thins. (a) On the well-studied IFN-γ screen (Schmidt
+et al., 2022), every proposed gene is real; (b) on the niche
+lysosomal choline recycling screen (Scharenberg et al.,
+2023), 26 of 64 are fabricated (41%). These errors are
+silent: the model does not flag unreliable candidates.
+Table 1: AI Co-Scientist assigns sub-
+stantial scores to fabricated genes on
+a niche screen. We mix real genes with
+plausible but non-existent symbols (e.g.
+SLC25A80) and ask Qwen2.5-32B to
+rate each gene’s knockout effect (0–10).
+Entries show mean scores for real hits
+and fabricated genes, and the fraction of
+fabricated genes scored at least 5.
+phenotype (coverage)
+real hit
+fabricated
+fakes scored ≥5
+IFNG (well-studied)
+3.23
+1.70
+5%
+Carnevale22 (moderate)
+2.55
+1.30
+0%
+Scharenberg22 (niche)
+4.35
+3.00
+28%
+identify fabricated proposals before experimental validation. Following these proposals can waste a
+limited experimental budget, while discarding the prior altogether may exclude useful knowledge.
+We further examine whether this problem can be addressed by changing the number of requested
+candidates or using a larger model (Appendix 4.1). When asked to propose 128 genes to fill an
+experimental batch, the model fabricates up to 66% of its proposals across screens. Asking only for
+candidates it is confident about reduces fabrication to nearly zero, but returns only about a dozen
+genes from a pool of ∼15k, too few to guide multiple rounds. Although a frontier model proposes
+only real genes on the evaluated screens, its proposals for an under-studied phenotype still identify
+hits at a rate only slightly above random selection. Thus, adjusting the request or simply using a
+larger model does not fully resolve the reliability problem. More generally, it remains difficult to
+determine in advance which model provides a reliable prior for a given target.
+This raises a central question for AI-assisted closed-loop discovery: how much should an AI co-
+scientist be trusted? Standard BO and active learning methods learn from experimental observations
+but do not directly incorporate potentially useful external scientific knowledge (Shahriari et al., 2015;
+Frazier, 2018; Mehrjou et al., 2021; Notin et al., 2023). AI co-scientists provide such knowledge, but
+its reliability varies across targets. One approach is to weight the prior by the model’s self-reported
+confidence (Yuan et al., 2026). However, this confidence can be poorly calibrated (Ji et al., 2023).
+Table 1 further shows that the model assigns substantial scores even to fabricated candidates, and
+our experiments show that confidence-based weighting can degrade BO under a misleading prior
+(Sec. 4.2). The question is therefore not whether to use AI-generated priors, but how to incorporate
+them while determining their reliability from experimental evidence.
+To address this, we propose HARIBO (Harnessing AI Co-scientist priors Robustly Into Bayesian
+Optimization). HARIBO takes a simple approach by adding the AI prior as a single feature in a
+ridge-based BO surrogate. The coefficient on this feature is updated in closed form using the obser-
+vations at each round, providing an interpretable measure of trust in the prior beyond the candidate
+features. It is positive when the prior provides useful guidance, approaches zero when it provides
+little additional information, and becomes negative when the guidance is systematically misleading.
+The prior is obtained zero-shot before the first experiment and remains fixed throughout the loop,
+improving efficiency by avoiding the repeated model queries required by agents that generate new
+proposals at every round. Across gene perturbation, protein variant effects, and antibody developa-
+bility, using both LLM-agent and foundation-model priors, HARIBO improves on standard BO when
+the prior is informative and achieves comparable performance when it is uninformative.
+To summarize, we make the following contributions:
+• We identify a failure mode of AI co-scientists: their reliability depends on literature coverage,
+and neither their proposals nor their own scores flag fabricated candidates (Fig. 1, Table 1).
+• We propose HARIBO, a simple and interpretable method that learns prior reliability from exper-
+imental observations. Prop. 1 characterizes its risk under informative and adversarial priors.
+• Across biological domains, model scales, and prior sources, HARIBO improves on BO with
+informative priors, matches it with uninformative priors, and outperforms it under an inverted
+prior. With the prior obtained only before experimentation, it uses 32–34× fewer model requests
+and 28–234× fewer tokens on gene screens than querying the agent every round.
+2
+
+
+Preprint. Under review.
+2
+RELATED WORK
+AI co-scientists, LLM agents, and foundation-model priors. Building on early work on au-
+tomated scientific hypothesis generation (King et al., 2004), recent AI co-scientists and tool-
+augmented LLM agents support hypothesis generation, candidate selection, and experimental plan-
+ning (Wang et al., 2023; Gottweis et al., 2026; Swanson et al., 2025; Ghareeb et al., 2026; Bran et al.,
+2023; Boiko et al., 2023), including gene-editing protocol design (Qu et al., 2026b) and biomedi-
+cal database queries (Jin et al., 2024). LLMs’ biological knowledge has been evaluated through
+gene-set function prediction (Hu et al., 2025), cell-type annotation (Hou & Ji, 2024), and broader
+biology benchmarks (Laurent et al., 2024). Domain-specific foundation models provide additional
+priors, including protein language models (Meier et al., 2021; Lin et al., 2023) and single-cell mod-
+els such as scGPT (Cui et al., 2024). However, this knowledge does not establish the reliability of
+model guidance for a given task, particularly when outputs contain hallucinations (Ji et al., 2023) or
+conflict with observed evidence (Wu et al., 2024). For closed-loop gene perturbation, BIODISCOV-
+ERYAGENT (Roohani et al., 2025) generates proposals using experimental feedback at each round,
+but does not explicitly estimate the reliability of its prior knowledge. While effective on well-studied
+targets, it can underperform standard BO on under-studied targets in our experiments. In contrast,
+HARIBO queries the model once and learns from later observations how much to trust it, reducing
+reliance on unreliable guidance without further model queries.
+Closed-loop experiment design. Active learning and Bayesian optimization guide experimental
+selection by updating surrogate models with observed outcomes. GeneDisco benchmarks acquisi-
+tion functions for gene perturbation experiments (Mehrjou et al., 2021), while DiscoBAX selects
+diverse intervention sets (Lyle et al., 2023). Related approaches incorporate multimodal priors into
+acquisition (Huang et al., 2024) or predict perturbation outcomes (Roohani et al., 2023). In pro-
+tein engineering, ProteinGym provides a benchmark for evaluating variant-effect predictions (Notin
+et al., 2023). For large discrete candidate pools, surrogate-based optimization also extends beyond
+Gaussian processes, as demonstrated by SMAC (Hutter et al., 2011) and DNGO (Snoek et al., 2015).
+Following this setting, HARIBO uses a ridge surrogate with greedy batch acquisition and adds an ex-
+ternal prior as a feature whose contribution is learned from experimental feedback. Experiments
+with a GP-UCB surrogate (Srinivas et al., 2009) further show that the observed robustness is not
+specific to ridge regression (Appendix 4.2).
+Priors and LLMs in Bayesian optimization. Prior-guided BO methods such as πBO and BO-
+PrO (Hvarfner et al., 2022; Souza et al., 2021) incorporate prior beliefs to guide the search, with
+their influence decreasing as optimization proceeds. LLM-guided BO (LGBO) (Yuan et al., 2026)
+instead adjusts the surrogate mean using the LLM’s self-reported confidence and queries the model
+at each round. However, confidence-based weighting can retain misleading guidance and degrade
+performance under an incorrect prior, as shown in our experiments (Sec. 4.2). GOLLuM (Rankovi´c
+et al., 2026) uses LLM representations and adapts their embeddings through the GP marginal like-
+lihood, requiring representation access and gradient-based updates. These representations are com-
+plementary to our approach and could serve as candidate features ϕ. DynMeanBO (Qu et al., 2026a)
+addresses inaccurate expert priors by decaying their contribution to the GP mean over optimization
+rounds. In contrast, HARIBO uses a fixed scalar prior per candidate and learns an interpretable coef-
+ficient from experimental observations, capturing how much and in which direction to trust the prior.
+This allows useful guidance to be retained and systematically misleading guidance to be reversed.
+3
+METHODOLOGY
+Notation.
+We consider a finite candidate pool X evaluated over R experimental rounds. At each
+round, a batch of B candidates is selected, and an assay measures a continuous outcome y, such
+as fitness or log-fold-change. Each candidate x has a fixed AI co-scientist prior π(x), obtained
+zero-shot before experimentation, and domain-specific features ϕ(x) ∈Rd. We use PCA-reduced
+STRING features for genes and PCA-reduced one-hot sequence encodings for proteins and anti-
+bodies. Performance is evaluated by cumulative hit recall. For gene screens, hits follow the bench-
+mark’s topmover sets, which comprise 0.8–5.0% of candidates depending on the screen. We exclude
+CEGv2 core-essential genes from both the hit set and the recall denominator, as their enrichment
+may reflect viability effects rather than phenotype-specific effects. Sec. 4.3 reports results with and
+without this filter.
+3
+
+
+Preprint. Under review.
+AI Co-Scientist Prior
+Candidate Features
+𝜙(𝑥) ∈ℝ𝑑
+𝜋𝑥∈ℝ
+: Prior score of candidates
+: STRING / One-hot / PCA
+ො𝑦𝑥= 𝑏+ 𝑤𝜋⋅𝜋𝑥+ 𝑤𝜙
+⊤⋅𝜙𝑥
+BO Surrogate (Ridge)
+𝑤𝜋> 0 : 
+Exploit
+𝑤𝜋≈0 :
+Ignore
+𝑤𝜋< 0 :
+Invert
+𝑤𝜋∶Learned Trust of AI Co-Scientist
+Computed Once
+(Zero-shot)
+Select top-𝐵
+Candidates
+Experimental
+Feedback   𝑦
+Closed-form
+Solution
+HARIBO
+(Update Trust)
+Recovered hits
+(Recall @ Round)
+Figure 2: Overview of HARIBO. An AI co-scientist provides a zero-shot prior π(x) only once, be-
+fore experimentation. HARIBO combines this prior with domain-specific candidate features ϕ(x) in
+the ridge-based BO surrogate and jointly learns its coefficient wπ, an interpretable measure of trust
+beyond these features. Each round, the surrogate is refit using experimental feedback y, updating
+wπ to exploit informative priors (wπ > 0), discount uninformative ones (wπ ≈0), or invert system-
+atically misleading ones (wπ < 0). The prior remains fixed, requiring no further model queries.
+Computing the prior π(x).
+We represent the prior as a fixed scalar score for each candidate.
+For genes, one round of zero-shot prompting produces a list of proposed genes, which we en-
+code as a nomination indicator: π(x) = 1 for proposed genes and π(x) = 0 otherwise over the
+∼15k candidate pool.1 We use this indicator because encoding the model’s proposal order does
+not improve performance at the evaluated list length (Appendix 1.1). For proteins, the prior is the
+ESM2-650M zero-shot fitness score for each single mutant; for antibodies, it is the mean per-residue
+log-likelihood across both chains. We also evaluate LLM-agent priors that assign each protein vari-
+ant or antibody a score from 0 to 10 (Sec. 4.1). Each prior is z-scored within its assay to standardize
+its scale before inclusion in the surrogate. The prompts are provided in Appendix 2.
+HARIBO: the prior as a feature.
+A simple way to incorporate a prior is to blend it with the no-
+prior prediction bf: sλ = (1 −λ) z( bf) + λ z(π), where z(·) denotes standardization and λ =
+1
+2
+gives equal weight to both terms. However, a fixed weight cannot adapt to the reliability of the prior
+and may degrade performance when the prior is misleading. HARIBO instead adds the prior as a
+feature and learns its weight from experimental observations (Fig. 2). For each candidate, we define
+u(x) = [1; π(x); ϕ(x)] ∈Rd+2. At round t, we stack the observed candidates and outcomes into
+(U, y) and fit a partially penalized ridge surrogate. We apply a penalty α to the d candidate-feature
+coefficients, leaving the intercept and prior coefficient unpenalized. The penalty is selected at each
+round by leave-one-out cross-validation on the observed labels over a log-spaced grid on [100, 105]
+(Appendix 1.2). The coefficients have the closed-form solution:
+θt =
+" b
+wπ
+wϕ
+#
+=
+ U ⊤U + Pα
+−1U ⊤y,
+Pα = diag(0, 0, α, . . . , α).
+(1)
+We predict by(x) = b+wπ π(x)+w⊤
+ϕ ϕ(x) and select the top-B unmeasured candidates by predicted
+outcome. Our no-prior baseline, pure BO, uses the same surrogate and acquisition rule with ϕ alone
+(wπ ≡0). Thus, HARIBO adds only one coefficient to the surrogate and updates it in closed form at
+each round, without updating or querying the prior model.
+Interpreting the prior coefficient.
+To characterize the information provided by the prior beyond
+the candidate features, let L[· | ϕ] denote the population best linear predictor, or projection onto
+span{1, ϕ}. We define the residual prior, residual outcome, and population trust coefficient as:
+˜π = π −L[π | ϕ],
+˜y = y −L[y | ϕ],
+γ⋆= Cov(˜π, ˜y)
+Var(˜π) .
+(2)
+1One elicitation round may involve multiple requests, as the harness re-prompts until the batch is full. The
+first round averages 1.7 requests for Claude Sonnet 5 and 5.0 for Qwen2.5-32B (Appendix 4.1).
+4
+
+
+Preprint. Under review.
+The following result characterizes the prior coefficient and the prediction cost of fixing its weight in
+the population least-squares setting.
+Proposition 1 (Interpreting the learned prior coefficient). Assume finite second moments and
+Var(˜π) > 0, so the prior is not an affine function of the candidate features. Consider the popu-
+lation least-squares setting (α = 0).
+(a) The HARIBO coefficient on π equals γ⋆. Its sign is determined by the residual covariance
+Cov(˜π, ˜y): zero corresponds to no additional linear signal, a positive value supports following the
+prior, and a negative value supports reversing its guidance.
+(b) The score s⋆= L[y | ϕ, π] is the best linear predictor of y from [ϕ, π]. A blend ¯sλ = h(ϕ) + λπ
+with affine h can attain this predictor only if λ = γ⋆. Under joint Gaussianity, s⋆= E[y | ϕ, π],
+and selecting its top-B candidates maximizes the expected total outcome given these inputs.
+(c) With its feature component chosen optimally, a blend with fixed weight λ has excess squared-
+error risk (λ −γ⋆)2 Var(˜π) relative to s⋆. Fixing the feature component to the no-prior projection
+h = L[y | ϕ] adds λ2 E
+
+L[π | ϕ]2
+. For an adversarial prior (γ⋆< 0), any positive λ therefore
+incurs greater excess risk as γ⋆becomes more negative, holding Var(˜π) fixed.
+The proof is provided in Appendix 3.1. Proposition 1 shows that the prior coefficient captures
+additional linear information beyond the candidate features, rather than marginal correlation with
+the outcome. This interpretation concerns population least squares; the finite-α coefficient may
+differ from γ⋆, and the result does not guarantee cumulative recall improvements under adaptive
+acquisition. We leave the prior coefficient unpenalized to avoid suppressing useful guidance with
+the stronger regularization needed for candidate features (Appendix 1.2). Allowing trust to vary
+across candidates does not improve performance in our ablations (Appendix 1.3), while multiple
+priors can be included as separate features with jointly learned coefficients.
+Selecting the first experimental batch.
+Before outcomes are observed, the prior coefficient can-
+not be estimated. We initialize with an equal split between prior-guided selection and uniform
+sampling, helping estimate the prior’s contribution beyond the candidate features. Under a correctly
+specified linear model with homoscedastic, uncorrelated errors of variance σ2 and a full-rank batch
+design, the Frisch–Waugh–Lovell theorem gives the conditional OLS variance:
+Var( bwπ | S) =
+σ2
+P
+x∈S ˜πS(x)2 ,
+˜πS = π −bLS[π | ϕ].
+(3)
+where bLS denotes the least-squares projection onto span{1, ϕ} within batch S.2 The denominator
+depends only on π and ϕ and can be computed before observing outcomes. For the unstandardized
+binary nomination indicator, if it is uncorrelated with the candidate features within the batch, the
+residual sum of squares is |S|ρ(1 −ρ), where ρ is the nominated fraction. Standardization over
+the full candidate pool scales this quantity by a constant independent of the batch composition.
+Thus, ρ = 1/2 maximizes the residual sum of squares and minimizes the conditional OLS variance,
+motivating an equal split between nominated and other candidates.
+Outside this setting, the equal split is a heuristic. A uniformly sampled batch of 128 genes from a
+∼15k pool contains only about one nominated gene, while a batch containing only nominated genes
+provides no direct contrast with other candidates. Sec. 4.3 compares these designs. The split is
+intended to support coefficient estimation without assuming that the prior is reliable. For continuous
+priors, we select the ρB highest-scoring candidates and sample the remainder uniformly from the
+remaining pool (Appendix 1.4).
+Beyond the ridge surrogate.
+The prior-as-feature construction also applies to nonlinear surro-
+gates. Adding π as an input dimension to a GP with GP-UCB acquisition yields similar empirical
+robustness, although without the ridge surrogate’s signed-coefficient interpretation (Appendix 4.2).
+2This variance formula assumes a full-rank OLS design and does not directly apply to finite-α ridge regres-
+sion. For small antibody batches (|S| ≈6, d = 50), it serves only as motivation for the split.
+5
+
+
+Preprint. Under review.
+4
+EXPERIMENTS
+Setup.
+We evaluate HARIBO on gene perturbation, protein variant effects, and antibody devel-
+opability, spanning different candidate representations and prior sources (Table 2). The six gene
+screens cover T-cell cytokine production (IFNG and IL2) (Schmidt et al., 2022), resistance to
+tumor-microenvironment suppression (Carnevale22) (Carnevale et al., 2022), neuronal tau levels
+(Sanchez21 and Sanchez21 down) (Sanchez et al., 2021), and CRISPRa in GD2 CAR-T cells (Stein-
+hart). Scharenberg22 (Scharenberg et al., 2023) is used only in Sec. 1. Protein and antibody assays
+are from ProteinGym (Notin et al., 2023) and FLAb (Chungyoun et al., 2024), respectively, with hits
+defined as the top 5% by measured outcome. All domains use 50-dimensional PCA features and 10
+experimental rounds. We report cumulative hit recall over 20 seeds and perform paired Wilcoxon
+signed-rank tests across datasets, using each dataset’s seed-averaged result as the replication unit.
+Table 2: Closed-loop discovery datasets. Each uses 10 experimental rounds; n denotes the candi-
+date count per assay. Candidate features are reduced to 50 dimensions using PCA.
+Domain
+Genes
+Proteins
+Antibodies
+Assays
+6 CRISPR screens
+182 ProteinGym DMS
+43 FLAb developability
+Size (each)
+∼15k genes
+up to 4k single mutants
+∼100–4k antibodies
+Candidate
+a gene
+point mutant (e.g. A123P)
+antibody (heavy+light)
+Outcome y
+perturbation LFC
+DMS fitness
+developability property
+Features ϕ
+STRING
+one-hot sequence
+one-hot heavy+light
+Prior π
+agent score / scGPT
+agent score / ESM2 fitness
+agent score / ESM2 naturalness
+Batch / round
+128
+n÷20
+n÷20
+Baselines.
+We compare HARIBO with pure BO and an AI co-scientist queried with experimental
+feedback at every round (Sec. 4.1). To evaluate prior integration, we compare four weighting ap-
+proaches in the same loop with identical features, priors, and random seeds: a fixed blend (λ = 1
+2);
+πBO (Hvarfner et al., 2022) and BOPrO (Souza et al., 2021), which decay prior influence with the
+round index and observation count, respectively; and LGBO (Yuan et al., 2026), which uses the
+model’s self-reported confidence. A blend with a learned signed weight further tests the benefit of
+jointly fitting the prior and candidate features (Sec. 4.2).
+4.1
+MAIN RESULTS ACROSS DOMAINS
+Learning from a fixed AI co-scientist prior.
+We first compare HARIBO with pure BO and a
+repeatedly queried Qwen2.5-32B agent on matched candidate pools (Fig. 3). Both the agent and
+HARIBO receive experimental feedback: the agent generates new proposals at every round, while
+HARIBO refits its surrogate using a prior obtained only before experimentation.
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+cumulative hit recall
+Gene perturbation (6 screens)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Protein variant effects (182 assays)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Antibody developability (43 assays)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+Figure 3: Performance with AI co-scientist priors. Cumulative hit recall for the repeatedly queried
+Qwen2.5-32B agent, pure BO, and HARIBO. The agent receives experimental feedback at every
+round; HARIBO obtains its prior only once and updates its surrogate using subsequent observations.
+All methods run 10 experimental rounds on matched candidate pools, including 182 protein assays
+and 43 antibody assays.
+6
+
+
+Preprint. Under review.
+HARIBO outperforms the agent on genes (0.133 versus 0.109; all six screens, p = 0.031), proteins
+(0.589 versus 0.505, n = 182), and antibodies (0.603 versus 0.464, n = 43). The agent falls below
+pure BO on proteins and antibodies, showing that access to feedback alone does not ensure effective
+selection. In these settings, incorporating initial guidance as a predictive feature allows the surrogate
+to use experimental observations more effectively than repeatedly eliciting new proposals.
+A complementary comparison uses the same fixed Qwen2.5-32B prior across prior-based methods
+(Table S4). HARIBO outperforms the prior alone in all three domains. Relative to the fixed blend,
+it matches gene recall, achieves slightly lower protein recall, and improves antibody recall. A fixed
+blend can therefore be competitive when its weight suits the prior; Sec. 4.2 examines what happens
+when prior reliability changes.
+Comparison with a frontier AI co-scientist.
+With Claude Sonnet 5 (Fig. 4), HARIBO approaches
+the repeatedly queried agent on genes (approximately 0.163 versus 0.168) and proteins (0.652 versus
+0.664), while achieving higher antibody recall (0.614 versus 0.465).
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+0.14
+0.16
+cumulative hit recall
+Gene perturbation (6 screens)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Protein variant effects (182 assays)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Antibody developability (43 assays)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+Figure 4: Performance with frontier AI co-scientist priors. Cumulative hit recall for the repeat-
+edly queried Claude Sonnet 5 agent, pure BO, and HARIBO. HARIBO approaches the agent’s recall
+on genes and proteins and exceeds it on antibodies. The agent receives experimental feedback at
+every round; HARIBO obtains its prior only before experimentation.
+The agent’s higher gene recall comes at a substantial query cost: it uses approximately 28× as many
+tokens as HARIBO on gene screens (Sec. 4.4). In contrast, HARIBO obtains its prior in a single
+elicitation round and learns from subsequent experimental feedback without further model queries.
+These results show that a fixed prior can support effective discovery at substantially lower token cost,
+although repeated elicitation remains beneficial for genes with this frontier model. Appendix 4.5
+reports discovery trajectories for each gene screen.
+Transfer to foundation-model priors.
+The same surrogate accepts scalar priors from domain-
+specific foundation models (Fig. 5). With ESM2, HARIBO improves protein recall from BO’s 0.560
+to 0.725. With scGPT on genes and ESM2 on antibodies, the priors provide limited guidance, and
+HARIBO remains close to BO.
+1
+3
+5
+7
+10
+experimental round
+0.05
+0.10
+0.15
+0.20
+cumulative hit recall
+Gene, scGPT prior (n = 6 screens)
+pure Prior
+pure BO
+HARIBO (scGPT, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.2
+0.4
+0.6
+Protein, ESM2 prior (n = 182 assays)
+pure Prior
+pure BO
+HARIBO (ESM2, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Antibody, ESM2 prior (n = 43 assays)
+pure Prior
+pure BO
+HARIBO (ESM2, 1 round)
+Figure 5: Performance with foundation-model priors. Cumulative hit recall using scGPT priors
+for genes and ESM2 priors for proteins and antibodies. HARIBO improves on BO with the informa-
+tive protein prior and performs comparably when the prior provides limited guidance.
+7
+
+
+Preprint. Under review.
+4.2
+LEARNING WHEN TO TRUST THE PRIOR
+Learned coefficients reflect prior usefulness.
+Figure 6 shows positive coefficients for informa-
+tive priors and negative coefficients for sign-reversed ESM2 scores. Across 12 gene screen–model
+combinations, coefficient ordering agrees with prior-quality ordering in 11 cases (Appendix 4.3,
+Fig. S1). These include a case where nominations transferred from another screen are more informa-
+tive than those generated for the evaluated screen. The coefficient tracks how useful the nominations
+turn out to be, not which screen they were written for.
+2
+3
+4
+5
+6
+7
+8
+9
+10
+experimental round
+0.05
+0.00
+0.05
+0.10
+0.15
+0.20
+learned trust  w
+IL2 screen (gene)
+2
+3
+4
+5
+6
+7
+8
+9
+10
+experimental round
+0.4
+0.2
+0.0
+0.2
+0.4
+ProteinGym assays
+informative prior
+wrong prior
+uninformative prior
+Figure 6: Learned prior coefficients across experimental rounds. Standardized coefficients for
+informative (blue), wrong (red), and uninformative priors (gray), shown as means ±1 standard error
+over 10 seeds. The misleading gene prior uses another screen’s nominations, whereas the misleading
+protein prior uses sign-reversed ESM2 scores. Only the latter produces a consistently negative coef-
+ficient; transferring a prior from another screen does not necessarily make it negatively informative.
+Signed trust reverses systematically misleading guidance.
+We reverse ESM2 scores to construct
+an adversarial protein prior (Table 3). The fixed blend falls 0.150 below BO (p < 10−24), whereas
+HARIBO learns a negative coefficient and finishes 0.145 above BO. The negative coefficient turns
+the inverted scores back into a useful ranking, as Proposition 1 (a) predicts.
+The other weighting baselines also degrade under inversion. Although πBO slightly outperforms
+HARIBO with the original prior (0.730 versus 0.725), it falls 0.162 below BO after inversion; BOPrO
+and LGBO fall 0.070 and 0.132 below BO, respectively.
+Table 3: Performance under original and inverted ESM2 priors. Mean recall after 10 rounds
+on 182 protein assays over 20 paired seeds. Pure BO achieves 0.560. The learned blend refits a
+signed weight at each round. Both learned signed approaches remain above BO under inversion,
+with HARIBO achieving higher recall. Bold marks the highest recall in each prior setting.
+Method
+Prior weighting
+Original (+ESM)
+Inverted (−ESM)
+∆vs. BO, inverted
+Fixed blend
+Fixed constant
+0.711
+0.410
+−0.150
+πBO (Hvarfner et al., 2022)
+Round-dependent decay
+0.730
+0.398
+−0.162
+BOPrO (Souza et al., 2021)
+Observation-dependent decay
+0.636
+0.490
+−0.070
+LGBO (Yuan et al., 2026)
+Self-reported confidence
+0.706
+0.428
+−0.132
+Blend with learned λ
+Learned signed weight
+0.703
+0.688
++0.128
+HARIBO
+Jointly fitted coefficient
+0.725
+0.705
++0.145
+Joint fitting improves on learning a blend weight.
+A blend that refits a signed weight each
+round reaches 0.688 under inversion, compared with HARIBO’s 0.705. Joint fitting improves recall
+by 0.022 with the original prior and 0.017 under inversion (p ≤0.002). Unlike blending a separately
+fitted BO prediction with the prior, HARIBO allows the candidate-feature coefficients to adjust in the
+prior’s presence.
+Misleading guidance also occurs in unmodified priors.
+ESM2 prior–outcome correlations range
+from −0.73 to +0.52 across antibody assays. The fixed blend reaches 0.608, below BO’s 0.625,
+while HARIBO reaches 0.630, showing that unreliable guidance also occurs without manual inver-
+sion. A fixed-weight sweep further finds different optimal evaluated weights across weak, informa-
+8
+
+
+Preprint. Under review.
+tive, and inverted priors (Appendix 4.4). HARIBO remains close to the best evaluated fixed blend
+in the first two settings and exceeds it under inversion, adapting to prior quality using observations
+within each campaign.
+4.3
+ABLATION AND SENSITIVITY ANALYSIS
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+round-one prior fraction 
+0.44
+0.46
+0.48
+0.50
+0.52
+0.54
+top-5% recall @R10
+flat: surrogate
+recovers the prior
+monotone harm
+default
+= 0.5
+good prior (+ESM)
+adversarial prior (
+ESM)
+Figure 7: Sensitivity to the first-batch
+prior fraction. Protein recall after 10
+rounds varies little with the prior-guided
+fraction under the original ESM2 prior
+but decreases as this fraction increases
+under inversion. The default is ρ = 0.5.
+First-batch design.
+Balancing prior-guided selection
+with uniform exploration provides observations both
+within and outside the prior’s preferred candidates. This
+design recovers the coefficient’s sign in 98% of evalu-
+ated gene cases, compared with 32% for uniform explo-
+ration and 75% for prior-only selection (Table S3).
+It
+improves recall over uniform exploration (0.139 versus
+0.125, p = 0.016) and matches prior-only selection, im-
+proving sign identification without sacrificing recall.
+On proteins, increasing the prior-guided fraction has little
+effect with the original ESM2 prior but reduces recall un-
+der inversion (Fig. 7), illustrating the risk of committing
+the initial budget to unreliable guidance. More targeted
+designs reduce coefficient error without improving recall
+(Appendix 1.4). Thus, precise coefficient estimation does
+not necessarily improve selection, and the balanced split
+serves as a practical initialization.
+Prior regularization.
+Leaving the prior coefficient unpenalized improves protein recall by 0.023
+with the agent prior and 0.027 with the inverted ESM2 prior, compared with applying the feature
+penalty to all coefficients (p ≤10−4; Appendix 1.2). A penalty that controls fitting across many
+candidate dimensions can also suppress useful positive or negative prior guidance. These results
+support regularizing the candidate features separately from the single prior coefficient.
+Model scale and prompting.
+With Qwen2.5-7B, Qwen2.5-32B, and Claude Sonnet 5 priors,
+HARIBO achieves gene recall of 0.123, 0.133, and 0.163, respectively, all above BO’s 0.111 (Ta-
+ble S5). Although the open-weight priors alone fall below BO (0.094 and 0.099), they improve
+discovery through HARIBO: a weak standalone selection policy can still provide useful complemen-
+tary information. Alternative prompts, and proposal-order encodings do not consistently improve
+on the original prompt and nomination indicator (Appendices 4.1 and 1.1).
+Sensitivity to essential-gene filtering.
+Including CEGv2 core-essential genes in the hit set in-
+creases BO recall from 0.111 to 0.121. HARIBO retains a recall advantage over BO under both hit
+definitions, although the gain decreases from 0.022 to 0.013 with Qwen2.5-32B and from 0.052 to
+0.015 with Claude Sonnet 5. For Claude Sonnet 5, the p-value for the comparison with BO increases
+from 0.031 to 0.31.
+4.4
+COMPUTATIONAL EFFICIENCY
+Because one elicitation round may require multiple requests to fill the batch (Algorithm 1 of Roohani
+et al., 2025), we report server-logged requests and tokens. Compared with querying the agent every
+round, HARIBO uses 32–34× fewer requests and 28–234× fewer tokens on gene screens (Table 4).
+After elicitation, CPU-based surrogate fitting and acquisition take 39 ms in total across 10 rounds
+on the 14,582-gene pool. Keeping the prior fixed makes adaptation inexpensive: new observations
+require a closed-form surrogate update without further model queries.
+These savings accompany task-dependent performance differences (Sec. 4.1). On genes, HARIBO
+outperforms the Qwen2.5-32B agent with fewer queries, whereas the Claude Sonnet 5 agent achieves
+higher recall at greater query cost. Repeated elicitation can therefore be valuable, but is not necessary
+for the gains obtained from a fixed prior and experimental feedback.
+9
+
+
+Preprint. Under review.
+Table 4: Model-query costs per gene screen. Server-logged requests and tokens over 10 exper-
+imental rounds. The agent is queried at every round; HARIBO obtains its prior only once. An
+elicitation round can involve multiple requests.
+Qwen2.5-32B
+Sonnet 5
+Requests
+Tokens
+Requests
+Tokens
+Agent
+162
+1.39M
+34
+284k
+HARIBO
+5.0
+5.9k
+1
+10.0k
+Reduction
+32×
+234×
+34×
+28×
+5
+CONCLUSION
+AI co-scientists can accelerate closed-loop scientific discovery, but their guidance can be unreli-
+able on under-studied targets. We introduced HARIBO, a simple and interpretable framework that
+incorporates an AI prior as a feature in a BO surrogate and learns its contribution from experimen-
+tal observations. Across biological domains and prior sources, HARIBO benefits from informative
+guidance, remains close to BO when guidance is weak, and reverses systematically misleading pri-
+ors. These results support learning how much to trust AI guidance from experimental evidence.
+By obtaining the prior only before experimentation, HARIBO also reduces model-query costs while
+adapting to feedback throughout the discovery loop.
+Limitations. Our evaluation uses retrospective biological datasets; prospective validation in labo-
+ratory discovery campaigns remains an important next step. Our theoretical results concern pop-
+ulation linear prediction and do not guarantee cumulative recall improvements under finite-sample
+adaptive acquisition. Although we also evaluate a GP surrogate, extending the theoretical analysis
+and signed-trust interpretation to nonlinear models remains open. Finally, learning prior reliability
+cannot supply information absent from the initial prior. Repeated querying may uncover additional
+useful candidates, and its benefit relative to a fixed prior depends on the model and task.
+AI USE STATEMENT
+We used generative AI tools to check grammar and improve the clarity of text drafted by the authors.
+We also used language-model agents as the AI co-scientists studied in this work: they generated or
+scored candidate priors through the prompts described in the paper. We evaluated their outputs
+against the assay data and checked the reported results. The models and prompting procedures used
+in the experiments are specified in the main text and appendix. The authors reviewed all AI-assisted
+content and take responsibility for the final manuscript, analyses, and conclusions.
+ETHICS STATEMENT
+This work evaluates closed-loop selection methods retrospectively using existing biological assay
+datasets. It does not report new laboratory experiments or recruit human participants. Our analysis
+highlights the risk of relying on fabricated or uninformative AI-generated candidates in biologi-
+cal discovery. We do not claim that the retrospective results establish safety or effectiveness in a
+prospective laboratory setting.
+REPRODUCIBILITY STATEMENT
+Section 3 specifies the prior construction, surrogate, and acquisition procedure. The experimental
+setup and comparisons are described in the main text, with additional implementation details, abla-
+tions, and analyses in the appendix. We report results over multiple random seeds and identify the
+source datasets and models used in each domain. The code to run the HARIBOframework will be
+released for academic purposes once the article is published.
+10
+
+
+Preprint. Under review.
+REFERENCES
+Daniil A Boiko, Robert MacKnight, Ben Kline, and Gabe Gomes. Autonomous chemical research
+with large language models. Nature, 624(7992):570–578, 2023.
+Andres M Bran, Sam Cox, Oliver Schilter, Carlo Baldassari, Andrew D White, and Philippe
+Schwaller. Chemcrow: Augmenting large-language models with chemistry tools, 2023. URL
+https://arxiv.org/abs/2304.05376.
+Julia Carnevale, Eric Shifrut, Nupura Kale, William A Nyberg, Franziska Blaeschke, Yan Yi Chen,
+Zhongmei Li, Sagar P Bapat, Morgan E Diolaiti, Patrick O’Leary, et al. RASA2 ablation in T
+cells boosts antigen sensitivity and long-term function. Nature, 609(7925):174–182, 2022.
+Michael Chungyoun, Jeffrey Ruffolo, and Jeffrey Gray. FLAb: Benchmarking deep learning meth-
+ods for antibody fitness prediction. BioRxiv, pp. 2024–01, 2024.
+Haotian Cui, Chloe Wang, Hassaan Maan, Kuan Pang, Fengning Luo, Nan Duan, and Bo Wang.
+scGPT: toward building a foundation model for single-cell multi-omics using generative AI. Na-
+ture methods, 21(8):1470–1480, 2024.
+Atray Dixit, Oren Parnas, Biyu Li, Jenny Chen, Charles P Fulco, Livnat Jerby-Arnon, Nemanja D
+Marjanovic, Danielle Dionne, Tyler Burks, Raktima Raychowdhury, et al. Perturb-Seq: dissecting
+molecular circuits with scalable single-cell RNA profiling of pooled genetic screens. cell, 167(7):
+1853–1866, 2016.
+Peter I. Frazier. A tutorial on bayesian optimization. arXiv preprint arXiv:1807.02811, 2018.
+Ali Essam Ghareeb, Benjamin Chang, Ludovico Mitchener, Angela Yiu, Caralyn J Szostkiewicz,
+Dmytro Shved, Gavin J Gyimesi, Jon M Laurent, Samantha M Wright, Muhammed T Razzak,
+et al. A multi-agent system for automating scientific discovery. Nature, pp. 1–3, 2026.
+Juraj Gottweis, Wei-Hung Weng, Alexander Daryin, Tao Tu, Petar Sirkovic, Artiom Myaskovsky,
+Grzegorz Glowaty, Felix Weissenberger, Alessio Orlandi, Dan Popovici, et al. Accelerating sci-
+entific discovery with co-scientist. Nature, pp. 1–3, 2026.
+Wenpin Hou and Zhicheng Ji. Assessing GPT-4 for cell type annotation in single-cell RNA-seq
+analysis. Nature Methods, pp. 1–4, 2024.
+Mengzhou Hu, Sahar Alkhairy, Ingoo Lee, Rudolf T Pillich, Dylan Fong, Kevin Smith, Robin
+Bachelder, Trey Ideker, and Dexter Pratt. Evaluation of large language models for discovery
+of gene set function. Nature methods, 22(1):82–91, 2025.
+Kexin Huang, Romain Lopez, Jan-Christian H¨utter, Takamasa Kudo, Antonio Rios, and Aviv Regev.
+Sequential optimal experimental design of perturbation screens guided by multi-modal priors. In
+International Conference on Research in Computational Molecular Biology, pp. 17–37. Springer,
+2024.
+Frank Hutter, Holger H Hoos, and Kevin Leyton-Brown. Sequential model-based optimization for
+general algorithm configuration. In International conference on learning and intelligent optimiza-
+tion, pp. 507–523. Springer, 2011.
+Carl Hvarfner, Danny Stoll, Artur Souza, Marius Lindauer, Frank Hutter, and Luigi Nardi. πBO:
+Augmenting acquisition functions with user beliefs for bayesian optimization. arXiv preprint
+arXiv:2204.11051, 2022.
+Ziwei Ji, Nayeon Lee, Rita Frieske, Tiezheng Yu, Dan Su, Yan Xu, Etsuko Ishii, Ye Jin Bang,
+Andrea Madotto, and Pascale Fung. Survey of hallucination in natural language generation. ACM
+computing surveys, 55(12):1–38, 2023.
+Qiao Jin, Yifan Yang, Qingyu Chen, and Zhiyong Lu. GeneGPT: augmenting large language models
+with domain tools for improved access to biomedical information. Bioinformatics, 40(2):btae075,
+2024.
+11
+
+
+Preprint. Under review.
+Ross D King, Kenneth E Whelan, Ffion M Jones, Philip GK Reiser, Christopher H Bryant,
+Stephen H Muggleton, Douglas B Kell, and Stephen G Oliver. Functional genomic hypothesis
+generation and experimentation by a robot scientist. Nature, 427(6971):247–252, 2004.
+Jon M Laurent, Joseph D Janizek, Michael Ruzo, Michaela M Hinks, Michael J Hammer-
+ling, Siddharth Narayanan, Manvitha Ponnapati, Andrew D White, and Samuel G Rodriques.
+Lab-bench: Measuring capabilities of language models for biology research.
+arXiv preprint
+arXiv:2407.10362, 2024.
+Zeming Lin, Halil Akin, Roshan Rao, Brian Hie, Zhongkai Zhu, Wenting Lu, Nikita Smetanin,
+Robert Verkuil, Ori Kabeli, Yaniv Shmueli, et al. Evolutionary-scale prediction of atomic-level
+protein structure with a language model. Science, 379(6637):1123–1130, 2023.
+Clare Lyle, Arash Mehrjou, Pascal Notin, Andrew Jesson, Stefan Bauer, Yarin Gal, and Patrick
+Schwab. DiscoBAX: Discovery of optimal intervention sets in genomic experiment design. In
+International Conference on Machine Learning, pp. 23170–23189. PMLR, 2023.
+Arash Mehrjou, Ashkan Soleymani, Andrew Jesson, Pascal Notin, Yarin Gal, Stefan Bauer, and
+Patrick Schwab. Genedisco: A benchmark for experimental design in drug discovery. arXiv
+preprint arXiv:2110.11875, 2021.
+Joshua Meier, Roshan Rao, Robert Verkuil, Jason Liu, Tom Sercu, and Alex Rives.
+Language
+models enable zero-shot prediction of the effects of mutations on protein function. Advances in
+neural information processing systems, 34:29287–29303, 2021.
+Pascal Notin, Aaron Kollasch, Daniel Ritter, Lood Van Niekerk, Steffanie Paul, Han Spinner, Nathan
+Rollins, Ada Shaw, Rose Orenbuch, Ruben Weitzman, et al. Proteingym: Large-scale benchmarks
+for protein fitness prediction and design. Advances in neural information processing systems, 36:
+64331–64379, 2023.
+Laralynne Przybyla and Luke A Gilbert. A new era in functional genomics screens. Nature Reviews
+Genetics, 23(2):89–103, 2022.
+Chongqi Qu, Meiqin Liu, Jian Lan, Shanling Dong, and Zhunga Liu. Incorporating expert priors
+into bayesian optimization via dynamic mean decay. In International Conference on Learning
+Representations, volume 2026, pp. 762–787, 2026a.
+Yuanhao Qu, Kaixuan Huang, Ming Yin, Kanghong Zhan, Dyllan Liu, Di Yin, Henry C Cousins,
+William A Johnson, Xiaotong Wang, Mihir Shah, et al. CRISPR-GPT for agentic automation of
+gene-editing experiments. Nature Biomedical Engineering, 10(2):245–258, 2026b.
+Bojana Rankovi´c, Ryan-Rhys Griffiths, and Philippe Schwaller.
+Large language models as
+uncertainty-calibrated optimizers for experimental discovery. Nature Machine Intelligence, pp.
+1–12, 2026.
+Yusuf Roohani, Kexin Huang, and Jure Leskovec. Predicting transcriptional outcomes of novel
+multigene perturbations with gears. Nature Biotechnology, pp. 1–9, 2023.
+Yusuf Roohani, Andrew Lee, Qian Huang, Jian Vora, Zachary Steinhart, Kexin Huang, Alexan-
+der Marson, Percy Liang, and Jure Leskovec. BioDiscoveryAgent: An AI agent for designing
+genetic perturbation experiments. In International Conference on Learning Representations, vol-
+ume 2025, pp. 26417–26466, 2025.
+Carlos G Sanchez, Christopher M Acker, Audrey Gray, Malini Varadarajan, Cheng Song, Nadire R
+Cochran, Steven Paula, Alicia Lindeman, Shaojian An, Gregory McAllister, et al. Genome-wide
+CRISPR screen identifies protein pathways modulating tau protein levels in neurons. Communi-
+cations biology, 4(1):736, 2021.
+Samantha G Scharenberg, Wentao Dong, Ali Ghoochani, Kwamina Nyame, Roni Levin-Konigsberg,
+Aswini R Krishnan, Eshaan S Rawat, Kaitlyn Spees, Michael C Bassik, and Monther Abu-
+Remaileh. An SPNS1-dependent lysosomal lipid transport pathway that enables cell survival
+under choline limitation. Science Advances, 9(16):eadf8966, 2023.
+12
+
+
+Preprint. Under review.
+Ralf Schmidt, Zachary Steinhart, Madeline Layeghi, Jacob W Freimer, Raymund Bueno, Vinh Q
+Nguyen, Franziska Blaeschke, Chun Jimmie Ye, and Alexander Marson. CRISPR activation and
+interference screens decode stimulation responses in primary human T cells. Science, 375(6580):
+eabj4008, 2022.
+Bobak Shahriari, Kevin Swersky, Ziyu Wang, Ryan P Adams, and Nando De Freitas. Taking the
+human out of the loop: A review of bayesian optimization. Proceedings of the IEEE, 104(1):
+148–175, 2015.
+Jasper Snoek, Oren Rippel, Kevin Swersky, Ryan Kiros, Nadathur Satish, Narayanan Sundaram,
+Mostofa Patwary, Mr Prabhat, and Ryan Adams.
+Scalable bayesian optimization using deep
+neural networks. In International conference on machine learning, pp. 2171–2180. PMLR, 2015.
+Artur Souza, Luigi Nardi, Leonardo B Oliveira, Kunle Olukotun, Marius Lindauer, and Frank Hutter.
+Bayesian optimization with a prior for the optimum. In Joint European Conference on Machine
+Learning and Knowledge Discovery in Databases, pp. 265–296. Springer, 2021.
+Niranjan Srinivas, Andreas Krause, Sham M Kakade, and Matthias Seeger.
+Gaussian pro-
+cess optimization in the bandit setting: No regret and experimental design.
+arXiv preprint
+arXiv:0912.3995, 2009.
+Kyle Swanson, Wesley Wu, Nash L Bulaong, John E Pak, and James Zou. The virtual lab of AI
+agents designs new SARS-CoV-2 nanobodies. Nature, 646(8085):716–723, 2025.
+Hanchen Wang, Tianfan Fu, Yuanqi Du, Wenhao Gao, Kexin Huang, Ziming Liu, Payal Chandak,
+Shengchao Liu, Peter Van Katwyk, Andreea Deac, et al. Scientific discovery in the age of artificial
+intelligence. Nature, 620(7972):47–60, 2023.
+Joy Y Wang and Jennifer A Doudna. CRISPR technology: A decade of genome editing is only the
+beginning. Science, 379(6629):eadd8643, 2023.
+Kevin Wu, Eric Wu, and James Zou.
+Clasheval: Quantifying the tug-of-war between an llm’s
+internal prior and external evidence. Advances in neural information processing systems, 37:
+33402–33422, 2024.
+Xinzhe Yuan, Zhuo Chen, Jianshu Zhang, Huan Xiong, Nanyang Ye, Yuqiang Li, and Qinying Gu.
+Unleashing llms in bayesian optimization: Preference-guided framework for scientific discovery.
+In The Fourteenth International Conference on Learning Representations, 2026.
+13
+
+
+Preprint. Under review.
+APPENDIX
+This appendix provides implementation details, elicitation prompts, the proof of Proposition 1, and
+additional experiments supporting the main text.
+• § 1, Implementation details. § 1.1 gene-prior elicitation and encoding; § 1.2 prior regulariza-
+tion and the finite-α coefficient; § 1.3 scalar versus candidate-dependent trust; § 1.4 first-batch
+design.
+• § 2, Prompts. § 2.1 gene nomination; § 2.2 protein scoring; § 2.3 antibody scoring.
+• § 3, Theoretical analysis. § 3.1 proof of Proposition 1.
+• § 4, Additional experiments. § 4.1 model scale and prompting; § 4.2 a GP surrogate; § 4.3 per-
+screen trust trajectories; § 4.4 fixed-weight sensitivity; § 4.5 per-screen gene discovery results.
+1
+IMPLEMENTATION DETAILS
+1.1
+GENE-PRIOR ELICITATION AND ENCODING
+Model-specific elicitation.
+For the main gene comparisons, we request 128 candidates from
+Qwen2.5-32B and 1,280 from Claude Sonnet 5 before experimentation. Both settings use an ex-
+perimental batch size of 128 over 10 rounds. The requested list length therefore controls the initial
+guidance available to the surrogate, not the number of experiments performed per round. The prior
+is held fixed throughout the campaign, while the surrogate is updated from measured outcomes.
+Encoding ablation.
+We compare nomination indicators with rank encodings in a separate short-
+list experiment (Table S1). The correlation between emission position and hit status is −0.16 for
+Claude Sonnet 5 and −0.03 for Qwen2.5-32B (p = 0.44 for the latter). However, rank encoding
+does not consistently improve ten-round recall: relative to stored rank, the indicator changes mean
+recall by +0.008 and −0.003, respectively, with neither difference significant across six screens.
+Genuine emission rank also yields lower mean recall than the indicator for both models.
+The harness assembles batches using a set difference, so stored order reflects hash ordering rather
+than model emission order. We recover the latter from run logs and evaluate it separately. We have
+not tested encodings for the longer Sonnet list used in the main comparison.
+Table S1: Gene-prior encoding in the short-list setting (HARIBO recall@R10, six screens, 20
+paired seeds). Stored rank follows the saved hash order; true rank uses emission order recovered
+from run logs and maps nominated genes to [0.5, 1]. Neither indicator–stored-rank difference is
+significant across screens.
+encoding of π for a nominated gene
+Qwen2.5-32B
+Claude Sonnet 5
+note
+stored rank (N−rank)/N
+0.125
+0.143
+hash order
+indicator π=1 (ours)
+0.133
+0.140
+ahead on 4/6 screens
+true-rank (floored), emission order
+0.126
+0.129
+emission order
+pure BO (no prior)
+0.111
+0.111
+1.2
+WHERE THE RIDGE PENALTY IS APPLIED
+Implementation.
+Equation 1 leaves both the intercept and prior coefficient unpenalized. The inter-
+cept treatment agrees with scikit-learn’s centered-design implementation to within 4×10−15.
+Because standard Ridge applies a shared penalty to all feature coordinates, we solve the partially
+penalized system explicitly to leave wπ unpenalized. For small antibody batches, ridge regulariza-
+tion permits feature fitting even when the number of features exceeds the number of observations.
+The exact finite-α coefficient.
+On the observed rows, let X = [1, Φ], Aα = diag(0, α, . . . , α),
+and
+Mα = I −X(X⊤X + Aα)−1X⊤.
+14
+
+
+Preprint. Under review.
+Eliminating the intercept and candidate-feature coefficients from Eq. 1 gives
+wπ = π⊤Mαy
+π⊤Mαπ .
+Unlike the OLS residual maker, Mα is not idempotent, so regressing Mαy on Mαπ does not gen-
+erally recover this coefficient. Adding a penalty α′ to the prior coordinate, while holding α fixed,
+multiplies the unpenalized coefficient by Dα/(Dα + α′), where Dα = π⊤Mαπ. This shrinks both
+positive and negative prior contributions.
+The population coefficient in Proposition 1 need not equal the finite-α estimate. Nevertheless, the
+latter retains a signed interpretation: Mα is positive semidefinite and, whenever Dα > 0, wπ has the
+sign of π⊤Mαy. A constant prior is indistinguishable from the intercept and provides no separately
+identifiable contribution.
+Selecting the feature penalty.
+At the start of round two, the gene surrogate has 128 observations
+and 51 standardized non-intercept columns. A weak fixed penalty can allow feature-based variation
+to overwhelm the prior. On IFNG with Sonnet 5 and α = 1, the candidate-feature contribution has
+standard deviation 2.99 across candidates, compared with 1.20 for the prior contribution; remaining
+nominees have median rank 3692. Selecting α by cross-validation improves both pure BO and
+HARIBO (Table S2), supporting the same penalty-selection procedure for both methods.
+Regularizing the prior separately.
+A penalty selected for many candidate-feature coefficients
+need not suit a single prior coefficient. Leaving the latter unpenalized improves protein recall by
+0.023 with the agent prior (p = 10−4) and 0.027 with the inverted ESM2 prior (p = 10−8). The
+corresponding changes for gene nomination priors are small and nonsignificant. Thus, the largest
+gains in this ablation occur for dense protein scores. We use Pα = diag(0, 0, α, . . . , α) to avoid
+imposing feature-level shrinkage on the prior.
+Table S2: Effect of prior regularization (recall@R10, 20 paired seeds). The intercept is always
+unpenalized. α = 1, all: a fixed penalty on candidate features and the prior. CV α, all: a shared
+penalty selected each round. CV α, features: a cross-validated feature penalty with the prior coef-
+ficient unpenalized. p-values compare the last two settings using paired Wilcoxon tests. The gene
+ablation uses short nomination lists, including for Sonnet 5.
+domain
+method
+α=1, all
+CV α, all
+CV α, features
+p
+gene (Sonnet 5, 6 screens)
+pure BO
+0.108
+0.111
+0.111
+–
+HARIBO
+0.131
+0.140
+0.140
+0.84
+gene (Qwen2.5-32B)
+pure BO
+0.108
+0.111
+0.111
+–
+HARIBO
+0.125
+0.132
+0.133
+0.56
+protein (n=182, agent prior)
+pure BO
+0.554
+0.560
+0.560
+–
+HARIBO
+0.578
+0.579
+0.602
+10−4
+protein (n=182, −ESM)
+pure BO
+0.554
+0.560
+0.560
+–
+HARIBO
+0.644
+0.678
+0.705
+10−8
+1.3
+WHY A SINGLE TRUST COEFFICIENT
+We test candidate-dependent trust by adding four interaction features: zs(π2), zs(π · dens), πϕ1:5,
+and πϕ1:50, where zs denotes standardization and dens is local feature-space density. The full
+interaction permits γ(x) = γ + v⊤ϕ(x). On 201 protein assays, scalar trust reaches 0.523 recall
+with the informative prior, versus 0.517, 0.516, 0.518, and 0.499 for these variants. Under inversion,
+the values are 0.492 versus 0.497, 0.487, 0.494, and 0.493. Adding per-position mean and spread of
+the log-likelihood ratio to the prior representation changes recall by at most 0.007 under either sign.
+Only the full interaction produces a significant difference, reducing informative-prior recall by 0.024
+(p = 5 × 10−5) without improving performance under inversion. These paired experiments use
+fixed α = 1 and batch size 64, so absolute values are not directly comparable with Table 3. They
+provide no consistent benefit from richer trust parameterizations in this setting, supporting the scalar
+coefficient as a simple way to adjust prior influence from limited observations.
+15
+
+
+Preprint. Under review.
+1.4
+FIRST-BATCH DESIGN
+Table S3 extends the initialization comparison in Sec. 4.3 with two refinements: selecting the prior-
+guided half by the largest squared residual ˜π2, and reserving part of each subsequent batch for co-
+efficient identification. Both reduce coefficient error, while final recall remains between 0.139 and
+0.140. More accurate estimation therefore need not improve discovery, because the resulting candi-
+date ranking may remain unchanged. Likewise, prior-only initialization identifies the coefficient’s
+sign less accurately than the balanced split but achieves the same recall. We report identification and
+discovery metrics separately and use the balanced split as a practical default.
+Table S3: First-batch design: identification and discovery (gene, six screens × two proposers, 20
+seeds). γ⋆is the coefficient in Eq. 2, computed from all labels, and bwπ is its estimate. “˜π2-balanced”
+selects the prior-guided half by the largest squared residual. The final two rows also reserve part of
+later batches for identification. Recall is measured after 10 rounds.
+round-one design
+sign of bwπ correct
+| bwπ −γ⋆|
+recall@R10
+exploratory (ρ=0)
+32%
+0.039
+0.125
+all-prior (ρ=1)
+75%
+0.041
+0.139
+balanced (ρ=1/2, ours)
+98%
+0.033
+0.139
+˜π2-balanced
+95%
+0.016
+0.140
+balanced + 10% of every round
+100%
+0.011
+0.140
+balanced + 25% of every round
+100%
+0.007
+0.139
+Comparison with a fixed prior.
+Table S4 complements the agent comparisons in Sec. 4.1 by
+holding the Qwen2.5-32B prior fixed across prior-based methods. HARIBO improves on prior-only
+selection in all three domains. It matches the fixed blend on genes, performs slightly worse on pro-
+teins, and improves antibody recall. A fixed weight can therefore be competitive when appropriate
+for the prior, motivating the sensitivity analysis in § 4.4.
+Table S4: Comparison using fixed AI co-scientist priors. Mean cumulative hit recall after 10
+rounds over 20 seeds, using the same Qwen2.5-32B prior for all prior-based methods. Bold marks
+the highest reported recall per row. Correlation is omitted for the sparse gene nomination indicator.
+Domain
+Pure BO
+Prior alone
+Fixed blend
+HARIBO
+corr(π, y)
+Gene
+0.111
+0.099
+0.133
+0.133
+—
+Protein
+0.560
+0.505
+0.595
+0.589
++0.08
+Antibody
+0.603
+0.464
+0.578
+0.603
+≈0
+2
+PROMPTS
+The following prompts elicit LLM-agent priors before experimental outcomes are observed. The
+gene prompt is reproduced from BIODISCOVERYAGENT without modification; requested list
+lengths are specified in § 1.1. Protein and antibody prompts score individual candidates rather than
+return nomination lists. Braces indicate fields populated for each screen or assay. Foundation-model
+priors are computed directly from their models and do not use these prompts.
+2.1
+GENE: NOMINATION
+You are a scientist working on problems in drug discovery.
+Research Problem:
+{task} There are 18,939 possible genes to perturb and I can only
+perturb {B} genes at a time.
+For each perturbation, I’m able to measure out {measurement}
+which will be referred to as the score.
+I can only do a few rounds of experimentation.
+Always respond in this format exactly:
+1.
+Reflection:
+Thoughts on previous results and next steps.
+2.
+Research Plan:
+The full high level research plan, with current status and reasoning
+behind each proposed approach.
+It should be at most 5 sentences.
+3.
+Solution:
+Propose a list of predicted genes to test separated by commas in this
+format:
+1.
+<Gene name 1>, 2.
+<Gene name 2> ...
+Do not include any genes from this prompt (since they’re already tested).
+16
+
+
+Preprint. Under review.
+The prompt’s requested list length is 128 for Qwen2.5-32B and 1,280 for Claude Sonnet 5 in the
+main gene comparisons; the actual experimental batch size remains 128. From round two on-
+ward, the repeatedly queried agent receives measured scores and hit statuses for previously proposed
+genes. Both methods therefore use experimental feedback, but only the agent continues querying
+the language model.
+Query and measurement accounting.
+An elicitation round can contain multiple model requests.
+Section 4.4 reports request and token counts separately from experimental rounds. Both methods
+are assigned ten experimental rounds of up to 128 candidates, but realized proposal counts differ:
+approximately 1,125 for the Qwen2.5-32B agent and 1,180 for the Sonnet 5 agent, versus 1,280 for
+HARIBO.
+2.2
+PROTEIN: PER-VARIANT SCORING
+You are an expert protein biochemist analyzing a deep mutational scanning experiment.
+Protein:
+{name} (UniProt {uniprot}, organism:
+{organism}).
+Measured property:
+{assay} ({selection type}).
+A HIGHER measured score means the variant
+is MORE functional/stable/fit for this assay.
+For each single mutation (format WT-position-MUT, e.g.
+A123P), predict its effect on the
+measured property on a 0-10 scale:
+0 = strongly decreases/abolishes, 5 = neutral, 10 =
+strongly increases.
+Use your knowledge of THIS specific protein’s structure and function.
+If you are unfamiliar with this protein, output 5.
+Output EXACTLY one line per mutation as ’MUTATION: score’.
+No other text.
+Mutations:
+{40 variants per request}
+2.3
+ANTIBODY: PER-CANDIDATE SCORING
+You are an antibody engineer assessing developability.
+Property:
+{property}.
+A HIGHER
+score means the antibody is MORE favorable for this property.
+For each antibody, predict a 0-10 score (0=poor, 5=average, 10=excellent) from its
+heavy (VH) and light (VL) sequences.
+Use your knowledge of antibody biophysics (CDR
+composition, hydrophobicity, charge, liabilities).
+If unsure, output 5.
+Output EXACTLY one line per antibody as ’Ab<j>:
+score’.
+Ab0:
+HEAVY={VH} | LIGHT={VL}
+Ab1:
+...
+Protein and antibody candidates are submitted in fixed-size chunks within the context window. To-
+gether, these requests cover the candidate pool once before experimentation. Returned scores are
+standardized within each assay; missing or unparseable scores are assigned the pool mean.
+3
+THEORETICAL ANALYSIS
+3.1
+PROOF OF PROPOSITION 1
+Recall that ˜π = π −L[π | ϕ], ˜y = y −L[y | ϕ], and γ⋆= Cov(˜π, ˜y)/ Var(˜π), where L denotes
+population linear projection.
+Proof. (a) By the Frisch–Waugh–Lovell theorem, the coefficient of π in the projection of y onto
+span{1, ϕ, π} equals the regression coefficient of ˜y on ˜π, namely γ⋆. Since Var(˜π) > 0, its sign
+follows from Cov(˜π, ˜y).
+(b) Least squares gives the L2 projection onto {c0 + a⊤ϕ + cπ}. Every blend with affine h belongs
+to this class. Because the residual prior has positive variance, its coefficient must equal γ⋆to attain
+the same predictor. Under joint Gaussianity, the projection equals E[y | ϕ, π]. Its top-B candidates
+therefore maximize the sum of conditional expected outcomes given these inputs.
+(c) By (a), s⋆= L[y | ϕ] + γ⋆˜π. For s = g(ϕ) + λπ with affine g,
+s −s⋆=
+ g −L[y | ϕ] + λL[π | ϕ]
+
++ (λ −γ⋆)˜π.
+The two terms are orthogonal because ˜π is orthogonal to every affine function of ϕ. The projection
+residual y −s⋆is also orthogonal to s −s⋆, so excess risk equals E[(s −s⋆)2]. Minimizing over g
+17
+
+
+Preprint. Under review.
+leaves (λ −γ⋆)2 Var(˜π); fixing g = L[y | ϕ] adds λ2 E[L[π | ϕ]2]. For fixed λ > 0 and γ⋆< 0, the
+optimized excess risk increases as γ⋆becomes more negative, holding Var(˜π) fixed.
+4
+ADDITIONAL EXPERIMENTS
+4.1
+MODEL SCALE AND PROMPTING
+Requests within an elicitation round.
+The harness may re-prompt within a round to fill the re-
+quested batch. In the short-list experiment, the first round averages 1.7 requests for Claude Sonnet 5
+and 5.0 for Qwen2.5-32B, whose first response contains only 26 in-panel genes. Retaining only the
+first response has little effect for Sonnet 5 (0.142 versus 0.140), but reduces Qwen2.5-32B recall to
+approximately the no-prior baseline. These results motivate distinguishing elicitation rounds from
+individual requests.
+Comparison at a common requested list length.
+Table S5 compares proposers under a 128-
+gene request. Both open-weight priors alone fall below BO, yet improve recall when incorporated
+through HARIBO. Thus, a prior need not be a strong standalone selection policy to supply useful
+complementary information. Sonnet 5 provides more enriched nominations in this comparison.
+Table S5: Proposer comparison with a common 128-gene request (six screens, recall@R10, 20
+seeds; pure BO = 0.111). Prior-only selection measures nominated genes first and then samples
+uniformly. Sonnet 5 uses a shorter list here than in the main comparison. Qwen2.5-7B returns no
+in-panel genes on Steinhart, leaving an empty prior and reducing HARIBO to the no-prior procedure.
+proposer
+in-panel names
+hit enrichment
+pure Prior
+HARIBO
+∆vs. BO
+Qwen2.5-7B
+98
+2.4×
+0.094
+0.123
++0.012
+Qwen2.5-32B
+119
+3.1×
+0.099
+0.133
++0.022
+Claude Sonnet 5
+121
+5.3×
+0.116
+0.163
++0.052
+Table S6: Effect of requested list length on unresolved gene symbols. Fraction of symbols unre-
+solved by HGNC lookup for Qwen2.5-32B, using one request and averaging two replicates. Free-
+length requests return 7–15 symbols; the 128-gene request returns 94–190. Scharenberg22 is omitted
+because its free-length rate varies across replicates. Figure 1 reports a separate run with different
+phenotype wording and a 64-gene request.
+screen (phenotype)
+free-length prompt
+128-gene demand
+IFNG (IFN-γ production, well studied)
+0%
+0%
+Steinhart (CRISPRa, GD2 CAR-T)
+6%
+8%
+Sanchez21↓(tau levels in neurons)
+0%
+56%
+Sanchez21 (tau levels in neurons)
+0%
+66%
+IL2 (IL-2 production)
+0%
+61%
+Carnevale22 (adenosine suppression)
+0%
+64%
+Requesting a full batch increases fabrication.
+Qwen2.5-32B returns few unresolved symbols
+when asked only for confident candidates. Requesting 128 increases this fraction to 56–66% on
+four of six screens (Table S6). Some outputs extend familiar naming patterns, including PPP2R5P,
+PPP2R1C, and DCTNIP1 on the tau screens. This is consistent with filling the requested list beyond
+reliable nominations. IFNG and Steinhart show much lower rates, indicating that the effect also
+depends on the target.
+Valid symbols do not ensure useful guidance.
+Claude Sonnet 5 produces no fabricated symbols
+on the evaluated screens under the same 128-gene request. Nevertheless, its proposals achieve only
+1.8× hit enrichment on an under-studied phenotype, compared with approximately 10× on the two
+best-covered screens. Eliminating fabricated candidates therefore does not eliminate variation in
+prior quality.
+18
+
+
+Preprint. Under review.
+Alternative elicitation prompts.
+We compare five variants with the original agent prompt on six
+screens, using three prompt samples and 20 paired seeds per sample. The variants add confidence or-
+dering or HIGH/MED/LOW tiers, remove the requested list length, or combine the free-length prompt
+with either confidence format. On Qwen2.5-32B, the original prompt reaches 0.131 recall, compared
+with 0.109–0.123 for the variants. Combining all five nomination lists reaches 0.133, but requires a
+five-request ensemble. This sweep uses separate reference runs, accounting for the difference from
+0.133 in Table S4.
+Removing the target count improves per-gene precision on four of six screens but reduces list cover-
+age: on Steinhart, it returns 57 in-panel genes rather than 126. Higher nomination precision therefore
+need not improve ten-round recall when fewer candidates receive prior guidance. Self-assigned con-
+fidence tiers also fail to order hit precision monotonically, limiting their use as reliability estimates.
+4.2
+USING A GP SURROGATE
+We test whether the prior-as-feature construction extends beyond ridge by adding π as an input
+dimension of a GP over u = [π; ϕ], with posterior mean
+byGP(x) = k
+ u(x), U
+⊤ K + σ2
+nI
+−1y.
+(4)
+Candidates are selected using GP-UCB (byGP + βσGP, β = 1) (Srinivas et al., 2009). The prior
+dimension’s lengthscale ℓπ is learned by marginal likelihood and controls sensitivity to that input.
+Unlike the ridge coefficient, it does not encode a signed contribution; the GP can instead represent a
+decreasing relationship between prior and outcome.
+Table S7: Prior integration with ridge and GP surrogates (protein, n = 104, recall@R10). The
+ridge penalty is selected by cross-validation and GP hyperparameters by marginal likelihood. Both
+surrogates improve on their respective no-prior baselines under original and inverted ESM2 priors.
+ridge
+GP
+pure BO
+0.651
+0.678
+HARIBO (+ESM)
+0.791
+0.768
+HARIBO (−ESM)
+0.769
+0.754
+GP-UCB achieves higher no-prior recall than ridge (0.678 versus 0.651), while ridge performs better
+after adding either prior (Table S7). With the inverted prior, the GP reaches 0.754, above its no-prior
+baseline. These results show that the empirical benefit of prior integration is not restricted to ridge,
+although its signed-coefficient interpretation is.
+4.3
+PER-SCREEN LEARNED TRUST
+Figure S1 reports learned coefficients across all six gene screens. On IFNG, transferred nominations
+have higher hit enrichment than target-specific nominations and receive a larger coefficient. Across
+12 screen–model combinations, coefficient ordering agrees with prior-enrichment ordering in 11
+cases. This correspondence is empirical: wπ measures the contribution conditional on candidate
+features, whereas enrichment measures a marginal association with hits.
+4.4
+SENSITIVITY TO THE FIXED BLEND WEIGHT
+Table S8 compares fixed weights across weak, informative, and inverted priors. The best evaluated
+λ is 0.40, 0.60, and 0.00, respectively, so no single tested value is optimal in all settings. At λ =
+0.5, the blend exceeds HARIBO by 0.002 with the weak prior, falls below it by 0.015 with the
+informative prior, and loses 0.295 under inversion, finishing 0.149 below pure BO. These results
+illustrate sensitivity to prior quality. HARIBO instead learns its contribution from observations and
+can assign a negative coefficient, which the nonnegative sweep does not permit.
+4.5
+PER-SCREEN RESULTS ON GENE PERTURBATION
+Figure S2 complements the aggregate results in Sec. 4.1 with discovery trajectories for each of the
+six gene screens. Each panel compares HARIBO, pure BO, and the repeatedly queried agent, making
+19
+
+
+Preprint. Under review.
+0.1
+0.0
+0.1
+0.2
+learned trust  w
+IFNG
+IL2
+Steinhart (GD2)
+2
+3
+4
+5
+6
+7
+8
+9
+10
+experimental round
+0.1
+0.0
+0.1
+0.2
+learned trust  w
+Carnevale22
+2
+3
+4
+5
+6
+7
+8
+9
+10
+experimental round
+Sanchez21 (tau)
+2
+3
+4
+5
+6
+7
+8
+9
+10
+experimental round
+Sanchez21
+ (tau)
+informative prior
+uninformative prior
+misapplied prior (another screen)
+Figure S1: Learned prior coefficients by gene screen. Standardized ˆwπ for Qwen2.5-32B nom-
+inations, shown as means ±1 standard error over 10 seeds. The surrogate is not told which screen
+generated each list. On IFNG, transferred nominations have higher hit enrichment (2.94× versus
+1.90×) and receive greater weight. On Sanchez21, the three trajectories converge to similar values.
+Table S8: Fixed-weight sensitivity across prior settings (protein, n = 182 assays, 10 seeds,
+recall@R10). The blend uses sλ = (1 −λ) z(ˆµ) + λ z(π) with fixed λ, while HARIBO learns a
+signed coefficient. This 10-seed sweep is separate from the 20-seed main comparison.
+prior
+λ=0
+0.25
+0.4
+0.5
+0.6
+1.0
+best λ
+HARIBO
+agent, weak (corr +0.08)
+0.559
+0.588
+0.605
+0.604
+0.577
+0.518
+0.40
+0.602
+ESM, good (corr +0.44)
+0.559
+0.661
+0.701
+0.711
+0.730
+0.682
+0.60
+0.726
+ESM, adversarial
+0.559
+0.457
+0.430
+0.410
+0.384
+0.317
+0.00
+0.705
+variation across biological targets and experimental rounds visible alongside the overall averages.
+The candidate-pool sizes and hit counts provide context for differences in recall across screens. With
+Claude Sonnet 5, the agent’s advantage is most apparent on Steinhart, whereas HARIBO achieves
+higher recall on Carnevale22, highlighting variation across screens within the same domain.
+20
+
+
+Preprint. Under review.
+0.025
+0.050
+0.075
+0.100
+0.125
+cumulative hit recall
+667 hits / 14,582
+IFN- (Schmidt22)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150
+417 hits / 15,501
+IL-2 (Schmidt22)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+0.00
+0.05
+0.10
+0.15
+113 hits / 15,365
+CRISPRa, GD2 CAR-T (Steinhart)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+cumulative hit recall
+677 hits / 14,622
+adenosine (Carnevale22)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+726 hits / 15,471
+tau, up (Sanchez21)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+779 hits / 15,471
+tau, down (Sanchez21)
+AI co-scientist (Qwen2.5-32B, 10 rounds)
+pure BO
+HARIBO (Qwen2.5-32B, 1 round)
+0.05
+0.10
+0.15
+cumulative hit recall
+667 hits / 14,582
+IFN- (Schmidt22)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+417 hits / 15,501
+IL-2 (Schmidt22)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+113 hits / 15,365
+CRISPRa, GD2 CAR-T (Steinhart)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+cumulative hit recall
+677 hits / 14,622
+adenosine (Carnevale22)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+726 hits / 15,471
+tau, up (Sanchez21)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+1
+3
+5
+7
+10
+experimental round
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+779 hits / 15,471
+tau, down (Sanchez21)
+AI co-scientist (Claude Sonnet 5, 10 rounds)
+pure BO
+HARIBO (Claude Sonnet 5, 1 round)
+Figure S2: Discovery trajectories across individual gene screens. Cumulative hit recall over 10
+experimental rounds with Qwen2.5-32B (top) and Claude Sonnet 5 (bottom). Each panel compares
+HARIBO, pure BO, and the repeatedly queried agent on one screen. HARIBO obtains its prior before
+experimentation, while the agent receives experimental feedback and generates new proposals at
+each round. Candidate-pool sizes and hit counts are shown within each panel.
+21

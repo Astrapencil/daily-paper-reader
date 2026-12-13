@@ -1,0 +1,2376 @@
+Enhancing Structural Fitness Evaluation Fidelity in LLM-driven Automated
+Heuristic Design via Affordable Parameter Optimization
+Qinglong Hu1, Xialiang Tong2, Mingxuan Yuan2, Qingfu Zhang1
+1Department of Computer Science, City University of Hong Kong
+2Huawei Noah’s Ark Lab
+qinglhu2-c@my.cityu.edu.hk, qingfu.zhang@cityu.edu.hk
+Abstract
+Existing Large Language Model-driven Heuristic Design
+(LHD) frameworks typically evaluate generated heuristics us-
+ing the default parameters embedded within the generated
+code. We identify a key flaw in this evaluation practice: unop-
+timized parameters distort the structural fitness evaluation of
+candidate heuristics, triggering rank inversions that misdirect
+the search process. While integrating in-the-loop parameter
+optimization (PO) effectively mitigates this evaluation dis-
+tortion, it creates prohibitive computational overhead due to
+the extensive evaluations required. To address this efficiency-
+effectiveness dilemma, we propose Online Instance Space
+Analysis (OISA), a framework-agnostic and feature-free plu-
+gin that makes in-the-loop PO computationally affordable. By
+analyzing the evaluation data accumulated during the LHD
+process, OISA continuously characterizes the instance space
+and dynamically distills the full set of instances into a rep-
+resentative coreset, thereby reducing evaluation costs while
+preserving structural evaluation fidelity. Experiments across
+three representative LHD methods spanning three tasks show
+that OISA consistently maintains final heuristic performance
+while reducing evaluation costs by up to 45.6%, enabling
+high-fidelity heuristic design at lower computational cost.
+Code — https://github.com/QingL2000/OISA
+Introduction
+Large Language Model (LLM)-driven Heuristic Design
+(LHD) has recently emerged as a promising paradigm (Ma
+et al. 2026). By coupling LLMs with automated search loops
+(e.g., evolutionary computation, tree search, or beam search),
+LHD eliminates intensive human expert effort and has found
+successful applications across diverse domains (Romera-
+Paredes et al. 2024; van Stein and Bäck 2024; Shojaee et al.
+2025). Crucial to the LHD loop is fitness evaluation, which
+provides pivotal feedback for ranking candidates and select-
+ing the fittest structures to seed the next generation.
+Existing methods predominantly evaluate the generated
+heuristic structures under a default parameter configuration
+θ0 implicitly provided by the LLM (Liu et al. 2024; Qiu et al.
+2026). We argue that this convention severely compromises
+the fidelity of structural fitness evaluation in LHD, fail-
+ing to reflect the true, intrinsic capability of the generated
+Copyright © 2027, Association for the Advancement of Artificial
+Intelligence (www.aaai.org). All rights reserved.
+# 1
+# 20
+# 50
+# 100
+# 1
+# 20
+# 50
+# 100
+Heuristic Rank 
+(under default θ0)
+Heuristic Rank 
+(after PO)
+# 1
+# 20
+# 50
+# 100
+# 1
+# 20
+# 50
+# 100
+Rank Change
+(+ Climbed / - Fell)
+60
+40
+20
+0
+-20
+-40
+-60
+Rank Change
+(+ Climbed / - Fell)
+60
+40
+20
+0
+-20
+-40
+-60
+Large Fall:
+Spurious Rank under 
+default θ0
+Large Fall:
+Spurious Rank under 
+default θ0
+Large Climb:
+Masked under θ0
+Large Climb:
+Masked under θ0
+Figure 1: Empirical evaluation of 100 LLM-generated
+heuristics under default parameters θ0 versus optimized pa-
+rameters θ∗. The intensive crossing lines manifest a severe
+rank inversion phenomenon, demonstrating that default eval-
+uations fail to reflect the true merit of heuristic structures.
+algorithmic structures. To ground this intuition, we conduct
+a motivational study by ranking 100 LLM-generated heuris-
+tics under both default and optimized parameter configura-
+tions. As illustrated in Figure 1, a pervasive rank inversion
+phenomenon emerges: several heuristics that appear superior
+under default parameters are significantly outclassed once all
+candidates are properly tuned, and vice versa. This lack of
+fidelity affects the performance of LHD through two critical
+mechanisms:
+• Structural Potential Masking: The true capability of a
+heuristic structure h is governed by its performance un-
+der optimized parameters, denoted as f ∗(h) (Chen et al.
+2026). Evaluating it under θ0 yields a distorted fitness
+evaluation f(h, θ0), which unfairly penalizes promising
+structures that are temporarily shackled by sub-optimal
+parameter settings.
+• Noise Amplification in Induction: In advanced LHD
+paradigms that incorporate knowledge induction or reflec-
+tion over historical exploration to guide the search (Hu and
+Zhang 2025; Ye et al. 2024), this evaluation noise is catas-
+trophically amplified. The LLM misinterprets parameter-
+arXiv:2612.11134v1  [cs.AI]  7 Dec 2026
+
+
+induced deficiencies as inherent structural flaws, thereby
+codifying flawed design rules into its prompt knowledge
+base and misdirecting subsequent search directions.
+We advocate that in-the-loop Parameter Optimization
+(PO) is a necessity to approximate the true capability f ∗(h)
+of heuristic structures, enhancing structural fitness evaluation
+fidelity and mitigating both of the aforementioned patholo-
+gies. However, given the massive volume of candidate heuris-
+tics and the large-scale nature of problem instances, perform-
+ing exhaustive parameter tuning for each candidate triggers a
+prohibitive computational explosion (Van Stein, Vermetten,
+and Bäck 2024), rendering PO practically intractable.
+To break this computational bottleneck, this paper fo-
+cuses on reducing the intrinsic cost of the evaluation it-
+self. We introduce Online Instance Space Analysis (OISA),
+a lightweight, framework-agnostic, and feature-free plugin
+that makes in-the-loop PO affordable. OISA dynamically
+profiles evaluation data during the LHD process, filters out
+redundant problem instances, and extracts a representative
+coreset. By reducing evaluation cost while preserving the es-
+sential evaluation characteristics of the original instance set,
+OISA makes any PO-driven fidelity enhancement remark-
+ably affordable across diverse LHD workflows. In summary,
+our contributions are as follows:
+• We conceptualize and mathematically formalize the
+parameter-induced evaluation bias in LHD, showing that
+default parameters yield deceptive ranking signals. We
+thus advocate in-the-loop PO as a fundamental necessity
+for faithful structural evaluation.
+• We propose OISA, a framework-agnostic, cost-saving
+plugin that identifies representative instances while pre-
+serving the evaluation fidelity of the full set of instances.
+By mitigating the computational bottleneck of candidate
+evaluation, OISA enables affordable PO in LHD. Cru-
+cially, its purely data-driven nature allows it to be applied
+seamlessly across diverse LHD tasks without requiring
+domain-specific prior knowledge.
+• We integrate OISA into three representative LHD frame-
+works and evaluate it across three distinct tasks. Empirical
+results demonstrate that OISA reduces evaluation costs by
+up to 40% while maintaining or even enhancing end-to-
+end heuristic design performance.
+Related Work
+Parameter Optimization in LHD
+Recent LHD studies have shifted from jointly evolving com-
+plete heuristics toward decoupling heuristic structures and
+their associated parameters (Shojaee et al. 2025). Represen-
+tative methods, such as LLaMEA-HPO (Van Stein, Vermet-
+ten, and Bäck 2024)and HSEvo (Dat, Doan, and Binh 2025),
+incorporate PO into the search loop and demonstrate that ap-
+propriate parameter adaptation can improve heuristic search
+performance. However, existing studies primarily treat PO
+as an auxiliary exploration mechanism to compensate for
+LLMs’ limited capabilities in numerical optimization (Wang
+et al. 2026). In contrast, we argue that PO is also an effective
+tool for improving the fidelity of structural fitness evalua-
+tion, as fixed-parameter evaluation may introduce deceptive
+ranking signals. Furthermore, while prevailing methods ac-
+knowledge that in-the-loop PO introduces substantial compu-
+tational cost, they typically leave this bottleneck unresolved
+as an open limitation (Chen et al. 2026). We directly ad-
+dress this challenge via OISA, thereby reducing the intrinsic
+evaluation cost and making PO-driven fidelity enhancement
+computationally affordable for LHD.
+Instance Coreset Selection
+Instance coreset selection aims to identify representative sub-
+sets from large instance sets to reduce computational cost
+while preserving essential characteristics of the original set.
+Classical approaches, including redundancy-reduction meth-
+ods such as FCNN (Angiulli 2005) and noise-filtering tech-
+niques such as ENN (Wilson 1972) and IB3 (Aha, Kibler, and
+Albert 1991), have been widely studied in supervised learn-
+ing and algorithm evaluation settings (Wilson and Martinez
+2000). However, these methods typically operate as static, of-
+fline preprocessing procedures and rely heavily on predefined
+feature representations and task-specific knowledge (Garcia
+et al. 2012; Mirzasoleiman, Bilmes, and Leskovec 2020).
+Such assumptions limit their applicability in LHD, where
+target domains are often novel and reliable instance features
+may be unavailable or expensive to construct. This motivates
+the need for a feature-free coreset selection method. Our
+OISA follows this principle by inferring instance relation-
+ships directly from accumulated evaluation feedback during
+LHD, enabling online coreset refinement and reducing eval-
+uation cost while preserving heuristic evaluation fidelity.
+Structural Fitness Evaluation Fidelity in LHD
+Parameter-Induced Bias in Structural Evaluation
+In LHD, LLMs are primarily deployed to optimize the al-
+gorithmic structures of heuristics (Zheng et al. 2025). By
+analyzing historical candidates and their associated fitness
+scores, the LLM infers effective design patterns to generate
+improved variants. Consequently, the fitness evaluation, as a
+search signal, is critical to effectively driving the heuristic
+discovery loop (Zhang et al. 2024).
+For a given design task, the fitness of a configured heuristic
+is conventionally evaluated as the expected objective value
+over a target instance set I:
+f(h, θ) = 1
+|I|
+X
+I∈I
+f(h, θ, I),
+(1)
+where h denotes the heuristic structure, θ represents its pa-
+rameter configuration, and Θh is the corresponding parame-
+ter space. Without loss of generality, we assume a minimiza-
+tion objective throughout this paper, where lower objective
+values imply superior performance.
+To accurately isolate the intrinsic quality of a heuristic
+structure h from the confounding effects of parameter tun-
+ing, its structural fitness should ideally be defined under an
+optimal parameter configuration θ∗(h):
+f ∗(h) = f(h, θ∗(h)),
+(2)
+
+
+where θ∗(h) = arg minθ∈Θh f(h, θ) represents the optimal
+parameter setting tailored to structure h.
+Existing LHD frameworks, however, typically evaluate
+heuristics using a single default configuration θ0 implic-
+itly provided by the LLM (Liu et al. 2025), yielding an ob-
+served fitness ˜f(h) = f(h, θ0). Because θ0 is unoptimized
+for newly generated structures, this proxy introduces a severe
+parameter-induced evaluation bias:
+ϵ(h) = f(h, θ0) −f ∗(h).
+(3)
+Since f ∗(h) bounds the optimal performance capability of
+structure h, it follows that ϵ(h)≥0, where ϵ(h) quantifies
+the performance penalty caused strictly by parameter mis-
+match rather than structural inadequacy. Standard evaluation
+pipelines thus inevitably conflate structural efficacy with pa-
+rameter sub-optimality.
+To characterize how this bias distorts the search loop,
+consider two candidate structures hA and hB with an intrinsic
+performance gap: ∆∗= f ∗(hA) −f ∗(hB). Under single-
+point evaluation, the observed performance gap deviates to:
+˜∆= ˜f(hA) −˜f(hB) = ∆∗+ (ϵ(hA) −ϵ(hB)) .
+(4)
+When the differential bias |ϵ(hA)−ϵ(hB)| eclipses the true
+structural gap ∆∗, the observed ranking opposes the intrin-
+sic utility of the structures. This triggers a rank inversion
+( ˜∆· ∆∗<0), causing the search loop to discard promising
+structures. More critically, this distorted feedback corrupts
+the LLM’s knowledge induction process, forcing it to misin-
+terpret parameter-induced deficiencies as inherent structural
+flaws and codify flawed design rules. Crucially, because the
+magnitude of ϵ(h) introduced by the LLM-generated param-
+eter configuration is uncontrollable during the search pro-
+cess, it cannot be compensated for statically, necessitating
+additional mechanisms to provide more faithful evaluation.
+Parameter Exploration for Fidelity Enhancement
+To mitigate the parameter-induced bias, a natural recourse
+is to optimize the parameter configuration alongside the
+heuristic structure (Chen et al. 2026). Although computing
+the exact global optimum θ∗(h) is practically intractable, a
+budget-limited approximation can be achieved via systematic
+parameter exploration within Θh (Dong and Yang 2020).
+Let P denote a general PO procedure (e.g., random search,
+Latin Hypercube Sampling, or Bayesian optimization) oper-
+ating under a computational budget B. The set of explored
+parameter configurations for structure h is given by:
+Ωh(B) = P(Θh; B).
+(5)
+By designating the LLM’s default configuration as a baseline
+anchor within the search space (i.e., ensuring θ0∈Ωh(B)),
+the PO-enhanced evaluation can be formally framed as:
+fPO(h) =
+min
+θ∈Ωh(B)
+ 
+1
+|I|
+X
+I∈I
+f(h, θ, I)
+!
+.
+(6)
+Under this formulation, fPO(h) mathematically guarantees
+a monotonic tightening of the upper bound on f ∗(h) relative
+to the default evaluation, such that f ∗(h)≤fPO(h)≤˜f(h).
+Supported by well-established consensus in hyperparame-
+ter optimization literature (Bergstra and Bengio 2012; Feurer
+and Hutter 2019), even a budget-constrained parameter ex-
+ploration consistently drives substantial performance incre-
+ments over un-tuned configurations. Consequently, by shift-
+ing from ˜f(h) to fPO(h), the magnitude of the individ-
+ual evaluation bias ϵ(h) is systematically compressed. This
+compression minimizes the differential bias |ϵ(hA)−ϵ(hB)|,
+thereby mitigating the risk of rank inversions and safeguard-
+ing structural fitness evaluation fidelity.
+This fidelity enhancement, however, introduces a severe
+computational penalty. Evaluating B parameter configura-
+tions scales the evaluation complexity of a single heuristic
+structure from O(|I|) to O(B|I|). In iterative LHD work-
+flows where hundreds of candidates are generated across
+generations, this multiplicative overhead creates a prohibitive
+computational bottleneck.
+To alleviate this tension between evaluation fidelity and
+efficiency, numerous studies have focused on enhancing the
+optimization efficiency over parameter spaces to minimize
+the required budget B. In this work, we address the bottleneck
+from a complementary perspective by scaling down |I| to
+make any in-the-loop PO universally cheaper across diverse
+LHD frameworks, as elaborated in the following section.
+Online Instance Space Analysis (OISA)
+Motivation and Method Overview
+We aim to introduce coreset selection to identify a compact,
+representative subset C⊂I (|C|≪|I|), reducing the redundant
+evaluation cost. However, existing selection methods exhibit
+two fundamental limitations in the context of LHD:
+• Predefined Feature Dependency: Traditional methods
+rely heavily on predefined, domain-specific features and
+labels (Bachem, Lucic, and Krause 2017; Hu et al. 2026).
+The quality of these hand-crafted attributes directly af-
+fects the effectiveness of instance selection, imposing an
+implicit upper bound on subsequent heuristic design. In
+novel or poorly understood domains where such features
+are unavailable, this dependency renders classical meth-
+ods impractical.
+• Offline Preprocessing: Instance selection is typically
+conducted as a one-off, offline preprocessing step prior to
+learning (Killamsetty et al. 2021). Any suboptimal selec-
+tion made at this stage is irreversible, and a static coreset
+cannot adapt to the shifting behaviors of candidates gen-
+erated during the search, leading to persistent misleading
+signals throughout the evolutionary design process.
+To address these challenges, we propose OISA, a feature-
+free, online, evaluation-saving plugin tailored for LHD.
+As illustrated in Figure 2, OISA leverages emergent behav-
+ioral signals—the empirical performance responses of in-
+stances to candidate heuristics—to dynamically identify rep-
+resentative subsets.
+At a high level, OISA reduces evaluation cost by eliminat-
+ing behaviorally redundant instances while preserving the
+algorithmic design targets induced by the original training
+set. It achieves this by clustering instances based on their
+
+
+Heuristic 
+generation
+Evaluation on 
+problem instances
+Archive
+HPO
+HPO
+HPO
+Parameter 
+optimization
+LLM-driven heuristic design with in-the-loop parameter optimization
+Parent selection
+Best parameter 
+embedding
+Instance coreset
+Heuristic-instance 
+evaluation data
+Online instance space analysis (OISA)
+Evaluation  
+Output: best heuristic
+Generated Heuristics
+Cluster 1
+Cluster 2
+Cluster 3
+Cluster 4
+Cluster 1
+Cluster 2
+Cluster 3
+Cluster 4
+Instance coreset
+Cluster-aware selection
+Problem Instances
+Existing 
+Incoming
+Problem Instances
+Existing 
+Incoming
+Instance clustering (Row)
+Behavior matrix 
+(Growing)
+Heuristic h
+Parameter 
+configuration
+Performance
+Figure 2: Workflow of the proposed OISA integrated into a general LHD framework with in-the-loop PO. Relying solely on
+naturally accumulated evaluation data from the standard LHD process, OISA profiles both candidate heuristics and problem
+instances without hand-crafted features. By operating on the resulting behavior matrix, OISA extracts a representative coreset
+to substitute the full instance set during evaluations, thereby eliminating the heavy computational bottleneck.
+response patterns and performing cluster-aware instance se-
+lection, ensuring that the selected coreset C remains highly
+representative of I throughout the search.
+Behavioral Representation & Dimension Reduction
+OISA represents each instance by its response patterns to
+generated heuristics. Let I = {I1, . . . , IM} denote the set
+of M training instances, and H = {h1, . . . , hn} the archive
+of n heuristics generated up to the current stage. Throughout
+the LHD process, OISA continuously intercepts and aggre-
+gates the naturally accumulated evaluation data to maintain
+a growing behavior matrix R ∈RM×n, where Ri,j denotes
+the performance of heuristic hj on instance Ii.
+Each row of R represents the behavioral response vector
+for a specific instance, capturing how it responds to a diverse
+set of heuristics. The central premise of OISA is that the
+intrinsic difficulty and structural properties of an instance
+are implicitly encoded within these response patterns. Con-
+sequently, instances exhibiting similar behavioral responses
+can be considered behaviorally redundant, making them suit-
+able candidates for pruning to reduce evaluation costs.
+However, directly operating on the raw matrix R becomes
+increasingly problematic as n grows. First, the increasing di-
+mensionality introduces computational cost and may reduce
+the reliability of subsequent instance similarity estimation.
+Second, because LLMs frequently generate structurally sim-
+ilar or marginally different heuristics, the columns of R of-
+ten contain substantial behavioral redundancy. Treating all
+generated heuristics as equally informative dimensions may
+distort the behavioral representation and undermine down-
+stream instance analysis.
+To address these issues, we distill a compact set of anchor
+heuristics Z⊂H (|Z|≪n) whose performance profiles pro-
+vide diverse behavioral coverage with minimal redundancy.
+The original behavior matrix is then restricted to these an-
+chors, yielding the anchor-induced embedding:
+¯R = R:,Z ∈RM×|Z|.
+(7)
+Anchor Selection. We first compute the Spearman rank
+correlation matrix S ∈Rn×n over the columns of R, where
+Sp,q = ρs(R:,p, R:,q) measures the behavioral similarity be-
+tween heuristics hp and hq. Based on this correlation struc-
+ture, we select anchors using a greedy maximum-volume
+criterion. Specifically, starting from the heuristic with the
+highest behavioral variance in H, the anchor set Z is iter-
+atively expanded by selecting the candidate that maximizes
+the log-determinant of the induced correlation submatrix:
+h∗= arg max
+h∈H\Z log det(SZ∪{h}).
+(8)
+This criterion favors heuristics that provide complementary
+behavioral information with minimal redundancy. To adap-
+tively determine the size of the anchor set, we quantify the
+marginal contribution of each candidate according to the
+determinant increment. Specifically, since S is a correlation
+matrix with Sh,h = 1, the contribution of candidate heuristic
+h can be efficiently computed using the Schur complement:
+dh = 1 −sh,ZS−1
+Z sZ,h,
+(9)
+where sh,Z (and its transpose sZ,h) represents the cross-
+correlation vector between candidate h and the selected an-
+chors Z. The quantity dh measures the residual behavioral
+diversity of h that is not captured by the current anchor set.
+A larger dh indicates that h introduces substantial additional
+behavioral information, whereas a smaller value suggests
+that its information is already captured by existing anchors.
+
+
+Therefore, the expansion terminates when all remaining can-
+didates provide negligible additional information:
+max
+h∈H\Z dh < ϵ.
+(10)
+Following this residual diversity criterion, we set ϵ = 0.2 in
+our experiments, resulting in a compact and representative
+behavioral embedding ¯R for subsequent coreset selection.
+The implementation details and the rationale for parameter
+selection are deferred to Appendix C.
+Online Cluster-aware Coreset Selection
+Behavior-based Clustering and Selection. OISA performs
+cluster-aware instance selection on the anchor-induced be-
+havioral embedding ¯R to construct a representative coreset
+C of a target size |C|. Specifically, instances exhibiting similar
+behavioral responses are partitioned into disjoint groups, fol-
+lowed by a stratified selection of representatives from each
+cluster to form the final coreset C. This design is tailored
+to preserve the behavioral diversity and distribution of the
+original instance set I, even when the underlying instance
+distribution is unknown a priori. Crucially, OISA is modular
+and agnostic to the specific choice of clustering and intra-
+cluster sampling algorithms. This modular design allows
+OISA to flexibly accommodate different implementations
+without changing the underlying behavioral representation.
+In our implementation, we employ agglomerative clustering
+with cosine distance to measure instance similarity, and se-
+lect the instances closest to each cluster center to form C.
+The resulting coreset subsequently serves as a surrogate for
+the original instance set during heuristic evaluation, thereby
+reducing the cost of in-the-loop PO. The implementation
+details are deferred to Appendix D.
+Online Recalibration. Unlike conventional offline core-
+set selection, OISA continuously adapts the selected coreset
+as new behavioral information emerges throughout the LHD
+process. Specifically, the anchor set Z is periodically re-
+freshed by applying the anchor selection procedure to the
+union of previously selected anchors and newly generated
+heuristics. The cluster-aware selection is then re-triggered
+on the updated behavioral embedding.
+To avoid unstable instance selection caused by insufficient
+behavioral diversity during the early search stages, OISA
+enforces a strict warm-up phase and does not immediately
+replace the original instance set with the extracted coreset.
+Specifically, we measure the fidelity of a candidate coreset Ct
+by comparing the heuristic rankings induced by Ct with the
+full instance set I. Let fCt(h) and fI(h) denote the fitness
+of heuristic h evaluated on the coreset and the complete
+instance set at stage t, respectively. The ranking consistency
+is formally quantified by:
+ηt = ρs ({fCt(h)}h∈Ht, {fI(h)}h∈Ht) ,
+(11)
+where ρs(·) denotes the Spearman rank correlation coeffi-
+cient. The coreset is activated only when ηt exceeds a pre-
+defined reliability threshold and remains stable across con-
+secutive recalibration stages. This fidelity-driven activation
+mechanism prevents unreliable early-stage approximations
+from introducing misleading evaluation signals into the sub-
+sequent heuristic search.
+Experiments
+Our empirical evaluation aims to answer the following four
+research questions:
+• RQ1 (Prevalence of Rank Inversion): Is the parameter-
+induced evaluation bias a widespread pathology across
+diverse domains (serving as a detailed empirical substan-
+tiation for Figure 1)?
+• RQ2 (Main Results): Can OISA mitigate the heavy com-
+putational cost introduced by in-the-loop PO while main-
+taining the final heuristic design performance across di-
+verse LHD frameworks?
+• RQ3 (Trustworthiness of OISA): Does the coreset ex-
+tracted by OISA faithfully preserve the evaluation fidelity
+of the full instance set?
+• RQ4 (Ablation Study): How do the individual com-
+ponents (i.e., Anchor Selection, Warm-up Phase, and
+Cluster-aware Selection) influence the overall effective-
+ness of OISA?
+Additional statistical results and hyperparameter configu-
+rations are provided in Appendix B.
+Experimental Setup
+Heuristic Design Tasks. To draw broadly applicable conclu-
+sions, we conduct experiments across three distinct heuristic
+design tasks, comprising two classical combinatorial opti-
+mization problems and one control task:
+• Capacitated Vehicle Routing Problem (CVRP): An
+NP-hard routing problem where a fleet of uniform ve-
+hicles must service spatially distributed customers under
+strict capacity constraints. LHD aims to synthesize con-
+structive heuristics that minimize total travel distance.
+Performance is evaluated by the optimality gap rela-
+tive to high-quality solutions generated by the LKH-3
+solver (Helsgaun 2017).
+• Online Bin Packing (OBP): A dynamic packing prob-
+lem where items of varying sizes arrive sequentially and
+must be assigned to bins immediately. LHD seeks deci-
+sion rules to maximize bin utilization, with performance
+measured by the excess ratio over the theoretical lower
+bound (Martello and Toth 1990).
+• Lunar Lander Control (LLC): A control task that man-
+ages the landing of a spacecraft from a high altitude onto
+a landing pad. LHD aims to design control policies that
+dynamically map continuous state observations to engine
+thrust actions. Performance is measured by the cumula-
+tive episodic reward, where an average score above 200
+signifies successful task completion (Hu et al. 2025).
+Detailed instance specifications are provided in Appendix E.
+Base LHD Frameworks. To demonstrate the framework-
+agnostic utility of OISA, we integrate it as a plugin into
+three representative LHD frameworks: EoH (Liu et al. 2024),
+LLaMEA-HPO (Van Stein, Vermetten, and Bäck 2024), and
+HSEvo (Dat, Doan, and Binh 2025). For EoH, which natively
+operates without in-the-loop PO, we additionally construct its
+enhanced variant, EoH-PO, to quantify both the performance
+gains yielded by PO and its associated computational cost.
+For LLaMEA-HPO and HSEvo, which intrinsically embed
+
+
+parameter exploration within their search loops, we focus on
+evaluating OISA’s capability to reduce evaluation cost while
+preserving their ultimate heuristic design efficacy.
+Implementation
+Details.
+All
+experiments
+employ
+gpt-4o-mini as the underlying backbone LLM to drive
+heuristic generation. Critically, because our study is ded-
+icated to evaluating the relative cost savings and perfor-
+mance maintenance of OISA when injected into a specific
+host framework—rather than conducting an absolute cross-
+framework benchmarking—all internal framework hyperpa-
+rameters (such as LLM query budgets, parameter evaluation
+budgets per heuristic, and population sizes) are strictly an-
+chored to the default recommended configurations specified
+in their respective original publications. For EoH-PO, we
+employ CMA-ES (Hansen 2016) to conduct in-the-loop pa-
+rameter optimization with a budget limit of B=30 parameter
+trials per candidate structure. In OISA, the target coreset size
+is set to |C|=0.3·|I|. All reported metrics are averaged over
+three independent runs to mitigate stochastic variability.
+Prevalence of Rank Inversion (RQ1)
+To empirically substantiate whether parameter-induced eval-
+uation bias is a widespread pathology, we analyze histori-
+cal heuristics generated during EoH search runs across all
+three design tasks. Specifically, for each task, we randomly
+sample 100 distinct LLM-generated heuristics and perform
+dedicated PO via CMA-ES. We then compare the relative
+performance rankings of these 100 heuristic structures eval-
+uated under default parameters with those evaluated under
+their optimized parameters.
+Metric / Statistic
+CVRP
+OBP
+LLC
+Spearman’s ρs
+0.631
+0.490
+0.665
+Kendall’s τ
+0.453
+0.375
+0.518
+Pairwise Inversion Rate
+27.4%
+30.9%
+24.1%
+Top-10 Inversion Count
+7/10
+7/10
+4/10
+Table 1: Rank inversion statistics under default vs. tuned
+evaluations across 100 heuristics per benchmark.
+As shown in Table 1, rank inversion is a widespread is-
+sue that affects all tasks, significantly distorting both heuristic
+rankings and elite candidate selection. Overall, weak correla-
+tions (e.g., Spearman’s ρs=0.490 on OBP) and high pairwise
+inversion rates (up to 30.9%) confirm that default parame-
+ters fail to reflect the true potential of algorithmic structures.
+More critically for LHD, rank inversion severely undermines
+the selection of elite candidates, which provides an important
+signal guiding LHD optimization. Specifically, 70%, 70%,
+and 40% of the top-10 heuristics evaluated under default pa-
+rameters on CVRP, OBP, and LLC, respectively, are false
+positives that fall out of the elite set after parameter tuning.
+These empirical findings confirm that evaluating heuristics
+solely under default parameters corrupts the fidelity of struc-
+tural fitness evaluation. This risks prematurely discarding
+highly promising algorithmic structures while falsely pro-
+moting unpromising ones, thereby validating the fundamen-
+tal necessity of in-the-loop parameter optimization in LHD.
+Main Results: Efficiency vs. Effectiveness (RQ2)
+To assess OISA’s capability to reduce evaluation costs while
+preserving heuristic design efficacy, we run all methods un-
+der both their native and OISA-plugged settings. Table 2 sum-
+marizes the end-to-end heuristic design performance along-
+side the corresponding evaluation cost (measured by the total
+number of instance evaluations).
+Two key empirical insights emerge from Table 2:
+• Impact of In-the-Loop PO: EoH-PO achieves a remark-
+able performance leap over vanilla EoH, yielding perfor-
+mance improvements of 11.61%, 8.25%, and 28.98% on
+CVRP, OBP, and LLC, respectively. This highlights the
+substantial performance boost enabled by in-the-loop PO,
+aligning with empirical findings reported for LLaMEA-
+HPO and HSEvo. However, this performance jump comes
+at a steep price, increasing evaluation costs by 55.09% for
+CVRP and 127.00% for LLC (No. 1 vs. No. 3). This sharp
+trade-off confirms that while in-the-loop PO is vital for
+unlocking peak performance in LHD, its severe compu-
+tational overhead urgently requires efficient mitigation.
+• Universal and Lossless Cost Mitigation via OISA:
+Across all evaluated frameworks, plugging in OISA con-
+sistently yields a 29.44% to 45.63% reduction in to-
+tal instance evaluations. Crucially, this efficiency gain
+is achieved without performance degradation; the end-
+to-end heuristic design performance of OISA-equipped
+variants remains statistically on par with (and slightly sur-
+passes) their full-evaluation counterparts. These findings
+demonstrate OISA’s robust, framework-agnostic capabil-
+ity to deliver orthogonal computational savings, render-
+ing in-the-loop PO both affordable and practical for LHD
+pipelines.
+Trustworthiness of OISA (RQ3)
+While the end-to-end results in Table 2 demonstrate that
+OISA does not compromise final heuristic performance, this
+subsection establishes the trustworthiness of OISA from a
+microscopic perspective. Specifically, we investigate whether
+the fitness evaluated over the coreset serves as a high-fidelity
+proxy for the true full instance set. Mirroring the evaluation
+protocol in RQ1, we employ the coreset to guide the parame-
+ter optimization for the 100 sampled heuristics per task, and
+compare the resulting rankings with those obtained under
+full-set evaluation.
+As shown in Table 3, optimizing parameters on the OISA-
+extracted coreset achieves remarkable rank consistency rel-
+ative to the full instance set. Across all three tasks, all eval-
+uation metrics show substantial improvements over default-
+parameter evaluations in Table 1. Most critically, elite selec-
+tion remains highly trustworthy under OISA: Top-10 inver-
+sions are kept to a minimal 10% to 20% across all bench-
+marks (1/10 on CVRP, 2/10 on OBP and LLC). These
+empirical findings confirm that OISA preserves evaluation
+fidelity where it matters most, ensuring that search signals
+during LHD and in-the-loop PO remain uncorrupted while
+drastically reducing evaluation costs.
+
+
+No.
+Method
+Performance
+Evaluation Cost
+CVRP (↓)
+OBP (↓)
+LLC (↑)
+CVRP
+OBP
+LLC
+Average
+1
+EoH
+0.2257
+0.0097
+198.74
+481k
+161k
+100k
+247k
+2
+EoH-OISA
+0.2182
+0.0097
+203.73
+249k
+104k
+61k
+138k (-44.13%)
+3
+EoH-PO
+0.1995
+0.0089
+256.33
+746k
+241k
+227k
+404k
+4
+EoH-PO-OISA
+0.1969
+0.0088
+255.91
+363k
+170k
+127k
+220k (-45.63%)
+5
+HSEvo
+0.2213
+0.0101
+203.66
+482k
+162k
+100k
+248k
+6
+HSEvo-OISA
+0.2120
+0.0101
+204.90
+338k
+120k
+68k
+175k (-29.44%)
+7
+LLaMEA-HPO
+0.2239
+0.0103
+166.62
+737k
+248k
+155k
+380k
+8
+LLaMEA-HPO-OISA
+0.2211
+0.0103
+188.34
+435k
+122k
+102k
+220k (-42.11%)
+Table 2: Performance and Evaluation Cost Comparison. Arrows (↓/ ↑) indicate whether lower or higher values are preferred.
+Metric / Statistic
+CVRP
+OBP
+LLC
+Spearman’s ρs
+0.960
+0.905
+0.885
+Kendall’s τ
+0.844
+0.776
+0.747
+Pairwise Inversion Rate
+7.8%
+10.3%
+11.2%
+Top-10 Inversion Count
+1/10
+2/10
+2/10
+Table 3: Rank fidelity statistics under full-set vs. OISA core-
+set evaluations across 100 heuristics per benchmark.
+Ablation Study (RQ4)
+We conduct an ablation study to verify the necessity of
+each constituent module within OISA. We anchor our con-
+trolled experiments on LLaMEA-HPO-OISA and evaluate
+the CVRP benchmark. To provide a holistic view, we evalu-
+ate both (1) end-to-end heuristic design performance and (2)
+the rank fidelity when using the variant-extracted coreset to
+guide parameter optimization across 100 sampled heuristics
+(mirroring the protocol in RQ1 and RQ3). The ablation re-
+sults are summarized in Table 4. Specifically, we compare
+the complete OISA against three degraded variants:
+• w/o Clustering: Replaces cluster-aware selection with
+global selection across the instance set.
+• w/o Anchor Selection: Bypasses anchor-based dimen-
+sion reduction and relies directly on high-dimensional
+raw behavioral response vectors for coreset selection.
+• w/o Recalibration: Retains the initial coreset statically
+throughout the entire search process without online re-
+calibration.
+No.
+Variant
+Performance
+Spearman’s ρs
+1
+Full OISA
+0.2211
+0.960
+2
+w/o Clustering
+0.2386 (+7.92%)
+0.894
+3
+w/o Anchor
+0.2384 (+7.81%)
+0.911
+4
+w/o Recalibration
+0.2418 (+9.34%)
+0.855
+Table 4: Ablation results on CVRP.
+Effectiveness
+of
+Structural
+Clustering:
+Replacing
+cluster-aware selection with unpartitioned global selection
+(No. 2) leads to a clear degradation in both final performance
+and rank correlation. This confirms that behavior-based clus-
+tering is essential for capturing the underlying instance distri-
+bution to extract a representative coreset, particularly when
+instances are heterogeneous.
+Necessity of Dimension Reduction via Anchor Selec-
+tion: Disabling anchor selection (No. 3) forces clustering
+and selection to operate directly on high-dimensional raw
+behavioral response vectors. Under this setup, cluster-aware
+selection suffers from two major drawbacks: first, redun-
+dant behaviors across similar candidate heuristics distort in-
+stance representations; second, the curse of dimensionality
+severely hinders similarity analysis, ultimately compromis-
+ing the evaluation fidelity of the extracted coreset.
+Significance of Online Recalibration: Disabling dy-
+namic recalibration (No. 4) causes the most severe degra-
+dation in both end-to-end heuristic design performance and
+rank evaluation fidelity. A static initial coreset fails to adapt as
+candidate heuristics mature and evolve throughout the LHD
+process, allowing evaluation bias to accumulate over gener-
+ations. This distribution drift ultimately corrupts feedback
+signals, misguiding both LLM-driven heuristic generation
+and parameter optimization.
+In summary, these empirical results confirm that all con-
+stituent modules of OISA are structural necessities, func-
+tioning synergistically to maintain evaluation fidelity while
+reducing computational cost.
+Conclusion
+In this paper, we highlight the rank inversion problem that
+arises when evaluating candidate heuristics with default pa-
+rameters in LLM-driven heuristic design (LHD), and advo-
+cate for in-the-loop parameter optimization (PO) to enhance
+the fidelity of evaluations of algorithmic structures. Cru-
+cially, we present Online Instance Space Analysis (OISA),
+a framework-agnostic and feature-free method that dynam-
+ically selects a representative coreset to mitigate the heavy
+computational burden of in-the-loop PO. Comprehensive ex-
+periments across three representative LHD frameworks and
+three benchmarks demonstrate that OISA preserves top-tier
+heuristic design performance while reducing overall compu-
+tational cost by up to 45.6%.
+
+
+Acknowledgments
+The work described in this article was supported by the Re-
+search Grants Council of the Hong Kong Special Adminis-
+trative Region, China (GRF Project No. CityU11217325)
+References
+Aha, D. W.; Kibler, D.; and Albert, M. K. 1991. Instance-
+based learning algorithms. Machine learning, 6(1): 37–66.
+Angiulli, F. 2005. Fast condensed nearest neighbor rule. In
+Proceedings of the 22nd international conference on Ma-
+chine learning, 25–32.
+Bachem, O.; Lucic, M.; and Krause, A. 2017.
+Practical
+coreset constructions for machine learning. arXiv preprint
+arXiv:1703.06476.
+Bergstra, J.; and Bengio, Y. 2012. Random search for hyper-
+parameter optimization. Journal of machine learning re-
+search, 13(2).
+Chen, C.; Zhong, M.; Fan, Y.; Shi, J.; and Sun, J. 2026. TIDE:
+Tuning-Integrated Dynamic Evolution for LLM-Based Au-
+tomated Heuristic Design. arXiv preprint arXiv:2601.21239.
+Dat, P. V. T.; Doan, L.; and Binh, H. T. T. 2025. Hsevo:
+Elevating automatic heuristic design with diversity-driven
+harmony search and genetic algorithm using llms. In Pro-
+ceedings of the AAAI Conference on Artificial Intelligence,
+volume 39, 26931–26938.
+Dong, X.; and Yang, Y. 2020. Nas-bench-201: Extending
+the scope of reproducible neural architecture search. arXiv
+preprint arXiv:2001.00326.
+Feurer, M.; and Hutter, F. 2019. Hyperparameter optimiza-
+tion.
+In Automated machine learning: Methods, systems,
+challenges, 3–33. Springer.
+Gadgil, S.; Xin, Y.; and Xu, C. 2020. Solving the lunar lander
+problem under uncertainty using reinforcement learning. In
+2020 SoutheastCon, volume 2, 1–8. IEEE.
+Garcia, S.; Derrac, J.; Cano, J.; and Herrera, F. 2012. Proto-
+type selection for nearest neighbor classification: Taxonomy
+and empirical study. IEEE transactions on pattern analysis
+and machine intelligence, 34(3): 417–435.
+Hansen, N. 2016. The CMA evolution strategy: A tutorial.
+arXiv preprint arXiv:1604.00772.
+Helsgaun, K. 2017.
+An extension of the Lin-Kernighan-
+Helsgaun TSP solver for constrained traveling salesman and
+vehicle routing problems. Roskilde: Roskilde University, 12:
+966–980.
+Hu, Q.; Tong, X.; Yuan, M.; Liu, F.; Lu, Z.; and Zhang, Q.
+2025. Multimodal LLM-assisted Evolutionary Search for
+Programmatic Control Policies. arXiv:2508.05433.
+Hu, Q.; and Zhang, Q. 2025. Partition to Evolve: Niching-
+enhanced Evolution with LLMs for Automated Algorithm
+Discovery. In The Thirty-ninth Annual Conference on Neural
+Information Processing Systems.
+Hu, Q.; Zhang, Q.; Liu, F.; Tong, X.; Mao, K.; and Yuan,
+M. 2026. Beyond average performance: Dynamic instance
+clustering and specialized algorithm design in llm-assisted
+evolutionary search. arXiv preprint arXiv:2608.03129.
+Killamsetty, K.; Durga, S.; Ramakrishnan, G.; De, A.; and
+Iyer, R. 2021. Grad-match: Gradient matching based data
+subset selection for efficient deep model training.
+In In-
+ternational Conference on Machine Learning, 5464–5474.
+PMLR.
+Liu, F.; Liu, Y.; Zhang, Q.; Tong, X.; and Yuan, M. 2025.
+EoH-S: Evolution of Heuristic Set using LLMs for Auto-
+mated Heuristic Design. arXiv:2508.03082.
+Liu, F.; Tong, X.; Yuan, M.; Lin, X.; Luo, F.; Wang, Z.; Lu,
+Z.; and Zhang, Q. 2024. Evolution of heuristics: Towards
+efficient automatic algorithm design using large language
+model. In Proceedings of the International Conference on
+Machine Learning, 32201–32223.
+Ma, Z.; Guo, H.; Gong, Y.-J.; Zhang, J.; and Tan, K. C. 2026.
+Toward Automated Algorithm Design: A Survey and Practi-
+cal Guide to Meta-Black-Box-Optimization. IEEE Transac-
+tions on Evolutionary Computation, 30(2): 667–687.
+Marquardt, D. W. 1970.
+Generalized inverses, ridge re-
+gression, biased linear estimation, and nonlinear estimation.
+Technometrics, 12(3): 591–612.
+Martello, S.; and Toth, P. 1990. Lower bounds and reduction
+procedures for the bin packing problem. Discrete Applied
+Mathematics, 28(1): 59–70.
+Mirzasoleiman, B.; Bilmes, J.; and Leskovec, J. 2020. Core-
+sets for data-efficient training of machine learning models. In
+International Conference on Machine Learning, 6950–6960.
+PMLR.
+Nemhauser, G. L.; Wolsey, L. A.; and Fisher, M. L. 1978. An
+analysis of approximations for maximizing submodular set
+functions—I. Mathematical programming, 14(1): 265–294.
+O’brien, R. M. 2007. A caution regarding rules of thumb
+for variance inflation factors.
+Quality & quantity, 41(5):
+673–690.
+Qiu, J.; Hu, Q.; Cheng, J.; Tong, X.; Lin, L.; and Zhang,
+Q. 2026. AlgoEvo: Self-Evolving Agentic Search for Auto-
+mated Algorithm Discovery. arXiv:2609.15820.
+Romera-Paredes, B.; Barekatain, M.; Novikov, A.; Balog,
+M.; Kumar, M. P.; Dupont, E.; Ruiz, F. J.; Ellenberg, J. S.;
+Wang, P.; Fawzi, O.; et al. 2024. Mathematical discoveries
+from program search with large language models. Nature,
+625(7995): 468–475.
+Santos, J. M.; and Embrechts, M. 2009. On the use of the
+adjusted rand index as a metric for evaluating supervised
+classification. In International conference on artificial neural
+networks, 175–184. Springer.
+Shojaee, P.; Meidani, K.; Gupta, S.; Farimani, A. B.; and
+Reddy, C. K. 2025. LLM-SR: Scientific Equation Discov-
+ery via Programming with Large Language Models. In The
+Thirteenth International Conference on Learning Represen-
+tations.
+Tibshirani, R.; Walther, G.; and Hastie, T. 2001. Estimating
+the number of clusters in a data set via the gap statistic.
+Journal of the royal statistical society: series b (statistical
+methodology), 63(2): 411–423.
+van Stein, N.; and Bäck, T. 2024. Llamea: A large language
+model evolutionary algorithm for automatically generating
+
+
+metaheuristics. IEEE Transactions on Evolutionary Compu-
+tation.
+Van Stein, N.; Vermetten, D.; and Bäck, T. 2024. In-the-
+loop hyper-parameter optimization for llm-based automated
+design of heuristics.
+ACM Transactions on Evolutionary
+Learning.
+Wang, B.; Li, K.; Chen, Z.; Huang, Y.; Wang, R.; Zhang, Z.;
+Zhang, Y.; and Cheng, J. 2026. When Good Equations Get
+Bad Scores: Improving Symbolic Regression Through Better
+Parameter Optimization. arXiv preprint arXiv:2605.23272.
+Wilson, D. L. 1972. Asymptotic Properties of Nearest Neigh-
+bor Rules Using Edited Data. IEEE Transactions on Systems,
+Man, and Cybernetics, SMC-2(3): 408–421.
+Wilson, D. R.; and Martinez, T. R. 2000. Reduction tech-
+niques for instance-based learning algorithms.
+Machine
+learning, 38(3): 257–286.
+Yao, S.; Liu, F.; Lin, X.; Lu, Z.; Wang, Z.; and Zhang, Q.
+2025. Multi-objective evolution of heuristic using large lan-
+guage model. In Proceedings of the AAAI Conference on
+Artificial Intelligence, volume 39, 27144–27152.
+Ye, H.; Wang, J.; Cao, Z.; Berto, F.; Hua, C.; Kim, H.; Park,
+J.; and Song, G. 2024. ReEvo: Large language models as
+hyper-heuristics with reflective evolution. Advances in Neu-
+ral Information Processing Systems, 37: 43571–43608.
+Zhang, R.; Liu, F.; Lin, X.; Wang, Z.; Lu, Z.; and Zhang, Q.
+2024. Understanding the importance of evolutionary search
+in automated heuristic design with large language models. In
+International Conference on Parallel Problem Solving from
+Nature, 185–202. Springer.
+Zheng, Z.; Xie, Z.; Wang, Z.; and Hooi, B. 2025. Monte Carlo
+tree search for comprehensive exploration in LLM-based au-
+tomatic heuristic design. In Proceedings of the International
+Conference on Machine Learning.
+
+
+A
+Limitations, discussion, and future work
+A.1
+Limitations of response-based representation.
+OISA represents instances through their behavioral responses to candidate algorithms, providing a domain-agnostic mechanism
+for uncovering latent instance structures and enabling instance selection. However, this design implicitly relies on the quality of
+the response metric. In particular, the response of an algorithm on the same instance across multiple runs should be both stable
+and accurate. Otherwise, noisy or inconsistent responses may propagate through the OISA pipeline, distort the inferred instance
+structure, and ultimately degrade the effectiveness of downstream clustering, selection, and structure-aware search.
+A representative counterexample is the use of algorithm runtime as a response metric. In practice, runtime is often highly
+sensitive to external factors such as hardware parallelism, system load, and resource contention. As a result, the same algorithm
+evaluated on the same instance may exhibit substantial variability across runs, leading to unreliable behavioral signals.
+Therefore, when applying OISA, it is important to select response metrics that exhibit strong consistency and robustness to
+environmental variations. Suitable choices include solution quality, optimality gap, normalized objective values, and constraint
+violation measures. Such metrics are widely available in combinatorial optimization, planning, and scheduling domains,
+suggesting that the applicability of OISA remains broad despite this requirement.
+A.2
+Discussion: why not surrogate models?
+Surrogate-assisted evolutionary computation is a standard approach for reducing evaluation cost in continuous optimization.
+However, its application to automated algorithm design in LES settings faces fundamental challenges.
+First, LES operates in a highly discrete and non-smooth search space of programmatic code. Unlike continuous variables,
+program representations are extremely brittle: even a minor syntactic modification (e.g., changing a comparison operator)
+can lead to drastic semantic changes, including incorrect outputs or non-terminating execution. This violates the smoothness
+assumptions typically required by surrogate models and makes accurate fitness approximation difficult.
+Second, representing LLM-generated programs as inputs to surrogate models (e.g., via abstract syntax trees or learned
+embeddings) introduces significant representation gaps and often fails to capture dynamic execution behaviors that are critical
+to performance.
+Third, evolutionary processes are known to exploit imperfections in surrogate models, leading to surrogate deception, where
+candidate solutions achieve high predicted fitness but perform poorly under true evaluation. This issue is particularly severe in
+program synthesis, where adversarial code patterns can easily emerge.
+In contrast, OISA-LES preserves the use of ground-truth execution while reducing evaluation cost through instance selection.
+By evaluating candidate algorithms on a dynamically maintained, representative subset of real instances, the framework avoids
+the need for surrogate approximation altogether, thereby eliminating representation mismatch and mitigating surrogate deception.
+At the same time, it retains the ability to detect invalid or unstable algorithm behaviors during actual execution.
+A.3
+Future work: extending OISA beyond evaluation saving.
+In this work, OISA is deployed primarily as an evaluation-saving plugin, and the behavioral instance structure it uncovers
+is consumed internally to construct a representative coreset. We argue, however, that this behavioral structure is a valuable
+byproduct in its own right, and that its utility extends well beyond cost reduction.
+A first promising direction is to leverage the behavior-based instance clusters to decompose otherwise heterogeneous and
+poorly understood design objectives. In many domains, the target instance set implicitly mixes several latent regimes on which
+qualitatively different heuristics excel, so a single structure optimized against the aggregate objective is inevitably a compromise.
+Because OISA already partitions instances into behaviorally coherent clusters without hand-crafted features, these clusters
+offer a natural, data-driven scaffold for reformulating a monolithic objective as a set of regime-specific sub-objectives. This
+reframing paves the way for domain-specialized heuristic design, in which the LHD loop discovers a portfolio of complementary
+structures—one tailored to each behavioral regime—together with a lightweight selector that routes an unseen instance to its
+most suitable heuristic.
+A second direction is to feed the instance-space characterization back into the search process itself, rather than using it solely
+for evaluation. The behavioral embedding exposes which instances are currently discriminative among candidate structures
+and which have become saturated; such signals could drive a curriculum that progressively emphasizes the most informative
+instances, or a co-evolution scheme in which the evaluation set and the heuristic population adapt jointly. Realizing these
+directions would elevate OISA from a passive efficiency mechanism into an active driver of structural discovery, and we regard
+this as a compelling avenue for future study.
+B
+Extended experimental results
+B.1
+Detailed experimental setup
+This subsection reports the detailed experimental configuration and hyperparameter settings used in all experiments. All methods
+were implemented in Python and executed on a single CPU (Intel i7-13700) with 64 GB of RAM. Table 5 summarizes the
+
+
+Parameter Description
+Value
+Pool size
+10
+LLM version used in the evolutionary operators
+GPT-4o-mini
+LLM sampling temperature
+1
+Maximum LLM queries
+2,000
+Recalibration interval
+Every 200 LLM queries
+Table 5: Shared hyperparameter settings for all LES methods.
+Parameter / Component
+Value / Choice
+Engine Configuration
+Recalibration interval
+100 samples
+Warmup samples (before activation)
+200 samples
+Coreset ratio ρ
+0.3 (30%)
+Coreset selection strategy
+Centroid-nearest
+ARI stability threshold
+0.9
+ARI drop threshold (recalibration trigger)
+0.8
+ARI stable patience
+1
+Anchor Selection (Greedy Volume Maximization)
+Correlation metric
+Spearman
+Volume threshold ϵ (VIF = 5.0)
+0.2
+Clustering
+Clustering algorithm
+Agglomerative
+Distance metric
+Cosine
+Linkage criterion
+Average
+K selection method
+Gap statistic (1-SE rule)
+Table 6: OISA hyperparameter configuration and component choices used across all OISA-augmented methods.
+Method
+Parameter
+Value
+HsEvo
+Mutation rate
+0.5
+Harmony memory size
+5
+HMCR (memory consideration rate)
+0.7
+PAR (pitch adjustment rate)
+0.5
+Bandwidth
+0.2
+Max iterations (per parameter tuning)
+5
+LLaMEA-HPO
+LLM sample budget (per generation)
+100
+HPO trials (per heuristic)
+30
+Elitism
+Enabled
+Table 7: Method-specific hyperparameter settings.
+shared hyperparameters setting for all baseline methods. Unless otherwise specified, identical settings were used across methods
+to control for confounding factors and ensure a fair comparison.
+Table 6 presents the complete OISA hyperparameter configuration and component choices used across all OISA-augmented
+experimental arms (EoH-OISA, HsEvo-OISA, etc.). Table 7 summarizes the method-specific hyperparameters for each baseline
+evolutionary approach, following the default recommended parameter configurations from the literature.
+Importantly, all three tasks (CVRP, OBP, and LLC) used identical parameter configurations for both OISA components
+(Table 6) and method-specific settings (Table 7), yet achieved consistently excellent results across all domains. This demonstrates
+that the performance improvements are systematic and arise from the core algorithmic contributions rather than task-
+specific hyperparameter tuning. The robustness of these configurations across diverse problem characteristics highlights the
+generalizability and practical applicability of our approach.
+Due to the high cost of API calls in LLM-assisted evolutionary search, we follow prior work (Liu et al. 2025; Yao et al. 2025)
+and report results from three independent runs to ensure robustness and reliability. To rigorously validate our findings despite
+
+
+the limited number of macro-runs, we provide detailed stability and statistical significance analyses in the following subsection.
+B.2
+Empirical stability and instance-level statistical significance
+To evaluate the stability and reproducibility of the reported results, we analyze performance variability across independent
+runs and conduct instance-level statistical tests. Table 8 reports the mean performance together with 95% confidence intervals,
+computed as Mean ± 1.96 · SEM, where SEM denotes the standard error of the mean.
+Method
+CVRP
+OBP
+LLC
+EoH (native)
+0.2257 ± 0.0030
+0.0096 ± 0.0004
+198.74 ± 9.54
+EoH-OISA
+0.2182 ± 0.0116
+0.0097 ± 0.0002
+203.73 ± 3.99
+EoH-PO
+0.1995 ± 0.0107
+0.0089 ± 0.0015
+256.33 ± 33.91
+EoH-PO-OISA
+0.1969 ± 0.0220
+0.0088 ± 0.0005
+255.91 ± 9.76
+HsEvo (native)
+0.2213 ± 0.0198
+0.0101 ± 0.0001
+203.66 ± 21.13
+HsEvo-OISA
+0.2120 ± 0.0125
+0.0101 ± 0.0002
+204.90 ± 7.22
+LLaMEA-HPO (native)
+0.2239 ± 0.0054
+0.0103 ± 0.0002
+166.62 ± 53.50
+LLaMEA-HPO-OISA
+0.2211 ± 0.0064
+0.0102 ± 0.0002
+188.34 ± 42.82
+Table 8: Training performance with 95% confidence intervals across independent runs. Lower values indicate better performance
+for CVRP and OBP, while higher values are better for LLC.
+Across all three tasks, the methods exhibit relatively low variability across independent runs, indicating stable optimiza-
+tion behavior despite the inherent stochasticity of LLM generative processes. This suggests that the observed performance
+characteristics are systematic rather than driven by isolated favorable runs.
+To obtain a more fine-grained and statistically powerful comparison, we conduct instance-level paired Wilcoxon signed-rank
+tests comparing methods against their OISA-augmented counterparts. Specifically, we construct paired samples by averaging
+the performance of each instance across independent runs. The non-parametric Wilcoxon test is then applied to these paired
+instance-level mean scores to evaluate whether the median difference is statistically significant. This approach leverages the
+large number of instances (240 for CVRP, 80 for OBP, 50 for LLC) to provide strong statistical power at the instance level.
+Comparison
+CVRP
+OBP
+LLC
+EoH (native) vs EoH-OISA
+5.60 × 10−5 (***)
+0.785 (n.s.)
+0.836 (n.s.)
+EoH-PO vs EoH-PO-OISA
+0.033 (*)
+0.996 (n.s.)
+0.889 (n.s.)
+LLaMEA-HPO (native) vs LLaMEA-HPO-OISA
+0.021 (*)
+0.975 (n.s.)
+0.169 (n.s.)
+Table 9: Instance-level paired Wilcoxon signed-rank test comparing methods with their OISA-augmented versions. Significance
+levels: * p < 0.05, ** p < 0.01, *** p < 0.001, n.s. = not significant (p ≥0.05).
+The results in Table 9 reveal task-dependent significance patterns. On CVRP, OISA produces statistically significant im-
+provements in the instance-level ranking for EoH-based methods (p < 0.001 for EoH native, p < 0.05 for EoH-PO) and
+LLaMEA-HPO (p < 0.05), indicating that the coreset-based acceleration preserves or even enhances search effectiveness on
+this heterogeneous routing task. On OBP and LLC, the differences are not statistically significant across all comparisons, which
+is highly favorable in our context: it explicitly establishes that OISA successfully preserves the search quality of the base method
+while delivering substantial evaluation savings (as reported in the main text). The lack of significant degradation, coupled with
+the dramatic reduction in instance evaluations, robustly validates our core claim that OISA effectively eliminates redundant
+evaluations without compromising the reliability or effectiveness of the evolutionary search process.
+Overall, these results provide empirical evidence that the advantages reported in the main paper are statistically meaningful
+and reproducible under independent runs, despite the inherent stochasticity of LLM-assisted evolutionary search.
+B.3
+Computational cost-benefit of OISA (wall-clock time analysis)
+Beyond its effectiveness, OISA is explicitly designed to be computationally lightweight. Its overhead arises primarily from basic
+matrix computations and array operations on the behavioral response matrix, resulting in marginal cost relative to the dominant
+bottlenecks of LHD: LLM-driven code generation and algorithm evaluation on instances. To quantify this computational cost-
+benefit, we profile the wall-clock time consumed by different components of the OISA-augmented framework. Table 10 provides
+a detailed breakdown of execution time on the CVRP task, averaged across multiple independent runs.
+As shown in Table 10, the operations for updating anchor algorithms, recalibrating instance clusters, and greedily selecting
+core instances are computationally inexpensive. The total OISA overhead accounts for less than 0.3% of the overall execution
+
+
+Component
+EoH-OISA
+EoH-PO-OISA
+LLaMEA-HPO-OISA
+Time
+%
+Time
+%
+Time
+%
+Evaluation & Generation
+Algorithm evaluation
+11669.7s
+93.7%
+12741.2s
+86.2%
+6791.7s
+87.5%
+Supplementary evaluation
+766.6s
+6.2%
+2025.7s
+13.7%
+945.4s
+12.2%
+OISA Overhead (Total)
+Total
+14.8s
+0.12%
+13.5s
+0.09%
+20.7s
+0.27%
+– Anchor selection
+6.16s
+0.05%
+5.15s
+0.03%
+11.08s
+0.14%
+– Feature extraction
+0.79s
+0.01%
+0.67s
+0.00%
+1.46s
+0.02%
+– Clustering
+5.22s
+0.04%
+4.40s
+0.03%
+5.23s
+0.07%
+– Coreset selection
+2.68s
+0.02%
+3.32s
+0.02%
+2.95s
+0.04%
+Total execution time
+12451.1s
+14780.5s
+7757.8s
+Evaluation Savings
+Coreset saving
+46.1%
+60.0%
+38.1%
+Net saving
+37.4%
+48.4%
+30.5%
+Table 10: Wall-clock time breakdown of OISA-augmented methods on CVRP (average across runs). OISA overhead is negligible
+compared to the massive reduction in evaluation time achieved through coreset-based acceleration.
+time across all methods—negligible compared to the dominant cost of algorithm evaluation. Crucially, the computational
+overhead of OISA does not scale with the intrinsic evaluation cost of the target design task. Its algorithmic complexity is tied
+exclusively to the dimensions of the anchor-induced behavioral matrix (typically M × |Z| where M ≈240 and |Z| ≈10).
+Consequently, as the target task becomes more computationally demanding to evaluate (e.g., requiring complex environmental
+simulations or large-scale routing optimization), the relative overhead of OISA shrinks even further.
+The supplementary evaluation cost (ranging from 6.2% to 13.7% across methods) arises from re-evaluating a subset to
+maintain the integrity of the behavioral matrix for the next recalibration. It is important to clarify that this portion of evaluation
+is not additional overhead introduced by OISA—these evaluations would naturally occur during the normal LHD process
+regardless. OISA’s contribution lies in eliminating a much larger portion of unnecessary evaluations through coreset selection.
+As a result, this overhead is far outweighed by the evaluation savings: OISA achieves 30.5% to 48.4% net instance evaluation
+savings across the three methods, translating to thousands of seconds saved in routing simulation time.
+Furthermore, owing to its domain-agnostic (feature-free) nature combined with its extreme computational efficiency, OISA
+operates as a highly practical fail-safe mechanism suitable for diverse problem settings. In a worst-case scenario where a
+dataset lacks structural redundancy and no redundant instances can be filtered, integrating OISA introduces merely a negligible
+computational penalty (less than 0.2% overhead). Conversely, even in such non-redundant cases, the latent structural insights
+it dynamically uncovers remain highly valuable for guiding specialized algorithm design. Thus, integrating OISA consistently
+benefits the overall algorithm design process—either through direct evaluation acceleration or structural knowledge discovery—
+while imposing minimal computational burden.
+B.4
+Necessity of Cluster-aware Selection
+This subsection empirically validates two core claims: (1) cluster-aware selection is the essential mechanism for constructing a
+representative coreset, and (2) the choice of specific clustering algorithms and within-cluster sampling methods is secondary.
+To this end, we conduct a comparative experiment mirroring the evaluation protocol established in RQ3.
+Specifically, we compare Global (structure-blind) versus Cluster-aware coreset selection on an independent CVRP dataset.
+The Global family applies three selection strategies (random, centroid, and uniform) directly across the full instance pool.
+In contrast, the Cluster-aware family applies the same strategies within individual clusters and unions the selected subsets.
+We instantiate Cluster-aware selection with two clustering algorithms: Agglomerative (cosine metric + Gap statistic) and
+ElbowKMeans (Euclidean metric + elbow method). All variants extract a 10% coreset (24 out of 240 instances).
+As shown in Table 11, Cluster-aware selection consistently outperforms Global selection across all evaluation metrics. The
+best Global variant (uniform) achieves Spearman’s ρs = 0.8263 with a 16.9% pairwise inversion rate. In comparison, the
+top-performing Cluster-aware methods (Agglomerative/uniform: ρs = 0.9000, 13.7%; Agglomerative/centroid: ρs = 0.8952,
+13.5%) deliver a 9% relative boost in rank correlation and 19% fewer pairwise inversions. Crucially, both Agglomerative and
+ElbowKMeans algorithms yield comparable performance within the Cluster-aware family (all centroid/uniform combinations
+achieve ρs > 0.850), confirming that the choice of clustering algorithm is secondary—any reasonable clustering partition
+suffices as long as stratified allocation is enforced.
+This advantage is most pronounced for centroid and uniform sampling strategies. While Global/centroid and Global/uniform
+select geometrically representative instances, they remain blind to the underlying distribution of behavioral regimes. Conse-
+quently, when minority regimes occupy compact regions of the feature space, they are systematically undersampled, causing
+
+
+Family
+Selection
+Spearman’s ρs (↑)
+Kendall’s τ (↑)
+Pairwise Inversion Rate (%, ↓)
+Global
+random
+0.7611
+0.5920
+20.4
+centroid
+0.7947
+0.6153
+19.2
+uniform
+0.8263
+0.6617
+16.9
+Cluster-aware (Agglo)
+random
+0.7468
+0.5787
+21.1
+centroid
+0.8952
+0.7289
+13.5
+uniform
+0.9000
+0.7264
+13.7
+Cluster-aware (KMeans)
+random
+0.7639
+0.5927
+20.4
+centroid
+0.8714
+0.7035
+14.8
+uniform
+0.8517
+0.6762
+16.2
+Table 11: Coreset selection fidelity: Global vs. Cluster-aware strategies at 10% retention (CVRP, 24/240 instances).
+regime starvation—the collapse of ranking signals among underrepresented groups. Cluster-aware allocation mitigates this by
+enforcing a proportional budget per cluster, thereby guaranteeing minority regime representation. In contrast, random selection
+exhibits smaller differences between Global and Cluster-aware setups (ρs ≈0.75 for both), as unguided sampling fails to reliably
+capture minority regimes under a tight 10% retention budget regardless of stratification.
+In summary, these empirical findings confirm that cluster-aware selection is the essential mechanism for constructing a
+representative coreset that maintains trustworthy proxy rankings, whereas the specific choices of clustering algorithms and
+within-cluster sampling procedures remain flexible, modular design options.
+C
+Anchor Selection via Greedy Volume Maximization
+As LHD progresses, the archive of generated heuristics grows continuously, and the number of candidate columns n in the
+behavioral response matrix R ∈RM×n increases accordingly. Directly using all n heuristics as dimensions for downstream
+instance clustering introduces two fundamental challenges:
+• First, the escalating dimensionality incurs mounting computational cost and may degrade the reliability of instance similarity
+estimation in high-dimensional spaces (the curse of dimensionality).
+• Second, because LLMs frequently produce structurally similar or syntactically varied but behaviorally redundant heuristics,
+the columns of R often contain substantial redundancy. Treating every generated heuristic as an equally informative dimension
+risks distorting the behavioral representation and undermining the fidelity of instance structure discovery.
+Therefore, we seek to compress the behavioral response vectors while preserving their discriminative power. Specifically, we
+aim to identify a compact anchor set Z ⊂H of representative heuristics such that the anchor-induced embedding ¯R ∈RM×|Z|
+(where each row is an instance’s response to the anchors alone) retains the essential behavioral structure of the full matrix R,
+but with dramatically reduced dimensionality (|Z| ≪n). The downstream clustering and coreset selection then operate on this
+compact embedding rather than the full high-dimensional space.
+C.1
+The Volume Maximization Principle
+Our anchor selection strategy rests on a geometric principle: we select a subset of heuristics whose behavioral profiles are
+maximally diverse in the sense that they span the largest possible volume in the space of behavioral responses. Intuitively,
+if two heuristics exhibit nearly identical performance rankings across all instances (high correlation), one is redundant for
+characterizing instance structure; conversely, heuristics with uncorrelated or weakly correlated profiles provide complementary
+views of the instance space and should both be retained as anchors.
+Lift the redundancy analysis into the Spearman rank correlation space
+Working directly with the raw performance matrix
+R is problematic for two reasons:
+• First, instances of varying intrinsic difficulty yield scores on vastly different scales: a hard instance may produce uniformly
+low scores (near zero or negative infinity for failed heuristics), while an easy instance yields consistently high scores.
+Measuring redundancy via Euclidean distance or covariance in this raw space conflates scale differences with true behavioral
+differences, obscuring the latent structure.
+• Second, raw scores are brittle under monotone transformations of the objective (e.g., log-scaling or rank-based normalization),
+which are common in optimization benchmarks.
+To address these issues, we lift the redundancy analysis into the Spearman rank correlation space. For any pair of heuristics
+hi, hj, their Spearman correlation Sij measures the similarity of their relative rankings across instances, discarding absolute score
+magnitudes. This makes the redundancy measure invariant to monotone rescalings and robust to outliers, failed evaluations
+
+
+(−∞), and heterogeneous instance difficulties. Columns with zero variance (e.g., heuristics that fail on every instance) are
+automatically isolated with zero off-diagonal correlation and excluded from the anchor set. The Spearman correlation matrix
+S ∈Rn×n thus provides a geometry-agnostic, scale-free lens through which to assess behavioral diversity.
+Volume as a diversity measure.
+Given the correlation matrix S, we quantify the diversity of an anchor set Z by the determinant
+of its induced submatrix SZ:
+Diversity(Z) = det(SZ).
+(12)
+Geometrically, det(SZ) measures the |Z|-dimensional volume of the parallelepiped spanned by the anchor profiles in correlation
+space. When det(SZ) = 0, the anchors are linearly dependent (redundant); when it is maximal, they are maximally orthogonal
+(independent). Because determinants can become vanishingly small as |Z| grows, we equivalently maximize the log-determinant,
+J(Z) = log det(SZ),
+(13)
+which is numerically stable and admits a clean submodular structure: J is a monotone submodular function over the ground set
+H, meaning that the marginal gain of adding a new anchor diminishes as the set grows. This submodularity justifies a greedy
+selection strategy: at each step, we add the heuristic that maximizes the marginal increase in J, and the greedy solution provably
+achieves a (1 −1/e)-approximation to the optimal fixed-size subset (Nemhauser, Wolsey, and Fisher 1978).
+Our formulation thus casts anchor selection as a maximum-volume subset selection problem in Spearman correlation space,
+solved via greedy maximization of log det(SZ).
+C.2
+Greedy Selection with Incremental Cholesky Updates
+A naive implementation of the greedy algorithm would recompute log det(SZ∪{h}) from scratch for every candidate h at every
+iteration, requiring a full matrix factorization per candidate at cost O(|Z|3). For n candidates and |Z| iterations, this yields a
+prohibitive O(n|Z|4) total cost. We avoid this bottleneck by exploiting the incremental Cholesky decomposition, which allows
+us to update the log-determinant in O(|Z|2) per candidate.
+Incremental residual variance.
+At each iteration, we maintain the Cholesky factorization SZ = LL⊤of the current anchor
+submatrix, where L is a lower-triangular matrix of size |Z| × |Z|. When considering appending a candidate h, the augmented
+submatrix is
+SZ∪{h} =
+ SZ
+sZ,h
+s⊤
+h,Z
+Sh,h
+
+,
+(14)
+where sZ,h is the correlation vector between h and the current anchors, and Sh,h = 1 (since S is a correlation matrix). The
+marginal gain in log-determinant is governed entirely by the residual variance (Schur complement)
+dh = Sh,h −w⊤w,
+(15)
+where w is obtained by solving
+Lw = sZ,h
+(16)
+via forward substitution (cost O(|Z|2)). The log-determinant then updates as
+log det(SZ∪{h}) = log det(SZ) + log dh.
+(17)
+Thus, the marginal gain is simply log dh. Since S is a correlation matrix with unit diagonal, dh ∈[0, 1] measures the fraction
+of h’s variance that is orthogonal to the span of Z: dh →1 indicates a fully independent profile (high information gain), while
+dh →0 indicates near-complete redundancy. Selecting the candidate with maximum dh is equivalent to maximizing log dh and
+thus to the greedy step for the volume objective.
+Once h∗is selected, the Cholesky factor is extended in place by appending a new row:
+Lnew =
+ L
+0
+w⊤
+√dh∗
+
+,
+(18)
+avoiding any re-factorization of the existing block. This incremental update reduces the per-candidate cost from O(|Z|3) to
+O(|Z|2), and the total cost of anchor selection from O(n|Z|4) to O(n|Z|3).
+Initialization: seed with maximum behavioral variance.
+The greedy process is initialized by selecting the heuristic with
+the highest behavioral variance across instances:
+h0 = arg max
+h∈H Vari(Ri,h),
+(19)
+where Vari(·) denotes variance over the instance index i. High behavioral variance indicates that a heuristic strongly discriminates
+among instances—precisely the property we wish to preserve in the anchor-induced embedding. Starting with such a heuristic
+ensures that the first axis of ¯R captures the most prominent direction of behavioral variation, providing a stable foundation for
+subsequent greedy augmentation. The initial Cholesky factor is simply L = [
+p
+Sh0,h0] = [1].
+
+
+Algorithm 1: Incremental Cholesky Anchor Selection
+Require: Correlation matrix S ∈Rn×n; threshold ϵ
+Ensure: Anchor set Z
+1: h0 ←arg maxh Vari(Ri,h)
+// seed with the highest behavioral-variance heuristic
+2: Z ←{h0};
+L ←[
+p
+Sh0,h0]
+3: while H \ Z̸ = ∅do
+4:
+for all h ∈H \ Z do
+5:
+solve Lw = SZ,h
+(forward substitution)
+6:
+dh ←Sh,h −w⊤w
+7:
+end for
+8:
+h∗←arg maxh dh
+9:
+if dh∗< ϵ then
+10:
+break
+// no new independent direction remains
+11:
+end if
+12:
+L ←
+ L
+0
+w⊤
+√dh∗
+
+;
+Z ←Z ∪{h∗}
+13: end while
+14: return Z
+Self-sizing stopping rule.
+At each iteration, we select the candidate with the largest residual variance:
+h∗= arg max
+h∈H\Z dh.
+(20)
+The greedy expansion terminates when the best available residual falls below a threshold ϵ:
+dh∗< ϵ,
+(21)
+signaling that no remaining heuristic contributes a materially new direction. This yields a self-sizing anchor set: rather than
+fixing |Z| a priori, the size adapts to the intrinsic dimensionality of the observed behavioral space. Because dh is a conditional
+variance (the residual after projecting onto the current anchor span), it is monotonically non-increasing as Z grows: adding
+anchors can only reduce the unexplained variance of remaining candidates. Thus, once the maximum residual drops below ϵ, it
+remains below, and the stopping rule is well-defined without backtracking. Algorithm 1 formalizes the complete procedure.
+C.3
+Threshold Justification via the Variance Inflation Factor
+The threshold ϵ is the only free parameter of the anchor selection procedure, and we fix it from first principles rather than tuning
+it empirically. Since S is a correlation matrix with unit diagonal, the residual variance can be rewritten as
+dh = 1 −R2
+h|Z,
+(22)
+where R2
+h|Z is the coefficient of determination from regressing candidate h’s response profile onto the span of the selected
+anchors Z. This coefficient measures the fraction of h’s variance that is linearly explained by the anchors: R2 = 0 indicates
+complete independence, while R2 = 1 indicates perfect redundancy (collinearity).
+The reciprocal of the residual variance is exactly the variance inflation factor (VIF), a standard diagnostic for multicollinearity
+in regression analysis (Marquardt 1970; O’brien 2007):
+VIFh = 1
+dh
+=
+1
+1 −R2
+h|Z
+.
+(23)
+The VIF quantifies how much the variance of a regression coefficient is “inflated” due to correlation with other predictors. In
+our context, it measures how redundant a candidate heuristic is with respect to the anchor set. Our stopping rule dh∗< ϵ is
+therefore equivalent to
+VIFh∗> 1
+ϵ ,
+(24)
+i.e., “halt once every remaining candidate has VIF exceeding 1/ϵ against the anchor set.”
+This reformulation allows us to borrow well-established statistical thresholds from the regression diagnostics literature. The
+standard guidelines are:
+• VIF < 5 (R2 < 0.8): acceptable, low to moderate collinearity;
+• 5 ≤VIF < 10 (0.8 ≤R2 < 0.9): moderate collinearity, warrants attention;
+
+
+• VIF ≥10 (R2 ≥0.9): severe collinearity, problematic for inference.
+We adopt the lower threshold of the moderate-collinearity regime and set ϵ = 0.2, corresponding to VIF = 5 and R2 = 0.8.
+Under this threshold, a heuristic is admitted as an anchor only if the best remaining candidate is less than 80% linearly explained
+by the current anchor set—a statistically principled cutoff that balances compactness with discriminative power.
+Why ϵ = 0.2 is not aggressive.
+It is worth noting that the natural cutoff lies well below the midpoint dh = 0.5. Because the
+correlation between a candidate and the anchor span is R = √1 −dh (not 1 −dh), a residual of dh = 0.5 still corresponds to
+R ≈0.71, indicating substantial correlation. Redundancy only becomes “severe” (by the VIF criterion) once dh ≲0.19 (i.e.,
+R ≥0.9). This square-root relationship means that a seemingly small ϵ = 0.2 is in fact the statistically principled operating
+point, not an overly aggressive one. Setting ϵ much higher (e.g., ϵ = 0.5) would admit highly correlated heuristics and inflate
+the anchor set unnecessarily; setting it much lower (e.g., ϵ = 0.1, corresponding to VIF = 10) would only capture near-perfect
+redundancy, missing opportunities for meaningful dimensionality reduction.
+C.4
+Empirical Self-Sizing and Computational Complexity
+Empirical anchor count.
+To verify that the VIF-grounded threshold ϵ = 0.2 yields reasonable anchor set sizes in practice,
+we ran the uncapped greedy algorithm offline on the complete behavioral matrices from three independent EoH-PO runs on
+CVRP (M = 240 instances, n ≈80–100 candidate heuristics per run). Table 12 reports the resulting anchor counts for a range
+of ϵ values.
+ϵ
+VIF
+R
+Run 1
+Run 2
+Run 3
+0.30
+3.3
+0.84
+5
+5
+4
+0.25
+4.0
+0.87
+7
+5
+6
+0.20
+5.0
+0.89
+12
+8
+11
+0.18
+5.6
+0.91
+17
+11
+14
+0.15
+6.7
+0.92
+24
+20
+21
+0.12
+8.3
+0.94
+39
+34
+36
+0.10
+10.0
+0.95
+55
+47
+51
+Table 12: Self-sized anchor count |Z| for varying ϵ, measured on three independent CVRP EoH-PO runs. VIF = 1/ϵ;
+R = √1 −ϵ is the tolerated correlation with the anchor span. Our operating point (ϵ = 0.2, VIF = 5) is highlighted.
+The anchor count is remarkably stable across runs at a fixed ϵ (standard deviation ≲2), despite the fact that the candidate
+pools differ substantially in size and composition. This stability reflects an intrinsic behavioral dimensionality of the CVRP
+instance space: the residual-decay curve is essentially invariant to the candidate-pool size, depending instead on the instance set
+and the diversity of behavioral modes it elicits.
+Our choice ϵ = 0.2 self-sizes to roughly 8–12 anchors across runs. For comparison, an overly permissive threshold ϵ = 0.3
+(VIF = 3.3, R = 0.84) yields only 4–5 anchors, risking loss of discriminative power, while an overly strict threshold ϵ = 0.1
+(VIF = 10, R = 0.95) yields 47–55 anchors, defeating the purpose of dimensionality reduction. The VIF-grounded ϵ = 0.2
+strikes the intended balance: it discards redundant heuristics (those with R2 ≥0.8 against the anchor span) while retaining all
+behaviorally distinct directions.
+Computational complexity.
+The incremental Cholesky formulation ensures that anchor selection is computationally negligible
+relative to heuristic evaluation. Given a Cholesky factor L of size |Z| × |Z|, computing the residual variance dh for a single
+candidate (Eqs. 16–15) requires one forward substitution of cost O(|Z|2). Evaluating all n remaining candidates in a single
+greedy step thus costs O(n|Z|2). The self-sizing property ensures that |Z| remains small (typically 8–12 for our benchmarks),
+so the total cost of anchor selection is dominated by the O(n|Z|3) accumulation over greedy steps—negligible compared to a
+single heurWistic evaluation on M = 240 CVRP instances, which involves solving 240 constrained vehicle-routing problems.
+By contrast, a naive implementation that recomputes log det(SZ∪{h}) from scratch via full Cholesky factorization for every
+candidate at every step would cost O(n|Z|3) per greedy step, yielding a total complexity of O(n|Z|4)—a factor of |Z| slower.
+The incremental update thus provides a critical efficiency gain, making anchor selection a negligible overhead even when
+invoked repeatedly during online recalibration.
+D
+Methodology Details of Online Cluster-aware Coreset Selection
+This appendix provides the complete technical specification of OISA’s cluster-aware coreset selection and online recalibration
+mechanisms. The overarching goal is to construct and maintain a compact subset of instances—a coreset C ⊂I—that preserves
+the behavioral diversity and distribution of the full instance set while reducing evaluation cost. By preserving these properties,
+heuristics evaluated on the coreset exhibit rankings and relative performance differences that closely approximate those on
+
+
+the full set, ensuring that the evolutionary search remains guided by reliable fitness signals even under aggressive instance
+subsampling.
+Throughout, instances are represented by their rows in the anchor-induced embedding ¯R ∈RM×|Z|, constructed as described
+in Appendix C.
+D.1
+The Cluster-aware Selection Principle
+The central challenge in coreset construction is ensuring that the selected subset remains representative across the heterogeneous
+behavioral regimes of the instance space. Instances often exhibit qualitatively different responses to algorithmic design choices:
+some may favor greedy strategies, others may reward exploration, and still others may expose fragility to specific heuristic
+components. If the coreset fails to preserve the prevalence and diversity of these regimes, the fitness landscape observed during
+accelerated evaluation will systematically deviate from the true landscape over the full set, biasing the search toward heuristics
+that excel only on over-represented regimes while neglecting globally superior designs.
+The cluster-aware stratified allocation principle.
+To address this, OISA adopts a cluster-aware stratified sampling strategy.
+The instance set is first partitioned into K behavioral clusters {Ck}K
+k=1, where instances within each cluster exhibit similar
+responses to the anchor heuristics (as measured by a distance metric in the anchor-induced embedding space ¯R). This clustering
+exposes the latent structure of the instance space, revealing which instances belong to the same behavioral regime.
+Once clusters are identified, coreset budget is allocated proportionally to cluster size: from each cluster Ck, we select exactly
+⌈ρ · |Ck|⌉instances, where ρ is a global retention fraction (we use ρ = 0.3 across all experiments). This ensures that each
+behavioral regime contributes to the coreset in proportion to its true prevalence in I:
+|Ccore
+k
+|
+|C|
+=
+⌈ρ · |Ck|⌉
+PK
+j=1⌈ρ · |Cj|⌉
+≈|Ck|
+M .
+(25)
+This proportional allocation is the critical mechanism for preserving the statistical distribution of the original instance set.
+Minority regimes are guaranteed representation at their natural prevalence (no under-sampling), and majority regimes are
+prevented from dominating the coreset (no over-representation). The fitness landscape observed over C thus remains a faithful
+approximation of the landscape over I.
+The clustering and sampling methods are secondary.
+It is important to emphasize what the principle above does and does
+not depend on. The representativeness guarantee is provided by the stratification itself: once the instance set is partitioned into
+behavioral regimes and budget is allocated proportionally, each regime is protected against both under- and over-representation
+regardless of how the partition was obtained or which instances are drawn within each regime. Concretely, the two components
+that instantiate the principle are interchangeable design choices rather than load-bearing contributions:
+• The clustering method may be any algorithm that recovers behaviorally coherent regimes—the distance metric, linkage
+rule, and number-of-clusters criterion can be swapped freely, since the principle only requires that instances within a group
+respond similarly to design choices.
+• The within-cluster sampling method may be any rule that draws a representative subset without systematic bias toward
+outliers or boundary cases—centroid-nearest, uniform-random, or difficulty-balanced selection all satisfy this, differing only
+in variance, not in the distributional guarantee.
+The essential contribution of OISA is thus recognizing that behavioral structure must be explicitly preserved during subsampling,
+and that cluster-aware proportional allocation is the mechanism that achieves it. The specific clustering and sampling procedures
+are implementation details; we describe the concrete instantiation used in our experiments next. Section B.4 provides empirical
+validation of these claims through a controlled ablation study, confirming that cluster-aware allocation is essential while clustering
+and sampling choices remain interchangeable.
+D.2
+Instantiation Used in Our Experiments
+Having established that the clustering and sampling procedures are freely replaceable, we now specify the concrete choices used
+throughout our experiments. Partitioning the instance set into behavioral regimes requires (1) a distance metric that captures
+behavioral similarity, (2) a clustering algorithm that produces a partition, and (3) a method for determining the number of
+clusters K; the coreset is then populated by (4) a within-cluster sampling rule.
+Distance metric: cosine distance.
+We measure instance similarity using the cosine distance between their anchor-induced
+response vectors:
+D(Ii, Ij) = 1 −
+¯Ri,: · ¯Rj,:
+∥¯Ri,:∥∥¯Rj,:∥.
+(26)
+Cosine distance focuses on the direction of the response vectors (i.e., the relative ordering of heuristics on each instance) rather
+than their magnitude, making it invariant to scale differences across instances. This is critical for comparing instances of varying
+intrinsic difficulty: a hard instance may yield uniformly low scores, while an easy instance yields high scores, but if the ranking
+of heuristics is similar, they belong to the same behavioral regime.
+
+
+Clustering algorithm: agglomerative clustering.
+Given the pairwise distance matrix D ∈RM×M, we apply hierarchical
+agglomerative clustering with average linkage. At each merge step, the distance between two clusters Ca and Cb is defined as
+d(Ca, Cb) =
+1
+|Ca||Cb|
+X
+i∈Ca
+X
+j∈Cb
+D(Ii, Ij).
+(27)
+Average linkage balances compactness and separation, avoiding the extreme behaviors of single linkage (chaining) and complete
+linkage (crowding).
+Automatic K selection via the Gap statistic.
+We adopt the Gap statistic (Tibshirani, Walther, and Hastie 2001), a well-
+established method from statistical cluster validation that compares the observed clustering quality against a null reference
+distribution. For each candidate K ∈{2, 3, . . . }, we compute the within-cluster dispersion
+WK =
+K
+X
+k=1
+1
+2|Ck|
+X
+i,j∈Ck
+D(Ii, Ij),
+(28)
+and generate R = 10 reference datasets by drawing instance embeddings uniformly from the bounding box of the observed data.
+Each reference dataset is re-clustered using the same agglomerative procedure, yielding reference dispersions W ∗(r)
+K
+. The Gap
+statistic is
+Gap(K) = 1
+R
+R
+X
+r=1
+log W ∗(r)
+K
+−log WK.
+(29)
+We select the smallest K satisfying the 1-standard-error rule:
+Gap(K) ≥Gap(K + 1) −sK+1,
+(30)
+where sK+1 is the standard error of log W ∗
+K+1 across the R reference datasets, scaled by
+p
+1 + 1/R. This rule favors parsimony:
+it selects the smallest K whose gap is statistically indistinguishable from the next best. If no K satisfies the rule, we fall back to
+arg maxK Gap(K).
+Within-cluster sampling: centroid-nearest selection.
+Within each cluster we adopt centroid-nearest selection as a simple,
+deterministic rule. For each cluster Ck, we compute the centroid µk =
+1
+|Ck|
+P
+Ii∈Ck ¯Ri,: and select the ⌈ρ·|Ck|⌉instances closest
+to it under Euclidean distance. This biases selection toward the “core” of each behavioral regime, avoiding outliers at cluster
+boundaries, and yields reproducible, low-variance subsets.
+Algorithm 2 formalizes the complete coreset extraction procedure.
+Algorithm 2: Cluster-aware Coreset Selection
+Require: Instance clusters {Ck}K
+k=1, embeddings ¯R ∈RM×|Z|, core fraction ρ
+Ensure: Coreset C
+1: Initialize C ←∅
+2: for k = 1 to K do
+3:
+µk ←
+1
+|Ck|
+P
+Ii∈Ck ¯Ri,:
+// cluster centroid
+4:
+nk ←⌈ρ · |Ck|⌉
+// coreset budget for cluster k
+5:
+for Ii ∈Ck do
+6:
+di ←∥¯Ri,: −µk∥2
+// distance to centroid
+7:
+end for
+8:
+Ccore
+k
+←the nk instances in Ck with smallest di
+9:
+C ←C ∪Ccore
+k
+10: end for
+11: return C
+D.3
+Online Recalibration and Stability Monitoring
+OISA operates as a co-evolving plugin: as new heuristics are generated and evaluated, the behavioral structure of the instance
+space becomes progressively clearer, necessitating periodic updates to the anchor set, clustering, and coreset.
+
+
+Recalibration schedule.
+After an initial warm-up phase of N0 observed evaluations, the OISA enters a recalibration cycle.
+Every subsequent N0 evaluations, OISA triggers a full recalibration:
+1. Re-run anchor selection (Appendix C) on the enlarged archive of observed heuristics, yielding an updated anchor set Zt.
+2. Rebuild the anchor-induced embedding ¯Rt using the new anchors.
+3. Re-cluster instances using the procedure in Appendix D.2, obtaining a new partition {C(t)
+k }Kt
+k=1.
+4. Extract a fresh coreset Ct via the centroid-based method (Algorithm 2).
+The recalibration interval N0 is chosen to balance responsiveness (adapting to newly discovered behavioral patterns) and stability
+(avoiding excessive churn in the coreset).
+Stability monitoring via the Adjusted Rand Index.
+To prevent premature or unstable acceleration, OISA monitors the
+stability of the cluster partition across consecutive recalibrations. Let Lt and Lt−1 denote the cluster assignment vectors at
+recalibration rounds t and t −1. We compute the Adjusted Rand Index (ARI) between them:
+ARI(Lt, Lt−1) =
+Index −Expected Index
+max(Index) −Expected Index,
+(31)
+where the index counts pairs of instances assigned to the same or different clusters in both partitions, adjusted for chance
+agreement. ARI ranges from −1 (no agreement beyond chance) to +1 (perfect agreement), with values near 0 indicating random
+correspondence.
+Activation and deactivation criteria.
+OISA transitions between two evaluation regimes based on partition stability:
+• Accelerated regime: Candidate heuristics are evaluated on the coreset Ct instead of the full set I, reducing evaluation
+complexity from O(M) to O(|Ct|).
+• Full-set regime: Candidate heuristics are evaluated on the entire instance set I to ensure robust clustering and prevent bias.
+The OISA activates acceleration when the partition has been stable for at least one recalibration cycle:
+ARI(Lt, Lt−1) ≥τstab = 0.9.
+(32)
+Once accelerated, if stability later degrades below a lower threshold,
+ARI(Lt, Lt−1) < τdrop = 0.8,
+(33)
+the OISA reverts to full-set evaluation until stability is re-established. This hysteresis mechanism (two thresholds rather than
+one) prevents rapid oscillation between regimes when the ARI hovers near the boundary.
+The threshold τstab = 0.9 is a conventional indicator of strong agreement in clustering validation (Santos and Embrechts
+2009), while the gap τdrop = 0.8 provides a 0.1-unit buffer to dampen sensitivity to minor perturbations.
+Supplementary evaluation for recalibration.
+When operating in the accelerated regime, newly generated heuristics are
+evaluated only on the coreset Ct, leaving their performance on the frozen instances I \ Ct unknown. To maintain the integrity of
+the behavioral matrix R for the next recalibration, OISA performs supplementary evaluation at the end of each cycle: a subset
+of top-performing, structure-distinct heuristics (selected after deduplication) that survived the evolutionary selection but have
+incomplete behavioral profiles are re-evaluated on the full instance set. This ensures that anchor selection and clustering in
+round t + 1 operate on complete, high-quality behavioral data, preventing degradation from partial observations.
+The supplementary cost is at most K·M instance evaluations per cycle, which is negligible compared to the N0·M evaluations
+that would be required under full-set evaluation throughout the cycle. For instance, with N0 = 200, K = 40, and M = 240,
+supplementary evaluation adds 40 × 240 = 9,600 evaluations, whereas full-set evaluation would cost 200 × 240 = 48,000—an
+overhead of only 20% for preserving structural fidelity.
+Complexity.
+A single recalibration cycle incurs:
+• Anchor selection: O(n|Z|2) for n archived heuristics, |Z| ≈10.
+• Clustering: O(M 2 + KmaxM 2) for pairwise distance computation and sweeping K ∈[2, Kmax].
+• Coreset extraction: O(M|Z|) for centroid distance computation.
+All steps are dominated by matrix operations on modest-sized arrays (M ≈240, |Z| ≈10, Kmax = 12), costing at most a few
+seconds per recalibration. This overhead is entirely negligible relative to the dominant cost: heuristic evaluation on instances.
+D.4
+Why Not Optimize Ranking Fidelity Directly?
+A natural alternative to the distribution-preserving principle of Section D.1 is to select the coreset by directly optimizing the
+quantity we ultimately care about: the fidelity of the coreset-induced heuristic ranking to the full-set ranking. Concretely, one
+could greedily grow C so as to maximize the rank correlation between the coreset-mean and full-set-mean scores of the currently
+observed heuristics. We deliberately do not adopt this objective. This section explains why, and reports an offline ablation that
+quantifies the failure mode.
+
+
+The overfitting hazard.
+Selecting instances to maximize ranking fidelity is an empirical risk minimization over the sample of
+heuristics available at selection time—OISA’s archive. Such a coreset learns which instances best discriminate that particular
+archive, but this signal is a property of the archive, not of the instance set I. When a future heuristic population differs in
+distribution—which it does continually, since the archive is generated online and grows as the search explores new regions—the
+ranking proxy that was tuned to the archive no longer transfers. The result is the classic bias–variance trade-off: near-zero in-
+sample error but inflated out-of-sample error. This hazard is especially acute for OISA, whose archive is small and non-stationary
+in exactly the phase where acceleration matters most—early in the search, when few heuristics have been evaluated.
+Offline ablation protocol.
+To measure this effect without confounding it with the search dynamics, we run a fully offline
+experiment. We add a rank-preserving selector that greedily maximizes the Spearman correlation between the coreset-mean
+and full-set-mean ranking of the archive heuristics, and compare it against the geometry-based selectors (random, centroid-
+nearest, and quantile-uniform) that are blind to the ranking objective. For each of four independent archives (three CVRP runs
+of increasing size and one LLC run), we (i) build each coreset from the archive alone, (ii) measure its in-sample fidelity on
+the archive heuristics that guided selection, and (iii) measure its out-of-sample fidelity on a disjoint, held-out population of
+deep-tuned heuristics (94 for CVRP, 100 for LLC) that the selector never saw. The gap between the two is the generalization
+error. All coresets use the same retention ρ = 0.3; the held-out heuristics are never consulted during selection, so the comparison
+is free of circular reasoning.
+Results.
+Table 13 reports the outcome. The rank-preserving selector achieves near-perfect in-sample fidelity in every case
+(ρin ≥0.99)—it is, after all, optimizing precisely this quantity. Its out-of-sample fidelity, however, is entirely governed by how
+well the archive represents the held-out population, and the generalization gap shrinks monotonically as the archive grows:
+from +0.15 on the smallest archive (505 heuristics) to +0.03 on the largest (6,474). On the two small-to-medium archives the
+rank-preserving coreset is overtaken by the far simpler centroid selector on held-out data (0.848 and 0.925 versus 0.944 and
+0.943), despite its near-perfect in-sample score—a textbook signature of overfitting. Only on the two large archives does directly
+optimizing fidelity pay off out-of-sample.
+Rank-preserving
+Best geom.
+Task
+Archive
+ρin
+ρout
+Gap
+ρout
+CVRP
+505
+0.999
+0.848
++0.151
+0.944
+CVRP
+967
+0.999
+0.925
++0.074
+0.943
+CVRP
+6,474
+0.995
+0.963
++0.032
+0.943
+LLC
+6,765
+0.990
+0.872
++0.118
+0.818
+Table 13: Directly optimizing ranking fidelity overfits the archive. Rank-pres. greedily maximizes in-sample rank correlation;
+best geom. is the strongest geometry-based selector (blind to the ranking objective) on the same archive. ρin: fidelity on the
+archive heuristics used for selection; ρout: fidelity on a disjoint held-out heuristic population; Gap = ρin −ρout. The gap
+shrinks as the archive grows, and on small/medium archives the rank-preserving coreset loses to the simpler geometric selector
+out-of-sample (bold: higher ρout).
+Implication for OISA.
+This is precisely the regime OISA cannot rely on. Its archive is assembled online and is smallest early
+in the search—exactly when a fidelity-optimized coreset would overfit most severely, and exactly when a mis-specified coreset
+would do the most damage by misdirecting the search from the outset. The distribution-preserving principle of Section D.1
+sidesteps this failure mode by being algorithm-agnostic: it makes no assumption about which future heuristics will be ranked,
+and instead guarantees that every behavioral regime of I remains represented at its natural prevalence. It thus trades a fragile,
+archive-dependent optimum for a robust guarantee that holds regardless of how the heuristic population evolves. We therefore
+treat rank-preserving selection as an informative diagnostic—an estimate of the achievable fidelity ceiling when the archive is
+a good proxy for the future—rather than as a deployable selection rule.
+E
+Task descriptions and heterogeneous instance set construction
+We evaluate OISA across three representative automated algorithm design tasks spanning routing, packing, and online decision-
+making problems. Among these, the CVRP and LLC tasks are constructed with explicitly heterogeneous instance distributions
+to assess OISA’s ability to select a representative coreset from a complex instance set, whereas the OBP task follows a single
+Weibull distribution to examine OISA’s effectiveness on a homogeneous instance set.
+E.1
+Capacitated Vehicle Routing Problem (CVRP)
+Problem definition. The CVRP generalizes the TSP to a multi-vehicle setting with explicit capacity constraints. Given a depot
+v0 and a set of customers {v1, . . . , vn}, each customer vi is associated with a location xi ∈[0, 1]2 and an integer demand
+
+
+di ∈Z+, where d0 = 0. Each vehicle has a fixed capacity Q ∈Z+, and the travel cost between any two locations is defined as
+the Euclidean distance cij = ∥xi −xj∥2.
+The objective is to find a set of routes R = {r1, . . . , rm} such that each route starts and ends at the depot v0, every customer
+is served exactly once, and the total demand along each route satisfies the capacity constraint P
+vi∈rk di ≤Q. The goal is to
+minimize the total travel distance of all routes.
+Designed algorithm. LHD aims to design a constructive routing heuristic. The target algorithm incrementally constructs
+routes by selecting the next customer to serve at each step, conditioned on the current vehicle location, the set of unserved
+customers, and the remaining vehicle capacity. The performance of the designed algorithms is evaluated using the optimality
+gap relative to LKH-3.
+Instance generation protocol. To induce diverse logistical scenarios and heterogeneous algorithmic responses, we generate
+CVRP instances with varying spatial and demand characteristics:
+• Uniform. Customer coordinates are sampled uniformly from [0, 1]2, with demands drawn from a uniform distribution U[1, 9].
+This setting serves as a balanced baseline.
+• Clustered. Customers are generated around 3 to 6 randomly sampled centroids using a Gaussian mixture model with standard
+deviation σ = 0.06. This configuration simulates geographically concentrated delivery regions.
+• Heavy Demand. Customer coordinates are sampled uniformly, while demands are drawn from U[0.4Q, 0.7Q]. In this regime,
+vehicles can typically serve only one or two customers per route, shifting the optimization emphasis from routing efficiency
+to capacity-aware packing.
+Dataset composition. By jointly varying the problem scale (number of customers n), capacity constraints (Q), and instance
+distributions, we construct 12 CVRP groups. Each group contains 20 instances, yielding a total of 240 instances. The detailed
+specifications of all groups are summarized in Table 14.
+Table 14: Specification of the heterogeneous CVRP datasets. The benchmark covers varying node scales and capacity constraints.
+Group ID
+Config
+Distribution
+Size (n)
+Cap (Q)
+Instance IDs
+1
+Baseline
+Clustered
+30–60
+30–60
+[0, 20)
+2
+Heavy
+30–60
+30–60
+[80, 100)
+3
+Uniform
+30–60
+30–60
+[160, 180)
+4
+Scale Up
+Clustered
+80–120
+30–60
+[20, 40)
+5
+Heavy
+80–120
+30–60
+[100, 120)
+6
+Uniform
+80–120
+30–60
+[180, 200)
+7
+Large
+Clustered
+180–200
+30–60
+[40, 60)
+8
+Heavy
+180–200
+30–60
+[120, 140)
+9
+Uniform
+180–200
+30–60
+[200, 220)
+10
+High Cap
+Clustered
+80–120
+90–110
+[60, 80)
+11
+Heavy
+80–120
+90–110
+[140, 160)
+12
+Uniform
+80–120
+90–110
+[220, 240)
+E.2
+Online Bin Packing (OBP)
+Problem definition. The Online Bin Packing (OBP) problem considers packing a sequence of items into a minimum number
+of bins, each with a fixed capacity C ∈R+. Items arrive sequentially and must be irrevocably assigned to bins upon arrival,
+without knowledge of future items.
+Formally, let I = (i1, i2, . . . , in) denote a sequence of n items, where each item ij has a size sj ∈(0, C]. A bin is a container
+with capacity C, and a packing is feasible if, for every bin Bk,
+X
+ij∈Bk
+sj ≤C.
+(34)
+The objective is to minimize the total number of bins used:
+K = |{B1, B2, . . . , BK}|.
+(35)
+In the online setting, the following constraints apply: (i) items arrive one-by-one in an unknown order; (ii) each item must be
+assigned immediately upon arrival; and (iii) previously packed items cannot be moved or reassigned.
+Designed algorithm. LHD aims to design online packing heuristics that compute a priority score over currently open bins
+for each incoming item, conditioned on the item size and the residual capacities of existing bins. The item is then assigned to
+
+
+Figure 3: Illustration of the Weibull item size distribution used in the OBP task. Its long-tailed profile, in which small items
+dominate but large items occasionally appear, induces characteristic online packing behaviors and decision trade-offs.
+the highest-priority bin, or to a new bin if no feasible bin exists. Algorithm performance is evaluated by the excess ratio over the
+theoretical lower bound on the minimum number of bins required (Martello and Toth 1990).
+Instance generation protocol. In contrast to the heterogeneous CVRP and LLC tasks, we deliberately keep the OBP task
+homogeneous to examine OISA on a simple instance set. All OBP instances are generated from a single item size distribution
+with a fixed bin capacity C = 100:
+• Weibull. Item sizes follow a Weibull distribution with shape parameter k = 1.5 and scale λ = 0.25C. This setting mimics
+long-tailed real-world data, where small items dominate but large items occasionally appear.
+Figure 3 visualizes this item size distribution.
+Dataset composition. The OBP benchmark consists of 4 groups covering four distinct sequence length regimes, ranging
+from short to very long horizons. Each group contains 20 instances, yielding a total of 80 instances. Detailed specifications of
+all groups are summarized in Table 15.
+Table 15: Specification of the OBP groups. All instances follow a single Weibull item size distribution, and the benchmark
+evaluates performance across varying stream lengths.
+Group ID
+Horizon
+Distribution
+Length (n)
+Instance IDs
+1
+Short
+Weibull
+200–500
+[0, 20)
+2
+Medium
+Weibull
+800–1000
+[20, 40)
+3
+Long
+Weibull
+1200–1500
+[40, 60)
+4
+Very Long
+Weibull
+1700–2000
+[60, 80)
+E.3
+Lunar Lander Control (LLC)
+Problem definition. The Lunar Lander Control (LLC) task considers a control problem in which an agent must safely land a
+spacecraft on a designated landing pad under gravity, using limited thrust actions. The environment is adapted from the standard
+LunarLander benchmark (Gadgil, Xin, and Xu 2020). At each time step t, the lander is described by a continuous state vector
+st = (xt, yt, ˙xt, ˙yt, θt, ˙θt), which represents the lander’s position, velocity, orientation, and angular velocity. The agent selects
+control actions corresponding to the main engine thrust and side engine torques, which jointly influence the lander’s translational
+and rotational dynamics. The objective is to control the lander to a smooth touchdown on the landing pad, minimizing fuel
+consumption while avoiding crashes or excessive impact velocity.
+Designed algorithm. LHD aims to design reactive control policies that map the current state st to continuous control actions.
+Rather than learning a neural policy end-to-end, LHD searches over programmatic policy representations that compute thrust
+commands based on interpretable, state-dependent rules. The quality of a candidate controller is evaluated by executing it from
+a given initial state and measuring the cumulative landing reward, which penalizes crashes, hard landings, and excessive fuel
+usage while rewarding stable and centered touchdowns. A landing episode with cumulative reward exceeding 200 is regarded
+as a safe, efficient, and successful landing (Hu et al. 2025).
+Dataset composition. To explicitly introduce heterogeneity in control difficulty, we construct LLC instances by varying
+the lander’s initial state. The instance set contains 50 instances covering a wide range of initial velocities and orientations.
+
+
+These initial conditions induce qualitatively different uncontrolled descent trajectories, as illustrated in Figure 4. Some instances
+require highly aggressive and early thrust corrections to prevent divergence, while others admit smoother and more fuel-efficient
+control strategies.
+Figure 4: Uncontrolled descent trajectories of the 50 instances in the LLC task. Different initial states lead to distinct descent
+patterns, reflecting varying levels of control difficulty and necessitating control policies with different degrees of aggressiveness.
+F
+Methodology Details of EoH-PO
+EoH-PO extends EoH by coupling structural search with in-the-loop parameter optimization. Crucially, EoH’s search operators,
+parent selection, and survival logic remain entirely unchanged; the modifications are (i) enriched prompts that instruct the
+LLM to produce algorithms accompanied by explicitly declared tunable parameters, (ii) a parameter-optimization operator that
+produces multiple parameter-optimized variants of a given structure, and (iii) a lineage-based individual organization that tracks
+these variants without disrupting EoH’s population dynamics.
+F.1
+LLM-Declared Parameter Space
+A prerequisite for in-the-loop tuning is knowing what to tune. EoH-PO delegates this to the LLM: each operator prompt
+preserves EoH’s original intent verbatim but appends a structured JSON output contract requiring the model to return its
+natural-language thought, the function code, and a list of declared tunable parameters params. Each parameter specifies
+a name, type (float, int, or categorical), search range [low, high] (or a discrete option set options for
+categoricals), default value, and an optional log_scale flag for quantities spanning orders of magnitude.
+Responses that fail JSON parsing fall back to free-text extraction, yielding a runnable function with no declared knobs—
+graceful degradation to plain EoH.
+F.2
+Parameter Optimization as a Multi-Output Operator
+To minimize disruption to EoH’s proven search logic, EoH-PO implements parameter optimization as an additional operator
+(P1) invoked alongside EoH’s native crossover and mutation operators (E1, E2, M1, M2). The key distinction is cardinality:
+while each crossover or mutation call produces one offspring, a single P1 invocation produces B individuals—a trajectory of
+parameter-tuned variants explored by the inner optimization loop.
+
+
+When to tune.
+The P1 operator participates in the same round-robin schedule as EoH’s native operators, invoked when
+selected by the operator pool. When triggered, it applies to the best-scoring individual in the population that has declared
+numeric parameters and has not yet been tuned. This once-per-structure policy ensures diversity: every promising structure gets
+one tuning opportunity, but computational budget is not wasted re-tuning the same skeleton.
+How to tune.
+The operator normalizes the structure’s declared numeric parameters to [0, 1] (applying log-transform for those
+flagged log_scale), initializes CMA-ES at the LLM’s declared defaults, and runs up to B evaluations (with early stopping
+on convergence). Each CMA-ES proposal is decoded back to concrete parameter values, substituted into the function body,
+evaluated on the task, and returned to CMA-ES as fitness feedback. This inner loop runs independently of the LLM; all B
+variants share the parent’s algorithmic structure and inherit its lineage_id, creating a parameter-space family.
+Lineage-based individual management.
+Unlike EoH’s operators, which produce one offspring that either enters the pop-
+ulation or is discarded, the P1 operator floods the evaluator with B variants of the same structure. To prevent any single
+algorithmic structure from overwhelming the population, EoH-PO enforces a one-best-per-lineage invariant in its population
+container: when a new variant of an existing lineage is evaluated, it replaces the previous lineage representative if superior, or is
+discarded otherwise. Variants from different lineages (different structure skeletons or different LLM-generated origins) coexist
+and compete freely. This design preserves EoH’s intended selection pressure—favoring structural diversity—while allowing
+each structure to present its best-tuned self.
+Algorithm 3 formalizes the workflow, highlighting where EoH-PO diverges from base EoH.
+Algorithm 3: EoH-PO: Extending EoH with Deep Parameter Tuning
+Require: Task T , LLM budget BLLM, operator pool {E1, E2, M1, M2, P1}, deep budget Bdeep
+Ensure: Population P
+1: Initialize P ←∅(lineage-aware container), Stuned ←∅, nLLM ←0
+2: while nLLM < BLLM do
+3:
+Select operator O from pool (round-robin or weighted sampling)
+4:
+if O ∈{E1, E2, M1, M2} then
+5:
+{EoH’s structural operators}
+6:
+Select parent(s) from P per O’s rule
+7:
+Prompt LLM with JSON contract; parse function h and declared parameters
+8:
+nLLM ←nLLM + 1
+9:
+Tag h with lineage_id ←UUID(), structure_id ←hash(placeholder body)
+10:
+Evaluate h on T →insert into P (replaces weaker same-lineage if any)
+11:
+else
+12:
+{Parameter-tuning operator (P1)}
+13:
+h∗←arg max{score(h) : h ∈P, h has numeric params, h.structure_id /∈Stuned}
+14:
+if h∗exists then
+15:
+Normalize h∗’s numeric parameters to [0, 1] (log-transform where flagged)
+16:
+Initialize CMA-ES at h∗’s defaults with budget Bdeep
+17:
+while CMA-ES budget remains and not converged do
+18:
+Sample batch {x1, . . . , xk} from CMA-ES in normalized space
+19:
+for each xi do
+20:
+Decode xi →substitute into h∗→variant vi
+21:
+vi.lineage_id ←h∗.lineage_id, vi.structure_id ←h∗.structure_id
+22:
+Evaluate vi on T →insert into P
+23:
+end for
+24:
+Update CMA-ES with evaluations
+25:
+end while
+26:
+Stuned ←Stuned ∪{h∗.structure_id}
+27:
+end if
+28:
+end if
+29: end while
+30: return P

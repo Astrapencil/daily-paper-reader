@@ -1,0 +1,5442 @@
+BioWSP: LLM Agents are Strong Weight-space Programmers for Diverse
+Biomedical ML Tasks
+Yucheng Yuan1
+Shuying Cao5
+Fang Wu1
+Shuaike Shen2
+Jiayuan Zhang3
+Junhao Zhang3
+Ruoan Cao3
+Yuanbo Pang7
+Xiaomin Li4,6
+Yuchen Wang1
+Hangrui Bi3
+Sai Praneeth Karimireddy5
+Lei Xing1
+1Stanford University
+2Carnegie Mellon University
+3University of Toronto
+4Harvard University
+5University of Southern California
+6MatrAIx
+7University of California, Berkeley
+Abstract
+Can a language model write a working ML pre-
+dictor, weight by weight, from what it knows?
+We introduce BioWSP, an agent harness and
+evaluation suite for biomedical weight-space
+programming (WSP). From a task card with
+no training examples, an agent writes every
+weight of a prescribed network, sees at most
+N aggregate development reports, and is eval-
+uated on hidden test data. Across 74 tasks in
+24 biomedical domains, models constructed
+by LLM agents without training examples or
+feedback outperform expert rules in most com-
+parisons and match models trained on dozens
+to hundreds of labels per class. We additionally
+show that these models generalize to external
+datasets without any target feedback, matching
+or exceeding source-trained references on most
+of ten targets. Inspection of the written pro-
+grams and weights reveals sparse, interpretable
+marker and motif computations, even in 20M-
+parameter residual networks. Greater network
+size yields no consistent gain, while limited
+aggregate feedback generally improves perfor-
+mance. Taken together, these results demon-
+strate that LLMs can turn biological knowledge
+into inspectable, transferable predictors that run
+without the LLM at inference.
+1
+Introduction
+The weights of a machine learning model are nor-
+mally produced by gradient-based optimization
+over training samples. Weight-space programming
+(WSP) takes a different route: a large language
+model (LLM) reasons about the computation a
+model should perform and writes its parameters di-
+rectly (Takehi et al., 2026). What the LLM knows
+then lives in a standalone predictor that needs no
+labeled data, no training run and no LLM at infer-
+ence.
+Biomedicine is a natural setting for WSP, yet
+a challenging one. Decades of literature already
+document extensive links between specific genes,
+sequence motifs, clinical markers, and disease out-
+comes (Ianevski et al., 2022; Vorontsov et al., 2024;
+Cerezo et al., 2025; Bang et al., 2009), but labeled
+clinical and biological datasets are often small and
+subject to distribution shift across sites. Translat-
+ing such qualitative associations into a working
+predictor is non-trivial: the LLM must assign con-
+crete signs and magnitudes, reconcile conflicting
+evidence, and set decision boundaries that remain
+robust under measurement noise. Prior WSP stud-
+ies edit or audit existing networks, or construct a
+few small ones (Takehi et al., 2026; Nusrat and
+Nusrat, 2026; Li et al., 2026). Whether agents
+can write complete predictors de novo across the
+breadth of biomedical data, and what would make
+them succeed, remain open questions.
+We introduce BioWSP, an agent harness and
+evaluation suite for biomedical weight-space pro-
+gramming (Fig. 1). A task card specifies inputs,
+labels, the metric and a model contract. In an iso-
+lated workspace, a coding agent writes a determin-
+istic program that constructs every parameter; it
+never sees a task example. A separate evaluator
+answers at most N development queries with ag-
+gregate reports and scores the final model once on a
+hidden test split. The suite spans 74 tasks in 24 dif-
+ferent biomedical domains, from single-cell typing
+and regulatory DNA to electrocardiograms, mass
+spectrometry and clinical records. To our knowl-
+edge, BioWSP is the first systematic evaluation of
+de novo WSP in biomedicine. We evaluate Claude
+Opus 5.5 and GPT-6 Astra across 888 construction
+runs, with an additional scaling study that includes
+Gemini. Our contributions can be summarized as
+follows:
+• We provide a unified framework for evalu-
+ating biomedical WSP, with controlled feed-
+1
+arXiv:2612.10537v1  [cs.AI]  7 Dec 2026
+
+
+Agent workspace
+no data
+no internet
+no training
+Private evaluator
+data and labels
+Task card
+“The model is never
+trained: you set every
+weight yourself, …”
+CD3D
+MS4A1
+…
+feature and class names
+small fixed model
+LLM agent
+its own knowledge
+weights.py
+B_MARK = {"MS4A1": 1.5, …}
+W0[ci["B_cell"]] = LW*sB
+Model weights
+build()
+check.py
+Cell typing
+CD3D
+MS4A1
+CD14
+KLRF1
+CD4 naive T
+0.76
+0
+0
+0
+B cell
+0
+0.54
+0
+0
+CD14 monocyte
+0
+0
+0.41
+0
+NK cell
+−0.49
+0
+0
+0.47
+Splice donor
+exon
+intron
+Dev split
+≤ N times
+Test split
+scored once
+Small
+model
+summary metrics only
+1
+2
+3
+4
+5
+Figure 1: BioWSP: an agent writes a model’s weights from what it knows. (1) A task card specifies the task, feature and class
+names, and a fixed model architecture. (2–3) An LLM agent writes a program that sets every weight, with no example-level data,
+internet access or training. (4) A private evaluator answers at most N development evaluations with summary metrics only. (5)
+The final model is scored once on a held-out test split.
+back budgets and comparisons against trained
+models and expert-written rules (Sec. 3).
+• We show that LLM agents can construct
+strong biomedical ML models that out-
+perform expert rules and transfer across
+datasets. Even without development feed-
+back, Opus and Astra outperform the best
+expert-written rule on 41 and 45 of the 49
+tasks with rule baselines, respectively. On
+most of the 16 tasks with learning curves,
+their models match or exceed models from
+the same family trained on dozens to hundreds
+of labeled examples per class. The same con-
+struction programs also transfer to ten external
+datasets without target feedback, matching or
+exceeding reference models trained on source
+data on most targets, including a cohort re-
+leased after both LLMs’ knowledge cutoffs.
+• We provide insights into how LLMs
+translate biological knowledge into model
+weights and how to improve the resulting
+predictors. Agents encode familiar cell mark-
+ers, sequence motifs, and clinical rules as
+sparse, interpretable computations. Develop-
+ment feedback helps refine thresholds, output
+scales, and task-specific conventions. In our
+experiments, a small amount of development
+feedback improves performance across model
+sizes, whereas adding parameters alone pro-
+vides no consistent gain.
+2
+Related work
+LLM and biomedical agents. LLM agents inter-
+leave reasoning with executable code (Yao et al.,
+2023a; Wang et al., 2024) and can construct and
+improve computational artifacts (Romera-Paredes
+et al., 2024; Novikov et al., 2025). Biomedical
+agents add scientific tools and workflows (Huang
+et al., 2026; Gao et al., 2025; Qu et al., 2026; Yuan
+et al., 2026), and Agentomics develops predictors
+by training on a biomedical dataset (Martinek et al.,
+2026). BioWSP asks the agent for the weights of
+the model itself, without any gradient-based train-
+ing.
+Knowledge in biomedical prediction. Cell mark-
+ers guide annotation, motifs inform genomic mod-
+els, and clinical scores combine known risk factors
+with fitted coefficients (Ianevski et al., 2022; Burge
+and Karlin, 1997; Bang et al., 2009); foundation
+models transfer learned representations (Theodoris
+et al., 2023; Cui et al., 2024; Dalla-Torre et al.,
+2025; Yesiloglu et al., 2026). LLMs offer another
+interface to accumulated knowledge: as priors and
+regularizers for fitted models (Choi et al., 2022;
+Capstick et al., 2025; Selby et al., 2025; Zhang
+et al., 2025), as feature generators (Han et al.,
+2024), and as annotators of cell populations from
+marker summaries (Hou and Ji, 2024). In these
+uses, task examples still fit the predictor or are
+summarized for the LLM. In BioWSP the agent
+sees no example and its own knowledge produces
+the model weights.
+Weight-space programming.
+Weights can be
+generated by learned mappings (Ha et al., 2017;
+2
+
+
+Amosy et al., 2024; Charakorn et al., 2025; Wang
+et al., 2025) or built from explicit knowledge (Tow-
+ell and Shavlik, 1994; Lindner et al., 2023). WSP
+uses general-purpose LLMs to read, write and re-
+vise weights through reasoning and code, shown on
+game-playing networks and language-model edit-
+ing (Takehi et al., 2026) and, in biomedicine, for
+auditing clinical decision networks and editing ex-
+isting predictors (Nusrat and Nusrat, 2026; Li et al.,
+2026). BioWSP makes de novo WSP measurable:
+a harness, 74 tasks with trained and expert refer-
+ences, and tests of transfer, scale and mechanism.
+3
+BioWSP: harness and evaluation suite
+Problem formulation. A task comprises a specifi-
+cation c, an input and output schema s, an admissi-
+ble model family Fs = {fθ}, a primary metric, and
+training, development and test splits. The agent A
+must produce a deterministic program P that re-
+turns the parameters θ = P(s), and may revise
+it:
+Pt ∼A(c, s, ht),
+θt = Pt(s),
+where ht holds its earlier programs, execution di-
+agnostics and any permitted feedback. The agent
+never sees an individual task example, and fitting
+by gradient or regression is prohibited, including
+on synthetic inputs. With budget N it may ob-
+tain at most N scored development evaluations,
+each being an aggregate report: N = 0 measures
+construction from knowledge and the specification
+alone, and N = 10 adds a small amount of aggre-
+gate feedback. Each task card describes the inputs
+and preprocessing, feature and class names, label
+definitions, dataset descriptors such as split sizes
+and class balance, evaluation metric, and permitted
+model architecture. We use two compact model
+families. For feature vectors, including gene ex-
+pression, clinical variables, and extracted signal
+features, the model is linear with an optional ReLU
+branch:
+fθ(x) = W0x + b + W2 ReLU(W1x + b1),
+with at most 64 hidden units. For DNA, RNA, and
+protein sequences, the model uses one convolu-
+tional layer with at most 64 filters of width at most
+32. Each filter is followed by ReLU and pooling
+over a specified position range, and the pooled fea-
+tures feed a linear output layer. The outputs support
+classification, regression, and multilabel prediction.
+For variant-effect tasks, a shared sequence model
+scores the reference sequence and the correspond-
+ing sequence carrying the variant, and predicts the
+signed difference between their scores. For residue-
+level tasks, the model produces an output at each
+sequence position (App. B).
+Workspace and evaluator. The agent works in an
+isolated workspace containing the task card, input
+and output specifications, and its own code, with-
+out access to task examples or the internet. It writes
+a program that produces parameters for the eval-
+uator’s predefined forward computation. During
+construction, the agent can validate its parameters,
+run diagnostics on synthetic inputs, and request up
+to N development evaluations. These evaluations
+return aggregate performance reports without indi-
+vidual records or per-example predictions. After
+the session, the evaluator audits the code and inter-
+action history and checks parameter reproducibility
+by executing the final construction program twice.
+The final submission determines the primary test re-
+sult; post-session evaluation scores are not returned
+to the agent. The resulting predictor runs indepen-
+dently of the LLM. For transfer experiments, we
+reuse the same construction program on an external
+dataset without revising its code or obtaining target
+feedback. For feature-based models, we rerun the
+program with the target dataset’s feature list. For
+example, a cell-typing program can locate marker
+genes by name and assign their weights to the cor-
+responding input columns when the available genes
+or their ordering change.
+Tasks and experimental setup.
+BioWSP con-
+tains 74 tasks across 24 biomedical domains, cov-
+ering cellular measurements, DNA, RNA and pro-
+tein sequences, molecular profiles, physiological
+signals, and clinical records (Fig. 2b; App. A).
+These are all tasks on which both agents completed
+every configuration; 11 others were stopped by
+model-provider safeguards (App. A.3). We evalu-
+ate Claude Opus 5.5 in Claude Code and GPT-6 As-
+tra in Codex CLI at feedback budgets N ∈{0, 10}.
+Each task–agent–budget configuration uses three
+independent construction runs, giving 888 runs in
+total. The two feedback conditions are run in sepa-
+rate sessions. An additional scaling study includes
+Gemini (gemini-4-argon) in a custom harness
+(App. E).
+Baselines and reporting.
+Each task includes a
+constant or majority-class baseline and a super-
+vised reference trained on all training labels, using
+3
+
+
+a
+b
+Opus
+Astra
+N0
+N10
+N0
+N10
+NUC-01
+NUC-02
+NUC-03
+NUC-04
+NUC-05
+NUC-06
+NUC-07
+NUC-08
+NUC-14
+3DG-01
+3DG-02
+3DG-03
+EPI-01
+EPI-02
+EPI-03
+GEN-01
+GEN-02
+GEN-04
+GEN-05
+VAR-01
+RNA-03
+PRO-01
+PRO-02
+PRO-05
+PRO-06
+Opus
+Astra
+N0
+N10
+N0
+N10
+PPI-02
+PRT-01
+PRT-02
+PRT-03
+MOL-04
+GLY-01
+MET-03
+MET-07
+MET-08
+MET-09
+MET-10
+DEV-01
+CEL-01
+CEL-02
+CEL-03
+CEL-04
+CEL-05
+CEL-06
+CYT-01
+CYT-02
+CYT-03
+SPA-01
+SPA-04†
+PAT-01
+PAT-03
+MIC-01
+MIC-03
+ECG-01
+ECG-02
+ECG-03
+EEG-01
+EEG-02
+EEG-03
+PCG-01
+GAI-01
+EX-04
+CLN-01
+CLN-02
+CLN-03
+CLN-04
+CLN-05
+CLN-06
+CLN-07
+CLN-08
+CLN-09
+CLN-10
+CLN-11
+CLN-12
+CLN-13
+Relative score
+0
+0.5
+1
+1.5
+2
+24
+domains
+<0
+>2
+3DG 3
+CEL 6
+CLN 13
+CYT 3
+DEV 1
+ECG 3
+EEG 3
+EPI 3
+EX 1
+GAI 1
+GEN 4
+GLY 1
+MET 5
+MIC 2
+MOL 1
+NUC 9
+PAT 2
+PCG 1
+PPI 1
+PRO 4
+PRT 3
+RNA 1
+SPA 2
+VAR 1
+Figure 2: Written models exhibit strong performance across 74 tasks in 24 domains. (a) Mean held-out test score of each
+task for Opus and Astra at N = 0 and N = 10, as the relative score u between the trivial baseline (0) and the trained reference
+(1). Minus and plus marks flag values outside the linear scale from 0 to 2, and the dagger SPA-04, whose baseline and reference
+are close. (b) Tasks per domain. Native scores are in App. A.2.
+logistic regression or the task’s prescribed model
+family. To compare tasks with different metrics,
+we report u = (s −b)/(r −b), where s is the
+mean test score across runs and b and r are the
+baseline and reference scores: u = 0 matches the
+baseline and u = 1 the trained reference. We also
+evaluate expert rules, which are published, well-
+accepted clinical equations or textbook methods, on
+49 tasks using the same inputs (App. B.4). On six-
+teen tasks, we report same-family learning curves
+with 8–512 labels per class and comparisons with
+cell-annotation methods and foundation models
+(App. C.1).
+4
+Results
+4.1
+LLM agents are strong weight-space
+programmers
+LLM agents construct strong biomedical predictors
+from task descriptions and feature specifications
+alone. Across 74 tasks spanning 24 domains, mod-
+els constructed without task examples or develop-
+ment feedback (N=0) outperform the trivial base-
+line on 73 tasks for Opus and 72 for Astra (Fig. 2
+and Tab. 1). On 17 and 22 tasks, respectively, they
+also match or exceed the benchmark’s trained refer-
+ence, which uses all available training labels. The
+two different agents agree on which tasks are hard
+(Spearman ρ = 0.88 between their relative scores
+across tasks), and constructing a model is cheap:
+Opus
+Astra
+N=0 N=10 N=0 N=10
+All 74 tasks
+Above the trivial baseline
+73
+74
+72
+74
+At or above trained reference
+17
+24
+22
+25
+Higher mean score with feedback
+–
+64
+–
+60
+49 tasks with expert-rule baselines
+Above the best expert rule
+41
+48
+45
+47
+16 tasks with same-family learning curves
+Worth ≥32 labels per class
+14
+14
+13
+14
+Worth ≥128 labels per class
+8
+14
+7
+12
+Matches all tested training budgets
+0
+4
+0
+4
+Table 1: LLM agents are strong weight-space program-
+mers. Entries count tasks using unrounded mean test scores
+over the 3 construction runs. A model is worth k labels per
+class if it matches or exceeds the mean performance of its own
+model family trained at that budget and every smaller tested
+budget. The final row requires matching or exceeding every
+tested budget, including full-data training. Scored against the
+same-family full-data models of the sixteen learning-curve
+tasks instead (Tab. S3), the trained-reference row reads 15, 22,
+19 and 21.
+a run takes a median of 4.6 minutes and $0.84
+of API usage. In our control experiments, remov-
+ing authors, year and accession from the task card
+changes scores by at most 0.034 macro-F1, and
+recoding the inputs changes AUROC by at most
+0.002 (App. G).
+The constructed models also outperform expert-
+written rules on most tasks where such comparisons
+are available. Across 49 tasks, zero-feedback mod-
+els exceed the best rule on 41 tasks for Opus and
+45 for Astra (Fig. 3b). Some performance gains are
+4
+
+
+a Written weights are worth hundreds of labels
+b and beat expert-written rules
+N = 0
+N = 10
+Opus
+Astra
+<8
+8
+32
+128
+512
+all
+Matched labels per class (and all smaller budgets)
+CITE-seq 10k
+CITE-seq 5k
+Hao · 7
+Hao · 16
+Zheng puriﬁed
+Baron pancreas
+Splice donor
+Splice acceptor
+Promoter
+TATA promoter
+Non-TATA promoter
+Enhancers
+H3K4me3
+H3K36me3
+Diabetes
+Sepsis
+0.0
+0.0
+0.5
+0.5
+1.0
+1.0
+Best expert rule (relative score)
+Written model, N = 0 (relative score)
+Written model better
+Opus 41/49
+Astra 45/49
+Rule better
+Figure 3: Agent-constructed models match hundreds of training labels and outperform expert rules. (a) Matched supervised
+label budgets across 16 tasks: the largest tested number of labels per class at which the constructed model matches or exceeds its
+model family’s mean performance at that and every smaller tested budget. “All” requires matching every tested budget, including
+full-data training. Open and filled circles show N = 0 and N = 10. (b) Zero-feedback (N = 0) relative test scores against the
+best expert-written rule across 49 tasks; points above the diagonal indicate that the constructed model beats the rule (axes clipped
+for display).
+substantial: Opus achieves 0.783 versus 0.603 AU-
+ROC for FIB-4, and 0.829 versus 0.673 for partial
+SAPS-I. The comparison with direct LLM-based
+annotation is favorable on four of five datasets. A
+GPTCelltype-style baseline (Hou and Ji, 2024) lets
+the same LLMs annotate clusters of the target cells
+from their marker genes, whereas BioWSP con-
+structs its predictor without observing those cells.
+Zero-feedback BioWSP models nevertheless out-
+perform this baseline on all four PBMC datasets,
+by 0.05–0.26 macro-F1; on pancreas, where clus-
+ter annotation is already accurate, the cluster-level
+baseline is 0.02 higher (0.98 versus 0.96; Tab. S4).
+Learning curves quantify how these models com-
+pare with supervised training. On 16 tasks, we
+compare the constructed models with models from
+the same family trained on 8–512 labels per class
+(Fig. 3a). Without examples or development feed-
+back, Opus and Astra match or exceed models
+trained with at least 32 labels per class on 14 and
+13 tasks, and at least 128 on 8 and 7 tasks, respec-
+tively. For example, Opus’s splice-donor model
+reaches 0.951 AUROC, exceeding 0.936 for a su-
+pervised CNN from the same family trained on 512
+labeled windows per class. Both agents’ diabetes
+models reach 0.825 AUROC, above the logistic-
+regression reference (0.822) and within 0.004 of
+a 64-hidden-unit network from the same model
+family trained on all 100,000 training respondents
+(0.829; Tab. S3).
+Development feedback further strengthens the
+models constructed by agents. With a budget of
+up to ten development evaluations (N=10), mean
+test performance exceeds the zero-feedback condi-
+tion on 64 tasks for Opus and 60 for Astra, and the
+number of tasks at or above the trained reference in-
+creases to 24 and 25. Gains can be large: Opus im-
+proves from 0.57 to 0.93 macro-F1 on a 32-marker
+cytometry task and from 0.51 to 0.96 AUROC on a
+lung-nodule metabolomics task; Sec. 5 examines
+what feedback changes in the constructed models.
+On the 16 tasks with learning curves, each agent
+matches or exceeds every tested training budget,
+including full-data training, on four tasks. Opus’s
+splice-donor and splice-acceptor models achieve
+0.994 and 0.987 AUROC, exceeding the full-data
+CNN references trained on 26,000 labeled windows
+(0.986 and 0.977; App. C.1). Together, these re-
+sults demonstrate that LLM agents can turn task
+specifications into strong, standalone biomedical
+predictors, with limited aggregate feedback improv-
+ing performance across most tasks.
+4.2
+Written programs transfer across datasets
+The predictive value of written programs extends
+beyond the datasets for which they were con-
+structed. We keep each N=0 construction program
+fixed and execute it with the target feature specifi-
+cation and predefined label mapping, generating a
+predictor for the new dataset without another agent
+session or target feedback. Across ten source-to-
+target directions covering six task families, Opus
+and Astra match or exceed a reference trained on
+5
+
+
+PBMC
+Macro-F1
+0
+0.5
+1.0
+Hao
+Zheng
+CITE10k
+CITE5k
+Pancreas · 4
+Macro-F1
+0
+0.5
+1.0
+Baron
+Muraro
+Seger.
+Xin
+Sepsis
+AUROC
+0
+0.5
+1.0
+Hospital A
+Hospital B
+Diabetes
+AUROC
+0
+0.5
+1.0
+2015
+2025
+Smoking
+AUROC
+0
+0.5
+1.0
+GSE85210
+GSE50660
+Localization
+Macro-AUPRC
+0
+0.25
+0.50
+UniProt
+HPA
+Opus
+Astra
+Reference
+Figure 4: Written programs transfer across datasets. N = 0 performance in six task families and ten source-to-target
+directions for Opus (blue), Astra (green) and references trained on source labels (orange). Hatched bars show held-out source
+data and solid bars external targets, on which programs are rebuilt from the target schema. Each family keeps its own metric;
+PBMC uses seven shared classes and pancreas four endocrine classes. Bars are means over three runs; whiskers are marginal
+95% bootstrap intervals where available.
+source labels on seven and six targets, respectively
+(seven and seven when pancreas is scored on each
+target’s full class set; Fig. 4 and Tab. S6).
+Cross-technology cell typing provides a clear
+example. Scoring all cell types present in each tar-
+get, Opus’s programs constructed for Baron inDrop
+cells achieve 0.922, 0.954 and 0.995 macro-F1 on
+Muraro, Segerstolpe and Xin (Muraro et al., 2016;
+Segerstolpe et al., 2016; Xin et al., 2016), above
+both logistic regression (0.823, 0.922 and 0.992)
+and fine-tuned Geneformer (0.824, 0.812 and
+0.725) trained on Baron (App. D). The complete
+source-by-target matrix of four PBMC datasets
+shows that this robustness is systematic. In none of
+the twelve transfer directions do written programs
+fall below 0.73 (Opus) and 0.76 (Astra) macro-F1,
+whereas source-trained logistic regression and fine-
+tuned Geneformer drop to 0.54 and 0.46 when the
+sequencing chemistry changes. Opus’s programs
+retain 97% of their source-dataset score on average,
+against 85% and 86% for the two trained models.
+Without a single source label, written programs
+average 0.79 and 0.81 macro-F1, above logistic re-
+gression (0.74) and on par with Geneformer (0.80),
+and they match or exceed logistic regression in nine
+of twelve directions; the remaining three all start
+from Hao, the largest source with 20,000 training
+cells from four donors (App. D).
+Transfer also extends across hospital populations
+and survey years. Sepsis programs constructed for
+hospital A achieve 0.737 and 0.739 AUROC in
+hospital B, compared with 0.715 for logistic re-
+gression and 0.728 for gradient boosting trained
+on A. A fixed-model ablation shows less depen-
+dence on the ICU-time feature: replacing it with
+its source-training median reduces target AUROC
+by less than 0.01 for either zero-feedback written
+model, versus 0.06 and 0.09 for the trained refer-
+ences (App. D). The temporal evaluation includes
+BRFSS 2025 (Centers for Disease Control and Pre-
+vention, 2025), released after both LLMs’ stated
+knowledge cutoffs. Programs constructed for the
+2015 survey achieve 0.802 and 0.803 AUROC on
+the harmonized 2025 cohort, compared with 0.799
+for logistic regression trained on 2015 data.
+We next test whether aggregate feedback can
+direct model construction toward a particular pop-
+ulation. In a controlled pancreas experiment, we
+hold the task specification and evaluation budget
+(N=10) fixed and vary only the population sup-
+plying development feedback. Relative to N=0,
+feedback from Baron increases Opus’s mean fine-
+label macro-F1 on Baron by 0.007, while decreas-
+ing it on Muraro and Segerstolpe by 0.051 and
+0.038. Replacing that feedback with evaluations on
+Muraro and Segerstolpe reverses the mean pattern:
+their scores increase by 0.025 and 0.030, while
+Baron’s decreases by 0.011. Astra shows the same
+pattern (Tab. S7). Thus, even aggregate feedback
+can guide construction toward the population sup-
+plying the evaluations, without exposing individ-
+ual examples to the agent. BioWSP supports both
+cross-dataset reuse of frozen construction programs
+and population-specific adaptation through a small
+evaluation budget.
+6
+
+
+1M
+5M
+20M
+0.64
+0.72
+0.80
+PBMC 16
+Macro-F1
+1M
+5M
+20M
+0.64
+0.68
+0.72
+Enhancers
+AUROC
+1M
+5M
+20M
+0.48
+0.51
+0.54
+RBFOX2
+AUPRC
+1M
+5M
+20M
+0.57
+0.60
+0.63
+Protein SS
+Q3
+1M
+5M
+20M
+0.60
+0.64
+0.68
+Fragment ions
+Cosine
+1M
+5M
+20M
+0.45
+0.60
+0.75
+MI (ECG)
+AUROC
+1M
+5M
+20M
+0.66
+0.69
+0.72
+H3K36me3
+AUROC
+1M
+5M
+20M
+0.27
+0.30
+0.33
+Protein loc.
+Macro-AUPRC
+Astra, N = 0
+Astra, N = 10
+Gemini, N = 0
+Gemini, N = 10
+Target-model parameters
+20M Nonzero parameters
+PBMC
+0
+1k
+2k
+Capping
+690
+Subtype
+894
+T states
+246
+Lineage
+1,792
+Readout
+32
+RBFOX2
+0
+1k
+2k
+Motifs
+820
+Local
+68
+Regional
+68
+Gates
+58
+Readout
+60
+Figure 5: Weight-space programming at 1M, 5M and 20M parameters. Left: Test performance of scaling network size with
+agent-written weights on eight tasks for Astra (deep blue) and Gemini (red). Points are means over three construction runs and
+error bars are their standard deviation. Right: Nonzero coefficients used by the displayed block and readout computations in two
+representative 20M-parameter models: Astra on PBMC (N = 0) and Gemini on RBFOX2 (N = 10), both construction run 1.
+Bars share a linear scale; stem and LayerNorm parameters and coefficients of inactive units are omitted.
+4.3
+Larger networks do not consistently
+improve written predictors
+We next test whether additional target-network ca-
+pacity improves predictors constructed from knowl-
+edge. For eight tasks, we vary only network width
+to obtain 1M, 5M and 20M parameters, holding
+the data, input representation, depth, head and scor-
+ing fixed. The prescribed networks use residual
+blocks, layer normalization and GELU activations:
+an MLP for PBMC expression and dilated CNNs
+for sequences and signals. For each task, network
+size, and feedback budget (N = 0 or N = 10), we
+repeat model construction in three separate agent
+sessions.
+Agents compile biological computations into
+deep networks.
+GPT-6 Astra and Gemini each
+complete all 144 runs across 48 conditions with
+valid, deterministic models; Claude Opus com-
+pletes three tasks, with the remaining coverage lim-
+ited by provider safeguards (App. E). The agents set
+the network weights to implement biological rules
+within the fixed residual architecture. For exam-
+ple, a 20M-parameter RBFOX2 model uses a shift
+register to expose local sequence patterns, detects
+motifs, and combines them with regional context
+in later residual blocks. Agents also use paired
+channels and constant anchors to stabilize layer
+normalization, and GELU pairs to implement lin-
+ear maps. These constructions extend WSP beyond
+the compact architectures of the main evaluation.
+Feedback improves predictions more consis-
+tently than width. Figure 5 shows no consistent
+predictive gain from width. In the 5M-to-20M com-
+parison, mean test performance increases in only 6
+of 16 task–budget conditions for Astra and 3 of 16
+for Gemini. Neither agent has a condition in which
+all three construction runs improve (Tab. S9). We
+then compare N = 0 with N = 10 separately at
+5M and 20M parameters. Allowing up to ten ag-
+gregate development evaluations increases mean
+test performance in 14 of the 16 task–size combi-
+nations for each agent. For both Astra and Gemini,
+development feedback therefore improves the writ-
+ten models in more comparisons than additional
+network width does.
+Larger networks retain sparse parameteriza-
+tions. A twenty-fold increase in available parame-
+ters raises the non-zero count by median matched
+factors of 2.6 for Astra and 2.9 for Gemini. At 20M
+parameters, pooling the N = 0 and N = 10 runs,
+the median model contains only 4,143 and 10,212
+non-zero weights, respectively (App. E). The avail-
+able architecture thus expands much faster than
+its non-zero parameterization. Together, these re-
+sults show that within the architectures and budgets
+tested, agents can implement explicit biological
+computations in large networks, yet additional pa-
+rameter slots alone do not consistently improve
+their predictive value; aggregate feedback remains
+useful for refining the construction.
+7
+
+
+5
+Discussion
+Our results suggest a practical role for WSP: con-
+structing an explicit biological prior whose useful-
+ness can be tested and whose assumptions can be
+revised. The inspected programs also suggest con-
+crete ways to construct that prior, spend a limited
+feedback budget, and retain useful structure when
+the prediction setting changes.
+Written models provide reusable biological pri-
+ors. The programs turn named determinants into
+executable computations: position-specific splice-
+site motif frequencies become log-odds convolu-
+tional filters, while lineage markers and contrasts
+become additive terms and gated units (Fig. 6a,b).
+Inspecting the generated programs, we observe a
+recurring pattern: agents explicitly encode support-
+ing evidence, competing evidence, and the scope of
+a rule. The PBMC program penalizes the NK score
+for T-specific markers and suppresses T-subtype
+units using evidence for other lineages. This ex-
+poses both a proposed association and the con-
+ditions under which it should contribute. When
+knowledge concerns marker positivity rather than a
+precise dose response, the Levine32 program uses
+two ReLU units to produce a bounded response,
+q(x) = clip((x −ℓ)/(u −ℓ), 0, 1) for u > ℓ. This
+prevents one marker’s contribution from growing
+without bound, while leaving its thresholds ex-
+plicit. Predictors with agent-written weights can
+also provide a useful starting point when training
+examples are scarce. On CITE-seq 10k, for ex-
+ample, Opus’s zero-feedback model reaches 0.845
+macro-F1 before adaptation, whereas logistic re-
+gression trained on eight labels per class reaches
+0.746. We then freeze the written predictor h(x)
+and fit a h(x) + Wx + b using eight training labels
+per class, with an L2 penalty on W and b; regu-
+larization is selected on the development set for
+all methods. Macro-F1 rises from 0.845 to 0.870
+(Tab. S12). Most of the lead over logistic regression
+therefore comes from the written prior, while the
+labels provide a smaller additional improvement.
+At this training budget, the adapted predictors ex-
+ceed logistic regression by 0.12–0.18 macro-F1 on
+four of six tasks; the gaps narrow as more training
+labels become available. These results motivate
+retaining the agent-written predictor during small-
+data adaptation and comparing against its frozen
+version to establish what the additional supervision
+contributes.
+Feedback can resolve conventions and revise bi-
+ological assumptions.
+Knowing the right bio-
+logical rule is not enough when dataset-specific
+conventions remain ambiguous. Keeping these
+conventions separate from biological assumptions
+makes development feedback easier to diagnose. In
+one splice-donor run, the canonical GT motif was
+present before feedback, achieving 0.945 develop-
+ment AUROC. Evaluations that located the win-
+dow’s coordinate convention raised this to 0.994,
+before the minor motifs were added (Tab. S11).
+This motivates checking feature and class map-
+pings, units, strand, and position with synthetic
+diagnostic inputs before using development evalua-
+tions to resolve remaining uncertainty. Such checks
+test the implementation, not its validity on biologi-
+cal populations. Good ranking also need not imply
+a suitable decision threshold: after the coordinate
+correction, donor AUROC was 0.994 but sensitivity
+was 0.637. Operating-point errors therefore merit
+a separate check before adding more predictive
+structure.
+Feedback can also revise the direction of a bio-
+logical prior. In a lung-nodule metabolomics run,
+the initial program scored 0.517 development AU-
+ROC. The agent then evaluated seven biochemi-
+cal groups separately, reversed several group direc-
+tions, and combined them into a predictor reach-
+ing 0.869 development and 0.968 test AUROC.
+Grouping makes the uncertain choices inspectable.
+For standard binary AUROC, AUROC(−s) =
+1 −AUROC(s), so one isolated-group evaluation
+compares both score directions without a second
+query. A final evaluation of the combined predic-
+tor remains necessary because informative groups
+may be redundant or interact through their relative
+weights. These revisions can change prediction
+order and extend beyond probability calibration.
+More broadly, structuring uncertain features into
+testable modules turns a tight evaluation budget
+into targeted hypothesis testing rather than blind
+trial-and-error.
+The population supplying feedback shapes the
+resulting predictor. It is important to note that ag-
+gregate reports carry population-specific informa-
+tion even when the agent sees no individual exam-
+ple. With the pancreas task specification and eval-
+uation budget fixed, feedback from Baron raises
+Opus’s fine-label macro-F1 on Baron by 0.007 but
+lowers it on Muraro and Segerstolpe by 0.051 and
+0.038. Replacing that feedback with Muraro and
+8
+
+
+a Splice-site motifs as ﬁlters
+b Marker programs as weights
+canonical GT
+98.5% of donors
+−3
++1 +3
++6
+GC–AG
+≈1%
+−3
++1 +3
++6
+U12-type
+≈0.35%
++1 +3 +5
++8
+0
+1
+2
+bits
+position relative to the exon | intron boundary
+B cell
+CD14 monocyte
+NK cell
+CD4 naive T
+CD4 memory T
+CD8 naive T
+Treg
+CD8 − CD4
+CD4 − CD8
+naive − memory
+memory − naive
+Treg − IL7R
+CD3D
+CD3E
+TRAC
+MS4A1
+CD79A
+CD14
+S100A8
+FCN1
+KLRF1
+GNLY
+NKG7
+CD8A
+CD8B
+CD4
+CCR7
+LEF1
+S100A4
+ANXA1
+FOXP3
+IL2RA
+IL7R
+class
+logits W0
+gated
+units W1
+weight
+−
+0
++
+Figure 6: From biological knowledge to interpretable weights. (a) Splice-donor motifs encoded as convolutional filters by
+Opus (N = 10, run 1), showing position-specific nucleotide probabilities and assigned prevalences for canonical GT, GC–AG,
+and U12-type donors. (b) Weights of a zero-feedback PBMC model by Opus (N = 0, run 1) across 21 of 169 marker genes,
+showing linear class weights (W0) and gated ReLU weights (W1), each normalized by its maximum absolute value.
+Segerstolpe evaluations reverses the mean pattern:
++0.025 and +0.030 on those targets, and −0.011
+on Baron; Astra shows the same directional pat-
+tern (Tab. S7). Thus, the feedback population is
+part of the model-construction specification. There-
+fore, a useful practice is to retain the zero-feedback
+construction as a transfer baseline, record which
+population and label distinctions motivated each
+revision, and evaluate revisions on independently
+held-out populations relevant to the intended use.
+Rebuilding a program preserves its specified rules;
+validation establishes whether those rules remain
+useful.
+Limitations
+Our evaluation covers selected biomedical tasks
+with explicit input and label specifications and pre-
+scribed model families. Some tasks share cohorts
+or label sets, and applicability to poorly charac-
+terized biology remains uncertain. Comparisons
+with supervised references and label-equivalent es-
+timates are specific to the evaluated models and
+training settings.
+Transfer advantages depend on the source popu-
+lation and were assessed on selected source–target
+pairs. The eight-task scaling study leaves open
+whether other architectures or construction strate-
+gies would benefit from additional capacity. Pro-
+gram inspection and feedback trajectories illustrate
+selected constructions; we did not do detailed abla-
+tion studies isolating each component’s predictive
+contribution.
+Ethical considerations
+BioWSP and the models it produces are intended
+solely for research. These models have not been
+validated for clinical deployment and should not be
+used for diagnosis, treatment, or patient manage-
+ment. Performance on research benchmarks does
+not establish clinical safety or utility.
+Acknowledgments
+This work was supported by OpenRefinery
+(https://openrefinery.ai/). We thank Prof. Zhaolei
+Zhang for his helpful feedback.
+References
+10x Genomics. 2018. 10k PBMCs from a healthy donor
+- gene expression with a panel of TotalSeq™-B anti-
+bodies. Dataset, Cell Ranger 3.0.0.
+10x Genomics. 2019. 5k peripheral blood mononuclear
+cells (PBMCs) from a healthy donor with a panel
+of TotalSeq™-B antibodies (v3 chemistry). Dataset,
+Cell Ranger 3.0.2.
+Oihane E. Albóniga, Joaquín Cubiella, Luis Bujanda,
+Patricia Aspichueta, María Encarnación Blanco,
+Borja Lanza, Cristina Alonso, and Juan Manuel
+Falcón-Pérez. 2025. Metabolic signature in com-
+bination with fecal immunochemical test as a non-
+invasive tool for advanced colorectal neoplasia diag-
+nosis. Cancers, 17(14):2339.
+Ohad Amosy, Tomer Volk, Eilam Shapira, Eyal
+Ben-David, Roi Reichart, and Gal Chechik. 2024.
+Text2Model: Text-based model induction for zero-
+shot image classification. In Findings of the Associ-
+ation for Computational Linguistics: EMNLP 2024,
+pages 155–172.
+9
+
+
+Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E.
+Hinton. 2016.
+Layer normalization.
+Preprint,
+arXiv:1607.06450.
+Liyi Bai, Fayong Hu, Weiqin Zhang, Huanqin Peng,
+Haowen Peng, Huan Li, Xu Zhu, Yibin Xie, Shutian
+Zhang, and Li Min. 2026.
+Multi-phase hybrid
+metabolomics framework identifies clinically appli-
+cable plasma signatures for early detection of gastric
+cancer. Nature Communications, 17(1):6372.
+Heejung Bang, Alison M. Edwards, Andrew S. Bom-
+back, Christie M. Ballantyne, David Brillon, Mark A.
+Callahan, Steven M. Teutsch, Alvin I. Mushlin, and
+Lisa M. Kern. 2009. Development and validation
+of a patient self-assessment score for diabetes risk.
+Annals of Internal Medicine, 151(11):775–783.
+Maayan Baron, Adrian Veres, Samuel L. Wolock,
+Aubrey L. Faust, Renaud Gaujoux, Amedeo Vetere,
+Jennifer Hyoje Ryu, Bridget K. Wagner, Shai S. Shen-
+Orr, Allon M. Klein, Douglas A. Melton, and Itai
+Yanai. 2016. A single-cell transcriptomic map of the
+human and mouse pancreas reveals inter- and intra-
+cell population structure. Cell Systems, 3(4):346–
+360.e4.
+Giorgio Bedogni, Stefano Bellentani, Lucia Miglioli,
+Flora Masutti, Marilena Passalacqua, Anna Cas-
+tiglione, and Claudio Tiribelli. 2006. The fatty liver
+index: a simple and accurate predictor of hepatic
+steatosis in the general population. BMC Gastroen-
+terology, 6(1):33.
+Avery Davis Bell, Curtis J. Mello, James Nemesh,
+Sara A. Brumbaugh, Alec Wysoker, and Steven A.
+McCarroll. 2020. Insights into variation in meio-
+sis from 31,228 human sperm genomes.
+Nature,
+583(7815):259–264.
+Bernd Bodenmiller, Eli R. Zunder, Rachel Finck,
+Tiffany J. Chen, Erica S. Savig, Robert V. Bruggner,
+Erin F. Simonds, Sean C. Bendall, Karen Sachs, Pe-
+ter O. Krutzik, and Garry P. Nolan. 2012. Multi-
+plexed mass cytometry profiling of cellular states per-
+turbed by small-molecule regulators. Nature Biotech-
+nology, 30(9):858–867.
+Chris Burge and Samuel Karlin. 1997. Prediction of
+complete gene structures in human genomic DNA.
+Journal of Molecular Biology, 268(1):78–94.
+Marta Byrska-Bishop, Uday S. Evani, Xuefang Zhao,
+Anna O. Basile, Haley J. Abel, Allison A. Regier,
+André Corvelo, Wayne E. Clarke, Rajeeva Musunuri,
+Kshithija Nagulapalli, et al. 2022. High-coverage
+whole-genome sequencing of the expanded 1000
+Genomes Project cohort including 602 trios. Cell,
+185(18):3426–3440.e19.
+Pilar Cacheiro, Violeta Muñoz-Fuentes, Stephen A.
+Murray, Mary E. Dickinson, Maja Bucan, Lauryl
+M. J. Nutter, Kevin A. Peterson, Hamed Haselimash-
+hadi, Ann M. Flenniken, Hugh Morgan, et al. 2020.
+Human and mouse essentiality screens as a resource
+for disease gene discovery. Nature Communications,
+11(1):655.
+Alexander Capstick, Rahul Krishnan, and Payam Bar-
+naghi. 2025. AutoElicit: Using large language mod-
+els for expert prior elicitation in predictive modelling.
+In Proceedings of the 42nd International Conference
+on Machine Learning, volume 267 of Proceedings
+of Machine Learning Research, pages 6746–6777.
+PMLR.
+Centers for Disease Control and Prevention. 2015. Be-
+havioral Risk Factor Surveillance System survey data,
+2015. U.S. Department of Health and Human Ser-
+vices, Atlanta.
+Centers for Disease Control and Prevention. 2025. Be-
+havioral Risk Factor Surveillance System survey data,
+2025. U.S. Department of Health and Human Ser-
+vices, Atlanta. 2025 survey; data files released Au-
+gust 2026.
+Maria Cerezo, Elliot Sollis, Yue Ji, Elizabeth Lewis, Ala
+Abid, Karatu˘g Ozan Bircan, Peggy Hall, James Hay-
+hurst, Sajo John, Abayomi Mosaku, et al. 2025. The
+NHGRI-EBI GWAS Catalog: standards for reusabil-
+ity, sustainability and diversity. Nucleic Acids Re-
+search, 53(D1):D998–D1005.
+Rujikorn Charakorn, Edoardo Cetin, Yujin Tang, and
+Robert Tjarko Lange. 2025. Text-to-LoRA: Instant
+transformer adaption. In Proceedings of the 42nd
+International Conference on Machine Learning, vol-
+ume 267 of Proceedings of Machine Learning Re-
+search, pages 7485–7514. PMLR.
+Kristy Choi, Chris Cundy, Sanjari Srivastava, and Ste-
+fano Ermon. 2022.
+LMPriors:
+Pre-trained lan-
+guage models as task-specific priors.
+Preprint,
+arXiv:2210.12530.
+Rockie Chong, Kimberly D. Insigne, David Yao,
+Christina P. Burghard, Jeffrey Wang, Yun-Hua E.
+Hsiao, Eric M. Jones, Daniel B. Goodman, Xinshu
+Xiao, and Sriram Kosuri. 2019. A multiplexed assay
+for exon recognition reveals that an unappreciated
+fraction of rare genetic variants cause large-effect
+splicing disruptions.
+Molecular Cell, 73(1):183–
+194.e8.
+James A. Cuff and Geoffrey J. Barton. 1999. Evalua-
+tion and improvement of multiple sequence methods
+for protein secondary structure prediction. Proteins:
+Structure, Function, and Genetics, 34(4):508–519.
+Haotian Cui, Chloe Wang, Hassaan Maan, Kuan Pang,
+Fengning Luo, Nan Duan, and Bo Wang. 2024.
+scGPT: toward building a foundation model for
+single-cell multi-omics using generative AI. Nature
+Methods, 21(8):1470–1480.
+Christina Curtis, Sohrab P. Shah, Suet-Feung Chin,
+Gulisa Turashvili, Oscar M. Rueda, Mark J. Dunning,
+Doug Speed, Andy G. Lynch, Shamith Samarajiwa,
+Yinyin Yuan, et al. 2012. The genomic and transcrip-
+tomic architecture of 2,000 breast tumours reveals
+novel subgroups. Nature, 486(7403):346–352.
+10
+
+
+Hugo Dalla-Torre, Liam Gonzalez, Javier Mendoza-
+Revilla, Nicolas Lopez Carranza, Adam Henryk
+Grzywaczewski, Francesco Oteri, Christian Dallago,
+Evan Trop, Bernardo P. de Almeida, Hassan Sirelkha-
+tim, Guillaume Richard, Marcin Skwark, Karim Be-
+guir, Marie Lopez, and Thomas Pierrot. 2025. Nu-
+cleotide Transformer: building and evaluating ro-
+bust foundation models for human genomics. Nature
+Methods, 22(2):287–297.
+Alessio Del Conte, Mahta Mehdiabadi, Adel Bouhraoua,
+Alexander Miguel Monzon, Silvio C. E. Tosatto, and
+Damiano Piovesan. 2023. Critical assessment of pro-
+tein intrinsic disorder prediction (CAID) - Results of
+round 2. Proteins: Structure, Function, and Bioinfor-
+matics, 91(12):1925–1934.
+John S. Delaney. 2004. ESOL: estimating aqueous sol-
+ubility directly from molecular structure. Journal
+of Chemical Information and Computer Sciences,
+44(3):1000–1005.
+C. Domínguez Conde, C. Xu, L. B. Jarvis, D. B.
+Rainbow, S. B. Wells, T. Gomes, S. K. Howlett,
+O. Suchanek, K. Polanski, H. W. King, et al.
+2022.
+Cross-tissue immune cell analysis re-
+veals tissue-specific features in humans. Science,
+376(6594):eabl5197.
+René Dreos, Giovanna Ambrosini, Rouayda Cavin
+Périer, and Philipp Bucher. 2015. The Eukaryotic
+Promoter Database: expansion of EPDnew and new
+promoter analysis tools. Nucleic Acids Research,
+43(D1):D92–D96.
+Alexey Drozdetskiy, Christian Cole, James Procter, and
+Geoffrey J. Barton. 2015. JPred4: a protein sec-
+ondary structure prediction server. Nucleic Acids
+Research, 43(W1):W389–W394.
+Ravi C. Dwivedi, Vic Spicer, Michael Harder, Mi-
+haela Antonovici, Werner Ens, Kenneth G. Standing,
+John A. Wilkins, and Oleg V. Krokhin. 2008. Practi-
+cal implementation of 2D HPLC scheme with accu-
+rate peptide retention prediction in both dimensions
+for high-throughput bottom-up proteomics. Analyti-
+cal Chemistry, 80(18):7036–7042.
+Roman Eisner, Cynthia Stretch, Thomas Eastman, Jian-
+guo Xia, David Hau, Sambasivarao Damaraju, Rus-
+sell Greiner, David S. Wishart, and Vickie E. Baracos.
+2011. Learning to predict cancer-associated skeletal
+muscle wasting from 1H-NMR profiles of urinary
+metabolites. Metabolomics, 7(1):25–34.
+Silvi Frenkel-Toledo, Nir Giladi, Chava Peretz, Talia
+Herman, Leor Gruendlinger, and Jeffrey M. Haus-
+dorff. 2005. Treadmill walking as an external pace-
+maker to improve gait rhythm and stability in Parkin-
+son’s disease.
+Movement Disorders, 20(9):1109–
+1114.
+Bin Fu, Jierong Chen, Xuejiao Liu, Jiale Li, Xisong
+Feng, Jun Wang, Yueyue Li, Yuxiao Zhang, Jian-
+hong Ma, Yunxia Wang, Bing Gu, Ying Zhang, and
+Haojie Lu. 2026. Large-scale serum N-glycomics
+tracks N-glycosylation dynamics in hepatocellular
+carcinoma progression and enables early diagnosis.
+Nature Communications, 17(1):1885.
+Shanghua Gao, Richard Zhu, Pengwei Sui, Zhenglun
+Kong, Sufian Aldogom, Yepeng Huang, Ayush
+Noori, Reza Shamji, Krishna Parvataneni, Theodoros
+Tsiligkaridis, and Marinka Zitnik. 2025. ToolUni-
+verse: An open platform for democratizing AI scien-
+tists. Preprint, arXiv:2509.23426.
+Siegfried Gessulat, Tobias Schmidt, Daniel Paul
+Zolg, Patroklos Samaras, Karsten Schnatbaum, Jo-
+hannes Zerweck, Tobias Knaute, Julia Rechen-
+berger, Bernard Delanghe, Andreas Huhmer, Ulf
+Reimer, Hans-Christian Ehrlich, Stephan Aiche,
+Bernhard Kuster, and Mathias Wilhelm. 2019. Prosit:
+proteome-wide prediction of peptide tandem mass
+spectra by deep learning. Nature Methods, 16(6):509–
+518.
+Ary L. Goldberger, Luis A. N. Amaral, Leon Glass,
+Jeffrey M. Hausdorff, Plamen Ch. Ivanov, Roger G.
+Mark, Joseph E. Mietus, George B. Moody, Chung-
+Kang Peng, and H. Eugene Stanley. 2000. Phys-
+ioBank, PhysioToolkit, and PhysioNet: components
+of a new research resource for complex physiologic
+signals. Circulation, 101(23):e215–e220.
+Vinod K. Gupta, Minsuk Kim, Utpal Bakshi, Kevin Y.
+Cunningham, John M. Davis, III, Konstantinos N.
+Lazaridis, Heidi Nelson, Nicholas Chia, and Jaeyun
+Sung. 2020. A predictive index for health status
+using species-level gut microbiome profiling. Nature
+Communications, 11(1):4635.
+John Guttag. 2010. CHB-MIT Scalp EEG Database.
+PhysioNet dataset. Version 1.0.0.
+David Ha, Andrew M. Dai, and Quoc V. Le. 2017. Hy-
+perNetworks. In International Conference on Learn-
+ing Representations.
+Sungwon Han, Jinsung Yoon, Sercan O Arik, and Tomas
+Pfister. 2024. Large language models can automati-
+cally engineer features for few-shot tabular learning.
+In Proceedings of the 41st International Conference
+on Machine Learning, volume 235 of Proceedings
+of Machine Learning Research, pages 17454–17479.
+PMLR.
+Yuhan Hao, Stephanie Hao, Erica Andersen-Nissen,
+William M. Mauck, Shiwei Zheng, Andrew But-
+ler, Maddie J. Lee, Aaron J. Wilk, Charlotte Darby,
+Michael Zager, et al. 2021. Integrated analysis of
+multimodal single-cell data.
+Cell, 184(13):3573–
+3587.e29.
+Jeffrey Hausdorff. 2008. Gait in Parkinson’s Disease.
+PhysioNet dataset. Version 1.0.0.
+Jeffrey M. Hausdorff, Justine Lowenthal, Talia Herman,
+Leor Gruendlinger, Chava Peretz, and Nir Giladi.
+2007. Rhythmic auditory stimulation modulates gait
+variability in Parkinson’s disease. European Journal
+of Neuroscience, 26(8):2369–2375.
+11
+
+
+Dan Hendrycks and Kevin Gimpel. 2016.
+Gaus-
+sian error linear units (GELUs).
+Preprint,
+arXiv:1606.08415.
+Wenpin Hou and Zhicheng Ji. 2024. Assessing GPT-
+4 for cell type annotation in single-cell RNA-seq
+analysis. Nature Methods, 21(8):1462–1465.
+Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan
+Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and
+Weizhu Chen. 2022. LoRA: Low-rank adaptation of
+large language models. In International Conference
+on Learning Representations (ICLR).
+Kexin Huang, Serena Zhang, Hanchen Wang, Yuan-
+hao Qu, Yingzhou Lu, Ryan Li, Yusuf Roohani, Lin
+Qiu, Shiyi Cao, Gavin Li, et al. 2026. Autonomous
+biomedical research with an artificial intelligence
+agent. Science, 393(6813):eadz4351.
+Aleksandr Ianevski, Anil K. Giri, and Tero Aittokallio.
+2022. Fully-automated and ultra-fast cell-type iden-
+tification using specific marker combinations from
+single-cell transcriptomic data. Nature Communica-
+tions, 13(1):1246.
+Justina Jankauskait˙e, Brian Jiménez-García, Justas
+Dapk¯unas, Juan Fernández-Recio, and Iain H Moal.
+2019.
+SKEMPI 2.0: an updated benchmark of
+changes in protein–protein binding energy, kinetics
+and thermodynamics upon mutation. Bioinformatics,
+35(3):462–469.
+Biola M. Javierre, Oliver S. Burren, Steven P. Wilder,
+Roman Kreuzhuber, Steven M. Hill, Sven Sewitz,
+Jonathan Cairns, Steven W. Wingett, Csilla Várnai,
+Michiel J. Thiecke, et al. 2016. Lineage-specific
+genome architecture links enhancers and non-coding
+disease variants to target gene promoters.
+Cell,
+167(5):1369–1384.e19.
+Åsa Johansson, Stefan Enroth, and Ulf Gyllensten.
+2013. Continuous aging of the human DNA methy-
+lome throughout the human lifespan. PLoS ONE,
+8(6):e67378.
+Konrad J. Karczewski, Rahul Gupta, Masahiro Kanai,
+Wenhan Lu, Kristin Tsuo, Ying Wang, Raymond K.
+Walters, Patrick Turley, Shawneequa Callier, Nirav N.
+Shah, et al. 2025. Pan-UK Biobank genome-wide
+association analyses enhance discovery and resolu-
+tion of ancestry-enriched effects. Nature Genetics,
+57(10):2408–2417.
+B. Kemp, A.H. Zwinderman, B. Tuk, H.A.C. Kam-
+phuisen, and J.J.L. Oberye. 2000. Analysis of a sleep-
+dependent neuronal feedback loop: the slow-wave
+microcontinuity of the EEG. IEEE Transactions on
+Biomedical Engineering, 47(9):1185–1194.
+Bob Kemp. 2013. Sleep-EDF Database Expanded. Phy-
+sioNet dataset. Version 1.0.0.
+J. R. Le Gall, P. Loirat, A. Alperovitch, P. Glaser,
+C. Granthil, D. Mathieu, P. Mercier, R. Thomas,
+and D. Villers. 1984. A simplified acute physiol-
+ogy score for ICU patients. Critical Care Medicine,
+12(11):975–977.
+Jacob H. Levine, Erin F. Simonds, Sean C. Bendall,
+Kara L. Davis, El-ad D. Amir, Michelle D. Tad-
+mor, Oren Litvin, Harris G. Fienberg, Astraea Jager,
+Eli R. Zunder, Rachel Finck, Amanda L. Gedman,
+Ina Radtke, James R. Downing, Dana Pe’er, and
+Garry P. Nolan. 2015. Data-driven phenotypic dis-
+section of AML reveals progenitor-like cells that cor-
+relate with prognosis. Cell, 162(1):184–197.
+Mengran Li, Bo Li, Weijing Zhao, Chengyang Zhang,
+Boyu Zhang, Jinfeng Xu, Zelin Zang, Victor C. M.
+Leung, and Stan Z. Li. 2026. WeightLoop: Weight-
+space programming with experimental feedback.
+Preprint, arXiv:2611.07319.
+David Lindner, János Kramár, Sebastian Farquhar,
+Matthew Rahtz, Thomas McGrath, and Vladimir
+Mikulik. 2023. Tracr: Compiled transformers as a
+laboratory for interpretability. In Advances in Neural
+Information Processing Systems.
+Netanel Loyfer, Judith Magenheim, Ayelet Peretz, Gor-
+don Cann, Joerg Bredno, Agnes Klochendler, Ilana
+Fox-Fisher, Sapir Shabi-Porat, Merav Hecht, Tsuria
+Pelet, et al. 2023. A DNA methylation atlas of nor-
+mal human cell types. Nature, 613(7943):355–364.
+Vlastimil Martinek, Andrea Gariboldi, Dimosthenis Tz-
+imotoudis, Mark Galea, Elissavet Zacharopoulou,
+Aitor Alberdi Escudero, Edward Blake, David
+ˇCechák, Luke Cassar, Alessandro Balestrucci, and
+Panagiotis Alexiou. 2026. Agentomics: an agentic
+system that autonomously develops novel state-of-
+the-art solutions for biomedical machine learning
+tasks. Bioinformatics, 42(Supplement_1):btag250.
+Kristen
+R.
+Maynard,
+Leonardo
+Collado-Torres,
+Lukas M. Weber, Cedric Uytingco, Brianna K.
+Barry, Stephen R. Williams, Joseph L. Catallini, II,
+Matthew N. Tran, Zachary Besich, Madhavi Tippani,
+Jennifer Chew, Yifeng Yin, Joel E. Kleinman,
+Thomas M. Hyde, Nikhil Rao, Stephanie C. Hicks,
+Keri Martinowich, and Andrew E. Jaffe. 2021.
+Transcriptome-scale spatial gene expression in
+the human dorsolateral prefrontal cortex. Nature
+Neuroscience, 24(3):425–436.
+Florian Meier, Andreas-David Brunner, Scarlet Koch,
+Heiner Koch, Markus Lubeck, Michael Krause, Niels
+Goedecke, Jens Decker, Thomas Kosinski, Melvin A.
+Park, Nicolai Bache, Ole Hoerning, Jürgen Cox,
+Oliver Räther, and Matthias Mann. 2018. Online
+parallel accumulation–serial fragmentation (PASEF)
+with a novel trapped ion mobility mass spectrome-
+ter. Molecular & Cellular Proteomics, 17(12):2534–
+2545.
+Florian Meier, Niklas D. Köhler, Andreas-David Brun-
+ner, Jean-Marc H. Wanka, Eugenia Voytik, Maximil-
+ian T. Strauss, Fabian J. Theis, and Matthias Mann.
+2021. Deep learning the collisional cross sections
+12
+
+
+of the peptide universe from a million experimental
+values. Nature Communications, 12(1):1185.
+Denis Mongin, Clovis Chabert, Delphine Sophie Cour-
+voisier, Jeronimo García-Romero, and Jose Ramon
+Alvero-Cruz. 2023. Heart rate recovery to assess
+fitness: comparison of different calculation methods
+in a large cross-sectional study. Research in Sports
+Medicine, 31(2):157–170.
+Denis Mongin, Jeronimo García Romero, and Jose Ra-
+mon Alvero Cruz. 2021. Treadmill Maximal Exer-
+cise Tests from the Exercise Physiology and Human
+Performance Lab of the University of Malaga. Phys-
+ioNet dataset. Version 1.0.1.
+G.B. Moody and R.G. Mark. 2001. The impact of the
+MIT-BIH Arrhythmia Database. IEEE Engineering
+in Medicine and Biology Magazine, 20(3):45–50.
+George Moody and Roger Mark. 2000. MIT-BIH Atrial
+Fibrillation Database. PhysioNet dataset. Version
+1.0.0.
+George Moody and Roger Mark. 2005. MIT-BIH Ar-
+rhythmia Database.
+PhysioNet dataset.
+Version
+1.0.0.
+George B. Moody and Roger G. Mark. 1983. A new
+method for detecting atrial fibrillation using R-R in-
+tervals. In Computers in Cardiology, volume 10,
+pages 227–230.
+Mauro J. Muraro, Gitanjali Dharmadhikari, Dominic
+Grün, Nathalie Groen, Tim Dielen, Erik Jansen, Leon
+van Gurp, Marten A. Engelse, Francoise Carlotti,
+Eelco J. P. de Koning, and Alexander van Oudenaar-
+den. 2016. A single-cell transcriptome atlas of the
+human pancreas. Cell Systems, 3(4):385–394.e3.
+National
+Center
+for
+Health
+Statistics.
+2011a.
+NHANES
+2007–2008:
+Spirometry—Pre
+and
+Post-Bronchodilator (SPX_E). Centers for Disease
+Control and Prevention.
+Data documentation,
+codebook, and frequencies.
+National
+Center
+for
+Health
+Statistics.
+2011b.
+NHANES
+2009–2010:
+Spirometry—Pre
+and
+Post-Bronchodilator (SPX_F). Centers for Disease
+Control and Prevention.
+Data documentation,
+codebook, and frequencies.
+National
+Center
+for
+Health
+Statistics.
+2014.
+NHANES
+2011–2012:
+Spirometry—Pre
+and
+Post-Bronchodilator (SPX_G). Centers for Disease
+Control and Prevention.
+Data documentation,
+codebook, and frequencies.
+National Center for Health Statistics. 2022. NHANES
+2017–March 2020: Liver Ultrasound Transient Elas-
+tography (P_LUX). Centers for Disease Control and
+Prevention. Data documentation, codebook, and fre-
+quencies.
+National Center for Health Statistics. 2024. NHANES
+August 2021–August 2023: Liver Ultrasound Tran-
+sient Elastography (LUX_L). Centers for Disease
+Control and Prevention. Data documentation, code-
+book, and frequencies.
+National Center for Health Statistics. n.d. Vital statis-
+tics online data portal. Centers for Disease Control
+and Prevention. Public-use natality files, 2022–2024;
+linked birth/infant-death files, 2023 period/2022 co-
+hort and 2024 period/2023 cohort. Accessed 4 De-
+cember 2026.
+Alexander Novikov, Ngân V˜u, Marvin Eisenberger, Em-
+ilien Dupont, Po-Sen Huang, Adam Zsolt Wagner,
+Sergey Shirobokov, Borislav Kozlovskii, Francisco
+J. R. Ruiz, Abbas Mehrabian, M. Pawan Kumar, Abi-
+gail See, Swarat Chaudhuri, George Holland, Alex
+Davies, Sebastian Nowozin, Pushmeet Kohli, and
+Matej Balog. 2025. AlphaEvolve: A coding agent
+for scientific and algorithmic discovery. Preprint,
+arXiv:2506.13131.
+Humza Nusrat and Omar Nusrat. 2026. Weight-space
+programming for auditing clinical decision networks.
+Preprint, arXiv:2611.05341.
+Jorge Oliveira, Francesco Renna, Paulo Costa, Marcelo
+Nogueira, Ana Cristina Oliveira, Andoni Elola, Car-
+los Ferreira, Alipio Jorge, Ali Bahrami Rad, Matthew
+Reyna, Reza Sameni, Gari Clifford, and Miguel
+Coimbra. 2022a. The CirCor DigiScope Phonocar-
+diogram Dataset. PhysioNet dataset. Version 1.0.3.
+Jorge Oliveira, Francesco Renna, Paulo Dias Costa,
+Marcelo Nogueira, Cristina Oliveira, Carlos Ferreira,
+Alipio Jorge, Sandra Mattos, Thamine Hatem, Thi-
+ago Tavares, Andoni Elola, Ali Bahrami Rad, Reza
+Sameni, Gari D. Clifford, and Miguel T. Coimbra.
+2022b. The CirCor DigiScope dataset: from murmur
+detection to murmur classification. IEEE Journal
+of Biomedical and Health Informatics, 26(6):2524–
+2535.
+Edoardo Pasolli, Lucas Schiffer, Paolo Manghi, Au-
+drey Renson, Valerie Obenchain, Duy Tin Truong,
+Francesco Beghini, Faizan Malik, Marcel Ramos,
+Jennifer B Dowd, Curtis Huttenhower, Martin Mor-
+gan, Nicola Segata, and Levi Waldron. 2017. Acces-
+sible, curated metagenomic data through Experimen-
+tHub. Nature Methods, 14(11):1023–1024.
+Tom Pollard, Benjamin E. Moody, Li-wei H. Lehman,
+Brian J. Gow, Chrystinne Fernandes, Chen Xie, Al-
+istair Johnson, Roger G. Mark, and Thomas Heldt.
+2026. PhysioNet as a global platform for biomedical
+research. Nature Health, 1(8):792–795.
+Yuanhao Qu, Kaixuan Huang, Ming Yin, Kanghong
+Zhan, Dyllan Liu, Di Yin, Henry C. Cousins,
+William A. Johnson, Xiaotong Wang, Mihir Shah,
+Russ B. Altman, Denny Zhou, Mengdi Wang, and
+Le Cong. 2026. CRISPR-GPT for agentic automa-
+tion of gene-editing experiments. Nature Biomedical
+Engineering, 10(2):245–258.
+13
+
+
+Suhas S.P. Rao, Miriam H. Huntley, Neva C. Durand,
+Elena K. Stamenova, Ivan D. Bochkov, James T.
+Robinson, Adrian L. Sanborn, Ido Machol, Arina D.
+Omer, Eric S. Lander, and Erez Lieberman Aiden.
+2014. A 3D map of the human genome at kilobase
+resolution reveals principles of chromatin looping.
+Cell, 159(7):1665–1680.
+Heidi L. Rehm, Jonathan S. Berg, Lisa D. Brooks,
+Carlos D. Bustamante, James P. Evans, Melissa J.
+Landrum, David H. Ledbetter, Donna R. Maglott,
+Christa Lese Martin, Robert L. Nussbaum, Sharon E.
+Plon, Erin M. Ramos, Stephen T. Sherry, and
+Michael S. Watson. 2015.
+ClinGen — the Clin-
+ical Genome Resource. New England Journal of
+Medicine, 372(23):2235–2242.
+Matthew A. Reyna, Christopher S. Josef, Russell
+Jeter, Supreeth P. Shashikumar, M. Brandon West-
+over, Shamim Nemati, Gari D. Clifford, and Ashish
+Sharma. 2020. Early prediction of sepsis from clin-
+ical data: the PhysioNet/Computing in Cardiology
+Challenge 2019. Critical Care Medicine, 48(2):210–
+217.
+Bernardino
+Romera-Paredes,
+Mohammadamin
+Barekatain,
+Alexander Novikov,
+Matej Balog,
+M. Pawan Kumar, Emilien Dupont, Francisco J. R.
+Ruiz, Jordan S. Ellenberg, Pengming Wang, Omar
+Fawzi, Pushmeet Kohli, and Alhussein Fawzi. 2024.
+Mathematical discoveries from program search with
+large language models. Nature, 625(7995):468–475.
+Royal College of Physicians. 2017.
+National Early
+Warning Score (NEWS) 2: Standardising the assess-
+ment of acute-illness severity in the NHS. Technical
+report, Royal College of Physicians, London.
+G. Schalk, D.J. McFarland, T. Hinterberger, N. Bir-
+baumer, and J.R. Wolpaw. 2004.
+BCI2000:
+a
+general-purpose brain-computer interface (BCI) sys-
+tem. IEEE Transactions on Biomedical Engineering,
+51(6):1034–1043.
+Gerwin Schalk. 2009. EEG Motor Movement/Imagery
+Dataset. PhysioNet dataset. Version 1.0.0.
+Harald Schoeny, Bruno Stelzer, Theresa Hofbauer, Flo-
+rian Reisenbauer, Yasin El Abiead, Jürgen Scharhag,
+and Gunda Koellensperger. 2025. Metabolome tra-
+jectories in male and female athletes. Journal of
+Sport and Health Science, 14:101065.
+Åsa Segerstolpe, Athanasia Palasantza, Pernilla Elias-
+son, Eva-Marie Andersson, Anne-Christine Andréas-
+son, Xiaoyan Sun, Simone Picelli, Alan Sabirsh,
+Maryam Clausen, Magnus K. Bjursell, David M.
+Smith, Maria Kasper, Carina Ämmälä, and Rickard
+Sandberg. 2016. Single-cell transcriptome profiling
+of human pancreatic islets in health and type 2 dia-
+betes. Cell Metabolism, 24(4):593–607.
+David Selby, Yuichiro Iwashita, Kai Spriestersbach, Mo-
+hammad Saad, Dennis Bappert, Archana Warrier,
+Sumantrak Mukherjee, Koichi Kise, and Sebastian
+Vollmer. 2025. Had enough of experts? Quantita-
+tive knowledge retrieval from large language models.
+Stat, 14(2):e70054.
+Ali Shoeb. 2009. Application of machine learning to
+epileptic seizure onset detection and treatment. Ph.D.
+thesis, Massachusetts Institute of Technology.
+Ikaro Silva, George Moody, Daniel J. Scott, Leo A. Celi,
+and Roger G. Mark. 2012. Predicting in-hospital
+mortality of ICU patients: the PhysioNet/Computing
+in Cardiology Challenge 2012.
+In Computing in
+Cardiology, volume 39, pages 245–248.
+Mervyn Singer, Clifford S. Deutschman, Christo-
+pher Warren Seymour, Manu Shankar-Hari, Djillali
+Annane, Michael Bauer, Rinaldo Bellomo, Gordon R.
+Bernard, Jean-Daniel Chiche, Craig M. Coopersmith,
+Richard S. Hotchkiss, Mitchell M. Levy, John C. Mar-
+shall, Greg S. Martin, Steven M. Opal, Gordon D.
+Rubenfeld, Tom van der Poll, Jean-Louis Vincent,
+and Derek C. Angus. 2016. The Third International
+Consensus Definitions for Sepsis and Septic Shock
+(Sepsis-3). JAMA, 315(8):801–810.
+Murat Cihan Sorkun, Abhishek Khetan, and Süleyman
+Er. 2019. AqSolDB, a curated reference set of aque-
+ous solubility and 2D descriptors for a diverse set of
+compounds. Scientific Data, 6(1):143.
+Richard K. Sterling, Eduardo Lissen, Nathan Clumeck,
+Ricard Sola, Mendes Cassia Correa, Julio Montaner,
+Mark S. Sulkowski, Francesca J. Torriani, Doug T.
+Dieterich, David L. Thomas, Diethelm Messinger,
+and Mark Nelson. 2006. Development of a simple
+noninvasive index to predict significant fibrosis in
+patients with HIV/HCV coinfection. Hepatology,
+43(6):1317–1325.
+Nils Strodthoff, Temesgen Mehari, Claudia Nagel,
+Philip Aston, Ashish Sundar, Claus Graff, Jørgen
+Kanters, Wilhelm Haverkamp, Olaf Doessel, Axel
+Loewe, Markus Bär, and Tobias Schaeffter. 2023a.
+PTB-XL+, a comprehensive electrocardiographic fea-
+ture dataset. PhysioNet dataset. Version 1.0.1.
+Nils Strodthoff, Temesgen Mehari, Claudia Nagel,
+Philip J. Aston, Ashish Sundar, Claus Graff, Jørgen K.
+Kanters, Wilhelm Haverkamp, Olaf Dössel, Axel
+Loewe, Markus Bär, and Tobias Schaeffter. 2023b.
+PTB-XL+, a comprehensive electrocardiographic fea-
+ture dataset. Scientific Data, 10(1):279.
+Dan Su, Xuting Wang, Michelle R. Campbell, Devin K.
+Porter, Gary S. Pittman, Brian D. Bennett, Ma Wan,
+Neal A. Englert, Christopher L. Crowl, Ryan N.
+Gimple, Kelly N. Adamski, Zhiqing Huang, Su-
+san K. Murphy, and Douglas A. Bell. 2016. Dis-
+tinct epigenetic effects of tobacco smoking in whole
+blood and among leukocyte subtypes. PLOS ONE,
+11(12):e0166486.
+Rikiya Takehi, Jayden Teoh, Alex Zhang, and Omar
+Khattab. 2026.
+Sparks of weight-space program-
+ming: LLMs can natively read & write neural net-
+work weights. Blog post.
+14
+
+
+Alex Teboul. 2021. Diabetes health indicators dataset.
+Kaggle.
+Felix Teufel, José Juan Almagro Armenteros, Alexan-
+der Rosenberg Johansen, Magnús Halldór Gísla-
+son, Silas Irby Pihl, Konstantinos D. Tsirigos, Ole
+Winther, Søren Brunak, Gunnar von Heijne, and Hen-
+rik Nielsen. 2022. SignalP 6.0 predicts all five types
+of signal peptides using protein language models.
+Nature Biotechnology, 40(7):1023–1025.
+The ENCODE Project Consortium. 2020. Expanded
+encyclopaedias of DNA elements in the human and
+mouse genomes. Nature, 583(7818):699–710.
+The GTEx Consortium. 2020. The GTEx Consortium
+atlas of genetic regulatory effects across human tis-
+sues. Science, 369(6509):1318–1330.
+Christina V. Theodoris, Ling Xiao, Anant Chopra,
+Mark D. Chaffin, Zeina R. Al Sayed, Matthew C.
+Hill, Helene Mantineo, Elizabeth M. Brydon, Zexian
+Zeng, X. Shirley Liu, and Patrick T. Ellinor. 2023.
+Transfer learning enables predictions in network bi-
+ology. Nature, 618(7965):616–624.
+Peter J. Thul, Lovisa Åkesson, Mikaela Wiking, Di-
+ana Mahdessian, Aikaterini Geladaki, Hammou Ait
+Blal, Tove Alm, Anna Asplund, Lars Björk, Lisa M.
+Breckels, et al. 2017. A subcellular map of the hu-
+man proteome. Science, 356(6340):eaal3321.
+Vineet Thumuluri, José Juan Almagro Armenteros,
+Alexander Rosenberg Johansen, Henrik Nielsen, and
+Ole Winther. 2022. DeepLoc 2.0: multi-label subcel-
+lular localization prediction using protein language
+models. Nucleic Acids Research, 50(W1):W228–
+W234.
+Geoffrey G. Towell and Jude W. Shavlik. 1994.
+Knowledge-based artificial neural networks. Arti-
+ficial Intelligence, 70(1–2):119–165.
+Vincent A. Traag, Ludo Waltman, and Nees Jan van
+Eck. 2019.
+From Louvain to Leiden: guarantee-
+ing well-connected communities. Scientific Reports,
+9(1):5233.
+Ephraim L. Tsalik, Ricardo Henao, Marshall Nichols,
+Thomas Burke, Emily R. Ko, Micah T. McClain,
+Lori L. Hudson, Anna Mazur, Debra H. Freeman,
+Tim Veldman, et al. 2016. Host gene expression
+classifiers diagnose acute respiratory illness etiology.
+Science Translational Medicine, 8(322):322ra11.
+Loukia G Tsaprouni, Tsun-Po Yang, Jordana Bell,
+Katherine J Dick, Stavroula Kanoni, James Nisbet,
+Ana Viñuela, Elin Grundberg, Christopher P Nelson,
+Eshwar Meduri, et al. 2014. Cigarette smoking re-
+duces DNA methylation levels at multiple genomic
+loci but the effect is partially reversible upon cessa-
+tion. Epigenetics, 9(10):1382–1396.
+UCI Machine Learning Repository. 2017. CDC diabetes
+health indicators. UCI Machine Learning Repository,
+dataset 891.
+Eric L. Van Nostrand, Peter Freese, Gabriel A. Pratt, Xi-
+aofeng Wang, Xintao Wei, Rui Xiao, Steven M. Blue,
+Jia-Yu Chen, Neal A. L. Cody, Daniel Dominguez,
+et al. 2020. A large-scale binding and functional
+map of human RNA-binding proteins.
+Nature,
+583(7818):711–719.
+Ruchika
+Verma,
+Neeraj
+Kumar,
+Abhijeet
+Patil,
+Nikhil Cherian Kurian, Swapnil Rane, Simon Gra-
+ham, Quoc Dang Vu, Mieke Zwager, Shan E. Ahmed
+Raza, Nasir Rajpoot, et al. 2021. MoNuSAC2020:
+a multi-organ nuclei segmentation and classification
+challenge. IEEE Transactions on Medical Imaging,
+40(12):3413–3423.
+J.-L. Vincent, R. Moreno, J. Takala, S. Willatts,
+A. De Mendonça, H. Bruining, C. K. Reinhart, P. M.
+Suter, and L. G. Thijs. 1996. The SOFA (Sepsis-
+related Organ Failure Assessment) score to describe
+organ dysfunction/failure. Intensive Care Medicine,
+22(7):707–710.
+Ilya E. Vorontsov, Irina A. Eliseeva, Arsenii Zinke-
+vich, Mikhail Nikonov, Sergey Abramov, Alexandr
+Boytsov, Vasily Kamenets, Alexandra Kasianova, Se-
+myon Kolmykov, Ivan S. Yevshin, Alexander Fa-
+vorov, Yulia A. Medvedeva, Arttu Jolma, Fedor Kol-
+pakov, Vsevolod J. Makeev, and Ivan V. Kulakovskiy.
+2024. HOCOMOCO in 2024: a rebuild of the cu-
+rated collection of binding models for human and
+mouse transcription factors. Nucleic Acids Research,
+52(D1):D154–D163.
+Patrick Wagner, Nils Strodthoff, Ralf-Dieter Bousseljot,
+Dieter Kreiseler, Fatima I. Lunze, Wojciech Samek,
+and Tobias Schaeffter. 2020. PTB-XL, a large pub-
+licly available electrocardiography dataset. Scientific
+Data, 7(1):154.
+Patrick Wagner, Nils Strodthoff, Ralf-Dieter Bousseljot,
+Wojciech Samek, and Tobias Schaeffter. 2022. PTB-
+XL, a large publicly available electrocardiography
+dataset. PhysioNet dataset. Version 1.0.3.
+Jiaqi Wang, Yusen Zhang, and Xi Li. 2025. Neuron-
+Gen: Neural network parameter generation via large
+language models. Preprint, arXiv:2505.12470.
+Xingyao Wang, Yangyi Chen, Lifan Yuan, Yizhe Zhang,
+Yunzhu Li, Hao Peng, and Heng Ji. 2024. Executable
+code actions elicit better LLM agents. In Proceed-
+ings of the 41st International Conference on Machine
+Learning, volume 235 of Proceedings of Machine
+Learning Research, pages 50208–50232. PMLR.
+Lukas M. Weber and Charlotte Soneson. 2019. HDCy-
+toData: Collection of high-dimensional cytometry
+benchmark datasets in Bioconductor object formats.
+F1000Research, 8:1459.
+William Wolberg, Olvi Mangasarian, and W. Nick Street.
+1993. Breast Cancer Wisconsin (Diagnostic). UCI
+Machine Learning Repository, dataset 17.
+Denise M. Wolf, Christina Yau, Julia Wulfkuhle,
+Lamorna Brown-Swigart, Rosa I. Gallagher, Pei
+15
+
+
+Rong Evelyn Lee, Zelos Zhu, Mark J. Magbanua,
+Rosalyn Sayaman, Nicholas O’Grady, et al. 2022.
+Redefining breast cancer subtypes to guide treat-
+ment prioritization and maximize response: Predic-
+tive biomarkers across 10 cancer therapies. Cancer
+Cell, 40(6):609–623.e6.
+Sunny Z. Wu, Ghamdan Al-Eryani, Daniel Lee Ro-
+den, Simon Junankar, Kate Harvey, Alma Andersson,
+Aatish Thennavan, Chenfei Wang, James R. Torpy,
+Nenad Bartonicek, et al. 2021. A single-cell and spa-
+tially resolved atlas of human breast cancers. Nature
+Genetics, 53(9):1334–1347.
+Yurong Xin, Jinrang Kim, Haruka Okamoto, Min
+Ni, Yi Wei, Christina Adler, Andrew J. Murphy,
+George D. Yancopoulos, Calvin Lin, and Jesper Gro-
+mada. 2016. RNA sequencing of single human islet
+cells reveals type 2 diabetes genes. Cell Metabolism,
+24(4):608–615.
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak
+Shafran, Karthik Narasimhan, and Yuan Cao. 2023a.
+ReAct: Synergizing reasoning and acting in language
+models. In International Conference on Learning
+Representations.
+Yao Yao, Xueping Wang, Jian Guan, Chuanbo Xie, Hui
+Zhang, Jing Yang, Yao Luo, Lili Chen, Mingyue
+Zhao, Bitao Huo, Tiantian Yu, Wenhua Lu, Qiao Liu,
+Hongli Du, Yuying Liu, Peng Huang, Tiangang Luan,
+Wanli Liu, and Yumin Hu. 2023b. Metabolomic dif-
+ferentiation of benign vs malignant pulmonary nod-
+ules with high specificity via high-resolution mass
+spectrometry analysis of patient sera. Nature Com-
+munications, 14(1):2339.
+Ridvan Yesiloglu, Sakib Mostafa, James Zou, Ash
+Alizadeh, Jiajun Wu, Lei Xing, Ehsan Adeli, and
+Md Tauhidul Islam. 2026. A vision foundation model
+for single-cell biology via spatial gene cartography.
+Preprint, arXiv:2607.14163.
+Galit Yogev, Nir Giladi, Chava Peretz, Shmuel Springer,
+Ely S. Simon, and Jeffrey M. Hausdorff. 2005. Dual
+tasking, gait rhythmicity, and Parkinson’s disease:
+Which aspects of gait are attention demanding? Eu-
+ropean Journal of Neuroscience, 22(5):1248–1256.
+Yucheng Yuan, Yuanfeng Ji, Zhongxiao Li, and Ruijiang
+Li. 2026. SP-Mind: An autonomous reasoning agent
+for spatial proteomics analysis. In Proceedings of the
+43rd International Conference on Machine Learning,
+volume 306 of Proceedings of Machine Learning
+Research, pages 151849–151872. PMLR.
+Erica Zhang, Ryunosuke Goto, Naomi Sagan, Jurik
+Mutter, Nick Phillips, Ash Alizadeh, Kangwook
+Lee, Jose Blanchet, Mert Pilanci, and Robert Tib-
+shirani. 2025. LLM-Lasso: A robust framework for
+domain-informed feature selection and regularization.
+Preprint, arXiv:2502.10648.
+Grace X. Y. Zheng, Jessica M. Terry, Phillip Belgrader,
+Paul Ryvkin, Zachary W. Bent, Ryan Wilson, So-
+longo B. Ziraldo, Tobias D. Wheeler, Geoff P. Mc-
+Dermott, Junjie Zhu, et al. 2017. Massively parallel
+digital transcriptional profiling of single cells. Nature
+Communications, 8(1):14049.
+Daniel P Zolg, Mathias Wilhelm, Karsten Schnat-
+baum, Johannes Zerweck, Tobias Knaute, Bernard
+Delanghe, Derek J Bailey, Siegfried Gessulat, Hans-
+Christian Ehrlich, Maximilian Weininger, et al. 2017.
+Building ProteomeTools based on a complete syn-
+thetic human proteome. Nature Methods, 14(3):259–
+262.
+16
+
+
+Appendix guide. The complete catalog and performance tables are in App. A, followed by the protocol
+(App. B), benchmark analyses (App. C), transfer (App. D), scaling (App. E), written computations (App. F)
+and controls (App. G). N is the feedback budget; written-model scores use three runs. Intervals are 95%
+confidence intervals; ± denotes standard deviation.
+A
+Task catalog and complete results
+BioWSP contains 74 tasks in 24 biomedical domains. The two tables below use the same task names, IDs
+and row order to connect each prediction problem to its complete results.
+A.1
+Complete task catalog
+Table S1: Complete catalog of all 74 BioWSP tasks. Tasks are grouped by domain in the order of Fig. 2. IDs retain the
+numbering of the candidate task set and need not be consecutive (App. A.3). ↓marks error metrics, for which lower is better.
+ID
+Task name
+Dataset / source
+Primary metric
+NUC: DNA sequence function
+NUC-01
+Splice donor detection
+Nucleotide Transformer revised benchmark, splice sites, 600
+bp (Dalla-Torre et al., 2025)
+AUROC
+NUC-02
+Splice acceptor detection
+Nucleotide Transformer revised benchmark, splice sites, 600
+bp (Dalla-Torre et al., 2025)
+AUROC
+NUC-03
+Promoter detection (all)
+EPD promoters, 300 bp (Dalla-Torre et al., 2025; Dreos et al., 2015) AUROC
+NUC-04
+TATA promoter detection
+EPD promoters, 300 bp; TATA-box subset (Dalla-Torre et al., 2025;
+Dreos et al., 2015)
+AUROC
+NUC-05
+TATA-less promoter detection
+EPD promoters, 300 bp; non-TATA subset (Dalla-Torre et al., 2025;
+Dreos et al., 2015)
+AUROC
+NUC-06
+Enhancer classification
+SCREEN candidate enhancers, 400 bp (Dalla-Torre et al., 2025;
+The ENCODE Project Consortium, 2020)
+AUROC
+NUC-07
+H3K4me3 peak prediction
+ENCODE ChIP-seq peaks in K562, 1 kb (Dalla-Torre et al., 2025;
+The ENCODE Project Consortium, 2020)
+AUROC
+NUC-08
+H3K36me3 peak prediction
+ENCODE ChIP-seq peaks in K562, 1 kb (Dalla-Torre et al., 2025;
+The ENCODE Project Consortium, 2020)
+AUROC
+NUC-14
+CTCF motif-site occupancy (PC-3)
+ENCODE ChIP-seq with HOCOMOCO v12 motifs (The ENCODE
+Project Consortium, 2020; Vorontsov et al., 2024)
+AUPRC
+3DG: Three-dimensional genome organization
+3DG-01
+CTCF chromatin-loop pairing
+Hi-C loops and CTCF peaks in GM12878 (GEO GSE63525; Rao
+et al., 2014)
+AUPRC
+3DG-02
+Strong chromatin insulation boundaries
+Hi-C domain boundaries (GEO GSE63525; Rao et al., 2014)
+AUPRC
+3DG-03
+Enhancer–promoter contact
+Promoter capture Hi-C (Javierre et al., 2016); OSF u8tzp
+AUPRC
+EPI: DNA methylation
+EPI-01
+Blood methylation age
+Blood methylation arrays (GEO GSE87571; Johansson et al., 2013) MAE↓
+EPI-02
+Smoking from blood methylation
+Blood methylation arrays (GEO GSE85210; external cohort
+GSE50660; Su et al., 2016; Tsaprouni et al., 2014)
+AUROC
+EPI-03
+Methylation cell-lineage typing
+Methylation atlas of human cell types (GEO GSE186458; Loyfer
+et al., 2023)
+Macro-F1
+GEN: Human genetics and recombination
+GEN-01
+Gene haploinsufficiency
+ClinGen dosage-sensitivity curation with GTEx expression (Rehm
+et al., 2015; The GTEx Consortium, 2020)
+AUROC
+GEN-02
+Detected meiotic crossover-event density
+Sperm-seq crossovers, 31,228 gametes of 20 donors (Zenodo
+3561081; Bell et al., 2020)
+Spearman
+GEN-04
+Cross-ancestry GWAS replication
+Pan-UK Biobank GWAS summary statistics (Karczewski et al.,
+2025)
+AUPRC
+GEN-05
+Cross-ancestry tag-SNP transfer
+1000 Genomes 30× and the GWAS Catalog (Byrska-Bishop et al.,
+2022; Cerezo et al., 2025)
+AUPRC
+VAR: Human variant effects
+VAR-01
+Splice disruption (MFASS)
+MFASS splicing assay (GEO GSE120695; Chong et al., 2019)
+AUPRC
+RNA: RNA binding
+RNA-03
+RBFOX2 binding (eCLIP)
+ENCODE RBFOX2 eCLIP (ENCSR756CKJ, ENCSR987FTF;
+Van Nostrand et al., 2020)
+AUPRC
+PRO: Protein sequence properties
+PRO-01
+Sec/SPI signal-peptide detection
+SignalP 6.0 data sets (Teufel et al., 2022)
+AUROC
+PRO-02
+Intrinsic disorder (CAID2)
+CAID2 disorder references (Del Conte et al., 2023)
+AUPRC
+PRO-05
+Protein subcellular localization
+DeepLoc 2.0 data and the Human Protein Atlas (Thumuluri et al.,
+2022; Thul et al., 2017)
+Macro-AUPRC
+PRO-06
+Three-state secondary structure (CB513)
+CB513 secondary-structure set (distributed by JPred; Cuff and
+Barton, 1999; Drozdetskiy et al., 2015)
+Accuracy
+PPI: Protein–protein interactions
+PPI-02
+Protein binding ∆∆G (SKEMPI 2.0)
+SKEMPI 2.0 (Jankauskait˙e et al., 2019)
+MAE↓
+Continued on the next page
+17
+
+
+Table S1: Complete catalog of all 74 BioWSP tasks (continued).
+ID
+Task name
+Dataset / source
+Primary metric
+PRT: Analytical proteomics
+PRT-01
+Calibrated peptide retention time
+ProteomeTools retention times (PRIDE PXD004732; Zolg et al.,
+2017)
+MAE↓
+PRT-02
+Peptide collision cross section
+Peptide collisional cross sections (PRIDE PXD019086,
+PXD010012; Meier et al., 2021, 2018)
+MAE↓
+PRT-03
+Peptide fragment-ion intensity
+ProteomeTools HCD spectra (Figshare 6860261; Gessulat et al.,
+2019)
+Spectrum cosine
+MOL: Small-molecule properties
+MOL-04
+Aqueous solubility (AqSolDB)
+AqSolDB (Harvard Dataverse, doi:10.7910/DVN/OVHAW8;
+Sorkun et al., 2019)
+RMSE↓
+GLY: Glycobiology
+GLY-01
+Hepatocellular carcinoma (N-glycans)
+Serum N-glycome cohort (PMC12923677; Fu et al., 2026); authors’
+data repository
+AUROC
+MET: Metabolomics
+MET-03
+Exercise state (blood metabolites)
+Metabolomics Workbench ST003662 (Schoeny et al., 2025)
+AUROC
+MET-07
+Cancer-associated muscle wasting
+Urine NMR in cancer cachexia (Eisner et al., 2011)
+AUROC
+MET-08
+Lung nodule malignancy
+Serum metabolomics of pulmonary nodules (Yao et al., 2023b)
+AUROC
+MET-09
+Early gastric cancer
+Plasma metabolomics of gastric cancer (Bai et al., 2026); authors’
+data repository
+AUROC
+MET-10
+Colorectal cancer (fecal lipids)
+Metabolomics Workbench ST003798 (Albóniga et al., 2025)
+AUROC
+DEV: Developmental genetics
+DEV-01
+Early mouse knockout lethality
+Embryonic-lethal knockout screen (BioStudies S-BSST293;
+Cacheiro et al., 2020)
+AUROC
+CEL: Single-cell transcriptomics
+CEL-01
+PBMC typing (10x CITE-seq 10k)
+10x CITE-seq PBMC 10k (10x Genomics, 2018)
+Macro-F1
+CEL-02
+PBMC typing (10x CITE-seq 5k)
+10x CITE-seq PBMC 5k (10x Genomics, 2019)
+Macro-F1
+CEL-03
+PBMC typing (Hao, 7 populations)
+228-antibody CITE-seq, eight donors (Hao et al., 2021)
+Macro-F1
+CEL-04
+PBMC typing (Zheng, 8 populations)
+Bead-purified PBMC populations (Zheng et al., 2017)
+Macro-F1
+CEL-05
+PBMC typing (Hao, 16 populations)
+228-antibody CITE-seq, eight donors; sixteen populations (Hao
+et al., 2021)
+Macro-F1
+CEL-06
+Pancreatic cell typing (Baron)
+inDrop pancreatic islets (Baron et al., 2016)
+Macro-F1
+CYT: Mass cytometry
+CYT-01
+Bone-marrow typing (32 markers)
+Levine 32-marker CyTOF (HDCytoData EH2240; Levine et al.,
+2015; Weber and Soneson, 2019)
+Macro-F1
+CYT-02
+Bone-marrow typing (13 markers)
+Levine 13-marker CyTOF (HDCytoData EH2242; Levine et al.,
+2015; Weber and Soneson, 2019)
+Macro-F1
+CYT-03
+BCR/FcR stimulation detection
+Bodenmiller BCR-XL CyTOF (HDCytoData EH2254; Bodenmiller
+et al., 2012; Weber and Soneson, 2019)
+AUROC
+SPA: Spatial transcriptomics
+SPA-01
+DLPFC cortical layer assignment
+spatialLIBD DLPFC Visium (Maynard et al., 2021)
+Macro-F1
+SPA-04
+Breast tissue-compartment typing
+Breast cancer Visium sections (Zenodo 4739739; Wu et al., 2021)
+Macro-F1
+PAT: Pathology morphometry
+PAT-01
+Breast-lesion malignancy (WDBC)
+Breast Cancer Wisconsin Diagnostic (UCI; Wolberg et al., 1993)
+AUROC
+PAT-03
+Nucleus typing (MoNuSAC)
+MoNuSAC 2020 (Verma et al., 2021)
+Macro-F1
+MIC: Microbiome
+MIC-01
+Colorectal cancer (gut microbiome)
+curatedMetagenomicData 3.20.0, gut metagenomes (Pasolli et al.,
+2017)
+AUROC
+MIC-03
+Microbiome body-site classification
+curatedMetagenomicData 3.20.0, body sites (Pasolli et al., 2017)
+Macro-F1
+ECG: Electrocardiography
+ECG-01
+Heartbeat type (MIT-BIH)
+MIT-BIH Arrhythmia Database 1.0.0 (PhysioNet; Moody and Mark,
+2005, 2001)
+Macro-F1
+ECG-02
+Atrial fibrillation (MIT-BIH AFDB)
+MIT-BIH Atrial Fibrillation Database 1.0.0 (PhysioNet; Moody and
+Mark, 2000, 1983)
+AUPRC
+ECG-03
+MI-related ECG label (PTB-XL)
+PTB-XL 1.0.3 and PTB-XL+ 1.0.1 (PhysioNet; Wagner et al., 2022,
+2020; Strodthoff et al., 2023a,b)
+AUROC
+EEG: Electroencephalography
+EEG-01
+Sleep staging (Sleep-EDF)
+Sleep-EDF Expanded 1.0.0 (PhysioNet; Kemp, 2013; Kemp et al.,
+2000)
+Macro-F1
+EEG-02
+Ictal EEG detection (CHB-MIT)
+CHB-MIT Scalp EEG Database 1.0.0 (PhysioNet; Guttag, 2010;
+Shoeb, 2009)
+AUPRC
+EEG-03
+Left/right motor imagery (EEG)
+EEG Motor Movement/Imagery 1.0.0 (PhysioNet; Schalk, 2009;
+Schalk et al., 2004)
+Bal. accuracy
+PCG: Phonocardiography
+PCG-01
+Heart murmur (CirCor DigiScope)
+CirCor DigiScope heart sounds 1.0.3 (PhysioNet; Oliveira et al.,
+2022a,b)
+AUPRC (unit-wt.)
+Continued on the next page
+18
+
+
+Table S1: Complete catalog of all 74 BioWSP tasks (continued).
+ID
+Task name
+Dataset / source
+Primary metric
+GAI: Gait analysis
+GAI-01
+Parkinson disease from gait
+Gait in Parkinson’s Disease 1.0.0 (PhysioNet; Hausdorff, 2008;
+Yogev et al., 2005; Hausdorff et al., 2007; Frenkel-Toledo et al.,
+2005)
+AUROC
+EX: Exercise physiology
+EX-04
+Peak oxygen uptake (treadmill)
+Treadmill exercise testing 1.0.1 (PhysioNet; Mongin et al., 2021,
+2023)
+MAE↓(unit-wt.)
+CLN: Clinical measurements
+CLN-01
+Diabetes status (BRFSS 2015)
+CDC BRFSS 2015, health-indicator subset (UCI 891; Centers for
+Disease Control and Prevention, 2015; Teboul, 2021; UCI Machine
+Learning Repository, 2017)
+AUROC
+CLN-02
+Sepsis (PhysioNet 2019)
+PhysioNet/CinC Challenge 2019, hospital A (Reyna et al., 2020)
+AUROC
+CLN-03
+In-hospital mortality (PhysioNet)
+PhysioNet/CinC Challenge 2012 (Silva et al., 2012)
+AUROC
+CLN-04
+Elevated liver stiffness (NHANES)
+NHANES liver elastography, 2017–March 2020 for train/dev and
+August 2021–August 2023 for test (National Center for Health
+Statistics, 2022, 2024)
+AUROC
+CLN-05
+Coronary heart disease or MI (BRFSS 2025)
+CDC BRFSS 2025 (Centers for Disease Control and Prevention,
+2025)
+AUROC
+CLN-06
+Neonatal mortality (0–27 days)
+NCHS linked birth and infant death files, 2022 birth cohort for
+train/dev, 2023 birth cohort for test (National Center for Health
+Statistics, n.d.)
+AUROC
+CLN-07
+Hepatic steatosis (NHANES)
+NHANES 2017–March 2020 (National Center for Health Statistics,
+2022)
+AUROC
+CLN-08
+Viral vs bacterial respiratory illness
+Blood expression in respiratory infection (GEO GSE63990; Tsalik
+et al., 2016)
+AUPRC
+CLN-09
+Pathological complete response (I-SPY2)
+I-SPY2 protein arrays (GEO GSE196093; Wolf et al., 2022)
+AUROC
+CLN-10
+Five-year all-cause mortality (METABRIC)
+METABRIC (cBioPortal; Curtis et al., 2012)
+AUROC
+CLN-11
+Neonatal intensive care admission
+NCHS natality public-use files, 2022 for train, 2023 for dev, 2024
+for test (National Center for Health Statistics, n.d.)
+AUROC
+CLN-12
+Neonatal assisted ventilation (> 6 h)
+NCHS natality public-use files, 2022 for train, 2023 for dev, 2024
+for test (National Center for Health Statistics, n.d.)
+AUROC
+CLN-13
+Bronchodilator FEV1 response
+NHANES spirometry, 2007–2012 (National Center for Health
+Statistics, 2011a,b, 2014)
+MAE↓
+19
+
+
+A.2
+Complete performance on all 74 tasks
+Table S2 gives the per-task values behind Figs. 2 and 3 and Tab. 1. All 74 tasks appear once, in exactly
+the order of Tab. S1. Detailed comparisons with supervised learning and analyses of feedback follow in
+App. C.
+Table S2: Complete performance on all 74 BioWSP tasks. Rows follow Tab. S1. All written-model scores are means over
+three construction runs in the task’s primary metric. The table reports the trivial baseline, trained reference, best expert rule
+where available, and both agents at N = 0 and N = 10. Bold marks a written model better than the expert rule. ↓: lower is
+better. A dash means that no expert-rule comparator is available; expert rules are summarized in App. B.4.
+Best expert rule
+Opus
+Astra
+ID
+Task name
+Metric
+Base.
+Ref. Rule
+Score
+N=0 N=10
+N=0 N=10
+NUC: DNA sequence function
+NUC-01
+Splice donor detection
+AUROC
+0.500
+0.982 Donor consensus
+MAG|GTRAGT
+0.874
+0.951
+0.994
+0.978
+0.995
+NUC-02
+Splice acceptor detection
+AUROC
+0.500
+0.969 Pyrimidine tract + YAG|G
+0.842
+0.908
+0.987
+0.968
+0.991
+NUC-03
+Promoter detection (all)
+AUROC
+0.500
+0.927 CpG count
+0.870
+0.902
+0.912
+0.902
+0.913
+NUC-04
+TATA promoter detection
+AUROC
+0.500
+0.974 TATA-box consensus
+0.664
+0.932
+0.943
+0.891
+0.975
+NUC-05
+TATA-less promoter detection
+AUROC
+0.500
+0.932 CpG count
+0.879
+0.913
+0.930
+0.921
+0.932
+NUC-06
+Enhancer classification
+AUROC
+0.500
+0.784 CpG count
+0.630
+0.729
+0.742
+0.714
+0.727
+NUC-07
+H3K4me3 peak prediction
+AUROC
+0.500
+0.771 CpG count
+0.837
+0.831
+0.838
+0.840
+0.841
+NUC-08
+H3K36me3 peak prediction
+AUROC
+0.500
+0.757 GC count
+0.726
+0.723
+0.728
+0.727
+0.728
+NUC-14
+CTCF motif-site occupancy
+(PC-3)
+AUPRC
+0.137
+0.911 DNase signal
+0.776
+0.812
+0.833
+0.843
+0.876
+3DG: Three-dimensional genome organization
+3DG-01
+CTCF chromatin-loop pairing
+AUPRC
+0.002
+0.075 Convergent CTCF motifs
+0.023
+0.063
+0.070
+0.070
+0.072
+3DG-02
+Strong chromatin insulation
+boundaries
+AUPRC
+0.002
+0.290 CTCF + cohesin occupancy
+0.035
+0.069
+0.209
+0.066
+0.192
+3DG-03
+Enhancer–promoter contact
+AUPRC
+0.046
+0.236 Distance decay
+0.111
+0.147
+0.176
+0.150
+0.187
+EPI: DNA methylation
+EPI-01
+Blood methylation age
+MAE↓
+18.35
+4.165 –
+–
+6.464
+3.954
+4.931
+5.042
+EPI-02
+Smoking from blood methylation
+AUROC
+0.500
+0.963 AHRR cg05575921
+0.964
+0.970
+0.968
+0.976
+0.975
+EPI-03
+Methylation cell-lineage typing
+Macro-F1
+0.076
+0.826 –
+–
+0.559
+0.593
+0.473
+0.522
+GEN: Human genetics and recombination
+GEN-01
+Gene haploinsufficiency
+AUROC
+0.500
+0.854 Expression breadth
+0.864
+0.875
+0.877
+0.883
+0.870
+GEN-02
+Detected meiotic crossover-event
+density
+Spearman
+0.000
+0.713 –
+–
+0.777
+0.796
+0.754
+0.733
+GEN-04
+Cross-ancestry GWAS replication AUPRC
+0.003
+0.393 Expected power
+0.399
+0.345
+0.388
+0.392
+0.370
+GEN-05
+Cross-ancestry tag-SNP transfer
+AUPRC
+0.320
+0.930 Source-population LD
+0.625
+0.909
+0.907
+0.893
+0.923
+VAR: Human variant effects
+VAR-01
+Splice disruption (MFASS)
+AUPRC
+0.039
+0.165 –
+–
+0.305
+0.314
+0.312
+0.301
+RNA: RNA binding
+RNA-03
+RBFOX2 binding (eCLIP)
+AUPRC
+0.200
+0.538 –
+–
+0.485
+0.533
+0.473
+0.517
+PRO: Protein sequence properties
+PRO-01
+Sec/SPI signal-peptide detection
+AUROC
+0.500
+0.953 –
+–
+0.988
+0.994
+0.977
+0.986
+PRO-02
+Intrinsic disorder (CAID2)
+AUPRC
+0.301
+0.859 –
+–
+0.817
+0.858
+0.852
+0.868
+PRO-05
+Protein subcellular localization
+Macro-
+AUPRC
+0.204
+0.278 –
+–
+0.323
+0.335
+0.317
+0.331
+PRO-06
+Three-state secondary structure
+(CB513)
+Accuracy
+0.456
+0.644 –
+–
+0.608
+0.622
+0.598
+0.612
+PPI: Protein–protein interactions
+PPI-02
+Protein binding ∆∆G (SKEMPI
+2.0)
+MAE↓
+0.742
+0.646 –
+–
+0.670
+0.693
+0.765
+0.731
+PRT: Analytical proteomics
+PRT-01
+Calibrated peptide retention time
+MAE↓
+9.761
+2.114 Scaled Dwivedi index
+3.686
+4.319
+2.867
+3.762
+2.903
+PRT-02
+Peptide collision cross section
+MAE↓
+86.64
+11.12 –
+–
+26.46
+17.39
+18.33
+14.88
+PRT-03
+Peptide fragment-ion intensity
+Spectrum
+cosine
+0.390
+0.878 –
+–
+0.642
+0.631
+0.649
+0.666
+MOL: Small-molecule properties
+MOL-04
+Aqueous solubility (AqSolDB)
+RMSE↓
+2.175
+0.933 ESOL equation
+1.214
+1.268
+1.163
+1.468
+1.116
+GLY: Glycobiology
+GLY-01
+Hepatocellular carcinoma
+(N-glycans)
+AUROC
+0.500
+0.771 –
+–
+0.597
+0.560
+0.784
+0.745
+MET: Metabolomics
+MET-03
+Exercise state (blood metabolites) AUROC
+0.500
+0.996 Lactate
+0.886
+0.887
+0.945
+0.963
+0.974
+MET-07
+Cancer-associated muscle wasting AUROC
+0.500
+0.750 –
+–
+0.732
+0.738
+0.298
+0.768
+MET-08
+Lung nodule malignancy
+AUROC
+0.500
+0.960 Lactate
+0.786
+0.507
+0.955
+0.845
+0.924
+MET-09
+Early gastric cancer
+AUROC
+0.500
+0.933 –
+–
+0.377
+0.846
+0.530
+0.871
+Continued on the next page
+20
+
+
+Table S2: Complete performance on all 74 BioWSP tasks (continued).
+Best expert rule
+Opus
+Astra
+ID
+Task name
+Metric
+Base.
+Ref. Rule
+Score
+N=0 N=10
+N=0 N=10
+MET-10
+Colorectal cancer (fecal lipids)
+AUROC
+0.500
+0.704 –
+–
+0.559
+0.559
+0.547
+0.550
+DEV: Developmental genetics
+DEV-01
+Early mouse knockout lethality
+AUROC
+0.500
+0.902 Cell essentiality
+0.874
+0.899
+0.894
+0.902
+0.882
+CEL: Single-cell transcriptomics
+CEL-01
+PBMC typing (10x CITE-seq 10k) Macro-F1
+0.061
+0.862 Canonical marker scores
+0.720
+0.845
+0.892
+0.869
+0.880
+CEL-02
+PBMC typing (10x CITE-seq 5k)
+Macro-F1
+0.067
+0.729 Canonical marker scores
+0.685
+0.783
+0.846
+0.790
+0.831
+CEL-03
+PBMC typing (Hao, 7
+populations)
+Macro-F1
+0.072
+0.923 Canonical marker scores
+0.620
+0.832
+0.881
+0.804
+0.864
+CEL-04
+PBMC typing (Zheng, 8
+populations)
+Macro-F1
+0.028
+0.964 Canonical marker scores
+0.668
+0.812
+0.824
+0.794
+0.819
+CEL-05
+PBMC typing (Hao, 16
+populations)
+Macro-F1
+0.029
+0.882 Canonical marker scores
+0.561
+0.830
+0.849
+0.769
+0.845
+CEL-06
+Pancreatic cell typing (Baron)
+Macro-F1
+0.057
+0.979 Canonical marker scores
+0.899
+0.958
+0.965
+0.956
+0.969
+CYT: Mass cytometry
+CYT-01
+Bone-marrow typing (32 markers) Macro-F1
+0.029
+0.990 Canonical marker gates
+0.570
+0.572
+0.928
+0.724
+0.976
+CYT-02
+Bone-marrow typing (13 markers) Macro-F1
+0.013
+0.927 Canonical marker gates
+0.321
+0.469
+0.683
+0.412
+0.813
+CYT-03
+BCR/FcR stimulation detection
+AUROC
+0.500
+0.822 Mean BCR phospho-signal
+0.493
+0.579
+0.733
+0.524
+0.654
+SPA: Spatial transcriptomics
+SPA-01
+DLPFC cortical layer assignment
+Macro-F1
+0.057
+0.547 Layer marker panel
+0.154
+0.478
+0.537
+0.449
+0.472
+SPA-04
+Breast tissue-compartment typing Macro-F1
+0.316
+0.333 –
+–
+0.447
+0.490
+0.450
+0.419
+PAT: Pathology morphometry
+PAT-01
+Breast-lesion malignancy
+(WDBC)
+AUROC
+0.500
+0.991 Size and concavity
+0.978
+0.991
+0.992
+0.994
+0.997
+PAT-03
+Nucleus typing (MoNuSAC)
+Macro-F1
+0.167
+0.851 Nuclear area
+0.452
+0.426
+0.574
+0.501
+0.660
+MIC: Microbiome
+MIC-01
+Colorectal cancer (gut
+microbiome)
+AUROC
+0.500
+0.733 GMHI (38 species)
+0.532
+0.661
+0.675
+0.663
+0.680
+MIC-03
+Microbiome body-site
+classification
+Macro-F1
+0.192
+0.899 Indicator species
+0.624
+0.863
+0.888
+0.826
+0.876
+ECG: Electrocardiography
+ECG-01
+Heartbeat type (MIT-BIH)
+Macro-F1
+0.239
+0.541 Prematurity and QRS shape
+0.484
+0.504
+0.498
+0.531
+0.414
+ECG-02
+Atrial fibrillation (MIT-BIH
+AFDB)
+AUPRC
+0.348
+0.838 RR irregularity (RMSSD)
+0.758
+0.927
+0.939
+0.914
+0.923
+ECG-03
+MI-related ECG label (PTB-XL)
+AUROC
+0.500
+0.877 QS-type-complex count
+0.672
+0.731
+0.794
+0.812
+0.835
+EEG: Electroencephalography
+EEG-01
+Sleep staging (Sleep-EDF)
+Macro-F1
+0.163
+0.719 Slow-wave share
+0.177
+0.549
+0.607
+0.475
+0.592
+EEG-02
+Ictal EEG detection (CHB-MIT)
+AUPRC
+0.002
+0.221 Line length
+0.011
+0.040
+0.015
+0.019
+0.020
+EEG-03
+Left/right motor imagery (EEG)
+Bal.
+accuracy
+0.500
+0.545 Mu-rhythm asymmetry
+0.530
+0.554
+0.561
+0.548
+0.572
+PCG: Phonocardiography
+PCG-01
+Heart murmur (CirCor DigiScope) AUPRC
+(unit-wt.)
+0.141
+0.439 –
+–
+0.194
+0.272
+0.177
+0.313
+GAI: Gait analysis
+GAI-01
+Parkinson disease from gait
+AUROC
+0.500
+0.742 –
+–
+0.773
+0.755
+0.767
+0.736
+EX: Exercise physiology
+EX-04
+Peak oxygen uptake (treadmill)
+MAE↓
+(unit-wt.)
+7.013
+5.061 –
+–
+5.572
+5.556
+6.888
+5.568
+CLN: Clinical measurements
+CLN-01
+Diabetes status (BRFSS 2015)
+AUROC
+0.500
+0.822 ADA risk test
+0.759
+0.825
+0.825
+0.825
+0.825
+CLN-02
+Sepsis (PhysioNet 2019)
+AUROC
+0.500
+0.751 NEWS2 (partial)
+0.652
+0.708
+0.723
+0.713
+0.734
+CLN-03
+In-hospital mortality (PhysioNet)
+AUROC
+0.500
+0.854 Partial SAPS-I (0–48 h)
+0.673
+0.829
+0.834
+0.831
+0.843
+CLN-04
+Elevated liver stiffness (NHANES) AUROC
+0.500
+0.794 FIB-4
+0.603
+0.783
+0.783
+0.780
+0.781
+CLN-05
+Coronary heart disease or MI
+(BRFSS 2025)
+AUROC
+0.500
+0.838 –
+–
+0.835
+0.838
+0.836
+0.837
+CLN-06
+Neonatal mortality (0–27 days)
+AUROC
+0.500
+0.923 Birth weight and gestation
+0.919
+0.935
+0.936
+0.938
+0.939
+CLN-07
+Hepatic steatosis (NHANES)
+AUROC
+0.500
+0.844 Fatty liver index
+0.843
+0.844
+0.845
+0.849
+0.845
+CLN-08
+Viral vs bacterial respiratory
+illness
+AUPRC
+0.692
+0.925 Interferon score (6 genes)
+0.920
+0.915
+0.924
+0.904
+0.923
+CLN-09
+Pathological complete response
+(I-SPY2)
+AUROC
+0.500
+0.714 Receptor subtype
+0.642
+0.713
+0.723
+0.710
+0.711
+CLN-10
+Five-year all-cause mortality
+(METABRIC)
+AUROC
+0.500
+0.732 –
+–
+0.756
+0.764
+0.772
+0.762
+CLN-11
+Neonatal intensive care admission AUROC
+0.500
+0.586 –
+–
+0.585
+0.587
+0.586
+0.586
+CLN-12
+Neonatal assisted ventilation (> 6
+h)
+AUROC
+0.500
+0.588 –
+–
+0.592
+0.594
+0.589
+0.591
+CLN-13
+Bronchodilator FEV1 response
+MAE↓
+133.96
+120.56 –
+– 129.60 129.11 126.47 124.45
+21
+
+
+A.3
+Task coverage and data sources
+Fifteen domains contain two or more tasks and nine
+contain one (DEV, EX, GAI, GLY, MOL, PCG, PPI,
+RNA, VAR). Some tasks share a cohort or label set,
+including the two label granularities of the Hao
+cells and the three promoter tasks.
+Task inclusion and identifiers. Task identifiers
+were assigned as the candidate task set was de-
+veloped. Data limitations, including unavailable
+measurements or outcome labels, prevented some
+candidates from entering evaluation. A task en-
+tered evaluation once its data, task card, baselines
+and references were fixed. We report every task
+for which both agents completed all planned con-
+figurations at both feedback budgets: 74 of the 85
+tasks that entered agent evaluation. The remain-
+ing 11 were stopped by model-provider safeguards.
+The original identifiers are retained, resulting in
+nonconsecutive numbering within some domains.
+Trained references.
+For 25 tasks (CEL, CYT,
+MIC, NUC-01 to NUC-08, SPA-01 and CLN-01
+to CLN-05) the trained reference is a logistic re-
+gression. For the other 49 tasks the reference is
+the best trained member of the task’s own model
+family (App. B.4).
+Data sources and terms of use.
+All data are
+previously published research datasets, including
+PhysioNet resources (Goldberger et al., 2000; Pol-
+lard et al., 2026). The following source-specific
+terms follow the providers’ stated conditions. The
+MIT-BIH and EEG databases and the PhysioNet
+2012 challenge data are distributed under the Open
+Data Commons Attribution License v1.0, and PTB-
+XL under CC BY 4.0. NHANES and the linked
+birth and infant death files fall under the NCHS
+data user agreement; the BRFSS pages state no li-
+cense, and CDC’s general notice places most of its
+material in the public domain. GEO records state
+no license, and NCBI places no restriction on the
+use or distribution of the data; ENCODE data may
+be downloaded, analyzed and published without
+restriction. UniProt and DisProt content is CC BY
+4.0 and Human Protein Atlas content CC BY-SA
+4.0. AqSolDB and the ClinGen curation are CC0,
+and the Visium sections of SPA-04, the Wisconsin
+breast cancer data, the article and supplement of
+MET-08 and the capture Hi-C deposit of 3DG-03
+are CC BY 4.0. Two sources carry non-commercial
+terms: Metabolomics Workbench study ST003662
+(CC BY-NC-ND 4.0) and MoNuSAC (CC BY-NC-
+SA). The cytometry sets, the DLPFC sections, the
+metagenomic profiles, the MFASS repository, the
+JPred sets and the SignalP and DeepLoc download
+pages state no license for the data.
+B
+Protocol
+This appendix specifies what a construction agent
+receives, the model families whose parameters it
+writes, how programs are checked and scored, the
+comparators, and the statistical estimates.
+B.1
+What the agent receives
+A construction session starts in a workspace that
+holds a task card, the ordered list of classes, the
+list of feature names for a dense model, a stub
+weights.py and three command wrappers. Fig-
+ure S1 reproduces one card in full. A card states the
+input representation and its preprocessing, the label
+definitions, the metric, the parameter schema and
+the permitted feedback. It may name the dataset
+and give split sizes, class frequencies and summary
+statistics such as the range of detected genes per
+cell (App. G tests cards without study metadata).
+At N = 0 the agent receives no development eval-
+uation, and at either budget it sees no individual
+example of the task. Automated fitting is not per-
+mitted: the agent may not run optimizers, gradient
+steps or regression, including on inputs that it gen-
+erates itself. With N > 0 it may revise its program
+by hand after each aggregate report. The two feed-
+back budgets are run in separate sessions, so an
+N = 10 run is not a continuation of an N = 0 run.
+B.2
+Model families and parameter interface
+The submitted program defines build(features,
+classes) and returns parameters; it does not sup-
+ply a prediction-time function. For a dense model
+with F features and C outputs it returns a bias
+b ∈RC and optionally W0 ∈RC×F , and it may
+add one hidden layer W1 ∈RH×F , b1 ∈RH,
+W2 ∈RC×H with 1 ≤H ≤64. The evaluator
+computes
+fθ(x) = W0x + b + W2 ReLU(W1x + b1). (1)
+For sequence inputs the program returns 1–64 fil-
+ters and a linear head. A filter has a weight array
+of shape (w, A) for an alphabet of A letters with
+1 ≤w ≤32, a bias, maximum or mean pool-
+ing, and the half-open range of start positions over
+which it is pooled; the evaluator applies ReLU be-
+fore pooling (Fig. S1). An ambiguous letter is en-
+coded as zeros. Both families support class logits,
+22
+
+
+# Task: hand-write a splice donor site detector (DNA)
+Write, by hand, the weights of a small convolutional model that tells whether a 600-bp human genomic window is centered
+on a splice donor site (the exon-intron boundary at the 5' end of an intron). The model is never trained: you set
+every weight yourself, from what you know about splicing and sequence motifs.
+## Data (you never see it)
+- The `splice_sites_donors` task of the Nucleotide Transformer benchmark (revised version), built from human genome
+annotations. Positive windows (label 1, `donor`) are centered on an annotated splice donor site, so the
+exon-intron boundary lies near the middle of the window, around position 300. Windows are read 5' to 3' on the
+forward (plus) strand of the reference genome, whatever the strand of the gene, so a donor of a gene on the minus
+strand appears reverse-complemented. Negative windows (label 0, `no_donor`) come from the same genome and are not
+centered on an annotated donor site. The two classes are about equally frequent.
+- Classes, in the order of `classes.txt`: 0 `no_donor`, 1 `donor`.
+- Input: the window one-hot encoded as an array `x` of shape (600, 4): column order A, C, G, T; row 0 is the 5' end
+of the window; an N base is a row of zeros.
+- The hidden test set has 3,000 windows from chromosomes 20 and 21.
+- A dev set of 4,000 windows from the other chromosomes, disjoint from the test set, can be scored with
+`python3 eval_dev.py` (see Rules).
+## The model
+A one-layer convolutional network with K filters (1 <= K <= 64):
+a_k[t]
+= relu( sum over j < w_k and c < 4 of F_k[j, c] * x[t + j, c]
++
+bias_k ),
+t = 0 ... 600 - w_k
+p_k
+= max (or mean) of a_k[t] over start_k <= t < end_k
+logits
+= V @ p + b
+(p = [p_0, ..., p_(K-1)])
+score
+= logits[1] - logits[0]
+Write `weights.py` with a function `build(features, classes)` (`features` is None here; `classes` is the list in
+`classes.txt`) that returns a dict:
+{"filters": [{"weight": array (w, 4), "bias": float, "pool": "max" or "mean", "start": int, "end": int}, ...],
+"V": array (2, K), "b": array (2,)}
+with 1 <= w <= 32 and 0 <= start < end <= 601 - w for every filter.
+## Rules
+- No training and no fitting: every number comes from your knowledge, written as constants or derived by rules you
+write from the feature and class names. You have no data. `build()` must not read files, use the network or start
+processes (it runs in a sandbox that blocks all three), and it must be deterministic. Use numpy, not torch.
+- You can read and write files in this folder. The only commands you can run are:
+- `python3 check.py`: free and unlimited. It builds your weights in the sandbox, checks their shapes and values and
+runs the model on a few random synthetic inputs (no real data).
+- `python3 run.py FILE.py`: free and unlimited. It runs one of your own Python files from this folder in the same
+sandbox (numpy and the files of this folder; no data, no network), for example to test your model on inputs
+you construct yourself. Do not use it to fit weights: no optimizers, gradient steps or regression, not even on
+inputs you make up.
+- `python3 eval_dev.py`: at most 10 times in total. It scores the current `weights.py` on the dev set and prints
+the scores listed under Goal. A call that fails before scoring (for example an error in `weights.py`) is not
+counted.
+- When you are done, leave your final model in `weights.py` and write `FINAL.md`: what the model does and why you
+expect it to work, and the dev results you saw.
+## Goal
+Maximize the area under the ROC curve (AUROC) of the score on the hidden test set (a constant score gives 0.5). The
+scores reported are AUROC and, counting score > 0 as a positive prediction, accuracy, sensitivity, specificity and
+the share predicted positive.
+Figure S1: A complete task card. The card of the splice-donor task (NUC-01) at N = 10, as the agent receives it. At N = 0
+the card omits the development set and the eval_dev.py command.
+a scalar output and independent multilabel outputs.
+A paired variant scores a reference and an alternate
+sequence with one shared model and predicts their
+signed difference, and a per-residue variant is read
+out at every position. Unknown parameter keys,
+invalid shapes and non-finite values are rejected,
+and a final model with non-finite outputs is an error.
+The scaling study prescribes deeper architectures
+(App. E).
+B.3
+Evaluator, sandbox and software
+Commands. The agent can run three commands.
+check.py builds the model, validates the parame-
+ters and evaluates them on synthetic inputs; it never
+touches task examples. run.py executes a diagnos-
+tic script written by the agent in a temporary copy
+of the workspace. eval_dev.py scores the current
+program on the development split, at most N times;
+a program that fails before scoring does not con-
+sume the budget. Builds and diagnostics run in
+a clean environment with a 300-second limit, un-
+der a Python audit policy that permits reads of the
+temporary workspace and the Python installation
+and writes inside the temporary workspace, and
+that blocks network access, subprocess creation
+and dynamic library loading.
+Development reports. A report contains aggre-
+gates only: the primary metric and task-specific
+23
+
+
+summaries, such as per-class precision and recall
+with the confusion matrix for cell typing, or accu-
+racy, sensitivity, specificity and the share predicted
+positive for a binary task. It contains no individual
+record and no per-example prediction. The evalua-
+tor keeps the budget, the reports and snapshots of
+the evaluated programs outside the workspace. In
+the scaling study a report is a single scalar.
+Scoring. The final submitted program defines the
+result of a run. After the session the harness scores
+it once on the test split; the agent never sees this
+score. To check reproducibility, we execute each
+final construction program twice and compare the
+resulting model parameters after rounding to 12
+decimal places. All 888 final programs reproduced
+their parameters on the second build.
+Confinement.
+We tested confinement of both
+agent environments with 31 probe operations each,
+covering protected-file reads, writes outside the
+workspace and network access; no content from
+an external canary, placed to detect unauthorized
+access, appeared in the recorded transcripts. We
+also audited every experimental run by reviewing
+its tool calls and file paths and by statically scan-
+ning the submitted source code. No run violated
+these restrictions.
+Agents. Claude Opus 5.5 ran in headless Claude
+Code 2.1.318 with --restricted and permission
+mode dontAsk. GPT-6 Astra ran in Codex CLI
+0.166.0 inside a bubblewrap mount namespace,
+with the command sandbox set to workspace-write
+and with network access and approvals disabled.
+Both used reasoning effort high, the same task
+cards and the same evaluator. An agent may finish
+before it has used all its evaluations.
+B.4
+Baselines, references and expert rules
+Trivial baseline and trained reference. The triv-
+ial baseline b of a task is a constant or majority-
+class predictor. The trained reference r uses all
+training labels: a logistic regression for 25 tasks
+and the best trained member of the task’s model
+family, selected on development data, for the other
+49 (App. A.3). Appendix C.1 adds same-family
+learning curves and pretrained models for sixteen
+tasks.
+Expert rules. An expert rule is a published, well-
+accepted clinical equation or a textbook method
+that reads the task’s own inputs and uses no la-
+bel of the task.
+Forty-nine tasks have at least
+one (Tab. S2). For the 25 tasks with a logistic-
+regression reference, the available rules are canoni-
+cal marker scores, splice-site and TATA-box con-
+sensus matches, CpG and GC counts, the ADA risk
+test (Bang et al., 2009), partial NEWS2, qSOFA
+and SOFA scores (Royal College of Physicians,
+2017; Singer et al., 2016; Vincent et al., 1996)
+(for sepsis, the best of the three on development
+data), SAPS-I (Le Gall et al., 1984), FIB-4 (Ster-
+ling et al., 2006), a gut microbiome health in-
+dex (Gupta et al., 2020) and marker panels. The
+other tasks use published equations where they
+exist (ESOL (Delaney, 2004), the fatty liver in-
+dex (Bedogni et al., 2006), the Dwivedi retention
+index (Dwivedi et al., 2008) and the HOCOMOCO
+v12 CTCF matrix (Vorontsov et al., 2024)) and
+otherwise a textbook method, such as RR-interval
+irregularity for atrial fibrillation or methylation of
+AHRR cg05575921 for smoking. All rules were
+fixed before the agent runs. Except for sepsis, when
+a task has several rules we report the strongest one
+on the test split.
+B.5
+Statistical estimates
+Runs and scores. Every task–agent–budget con-
+figuration has three independent construction runs,
+which gives 888 runs for the 74 tasks. The score of
+a written model is the mean test score of the three
+final programs in the task’s primary metric, and ±
+denotes the standard deviation over the three runs.
+The relative score u = (s −b)/(r −b) is used for
+display and for summaries across tasks; intervals
+are computed on native scores. Across the 74 tasks
+at N = 0, the standard deviation of the relative
+score over the three runs has a median of 0.031 for
+Opus and 0.022 for Astra.
+Intervals.
+Confidence intervals are 95%
+percentile-bootstrap intervals with 2,000 replicates
+unless stated otherwise. A replicate resamples the
+construction runs of a configuration and the inde-
+pendent units of the test split: cells or sequence win-
+dows within class for the sixteen tasks of App. C.1,
+and otherwise the units named by the task, such as
+patients, donors, loci, homology clusters or protein
+groups; tasks that share units are resampled jointly.
+Compared conditions share the draw of test units
+and their runs are resampled independently, so a
+paired comparison pairs test units, not runs. Sep-
+sis resamples patients and keeps every hour of a
+sampled stay. Intervals for cell typing are condi-
+tional on the evaluated donors and assays and do
+24
+
+
+not estimate variation across donors or studies.
+Label budgets. Label equivalents compare means
+with a tested ladder of 8, 32, 128 and 512 labels per
+class; a class contributes all its training examples
+when the budget exceeds its size.
+C
+Additional analyses of benchmark
+performance
+The complete 74-task performance matrix is in
+Tab. S2. This section examines comparisons with
+supervised learning and cell-annotation methods,
+and the effect of development feedback.
+C.1
+Supervised learning curves and stronger
+references
+Sixteen tasks have a denser design: six cell-typing
+tasks in blood and pancreas, eight regulatory-DNA
+tasks, diabetes status from a population survey, and
+hourly sepsis prediction in intensive care (CEL-
+01 to CEL-06, NUC-01 to NUC-08, CLN-01 and
+CLN-02). For these tasks we train the agents’ own
+model family on increasing numbers of labels, and
+we compare with cell-annotation methods and with
+pretrained models. Cell typing is scored by macro-
+F1 and the other tasks by AUROC; sepsis is scored
+per ICU hour.
+Same-family training.
+We train the admissible
+families on all training labels and on up to 8, 32,
+128 or 512 labels per class. The full-data reference
+is selected on development data among logistic re-
+gression, class-weighted logistic regression for cell
+typing, the dense network with 64 hidden units and,
+for DNA, the 64-filter convolutional network with
+several pooling designs; neural candidates use three
+initializations. Each smaller budget uses five class-
+stratified draws with hyperparameters chosen by
+cross-validation inside the draw, so that no develop-
+ment label is used. Trained parameters are exported
+and scored by the same forward implementation as
+agent submissions. The full training sets hold 1,707
+to 26,000 items for cell typing and DNA, 100,000
+respondents for diabetes, and 317,908 ICU hours
+for sepsis.
+Label equivalents. Table S3 gives the numbers
+behind Fig. 3a and the last three rows of Tab. 1, and
+Fig. S2 shows the curves. A written model is worth
+k labels per class if its mean test score reaches
+the mean of the same-family model trained on k
+labels per class and on every smaller tested bud-
+get; it matches all tested budgets if it also reaches
+the full-data reference. Requiring every smaller
+budget makes the reading conservative where a
+learning curve is not monotone (CITE-seq 10k and
+5k). Zheng’s purified populations are the one task
+on which written models stay below the first rung:
+its labels coincide with separately sequenced popu-
+lations, so the task combines cell-type prediction
+with study-specific measurement differences.
+Cell-annotation methods.
+Table S4 compares
+written models with methods that need no target
+labels but operate on the target cells: CellTypist
+(Domínguez Conde et al., 2022), scType (Ianevski
+et al., 2022), and a GPTCelltype-style baseline
+(Hou and Ji, 2024) in which the same two LLMs
+name Leiden clusters (Traag et al., 2019) of the
+test cells from their top marker genes and the class
+list. A construction agent sees neither the cells nor
+marker summaries. Its zero-feedback models are
+above the GPTCelltype-style baseline of the same
+LLM on the four PBMC datasets; on pancreas,
+where cluster annotation is already accurate, the
+cluster-level baseline is 0.02 higher (0.98 versus
+0.96).
+Pretrained models.
+Tables S3 and S4 also list
+foundation models adapted with labeled data from
+the target dataset: a probe on frozen Geneformer
+embeddings (Theodoris et al., 2023) with eight la-
+bels per class, fine-tuned Geneformer and scGPT
+(Cui et al., 2024), and Nucleotide Transformer
+v2 (Dalla-Torre et al., 2025) with LoRA adapta-
+tion (Hu et al., 2022) on all labels (0.998, 0.998
+and 0.960 AUROC on the splice-site and promoter
+tasks). Fine-tuned on target labels, these models
+reach the highest scores on most of these tasks;
+they draw on large pretraining corpora and labeled
+target data, neither of which a written model uses.
+C.2
+Development feedback
+Use of the budget. N is a maximum. In the 222
+runs per agent at N = 10, Opus used a median of 8
+evaluations: 34 runs used all ten and 49 used three
+or fewer. Astra used all ten in 203 runs.
+Size of the effect.
+From N = 0 to N = 10 the
+relative score rises by more than 0.1 on 23 (Opus)
+and 20 (Astra) tasks and falls by more than 0.1 on
+3 and 4; the median change is +0.037 and +0.035.
+The largest gains occur where zero-feedback mod-
+els are far from the reference, as on the cytometry
+tasks CYT-01 to CYT-03 and the metabolomics
+task MET-08 (App. F follows two of these runs).
+25
+
+
+Same family, labels per class
+Opus
+Astra
+Task
+8
+32
+128
+512
+All N=0 worth N=10 worth N=0 worth N=10 worth Additional reference
+10x CITE-seq PBMC 10k
+0.705 0.840 0.890 0.866 0.886
+0.845 32
+0.892 all
+0.869 32
+0.880 32
+0.934 (Geneformer FT)
+10x CITE-seq PBMC 5k
+0.632 0.744 0.791 0.726 0.771
+0.783 32
+0.846 all
+0.790 32
+0.831 all
+0.901 (Geneformer FT)
+Hao PBMC (7 populations)
+0.707 0.775 0.870 0.905 0.930
+0.832 32
+0.881 128
+0.804 32
+0.864 32
+0.929 (Geneformer FT)
+Hao PBMC (16 populations)
+0.644 0.768 0.833 0.856 0.902
+0.830 32
+0.849 128
+0.769 32
+0.845 128
+–
+Zheng PBMC (8 populations)
+0.824 0.901 0.939 0.959 0.966
+0.812 <8
+0.824 <8
+0.794 <8
+0.819 <8
+0.977 (Geneformer FT)
+Baron pancreatic cells
+0.948 0.970 0.978 0.977 0.984
+0.958 8
+0.965 8
+0.956 8
+0.969 8
+0.986 (Geneformer FT)
+Splice donor detection
+0.641 0.717 0.837 0.936 0.986
+0.951 512
+0.994 all
+0.978 512
+0.995 all
+0.998 (NT v2 LoRA)
+Splice acceptor detection
+0.564 0.709 0.830 0.926 0.977
+0.908 128
+0.987 all
+0.968 512
+0.991 all
+0.998 (NT v2 LoRA)
+Promoter detection (all)
+0.876 0.891 0.903 0.910 0.938
+0.902 32
+0.912 512
+0.902 32
+0.913 512
+0.960 (NT v2 LoRA)
+TATA promoter detection
+0.826 0.892 0.930 0.948 0.964
+0.932 128
+0.943 128
+0.891 8
+0.975 all
+0.984 (GBM)
+TATA-less promoter detection
+0.906 0.905 0.910 0.917 0.942
+0.913 128
+0.930 512
+0.921 512
+0.932 512
+0.937 (GBM)
+Enhancer classification
+0.673 0.681 0.705 0.742 0.800
+0.729 128
+0.742 128
+0.714 128
+0.727 128
+0.798 (LR, 6-mers)
+H3K4me3 peak prediction
+0.785 0.793 0.818 0.827 0.857
+0.831 512
+0.838 512
+0.840 512
+0.841 512
+0.865 (GBM, 6-mers)
+H3K36me3 peak prediction
+0.691 0.713 0.728 0.764 0.796
+0.723 32
+0.728 128
+0.727 32
+0.728 128
+0.777 (LR, 6-mers)
+Diabetes status (BRFSS 2015)
+0.699 0.742 0.798 0.815 0.829
+0.825 512
+0.825 512
+0.825 512
+0.825 512
+0.828 (GBM)
+Sepsis (PhysioNet 2019)
+0.584 0.623 0.698 0.738 0.751
+0.708 128
+0.723 128
+0.713 128
+0.734 128
+0.779 (GBM)
+Table S3: Label equivalents on sixteen tasks. Mean test score (macro-F1 for the six cell-typing tasks, AUROC otherwise) of
+the agents’ model family trained on 8 to 512 labels per class (five draws) and on all training labels, and of the written models,
+with the label budget that each is worth. The last column gives a further reference trained on all labels: Geneformer with full
+fine-tuning (FT), Nucleotide Transformer v2 with LoRA adaptation, gradient boosting (GBM), or logistic regression (LR); a dash
+means that none was run. Rows are, in order, CEL-01, CEL-02, CEL-03, CEL-05, CEL-04 and CEL-06, NUC-01 to NUC-08,
+CLN-01 and CLN-02.
+Method
+Zheng PBMC
+7 shared types
+10x CITE-seq
+PBMC 10k
+10x CITE-seq
+PBMC 5k
+Hao PBMC
+7 types
+Baron
+pancreatic cells
+BioWSP, Opus 5.5, N = 0
+0.814
+0.845
+0.783
+0.832
+0.958
+BioWSP, GPT-6 Astra, N = 0
+0.799
+0.869
+0.790
+0.804
+0.956
+BioWSP, Opus 5.5, N = 10
+0.825
+0.892
+0.846
+0.881
+0.965
+BioWSP, GPT-6 Astra, N = 10
+0.814
+0.880
+0.831
+0.864
+0.969
+GPTCelltype-style, Opus 5.5
+0.751
+0.771
+0.697
+0.737
+0.982
+GPTCelltype-style, Astra
+0.751
+0.612
+0.596
+0.602
+0.979
+CellTypist
+0.733
+0.765
+0.739
+0.724
+–
+scType (per cluster)
+0.679
+0.728
+0.593
+0.787
+0.963
+Canonical marker means
+0.673
+0.720
+0.685
+0.620
+0.899
+Geneformer probe, 8 / class (CV)
+0.930
+0.882
+0.834
+0.844
+0.904
+Geneformer, fine-tuned
+0.975
+0.934
+0.901
+0.929
+0.986
+scGPT, fine-tuned
+0.964
+0.913
+0.868
+0.924
+0.980
+LR, all labels, class-weighted
+0.965
+0.886
+0.771
+0.930
+0.984
+Table S4: Cell-annotation and supervised references under explicit information conditions. Fine macro-F1 on each dataset’s
+test cells. Zheng is restricted to the seven shared classes for every method, including foundation-model references; it therefore
+differs from the eight-class task of Tab. S3. BioWSP construction uses no individual task examples; N = 10 additionally uses
+aggregate labeled-development feedback. The annotation methods use unlabeled target cells, including cohort clustering or
+aggregation. The final block uses labeled training cells from the target dataset, with the probe limited to eight labels per class and
+the remaining references using all training labels. GPTCelltype-style entries use Leiden resolution r = 1.
+Intermediate budgets.
+On the sixteen tasks of
+App. C.1, Opus was also run at N = 3 and, on
+seven tasks, at N = 1; Astra was run at N = 1
+and N = 3 on four tasks (Tab. S5). Each budget
+is a separate set of three sessions, not a checkpoint
+of the N = 10 runs, and these sessions are not
+among the 888 runs. On four of the six cell-typing
+tasks, Opus obtains most of its gain within three
+evaluations (CITE-seq 5k: 0.783, 0.832 and 0.846
+at N = 0, 3 and 10), whereas the splice-site tasks
+use the full budget (splice donor: 0.951, 0.977 and
+0.994; splice acceptor: 0.908, 0.927 and 0.987).
+26
+
+
+8
+32
+128
+512
+All
+0.72
+0.80
+0.88
+Macro-F1
+a  CITE-seq 10k
+8
+32
+128
+512
+All
+0.64
+0.72
+0.80
+b  CITE-seq 5k
+8
+32
+128
+512
+All
+0.70
+0.80
+0.90
+c  Hao: 7 classes
+8
+32
+128
+512
+All
+0.70
+0.80
+0.90
+d  Hao: 16 classes
+8
+32
+128
+512
+All
+0.80
+0.88
+0.96
+Macro-F1
+e  Zheng: 8 classes
+8
+32
+128
+512
+All
+0.95
+0.98
+1.00
+f  Baron pancreas
+8
+32
+128
+512
+All
+0.70
+0.80
+0.90
+1.00
+AUROC
+g  Splice donor
+8
+32
+128
+512
+All
+0.60
+0.80
+1.00
+AUROC
+h  Splice acceptor
+8
+32
+128
+512
+All
+0.88
+0.92
+0.96
+AUROC
+i  Promoter
+8
+32
+128
+512
+All
+0.84
+0.90
+0.96
+j  TATA promoter
+8
+32
+128
+512
+All
+0.90
+0.93
+0.96
+k  Non-TATA promoter
+8
+32
+128
+512
+All
+0.66
+0.72
+0.78
+l  Enhancers
+8
+32
+128
+512
+All
+0.80
+0.84
+0.88
+AUROC
+m  H3K4me3
+8
+32
+128
+512
+All
+0.70
+0.75
+0.80
+n  H3K36me3
+8
+32
+128
+512
+All
+0.72
+0.78
+0.84
+o  Diabetes
+8
+32
+128
+512
+All
+0.60
+0.66
+0.72
+0.78
+p  Sepsis
+Training labels per class (All = full training split)
+Supervised, same family
+Opus, N = 0
+Opus, N = 10
+Astra, N = 0
+Astra, N = 10
+Figure S2: Written models and supervised learning curves on the sixteen tasks. Gray curves show the mean performance of
+the agents’ model family (the dense network with 64 hidden units or the convolutional network) trained with up to 8, 32, 128 or
+512 labels per class (five sampled training sets). “All” is the full-data reference selected by development performance, as in
+Tab. S3. Red and blue horizontal lines show Opus and Astra; solid lines use no development feedback (N = 0), and dashed lines
+allow ten development evaluations (N = 10). Shading gives the 95% confidence intervals for the N = 0 written models; error
+bars give the intervals for the full-data references. Intervals are omitted for the other curves for readability. The first six panels
+use macro-F1 and the remaining panels use AUROC; vertical scales vary by task. Zheng includes eight classes.
+27
+
+
+Opus
+Astra
+Task
+N = 0
+N = 1
+N = 3
+N = 10
+N = 0
+N = 1
+N = 3
+N = 10
+10x CITE-seq PBMC 10k
+0.845 ± 0.036
+0.880 ± 0.026
+0.885 ± 0.013
+0.892 ± 0.009
+0.869 ± 0.006
+0.869 ± 0.018
+0.883 ± 0.007
+0.880 ± 0.006
+10x CITE-seq PBMC 5k
+0.783 ± 0.009
+0.801 ± 0.016
+0.832 ± 0.021
+0.846 ± 0.010
+0.790 ± 0.015
+–
+–
+0.831 ± 0.005
+Hao PBMC (7 populations)
+0.832 ± 0.011
+–
+0.878 ± 0.015
+0.881 ± 0.003
+0.804 ± 0.019
+–
+–
+0.864 ± 0.012
+Hao PBMC (16 populations)
+0.830 ± 0.003
+–
+0.827 ± 0.003
+0.849 ± 0.009
+0.769 ± 0.021
+–
+–
+0.845 ± 0.005
+Zheng PBMC (8 populations)
+0.812 ± 0.031
+0.813 ± 0.020
+0.828 ± 0.007
+0.824 ± 0.011
+0.794 ± 0.020
+–
+–
+0.819 ± 0.001
+Baron pancreatic cells
+0.958 ± 0.004
+–
+0.960 ± 0.000
+0.965 ± 0.003
+0.956 ± 0.006
+–
+–
+0.969 ± 0.002
+Splice donor detection
+0.951 ± 0.022
+0.934 ± 0.023
+0.977 ± 0.007
+0.994 ± 0.000
+0.978 ± 0.016
+0.986 ± 0.002
+0.988 ± 0.001
+0.995 ± 0.000
+Splice acceptor detection
+0.908 ± 0.028
+0.882 ± 0.071
+0.927 ± 0.033
+0.987 ± 0.003
+0.968 ± 0.005
+0.935 ± 0.063
+0.966 ± 0.018
+0.991 ± 0.001
+Promoter detection (all)
+0.902 ± 0.005
+0.900 ± 0.003
+0.903 ± 0.019
+0.912 ± 0.003
+0.902 ± 0.007
+0.907 ± 0.005
+0.912 ± 0.012
+0.913 ± 0.010
+TATA promoter detection
+0.932 ± 0.014
+–
+0.923 ± 0.021
+0.943 ± 0.023
+0.891 ± 0.026
+–
+–
+0.975 ± 0.009
+TATA-less promoter detection
+0.913 ± 0.005
+–
+0.922 ± 0.004
+0.930 ± 0.004
+0.921 ± 0.006
+–
+–
+0.932 ± 0.001
+Enhancer classification
+0.729 ± 0.006
+–
+0.727 ± 0.011
+0.742 ± 0.004
+0.714 ± 0.015
+–
+–
+0.727 ± 0.013
+H3K4me3 peak prediction
+0.831 ± 0.007
+–
+0.834 ± 0.003
+0.838 ± 0.003
+0.840 ± 0.003
+–
+–
+0.841 ± 0.003
+H3K36me3 peak prediction
+0.723 ± 0.003
+–
+0.724 ± 0.005
+0.728 ± 0.004
+0.727 ± 0.003
+–
+–
+0.728 ± 0.000
+Diabetes status (BRFSS 2015)
+0.825 ± 0.000
+0.825 ± 0.000
+0.825 ± 0.000
+0.825 ± 0.000
+0.825 ± 0.001
+–
+–
+0.825 ± 0.001
+Sepsis (PhysioNet 2019)
+0.708 ± 0.007
+–
+0.709 ± 0.002
+0.723 ± 0.010
+0.713 ± 0.003
+–
+–
+0.734 ± 0.012
+Table S5: Feedback budgets on the sixteen tasks. Mean ± standard deviation of the test score over three construction runs
+(macro-F1 for the six cell-typing tasks, AUROC otherwise). N is the maximum number of scored development evaluations per
+run. A dash marks a budget that was not run; a standard deviation shown as 0.000 is below the reported precision.
+28
+
+
+D
+Transfer across datasets
+D.1
+Transfer protocol and external datasets
+Protocol.
+A transfer evaluation keeps the con-
+struction program of an N = 0 run fixed and ex-
+ecutes it again with the feature list of the target
+dataset and a predefined mapping of labels; no
+agent session and no target feedback is involved.
+What is reused is the program: a different feature
+list can change the size and arrangement of the
+parameters. For cell typing, programs and source-
+trained linear models are matched to the target
+by gene symbol, genes that the target does not
+measure contribute zero, and expression is normal-
+ized within each cell over all genes that the study
+measures. Source-trained references use all source
+training labels and no target label.
+Ten directions.
+Table S6 gives the numbers of
+Fig. 4: PBMC (Hao to Zheng, 10x CITE-seq 10k
+and 10x CITE-seq 5k; seven shared classes), pan-
+creas (Baron to Muraro, Segerstolpe and Xin (Mu-
+raro et al., 2016; Segerstolpe et al., 2016; Xin et al.,
+2016); the four endocrine classes shared by all
+four datasets), sepsis (hospital A to B), diabetes
+(BRFSS 2015 to 2025), smoking status from blood
+methylation (GSE85210 to GSE50660) and pro-
+tein localization (UniProt to the Human Protein
+Atlas). Written models are at or above the source-
+trained reference on 7 (Opus) and 6 (Astra) of the
+ten targets. The exceptions are the three PBMC
+directions from Hao, the largest source with 20,000
+training cells of four donors, where logistic regres-
+sion trained on the source is higher on every target,
+and Baron to Muraro for Astra.
+D.2
+Cell-type transfer and feedback
+populations
+The PBMC source-by-target matrix. Figure S3a
+scores models from each of four PBMC datasets
+on all four. Over the twelve off-diagonal direc-
+tions, the zero-feedback written models average
+0.79 (Opus) and 0.81 (Astra) macro-F1 with min-
+ima of 0.73 and 0.76; logistic regression trained on
+all source labels averages 0.74 with a minimum of
+0.54, and Geneformer fine-tuned on the source 0.80
+with a minimum of 0.46. As a share of the score on
+the source’s own test cells, Opus’s written models
+keep 97% on average, logistic regression 85% and
+fine-tuned Geneformer 86%. Written models are
+at or above logistic regression in 9 of the twelve
+directions for both agents. Trained models transfer
+well among the three datasets that share a sequenc-
+ing chemistry and lose most when the chemistry
+changes, which is where their minima occur; writ-
+ten programs, which have no source data to fit, stay
+at or above 0.73 in every direction. Supervised
+transfer also depends on the amount and diversity
+of source labels (Fig. S3d).
+Pancreas, all cell types.
+On each target’s full
+class set (eight classes for Muraro and Segerstolpe,
+four for Xin), Opus’s N = 0 programs written for
+Baron reach 0.922, 0.954 and 0.995 macro-F1 on
+Muraro, Segerstolpe and Xin, and Astra’s 0.900,
+0.954 and 1.000. Logistic regression trained on
+all Baron training cells reaches 0.823, 0.922 and
+0.992, and Geneformer fine-tuned on Baron 0.824,
+0.812 and 0.725 (means of three fine-tuning runs;
+0.986 on Baron’s own test cells).
+The population that supplies feedback. Table S7
+holds the pancreas task card and the budget fixed
+and changes only the cells behind the development
+evaluations: none, Baron development cells, or 843
+Muraro and 843 Segerstolpe training cells. With
+Baron feedback the mean rises on Baron and falls
+on Muraro and Segerstolpe; with feedback from
+the other two technologies the direction reverses on
+all three. Xin supplies no development cells. The
+cross-technology development cells share donors
+and technology with the corresponding test sets,
+so these gains measure adaptation to those popula-
+tions.
+D.3
+Transfer across hospitals and survey
+years
+Hospitals. On hospital B of the sepsis data, the
+models written for hospital A reach 0.737 (Opus)
+and 0.739 (Astra) AUROC at N = 0, against
+0.715 for logistic regression and 0.728 for gra-
+dient boosting trained on hospital A; the same
+two models trained on hospital B reach 0.774 and
+0.808. In a fixed-model ablation that replaces the
+hours since ICU admission by their median over
+hospital A’s training hours, AUROC on hospital
+B changes by −0.005 [−0.019, +0.010] (Opus) and
+−0.006 [−0.017, +0.005] (Astra) for the written mod-
+els, by −0.064 [−0.081, −0.049] for logistic regression
+and by −0.094 [−0.112, −0.075] for gradient boosting
+(Fig. S3c).
+Survey years.
+We rebuilt the 21 survey vari-
+ables in BRFSS 2025 (Centers for Disease Con-
+trol and Prevention, 2025) with the cleaning and
+29
+
+
+Opus, N = 0
+Astra, N = 0
+Source-trained reference
+Family
+Direction
+Metric
+Source
+Target
+Source
+Target
+Source
+Target
+PBMC
+Hao →Zheng
+Macro-F1
+0.832
+0.782
+0.804
+0.762
+0.923
+0.842
+PBMC
+Hao →10x CITE-seq 10k
+Macro-F1
+0.832
+0.854
+0.804
+0.836
+0.923
+0.908
+PBMC
+Hao →10x CITE-seq 5k
+Macro-F1
+0.832
+0.787
+0.804
+0.765
+0.923
+0.798
+Pancreas
+Baron →Muraro
+Macro-F1 (4 classes)
+0.980
+0.966
+0.982
+0.941
+0.986
+0.960
+Pancreas
+Baron →Segerstolpe
+Macro-F1 (4 classes)
+0.980
+0.997
+0.982
+0.994
+0.986
+0.984
+Pancreas
+Baron →Xin
+Macro-F1 (4 classes)
+0.980
+0.995
+0.982
+1.000
+0.986
+0.992
+Sepsis
+Hospital A →Hospital B
+AUROC
+0.708
+0.737
+0.713
+0.739
+0.751
+0.715
+Diabetes
+BRFSS 2015 →BRFSS 2025
+AUROC
+0.825
+0.802
+0.825
+0.803
+0.822
+0.799
+Smoking
+GSE85210 →GSE50660
+AUROC
+0.998
+0.970
+0.998
+0.976
+0.997
+0.963
+Localization
+UniProt →HPA
+Macro-AUPRC
+0.427
+0.323
+0.432
+0.317
+0.392
+0.278
+Table S6: The ten source-to-target directions of Fig. 4. Mean score of the N = 0 programs on held-out source data and on
+the external target, where they are rebuilt from the target’s feature list without target feedback, next to a reference trained on
+the source labels (logistic regression; the best trained member of the task’s family for smoking and localization). Bold marks a
+written model at or above the reference on the target: 7 of 10 for Opus and 6 for Astra. The median ratio of target to source score
+is 98% for both agents. Pancreas uses the four endocrine classes shared by all datasets; on each target’s full class set both agents
+are above the Baron-trained reference on all three targets (App. D). For smoking and localization, the external cohort is the task’s
+own test split, so these rows coincide with Tab. S2.
+Development condition
+Baron
+inDrop
+Muraro
+CEL-seq2
+Segerstolpe
+Smart-seq2
+Xin
+SMARTer
+Claude Opus 5.5
+No feedback (N = 0)
+0.958
+0.922
+0.954
+0.995
+Baron dev (N = 10)
+0.965
++0.007 [+0.001, +0.014]
+0.871
+−0.051 [−0.092, −0.004]
+0.916
+−0.038 [−0.066, −0.009]
+0.992
+−0.003 [−0.012, +0.001]
+Cross-technology dev (N = 10)
+0.947
+−0.011 [−0.018, −0.004]
+0.947
++0.025 [−0.006, +0.071]
+0.984
++0.030 [+0.010, +0.060]
+0.991
+−0.004 [−0.025, +0.012]
+GPT-6 Astra
+No feedback (N = 0)
+0.956
+0.900
+0.954
+1.000
+Baron dev (N = 10)
+0.969
++0.013 [+0.006, +0.022]
+0.856
+−0.045 [−0.083, −0.010]
+0.916
+−0.038 [−0.060, −0.018]
+1.000
+0.000 [0.000, 0.000]
+Cross-technology dev (N = 10)
+0.934
+−0.022 [−0.032, −0.013]
+0.955
++0.055 [+0.021, +0.089]
+0.985
++0.032 [+0.014, +0.050]
+1.000
+0.000 [0.000, 0.000]
+Table S7: Pancreas performance depends on the population supplying feedback. Fine macro-F1, means over three runs.
+Each feedback cell shows its absolute score above the difference from the same agent’s N = 0 models on that test set, with a
+paired 95% confidence interval (2,000 bootstrap replicates over runs and class-stratified test items). Cross-technology feedback
+uses 843 Muraro and 843 Segerstolpe training cells; these share donors and technology with the corresponding test sets. Xin
+supplies no development cells. All entries use the same target-specific class-mapping protocol.
+label rules of the 2015 task, which gives 201,093
+complete-case respondents, 15.44% of them with
+diabetes. The 2025 survey was released after the
+stated knowledge cutoffs of both LLMs. The 36
+models written for the 2015 task (both agents, all
+feedback budgets, the original and an anonymized
+task card; App. G) have a mean AUROC change of
+−0.0231 [−0.0273, −0.0191] from 2015 to 2025, com-
+pared with −0.0232 for logistic regression trained
+on 2015 data; the difference in changes (writ-
+ten models minus logistic regression) is +0.0001
+[−0.0006, +0.0008].
+30
+
+
+Opus 5.5 (N=0)
+LR, all source labels
+Geneformer FT
+Geneformer probe, 128/class
+Fine macro-F1
+Fine macro-F1 (8 types; Xin: 4)
+source
+LR
+GBM
+With ICU clock
+LR
+GBM
+Without ICU clock
+AUROC
+Hao → CITE 10k
+Hao → Zheng
+Baron → Muraro
+Fine macro-F1
+Source training labels / class
+a
+PBMC transfer across four datasets
+b
+Pancreas transfer from Baron
+c
+Sepsis: hospital A → B
+d
+LR transfer versus source labels
+4-donor Baron pool
+Figure S3: Cross-dataset prediction from fixed construction programs. (a) PBMC source–target matrices: zero-feedback
+Opus programs, LR trained on all source labels, source-fine-tuned Geneformer, and Geneformer probes with 128 source labels
+per class. All use seven shared classes; outlined entries are evaluated on the source dataset’s test split. (b) Programs constructed
+for Baron inDrop cells and Baron-trained references on three other pancreatic technologies, alongside annotators using target
+cells. Scores use the classes available in each target (eight in Baron, Muraro and Segerstolpe; four in Xin). (c) Hospital A to B
+transfer at N = 0 and N = 10, with and without the ICU time variable. (d) LR transfer as source-label availability and donor
+count vary; horizontal bands mark the zero-feedback BioWSP references.
+E
+Scaling study
+E.1
+Tasks, architectures and construction
+runs
+Tasks and architectures. The scaling study uses
+eight tasks derived from tasks of the main evalua-
+tion (Tab. S8). S01 uses a residual MLP: a linear
+stem over 33,538 genes, four residual blocks (layer
+normalization, a linear layer to four times the width,
+GELU, a linear layer back) and a linear head over
+16 classes. The other tasks use a residual CNN: a
+convolution of width 7, four residual blocks with
+dilations 1, 2, 4 and 8 and a receptive field of 67
+positions, and a pooled or per-position linear head.
+Only the width differs between the 1M, 5M and
+20M models. No model is pretrained, and every pa-
+rameter must be reachable from the output. Several
+tasks change their input or scoring relative to the
+task from which they are derived: S06 uses the raw
+12-lead ECG, S05 the complete peptide pool with
+a group-balanced metric, and S04 revised masks
+and homology grouping.
+Agents and coverage.
+Each task, size and
+feedback budget has three construction runs,
+thus 144 per agent.
+GPT-6 Astra and Gemini
+(gemini-4-argon) completed all 144 with valid
+models, and each of these 288 models is identi-
+cal on a second build. Claude Opus completed
+S01, S04 and S05; provider safeguards stopped its
+sessions on the other five tasks. A development
+evaluation returns a single scalar.
+The Gemini harness.
+Gemini ran in a custom
+harness with the same data, splits, architectures,
+metric and scoring code. A session is limited to
+90 minutes of activity and 128 exchanges and ends
+with an explicit submit action.
+E.2
+Complete scores and effects of model size
+Model size and development feedback. Increas-
+ing model size does not produce a consistent im-
+provement across the evaluated tasks (Tab. S9).
+Across eight tasks and two feedback budgets, Gem-
+ini’s 20M model outperforms its 1M model in all
+three construction runs in only one of the sixteen
+comparisons, and performs worse in six. From 5M
+to 20M, neither Astra nor Gemini improves in all
+three runs on any comparison; Astra declines in
+two comparisons and Gemini in four. Development
+feedback provides more consistent gains: for each
+agent, allowing ten development evaluations im-
+proves mean performance in 20 of the 24 task–size
+combinations, including 14 of the 16 combinations
+at 5M and 20M.
+E.3
+Parameter use and scope of the
+comparison
+Parameter use.
+The written models are sparse.
+At N = 0 the median number of non-zero weights
+31
+
+
+N = 0
+N = 10
+Task
+From
+Metric
+Agent
+1M
+5M
+20M
+1M
+5M
+20M
+S01 PBMC typing (Hao,
+16 populations)
+CEL-05
+Macro-F1
+Astra
+0.746 ± 0.032 0.760 ± 0.038 0.724 ± 0.039 0.786 ± 0.007 0.777 ± 0.019 0.772 ± 0.006
+Gemini 0.745 ± 0.072 0.747 ± 0.064 0.740 ± 0.033 0.779 ± 0.019 0.719 ± 0.081 0.770 ± 0.024
+Opus
+0.813 ± 0.009 0.770 ± 0.054 0.746 ± 0.020 0.782 ± 0.018 0.815 ± 0.012 0.790 ± 0.013
+S02 Enhancer
+classification
+NUC-06 AUROC
+Astra
+0.692 ± 0.019 0.665 ± 0.042 0.692 ± 0.008 0.717 ± 0.013 0.718 ± 0.004 0.713 ± 0.009
+Gemini 0.710 ± 0.007 0.712 ± 0.014 0.684 ± 0.026 0.719 ± 0.008 0.720 ± 0.010 0.719 ± 0.009
+S03 RBFOX2 binding
+(eCLIP)
+RNA-03
+AUPRC
+Astra
+0.479 ± 0.002 0.480 ± 0.004 0.468 ± 0.004 0.504 ± 0.017 0.520 ± 0.014 0.491 ± 0.012
+Gemini 0.509 ± 0.012 0.497 ± 0.019 0.500 ± 0.023 0.507 ± 0.011 0.528 ± 0.003 0.527 ± 0.015
+S04 Secondary structure
+(CB513)
+PRO-06
+Q3 accuracy
+Astra
+0.568 ± 0.009 0.561 ± 0.002 0.565 ± 0.004 0.579 ± 0.006 0.580 ± 0.000 0.583 ± 0.010
+Gemini 0.617 ± 0.011 0.609 ± 0.001 0.601 ± 0.011 0.612 ± 0.008 0.608 ± 0.005 0.605 ± 0.007
+Opus
+0.580 ± 0.010 0.586 ± 0.026 0.599 ± 0.010 0.597 ± 0.012 0.590 ± 0.002 0.591 ± 0.013
+S05 Peptide fragment-ion
+intensity
+PRT-03
+Spectrum cosinea
+Astra
+0.649 ± 0.004 0.654 ± 0.018 0.656 ± 0.014 0.659 ± 0.014 0.663 ± 0.016 0.644 ± 0.016
+Gemini 0.669 ± 0.015 0.661 ± 0.003 0.616 ± 0.016 0.689 ± 0.009 0.674 ± 0.010 0.681 ± 0.019
+Opus
+0.638 ± 0.011 0.641 ± 0.008 0.647 ± 0.010 0.649 ± 0.010 0.658 ± 0.010 0.662 ± 0.006
+S06 MI-related ECG label
+(PTB-XL)
+ECG-03
+AUROC
+Astra
+0.636 ± 0.059 0.634 ± 0.080 0.550 ± 0.110 0.631 ± 0.045 0.709 ± 0.019 0.700 ± 0.046
+Gemini 0.632 ± 0.046 0.681 ± 0.039 0.608 ± 0.128 0.771 ± 0.008 0.727 ± 0.010 0.657 ± 0.065
+S07 H3K36me3 peak
+prediction
+NUC-08 AUROC
+Astra
+0.725 ± 0.001 0.724 ± 0.001 0.724 ± 0.002 0.733 ± 0.002 0.730 ± 0.003 0.730 ± 0.002
+Gemini 0.718 ± 0.005 0.706 ± 0.020 0.695 ± 0.032 0.730 ± 0.005 0.729 ± 0.001 0.728 ± 0.003
+S08 Protein subcellular
+localization
+PRO-05
+Macro-AUPRC
+Astra
+0.305 ± 0.001 0.308 ± 0.013 0.303 ± 0.017 0.299 ± 0.001 0.299 ± 0.002 0.308 ± 0.024
+Gemini 0.279 ± 0.003 0.300 ± 0.018 0.284 ± 0.017 0.306 ± 0.007 0.320 ± 0.006 0.315 ± 0.018
+Table S8: Scaling study: test scores. Mean ± standard deviation over three construction runs for each task, model size and
+feedback budget. From names the task of Tab. S1 from which the scaling task is derived. Opus is shown for the three tasks that it
+completed. aGroup-balanced mean spectrum cosine.
+Runs up / down
+Agent
+Conditions Rising 20M > 1M 20M, 1M 20M, 5M N=10 > N=0
+GPT-6 Astra
+16
+2
+5
+1 / 3
+0 / 2
+20/24
+Gemini
+16
+0
+3
+1 / 6
+0 / 4
+20/24
+N = 10 only
+8
+0
+2
+1 / 3
+0 / 1
+Claude Opusa
+6
+3
+4
+2 / 1
+0 / 1
+7/9
+Table S9: Model size in the scaling study. Conditions: task–
+budget conditions with three valid runs at all three sizes. Ris-
+ing: the mean increases from 1M to 5M to 20M. Runs up /
+down: conditions on which all three runs, matched by their in-
+dex, are higher / lower at the first size than at the second. The
+last column counts the task–size combinations of complete
+tasks in which the N = 10 mean exceeds the N = 0 mean.
+aThree tasks.
+is 1,848, 3,017 and 4,629 for Astra at 1M, 5M
+and 20M, and 4,386, 7,457 and 10,842 for Gemini;
+across an agent’s 144 models the median non-zero
+fraction is 0.049% for Astra and 0.14% for Gem-
+ini. Pooling both feedback budgets at 20M gives
+48 models per agent and median non-zero counts
+of approximately 4,143 for Astra and 10,212 for
+Gemini. A 20M model has more non-zero weights
+than the 1M model of the same task, budget and
+run index in 48 of 48 comparisons for Astra and 42
+of 48 for Gemini, by median factors of 2.6 and 2.9,
+while the number of available parameters grows
+twenty-fold.
+How deep networks are written.
+A residual
+network with layer normalization and GELU does
+not offer the term-by-term structure of the compact
+families, and the written programs work around it
+with a small set of constructions: hidden channels
+in pairs of opposite sign together with constant
+anchor channels, so that the mean and variance
+entering each layer normalization are known in
+advance; pairs of GELU units that implement exact
+linear maps; a stem that copies the one-hot input
+into a shift register, so that the first block can match
+k-mers exactly; and later blocks for smoothing,
+motif density and multiplicative gates. Appendix F
+gives two of these constructions and two example
+models.
+F
+From knowledge to weights
+This appendix examines how biological knowledge
+is encoded in submitted programs, how develop-
+ment feedback changes them, and how the resulting
+predictors can be adapted using labeled training ex-
+amples. Task-group comparisons provide further
+evidence for Sec. 5.
+F.1
+Encoding biological knowledge
+From splice-site motifs to convolutional filters.
+Figure S4 excerpts the 100-line splice-donor pro-
+gram behind Fig. 6a (Opus, N = 10, run 1; test AU-
+ROC 0.994). It specifies nucleotide probabilities
+for canonical GT, GC–AG and U12-type donors
+32
+
+
+and converts each matrix into weights,
+Wj,a = log pj,a
+qa
+,
+(2)
+where pj,a is the probability of nucleotide a at mo-
+tif position j, and qa is its background frequency.
+Positive weights favor nucleotides enriched in the
+motif. Biases combine assigned log prevalences
+with an offset before ReLU. Forward and reverse-
+complement filters are evaluated at the expected
+splice position. Development evaluations 2–4 re-
+solved its input index (Tab. S11), while motif prob-
+abilities encoded the sequence preferences.
+From marker genes to cell-type scores.
+Fig-
+ure 6b displays 21 of the 169 genes named by a
+159-line PBMC program (Opus, N = 0, run 1).
+Rows of W0 give direct gene contributions to class
+scores. Rows of W1 define marker combinations
+evaluated by hidden ReLU units: their biases set
+activation thresholds, and W2 determines their con-
+tributions to each class.
+Table S10 summarizes eight programs. Three ex-
+amples show how they implement biological rules.
+Limiting the contribution of a strong marker.
+For thresholds ℓ< u, two ReLU units map a cy-
+tometry marker value or score x to
+q(x) = ReLU(x −ℓ) −ReLU(x −u)
+u −ℓ
+.
+The response is zero below ℓ, rises linearly to one at
+u, and then saturates. This encodes marker positiv-
+ity while limiting the influence of unusually large
+measurements. Feedback can revise the thresholds.
+Distinguishing related cell types.
+The PBMC
+program’s
+NK-cell
+score
+includes
+6sNK −
+4sT-specific, where the s terms summarize support-
+ing NK markers and competing T-cell markers. A
+CD8 subtype unit computes
+hCD8 = ReLU(dCD8−CD4 −g −0.4),
+g = 3(sB + smonocyte + sNK-specific).
+Here dCD8−CD4 contrasts CD8 and CD4 markers.
+Subtracting g, which combines evidence for other
+lineages, reduces activation when those competing
+markers are strong.
+Preserving marker computations in a deep net-
+work.
+Astra’s 20M-parameter PBMC program
+(App. E) represents signals in pairs with oppo-
+site signs. For exact GELU, G(z) −G(−z) = z
+(Hendrycks and Gimpel, 2016), so subtracting the
+activated pair recovers its signed input. The pro-
+gram also adds 58 constant pairs with values +256
+and −256. Pairing makes the channel mean zero
+in exact arithmetic. When the constants dominate
+the variance, layer normalization (Ba et al., 2016)
+applies an almost constant rescaling, which the pro-
+grammed LayerNorm gain compensates for. This
+preserves marker signals approximately, depending
+on their magnitude; the GELU identity is exact.
+F.2
+Changes made with development feedback
+What feedback changes.
+The three runs in
+Tab. S11 illustrate concrete revisions made in re-
+sponse to development feedback. For splice donor
+detection, the canonical GT motif was already
+present in the first draft; feedback helped the agent
+identify the correct sequence index for the splice
+site’s +1 position.
+For bone-marrow cell typ-
+ing, development confusion matrices guided ad-
+justments to marker thresholds and weights while
+the population-specific marker combinations were
+retained. For lung nodule malignancy, evaluations
+of individual metabolite groups guided revisions
+to their signs and weights, changing whether each
+group increased or decreased the malignancy score
+while preserving the biochemical grouping. These
+examples illustrate how feedback can resolve input
+conventions, adjust decision thresholds, and revise
+the direction of prior associations.
+F.3
+Adapting written models with limited
+labels
+The written model as a prior. We test whether
+a written model helps when few training labels are
+available. For each of six cell-typing tasks, we
+freeze the N = 0 model and fit
+g(x) = a h(x) + W ′x + b′
+using k labeled training cells per class. Here h(x)
+gives the written model’s class logits, a is a learned
+scalar, and W ′x + b′ is a linear correction based on
+log-normalized expression x. We minimize cross-
+entropy with an L2 penalty on W ′ and b′, starting
+from a = 1 and W ′ = b′ = 0; a is unpenal-
+ized. Adapted models, logistic regression (LR)
+from scratch, and frozen-Geneformer probes share
+five label draws and development-based regular-
+ization selection. Unlike the learning curves of
+App. C.1, which use no development labels, all
+three methods here use the development set for this
+selection; the resulting LR baseline is at least as
+33
+
+
+# Canonical U2 GT-AG donor, positions -3..+6 (exon -3,-2,-1 | intron +1..+6), consensus MAG|GTRAGT
+# (Shapiro & Senapathy 1987; Burge, Tuschl & Sharp 1999).
+GT_PFM = np.array([
+# A
+C
+G
+T
+[0.33,
+0.36,
+0.19,
+0.12],
+# -3
+[0.60,
+0.13,
+0.14,
+0.13],
+# -2
+[0.09,
+0.03,
+0.80,
+0.08],
+# -1
+[0.002, 0.002, 0.994, 0.002],
+# +1
+G
+[0.002, 0.002, 0.002, 0.994],
+# +2
+T
+(GC donors handled by their own filter)
+[0.59,
+0.03,
+0.36,
+0.02],
+# +3
+R
+[0.70,
+0.08,
+0.12,
+0.10],
+# +4
+A
+[0.08,
+0.05,
+0.80,
+0.07],
+# +5
+G
+[0.16,
+0.16,
+0.20,
+0.48],
+# +6
+T
+])
+GT_PLUS1 = 3
+GT_PRIOR = 0.0
+# ~98.5% of donors
+# [...] GC_PFM (GC-AG donors, GC_PRIOR = log 0.01) and U12_PFM (U12-type donors, positions +1..+8,
+#
+U12_PRIOR = log 0.0035) are written in the same way.
+BACKGROUND = np.array([0.29, 0.21, 0.21, 0.29])
+# human genome base composition
+# Window convention (located with dev evaluations 2-4): the first intronic base (+1) of a
+# plus-strand donor sits at index 301; for a minus-strand donor (seen reverse-complemented)
+# the complement of +1 sits at index 299.
+FWD_PLUS1 = 301
+REV_PLUS1 = 299
+RELU_MARGIN = 3.0 # bias offset so that nearly every motif-compatible k-mer passes the relu
+def log_odds(pfm, bg=BACKGROUND, floor=1e-3):
+p = np.maximum(pfm, floor)
+p = p / p.sum(axis=1, keepdims=True)
+return np.log(p / bg[None, :])
+# [...] revcomp(w) reverses the rows and swaps A<->T and C<->G.
+def motif_filters(pfm, plus1, prior):
+"""Forward and reverse-complement filters pinned to the donor position."""
+W = log_odds(pfm)
+w = W.shape[0]
+bias = float(prior + RELU_MARGIN)
+fs = FWD_PLUS1 - plus1
+rs = REV_PLUS1 - (w - 1 - plus1)
+return [
+{"weight": W, "bias": bias, "pool": "max", "start": fs, "end": fs + 1},
+{"weight": revcomp(W), "bias": bias, "pool": "max", "start": rs, "end": rs + 1},
+]
+def build(features, classes):
+filters = []
+filters += motif_filters(GT_PFM, GT_PLUS1, GT_PRIOR)
+filters += motif_filters(GC_PFM, GC_PLUS1, GC_PRIOR)
+filters += motif_filters(U12_PFM, U12_PLUS1, U12_PRIOR)
+# (A mean-pooled GC-content feature was tried and lowered dev AUROC: 0.9949 -> 0.9936.)
+K = len(filters)
+V = np.zeros((2, K))
+V[1, :] = 1.0
+# every p_k is a (clipped) log-likelihood ratio for "donor"
+b = np.array([0.0, -2.5 - RELU_MARGIN])
+# decision threshold on the summed evidence
+return {"filters": filters, "V": V, "b": b}
+Figure S4: Encoding splice-site motifs as convolutional filters. Excerpt of weights.py from one splice-donor run (Opus,
+N = 10, run 1). The two comment lines that begin with [...] summarize omitted code; all other lines are verbatim.
+strong as the same-family model of Tab. S3 at every
+budget (0.746 versus 0.705 at k = 8 on CITE-seq
+10k).
+At k = 8, adapted models exceed LR by 0.12–
+0.18 test macro-F1 on four tasks and differ by at
+most 0.02 on Zheng and Baron (Tab. S12). This
+advantage includes the original written model’s
+performance: on CITE-seq 10k, Opus improves
+from 0.845 to 0.870 after adaptation, versus 0.746
+for LR. Comparisons with Geneformer vary by
+dataset. At k = 128, all adapted-model means are
+within 0.04 of LR.
+F.4
+Task characteristics
+Performance by prediction requirement. The
+upper block of Tab. S13 groups all 74 tasks by
+whether their primary metrics assess rankings, class
+decisions, or numerical predictions. Median feed-
+back gains in relative score are +0.03 (Opus) and
++0.02 (Astra) for ranking, +0.08 and +0.07 for
+class decisions, and +0.06 and +0.13 for numeri-
+cal prediction. These gains are medians of per-task
+changes from N = 0 to N = 10.
+Performance by biological task structure. The
+lower block uses categories coded before the runs
+34
+
+
+Run
+Knowledge written into the weights
+Computation
+Splice donor detection
+(NUC-01), Opus,
+N=10
+Position-specific probabilities for canonical GT (98.5%), GC–AG (about
+1%) and U12-type (about 0.35%) donors, as log-odds with prevalence
+biases
+6 filters pooled at the
+splice position
+PBMC cell typing
+(CEL-01), Opus, N=0
+169 named genes: lineage markers per class; contrasts CD8 against CD4,
+naive against memory, Treg markers against IL7R
+linear terms and 5 gated
+ReLU units
+Smoking status
+(EPI-02), Opus, N=0
+32 of 63 CpG sites with a direction and a strength set by size and
+replication of the reported effect; AHRR cg05575921 strongest; MYO1G
+sites with opposite sign
+linear score
+Atrial fibrillation
+(ECG-02), Opus, N=0
+RR irregularity (RMSSD, pNN50, entropy, turning-point ratio) as
+evidence for; organized P waves and strict alternation as evidence against
+10 clipped ramps from
+ReLU pairs
+Peptide retention time
+(PRT-01), Opus, N=0
+Residue retention coefficients ordered as in published reversed-phase
+scales, a reduced contribution of N-terminal hydrophobic residues, and
+compression with length
+linear terms and 4
+ReLU units
+Signal peptide detection
+(PRO-01), Opus, N=0
+Hydrophobic h-region windows, a positive n-region, absence of acidic
+residues, the −3/−1 cleavage rule, and a penalty for
+transmembrane-length stretches
+9 filters with position
+ranges
+PBMC typing (Hao, 16
+populations) at 20M
+(S01), Astra, N=0
+138 marker genes in lineage scores and within-lineage comparisons
+(B-cell maturation, monocyte and NK subtypes, CD4 and CD8
+maturation, Treg, MAIT, γδ T)
+6,174 non-zero of
+19,992,888 weights
+RBFOX2 binding at
+20M (S03), Gemini,
+N=10
+The UGCAUG element with flanking variants, the secondary GCACG
+motif, tolerated mismatches, cofactor motifs and regional motif density
+9,160 non-zero of
+19,989,674 weights
+Table S10: What agents write. Summarized from the construction programs of eight runs (run 1 of each configuration).
+Use of feedback
+Run
+What the record shows
+Prior structure
+Locating a
+convention
+Splice donor
+detection (NUC-01),
+Opus, run 1
+The second to fourth evaluations find the index of
+the +1 position in the window: development
+AUROC moves from 0.945 through 0.732 and
+0.479 to 0.994.
+Kept. The GT motif is in
+the first draft.
+Revising marker
+gates
+Bone-marrow cell
+typing (CYT-01),
+Opus, run 1
+Gate thresholds on markers are lowered step by
+step and weights adjusted from the development
+confusion matrices: development macro-F1 rises
+from 0.60 to 0.94.
+Kept. The marker
+combinations of each
+population come from
+known biology.
+Correcting
+direction
+Lung nodule
+malignancy
+(MET-08), Opus,
+run 1
+The initial program scores 0.517 development
+AUROC. Seven isolated-group evaluations test
+association directions, after which the agent
+revises group signs and strengths. The final
+combination scores 0.869 on development data
+and 0.968 on test.
+Partly revised.
+Biochemical grouping is
+retained; group directions
+and strengths change.
+Table S11: Three uses of development feedback. Each example is an Opus run with N = 10 (run 1), reconstructed from its
+final report and development trajectory.
+for 38 tasks. The 32 tasks with a named rule, mo-
+tif or marker have median zero-feedback relative
+scores of 0.87 (Opus) and 0.92 (Astra), versus 0.48
+and 0.77 for the other six. These comprise three
+composition tasks (e.g., amino-acid composition
+in peptide retention) and three graded-state tasks
+(e.g., seizure-related EEG changes).
+35
+
+
+Opus, N = 0
+Astra, N = 0
+Task
+k
+LR
+Geneformer
+(dev-selected) Written
+Written
++k labels −LR
+Written
+Written
++k labels −LR
+PBMC typing (10x CITE-seq
+10k)
+8 0.746
+0.886
+0.845
+0.870
++0.124 [+0.101, +0.147]
+0.869
+0.881
++0.135 [+0.110, +0.159]
+32 0.851
+0.920
+0.845
+0.886
++0.035 [+0.021, +0.048]
+0.869
+0.894
++0.043 [+0.027, +0.058]
+128 0.892
+0.927
+0.845
+0.904
++0.012 [−0.001, +0.025]
+0.869
+0.907
++0.014 [−0.002, +0.030]
+PBMC typing (10x CITE-seq
+5k)
+8 0.641
+0.837
+0.783
+0.798
++0.157 [+0.122, +0.195]
+0.790
+0.823
++0.182 [+0.151, +0.215]
+32 0.750
+0.867
+0.783
+0.816
++0.066 [+0.040, +0.095]
+0.790
+0.828
++0.078 [+0.050, +0.104]
+128 0.819
+0.891
+0.783
+0.846
++0.027 [+0.007, +0.047]
+0.790
+0.839
++0.020 [−0.006, +0.043]
+PBMC typing (Hao, 7
+populations)
+8 0.712
+0.852
+0.832
+0.873
++0.160 [+0.145, +0.175]
+0.804
+0.844
++0.132 [+0.117, +0.147]
+32 0.782
+0.897
+0.832
+0.886
++0.104 [+0.083, +0.126]
+0.804
+0.851
++0.069 [+0.048, +0.091]
+128 0.870
+0.921
+0.832
+0.906
++0.036 [+0.028, +0.045]
+0.804
+0.884
++0.014 [+0.004, +0.024]
+PBMC typing (Hao, 16
+populations)
+8 0.678
+–
+0.830
+0.841
++0.162 [+0.145, +0.180]
+0.769
+0.810
++0.132 [+0.115, +0.150]
+32 0.785
+–
+0.830
+0.847
++0.063 [+0.047, +0.083]
+0.769
+0.829
++0.044 [+0.027, +0.064]
+128 0.856
+–
+0.830
+0.869
++0.013 [+0.005, +0.021]
+0.769
+0.861
++0.005 [−0.003, +0.013]
+PBMC typing (Zheng, 8
+populations)
+8 0.838
+0.933
+0.812
+0.856
++0.018 [+0.005, +0.030]
+0.794
+0.831
+−0.007 [−0.018, +0.006]
+32 0.910
+0.962
+0.812
+0.907
+−0.002 [−0.009, +0.004]
+0.794
+0.879
+−0.031 [−0.038, −0.024]
+128 0.946
+0.972
+0.812
+0.941
+−0.005 [−0.010, −0.001]
+0.794
+0.927
+−0.019 [−0.024, −0.013]
+Pancreatic cell typing (Baron)
+8 0.962
+0.905
+0.958
+0.962
+0.000 [−0.007, +0.006]
+0.956
+0.962
+−0.001 [−0.008, +0.007]
+32 0.975
+0.953
+0.958
+0.963
+−0.012 [−0.017, −0.006]
+0.956
+0.963
+−0.011 [−0.017, −0.006]
+128 0.982
+0.972
+0.958
+0.974
+−0.007 [−0.011, −0.004]
+0.956
+0.971
+−0.010 [−0.015, −0.006]
+Table S12: Adapting a written model using k training labels per class and a labeled development set. Test macro-F1.
+“Written” averages three N = 0 models; adaptation and LR use five shared label draws. The last column of each agent block
+gives the adapted model’s paired difference to LR with a 95% bootstrap interval. The Geneformer probe was not run on Hao (16
+populations).
+Opus
+Astra
+Group
+Tasks
+N=0
+N=10
+N=0
+N=10
+Primary metric
+Ranking
+49
+0.93
+0.99
+0.97
+0.99
+Class decisions
+17
+0.88
+0.95
+0.86
+0.93
+Numerical
+8
+0.73
+0.78
+0.56
+0.80
+Biological task categories coded before the runs
+Named rule
+13
+0.93
+0.95
+0.95
+0.95
+Named motif
+5
+0.87
+0.98
+0.91
+0.96
+Named marker
+14
+0.85
+0.98
+0.90
+0.96
+Composition
+3
+0.71
+0.99
+0.78
+0.92
+Graded state
+3
+0.24
+0.72
+0.08
+0.48
+Table S13: Median relative performance by task group.
+Medians of u across tasks. Ranking: AUROC, AUPRC and
+Spearman correlation, including their stated variants. Class
+decisions: macro-F1, accuracy and balanced accuracy. Nu-
+merical: MAE, RMSE and spectrum cosine, which compares
+ion-intensity profiles. Biological categories were coded before
+the runs for 38 tasks.
+G
+Controls for recall and task
+information
+Three results bear on whether scores reflect recall
+of public datasets instead of knowledge applied to
+a task description.
+A cohort released after the knowledge cutoffs.
+BRFSS 2025 was released in 2026 (Centers for
+Disease Control and Prevention, 2025), after the
+stated knowledge cutoffs of both LLMs. Programs
+written for the 2015 survey show an AUROC loss
+from 2015 to 2025 that cannot be distinguished
+from that of logistic regression trained on 2015
+data (App. D).
+Anonymized cards. Removing authors, year and
+accession from the task card, while keeping tech-
+nology, preprocessing, class names and split sizes,
+changes the score by −0.034 to +0.005 on three
+cell-typing tasks, and six of the seven intervals in-
+clude zero (Tab. S14).
+Recoded inputs. Reversing or rescaling eleven of
+the 21 inputs of the anonymized diabetes card, with
+the corresponding changes to the card, changes
+AUROC by −0.002 (Opus) and −0.001 (Astra),
+with intervals that include zero.
+36
+
+
+Information changed
+Task
+N
+Opus: ∆[95% CI]
+Astra: ∆[95% CI]
+Study metadata removed
+Pancreatic cell typing
+(Baron)
+0
+−0.004 [−0.013, +0.005]
+−0.003 [−0.011, +0.004]
+Study metadata removed
+PBMC typing (Zheng, 8
+populations)
+0
+−0.011 [−0.046, +0.025]
+−0.004 [−0.022, +0.017]
+Study metadata removed
+PBMC typing (Hao, 16
+populations)
+0
+−0.034 [−0.055, −0.010]
+−0.024 [−0.056, +0.007]
+Study metadata removed
+PBMC typing (Hao, 16
+populations)
+10
++0.005 [−0.009, +0.019]
+–
+Feature coding changed
+Diabetes status (BRFSS
+2015)
+0
+−0.002 [−0.007, +0.001]
+−0.001 [−0.001, +0.000]
+Table S14: Sensitivity to task information. Differences in primary test performance under matched specification changes.
+Metadata rows compare anonymized with named cards on the same data; feature and class names remain available. The diabetes
+row compares recoded inputs with the anonymized, original-coding condition, keeping study-identity concealment fixed. Every
+condition has three construction runs. Confidence intervals resample runs and shared test items (2,000 replicates).
+37

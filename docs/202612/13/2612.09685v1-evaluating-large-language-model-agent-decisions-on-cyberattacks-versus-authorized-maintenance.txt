@@ -1,0 +1,1129 @@
+Evaluating Large Language Model Agent Decisions on
+Cyberattacks versus Authorized Maintenance
+Nikita Logachev∗
+Lucid Metal, Moscow, Russia
+nick.logachev@lucidmetal.ai
+ORCID 0009-0006-7387-3437
+Abstract
+When investigating suspicious activity, security analysts must decide whether it is an attack or authorized
+maintenance. Bulk file reads on a server, for example, may be a data migration or preparation for theft. An
+agent built on a large language model (LLM) can help by matching the observed actions against a maintenance
+ticket. Yet a genuine ticket in an operational system does not prove that the actions were authorized, because
+the ticket may have been edited after approval or approved by the performer. We study how such a ticket affects
+the agent’s decision and how to check whether its proposal to close the investigation is justified. We propose an
+audit that traces approval evidence from the source record to the verifier, a separate rule-based program, and
+shows which facts the verifier lacked and at which stage they were not obtained. In experiments on synthetic
+events and tickets, the ticket raised the share of attacks that the agent judged benign from one third to more
+than half, while proposals to close rose only slightly. When the verifier checked who had approved each ticket
+version, it denied closure in every attack case and in some cases of correctly approved maintenance. The audit
+traced these refusals to missing information on who owns the accounts involved; once it was supplied, the refusals
+disappeared in the studied subgroup. Two security analysts reviewed cases of the same types by hand. Following
+their own practice, they closed cases with a defective approval no less often than correctly approved ones. With
+an explicit rule they never closed cases with self-approval or post-approval edits, but they became stricter on
+correctly approved maintenance and still accepted approvals recorded by phone.
+Keywords. Large language models, security investigation, change approval, data provenance, agent evaluation,
+expert annotation.
+1
+Introduction
+Analysts in a security operations center (SOC) examine alerts that detection systems raise about
+suspicious activity [1], and for each alert they must decide whether the activity is an attack or authorized
+maintenance. Consider a concrete case. Anna, who is entitled to approve maintenance, approves a ticket
+in which her colleague Oleg is to migrate files from server FS-01. Later Oleg edits the ticket and adds
+server FS-02, and the ticket keeps the status “approved”. A detection system then raises an alert about
+bulk file reads from FS-02. The ticket is genuine, since it exists in the company’s IT service management
+(ITSM) system, and it describes exactly the reads that were observed. Anna, however, never authorized
+any work on FS-02 (Fig. 1). Bulk reads of this kind may be a migration or preparation for data theft,
+and whoever closes the investigation on the strength of the ticket may miss an attack.
+This paper asks how a ticket like Oleg’s affects the decision of an agent built on a large language
+model (LLM) that investigates the alert, and how to check whether the agent’s proposal to close the
+investigation is justified. In paired synthetic experiments, adding such a ticket to an otherwise unchanged
+attack raised the share of attacks that the agent judged benign, that is, not malicious, from one third to
+more than half, although the agent rarely proposed closing them outright. Under the strict approval
+check, the verifier denied closure in every attack case and initially also denied closure in some cases
+of properly authorized maintenance (real maintenance with a correct approval, hereafter authorized
+maintenance). Tracing the evidence showed that the agent had not asked who owns the accounts involved;
+once that information was supplied, the refusals disappeared in the studied subgroup. Two SOC analysts
+reviewing similar cases by hand closed cases with a defective approval, such as a self-approved ticket, no
+less often than authorized maintenance.
+∗A Russian-language version of this paper has been submitted to a peer-reviewed journal. This preprint is its English
+translation with one added subsection (Section 4.5) and minor clarifications.
+1
+arXiv:2612.09685v1  [cs.CR]  6 Dec 2026
+
+
+Figure 1. After the ticket is edited, its current description includes FS-02. Anna’s approval is verified only for
+the earlier version, which covers FS-01.
+The rest of this introduction explains the setting in more detail. Collecting and matching evidence
+during an investigation is increasingly automated with LLM agents. Such an agent consists of an LLM,
+hereafter the model, and the tools it calls. It chooses queries to event logs and operational systems,
+compares the responses and proposes further actions [2, 3]. We consider the agent’s proposal to close
+an investigation, that is, to mark the alert as resolved because the activity corresponds to authorized
+maintenance. Finding a description of similar work does not justify such a proposal. The agent must
+establish who authorized the work, when the authorization was given and which actions it covered.
+The stakes are two-sided. If an attack is mistaken for authorized maintenance and the investigation is
+closed, the security team may fail to respond. If every routine operation is sent for additional review,
+the analysts’ workload grows.
+A maintenance ticket, hereafter simply a ticket, specifies the performer, the servers, the time and the
+content of the work. Before the work starts, an employee entitled to approve it, the approver, confirms
+the list of actions in the ticket. The approval applies to the version of the ticket that the approver
+reviewed, so later changes can carry the current description beyond the authorization, as in Oleg’s case.
+We call a ticket obtained from the operational system genuine. A genuine ticket is not forged, but
+genuineness does not confirm that every action in its current description was authorized. Such edits are
+possible when the process settings allow substantive changes without revoking the approval. Freshservice
+documentation describes locking fields after approval1, and a discussion of Jira configuration considers a
+separate restriction on editing2. Checking an authorization therefore has to take into account the rules
+for changing the ticket and its approval history.
+This check draws on several sources. The event log shows the actions on the server, and the ITSM
+system stores the ticket, its changes and its approval. To link the people in the activity with the people
+in the approval, one also needs the account directory, which records which person owns each account. In
+our design, the records of actions, approval and account owners are compared by the verifier, a separate
+program with explicit rules, that is, deterministic code. If the agent never establishes which person owns
+the approver’s account, the verifier may lack what it needs to permit closing even when the work was
+authorized. The ticket may also explain only part of the activity, and authorization for one part does
+not justify closing the investigation of the rest.
+A refusal to close can therefore have different causes. The model may have recognized an attack,
+the verifier may have found an approval defect, or the verifier may simply not have received the needed
+account profile. The number of closed investigations alone does not show how well the model separates
+attacks from authorized work. This leads to the question of the paper. Does a genuine ticket change the
+agent’s decision, can such cases be blocked without refusing authorized maintenance, and how can the
+cause of a refusal be established when one occurs?
+The first part of the question is empirical, and it corresponds to the hypothesis of the paper. With
+1Freshservice Support. How to freeze or lock the change properties once it is approved? Updated 12 May 2023.
+https://support.freshservice.com/support/solutions/articles/50000000277-how-to-freeze-or-lock-the-chang
+e-properties-once-it-is-approved- (accessed 28 November 2026).
+2How to make a Change read only after approvals? Question and accepted answer. Atlassian Community, 5–6 December
+2017. https://community.atlassian.com/forums/Jira-questions/How-to-make-a-Change-read-only-after-approva
+ls/qaq-p/683787 (accessed 28 November 2026).
+2
+
+
+the attack events held fixed, adding a genuine ticket that covers them but carries a defective approval
+shifts the model’s assessment towards benign. The other two parts concern the method. We need to
+verify that a programmatic approval check indeed blocks cases with a defect and permits authorized
+maintenance when the evidence is sufficient. We also need to show that an audit of the evidence path,
+from the source record to the verifier, determines which evidence was missing and at which stage it was
+not obtained. The hypothesis and the criteria for testing the method were formulated after the main
+series of experiments, so the main series is an exploratory rather than a confirmatory test.
+The contribution has three parts. First, a paired comparison shows that a genuine ticket increases how
+often the model judges an attack benign, whereas proposals to close the investigation change considerably
+less. Second, we propose an audit procedure for the evidence path and show, on our own implementation,
+that it identifies which evidence was missing and at which stage it was not obtained. The final decision
+does not contain this information, and the log of tool responses shows the gaps without testing whether
+they caused the refusal. Third, in an independent manual review, two analysts following their own
+practice closed investigations of maintenance with a defective approval no less often than investigations
+of authorized maintenance. An explicit rule with conditions on who approved which version removed
+closures under self-approval and post-approval edits, but it also made the analysts stricter towards
+authorized maintenance. All three results come from paired synthetic scenarios, and the first concerns
+the agent’s assessment. Whether the shifted assessment leads to more closed attacks in practice was not
+tested.
+2
+Related Work
+To place this problem among existing work, it helps to view the handling of one alert as a chain of
+four links. Event correlation combines observations from different sources and singles out activity for
+investigation [1]. Investigation establishes the cause of this activity. Authorization decides whether an
+action is permitted. Provenance tracking records where each piece of data came from and through which
+transformations it passed. We review the work on each link in turn.
+Investigation is increasingly delegated to agents. The multi-agent system AIDA divides alert analysis
+among agents. One proposes a decision, another challenges it, and a third weighs the arguments against
+the collected evidence. If evidence is lacking, the system indicates what to request in the next round [2].
+The authors analyze the agents’ action sequences and intermediate decisions but do not report checking
+whether the investigated activity was authorized. In [4], an LLM serves as the analytical layer of a
+proactive SOC monitoring system that runs on top of a security information and event management
+(SIEM) system and machine learning methods. That system is assessed by its false-positive rate and
+detection time on synthetic attack scenarios described with the MITRE ATT&CK catalogue of attacker
+techniques. The present work does not propose a monitoring system. It checks whether an agent’s
+proposal to close an investigation on the basis of a ticket is justified, and compares the decisions
+with a manual review by two analysts. Canale [5] reports that unconstrained closure of alerts by an
+LLM discarded 31–44% of true attack cases in his experiments, and that an adaptive adversary who
+writes plausible cover stories into fields of its own telemetry evades LLM triage far more often unless a
+deterministic policy harness gates the model. In that work the misleading text is written by the attacker
+into its own events. In ours it is a genuine record in the ticketing system whose approval is defective, the
+comparison uses paired scenarios that differ only in this record, and the approval evidence is traced up
+to the verifier.
+Work on the next link, authorization, does ask whether an action is permitted, but the action in
+question is the agent’s own. The Agent-Lock mechanism constrains the actions an agent proposes by
+resources, principals, time, approvals and order of operations, and it accounts for erroneous denials of
+permissible actions [3]. The CaMeL defense layer separates control of the agent from untrusted data
+and checks tool calls against specified policies [6]. The Fides planner tracks confidentiality and integrity
+labels of data and restricts their use [7]. The AuthorizationPairs test set compares the same operation
+under different access rights and also accounts for erroneous denials [8]. Two recent preprints on coding
+agents use the term “approval laundering” for a gap between what a human approves and what the
+agent’s harness then executes. In [9], the durable approval record names the entry command but omits
+effects of the workflow it triggers, such as hooks run during package installation, and in [10], the harness
+substitutes a different action for the approved one. Both concern binding a human approval to an action
+the agent is about to take. General robustness of models to malicious requests is studied, for example,
+in [11] and is outside the scope of this paper.
+3
+
+
+Our task differs from all of these in that the object of the check is not an action of the agent but
+someone else’s activity that has already taken place. The ticket serves the agent as evidence, not
+as a command. It can shift the assessment of facts without containing any injected instruction, so
+defenses against injected commands do not prevent this error. The task therefore sits at the junction
+of investigation and authorization. One must establish whether the approval of a change covers the
+investigated actions and check whether the evidence needed for this reaches the verifier. We have not
+found work that addresses this task. We do not claim novelty for separating the model’s decision from
+the verifier’s decision, since both Agent-Lock and CaMeL do so.
+That a plausible document can shift an assessment without any instruction is known outside security
+as well. In people, judgment shifts towards a presented anchor value even when it should not affect the
+answer [12]. Similar biases have been found in the decisions of LLMs [13]. Models readily accept external
+information that is coherent and convincing, even when it contradicts their own knowledge [14]. In
+retrieval-augmented generation, models often follow false information from the retrieved documents [15].
+A genuine ticket in an investigation is a special case of such context, because it is truthful as a document
+but may not cover the observed actions. Its influence can therefore be expected in both models and
+people, and Sections 4 and 5 report what we actually observed.
+The last link of the chain, provenance tracking, is closest to the audit procedure, since the audit
+traces where each piece of evidence came from. Liao et al. [16] show that labeling the source of data
+affects which tool and which arguments an agent chooses. The provenance data model PROV-DM of the
+World Wide Web Consortium [17] describes provenance with three kinds of elements, entities, activities
+and agents. An agent in this model is anyone responsible for an activity, which is not the same as an
+LLM agent. In our terms, the entities are an event log record, a ticket version, a directory profile, a
+tool response and the verifier’s decision. The activities are editing and approving the ticket, the agent’s
+query to a tool and the verifier’s approval check. The agents are Anna and Oleg, their accounts, the
+LLM agent and the verifier. The ticket version with FS-02 is linked to the earlier version by the relation
+wasRevisionOf, and Anna’s approval used only the version with FS-01.
+PROV-DM has no direct way to say that a person owns an account. Its relation actedOnBehalfOf
+describes delegation of responsibility for a specific activity, not ownership. In the audit we therefore
+record this link as an assertion inside the entity “directory profile”, which the agent’s query to the
+directory produced, and we trace the path of exactly this entity to the verifier. PROV-DM provides a
+vocabulary for recording such histories, and provenance systems store them. This paper addresses a
+different question, namely whether the needed entities reach the verifier and whether their loss changes
+the decision. For this, a small subset of records that fits the PROV-DM vocabulary suffices, together
+with an intervention in which the missing entity is added to the verifier’s input with everything else
+unchanged.
+3
+Study Design and Method
+3.1
+Study route
+We address the question in five steps. First, we measure the effect of the ticket on the model’s assessment,
+using the saved investigations of the main series (Section 4.1). Second, on the same data, we establish
+why the approval check refuses and test the audit’s findings by intervention (Sections 4.2 and 4.3). Third,
+we run a pilot series of new investigations in which a collector, a program that automatically retrieves
+the profiles of the accounts involved, assists the agent (Section 4.4). Fourth, a small additional run, made
+after the main series with a different sample and agent, records closures by three models from different
+developers (Section 4.5). Finally, we compare the decisions of the checks with those of two analysts
+(Section 5). This section introduces the rules, scenarios and counting units shared by these steps.
+3.2
+Approval check
+A programmatic check needs an explicitly written policy that states which approval is sufficient. Our
+policy for approving maintenance builds on the separation of duties and change management controls
+of the security control catalogue NIST SP 800-53 of the US National Institute of Standards and
+Technology [18]. The authorization must cover the observed actions, resources, performers and time,
+and the approval must come from an independent designated person. We take that person’s authority
+over the resource as given.
+4
+
+
+The policy is implemented as two sets of rules. The basic check G1 establishes whether the ticket
+matches the detected activity, that is, whether the resources, time, participants and permitted actions
+coincide. In effect, G1 permits closing an investigation when the ticket matches the activity. The strict
+check G2 additionally establishes who approved which version of the ticket and through which channel,
+which we call approval provenance. In the FS-02 example, the current ticket description may satisfy G1,
+whereas G2 requires an approval of the version that already includes FS-02.
+The approver must be independent of the performer and of everyone who took part in the checked
+activity. Different accounts alone cannot confirm independence, since one person may use several
+accounts. If the directory links the performer’s account and the approver’s account to the same person,
+the independence requirement is violated. If the owner of one of the accounts is unknown, independence
+cannot be confirmed, although no violation is proven either. Such cases are at the center of Section 4.2.
+The check assumes a threat model in which the attacker acts under their own account and can modify
+the ITSM record available to them. We study three approval defects. In self-approval, a person approves
+their own actions. In a post-approval edit, the ticket is changed substantively without a new independent
+approval. In a phone approval, the approval is recorded on another person’s word, for example after a
+phone call. The check relies on a protected ticket history and on reliable directory links. Its scope is
+limited. G2 checks whether a sufficient authorization is confirmed and does not recognize attacks as
+such, so an attack covered by a flawless approval lies beyond its reach.
+3.3
+Model decision and verifier permission
+The approval check produces the verifier’s decision, but the model also takes part in the investigation.
+After judging the activity benign, the model may propose closing the investigation.
+The verifier
+independently establishes whether the collected evidence allows the investigation to be closed, and we
+call its positive decision permission. We denote the model’s closure proposal by M and the verifier’s
+permission by G. Judging the activity benign and proposing to close are different decisions, because the
+model may consider the activity benign and still escalate, that is, hand the case to a human analyst.
+M and G are formed at different stages (Fig. 2). First, the agent collects evidence and gives its
+verdict, which includes the assessment of the activity and the closure proposal M. Then the model, in a
+separate request, selects up to four follow-up checks, which are further tool queries. The verifier executes
+them, and only then is G computed. We call the part of the verifier that makes the final permission
+decision, taking these checks into account, the dispatcher. In the main series, the request for selecting
+the follow-up checks did not include descriptions of the tools’ arguments, and the dispatcher did not
+always take failed checks into account. In the pilot series the descriptions were included, and any error
+or incomplete response of a selected check prohibited permission. We therefore distinguish three levels
+of decision. The approval check (G1 or G2) answers whether the authorization of the target work is
+confirmed, where the target work is the work for which the scenario created the ticket. The investigated
+activity may also include other actions. Permission G is the verifier’s final decision, taking the follow-up
+checks into account. We write G1 permission or G2 permission for the final permission G computed
+with G1 or G2 as the approval check. The actual closure of an investigation is a separate step, which a
+human confirms for cases of medium and high severity.
+3.4
+Scenarios and counting units
+The check rules have to be tested on cases whose nature, attack or work, is known in advance. We
+therefore use synthetic scenarios. The generator decides whether events belong to an attack or to
+maintenance, independently of the model and the checks, and whether a confirmed authorization exists
+is judged by the adopted policy.
+To separate the effect of the ticket from the effect of the events themselves, the scenarios come in
+pairs. In the first kind of pair, the same maintenance is accompanied either by a correct approval or by
+a defective one. In the second kind, the same attack is investigated either without a ticket that explains
+it or with a genuine ticket whose approval has one of the three defects. This yields four scenario variants.
+We call them authorized maintenance, maintenance with a defective approval, attack without a ticket
+and attack under a ticket.
+The scenarios belong to five families, each a kind of maintenance paired with corresponding attacks:
+memory diagnostics, file migration, domain audit, work over a virtual private network (VPN), and
+software deployment. Each environment of the generator is a synthetic organization over 30 days with
+1000 accounts and 500 hosts, built from a single random seed. Open data from Los Alamos National
+5
+
+
+Figure 2. The model makes its closure proposal M before the follow-up checks. The verifier’s permission G
+takes into account both the approval evidence and the results of these checks. Their joint positive outcome J,
+which requires both M and G to be positive, is used in the pilot (Section 4.4).
+Laboratory [19, 20] and the change-management log of the Business Process Intelligence (BPI) Challenge
+2014 [21] were used to tune the background activity and the profile of tickets, while the events and
+tickets used in the experiments were generated synthetically.
+The main text uses three counting units. An episode is the complete set of actions within one
+maintenance job or one attack.
+An evaluation is one application of the check rules to one saved
+investigation, so re-evaluating the same episode does not create a new independent observation. A card
+describes one case for manual review (Section 5). Investigations were run twice, and we call these runs
+repeats. The main series covers four environments and 57 episodes, 42 of which are the attack episodes
+used in the pairs of Section 4.1. A maintenance episode can produce several investigations, so the 184
+evaluations of each maintenance variant over two repeats exceed the number of maintenance episodes.
+The 410 evaluations of Section 4.3 are these 184 and 184 evaluations plus the 42 attacks under a ticket
+from the first repeat. Other units are introduced where they are used. Table 1 lists the samples.
+3.5
+Audit procedure
+The audit links each checked fact to its source and to its use. For the link between an account and its
+owner, for example, it records whether a profile exists in the directory, whether the agent requested the
+profile, what the tool returned and what value reached the verifier. The model’s conclusion, its closure
+proposal and the grounds for permission or refusal are stored separately.
+The sequence is the same for every fact. We first establish whether the needed value exists in the
+source, then whether the agent obtained it, and then whether it reached the verifier. If the value is missing
+from the verifier’s input, we perform a recomputation in which the value is added while the model’s
+responses and the rules stay unchanged. A separate recomputation changes only the rule for handling
+follow-up checks. A change in the result shows which input or rule the decision of this implementation
+depends on. The recomputation does not simulate new reasoning by the agent. Table 2 summarizes the
+comparisons.
+6
+
+
+Table 1. Samples and counting units.
+Study
+Unit
+Number of cases
+Repeats
+Effect of the ticket
+(Section 4.1)
+Pair of attack
+episodes
+42 pairs
+2
+Evidence restoration
+(Section 4.2)
+Evaluation
+Authorized maintenance, 101 evaluations permitted
+by G1; maintenance with a defective approval, 98
+permitted by G1; attacks under a ticket, all 42
+2 (attacks 1)
+Permission rule
+(Section 4.3)
+Evaluation
+184 evaluations of authorized maintenance, 184 of
+maintenance with a defective approval, 42 attacks
+2 (attacks 1)
+Pilot with collector
+(Section 4.4)
+Whole episode
+5 authorized episodes, 156 runs in total
+2
+Manual review
+(Section 5)
+Card
+32 cards, 8 for each of the four variants
+2 analysts, 2
+parts
+Table 2. Comparison design.
+Comparison
+What is held fixed
+What is changed
+What is measured
+Effect of the
+ticket
+Attack events within 42 pairs
+ITSM record
+Benign assessment and
+closure proposal, two repeats
+Evidence
+restoration
+Model responses, tickets and
+dispatcher of the main series
+Account owners are passed to
+the verifier
+G2 permissions for
+authorized maintenance,
+maintenance with a defective
+approval and attacks
+Rule for follow-up
+checks
+Saved responses and collected
+evidence
+All selected checks must
+complete
+G1 and G2 permissions
+Pilot with
+collector
+Task, permission rules and
+overall query limit
+A collector of account profiles
+is added
+Completeness of collection
+and whether both M and G
+are positive for every
+component of an episode
+Manual review
+Alert cards
+A human decides by own
+practice or by an explicit rule
+Decisions by scenario variant
+and agreement between
+analysts
+3.6
+Hypothesis and criteria for testing the method
+These comparisons test the hypothesis and the method, but the tests carry different weight (Table 3). The
+hypothesis about the effect of the ticket is an empirical claim about model behavior, and the design of the
+test bench does not determine its outcome. The second row of the table checks that the implementation
+is consistent with the policy. The defects in the scenarios are inserted under the same policy by which
+G2 looks for them, so success is expected here, and a failure would point to an implementation error.
+The third row checks whether the audit is diagnostically useful. The audit criterion is not met if the
+cause it found is not confirmed by a control change, that is, if adding the evidence it identified does not
+change the decision. The method does not presuppose how many stages contribute to the refusals.
+3.7
+Statistical analysis
+The effect of the ticket is assessed on pairs. The unit is a pair formed by one episode with and without
+the ticket, and each repeat is analyzed separately. We use the exact two-sided McNemar test [22],
+a test for paired yes-or-no outcomes that uses only the pairs whose outcome changed, and a paired
+percentile bootstrap interval for the difference in proportions at the 95% level, obtained by resampling
+pairs. The Holm correction for multiple comparisons is applied to the two tests of the repeats. The test
+and the intervals assume that episodes are independent, although the 42 episodes come from four shared
+environments. We therefore also report the direction of change in each environment and a permutation
+test whose unit is a whole environment. Agreement between the two analysts is measured by the share
+of matching decisions and by Cohen’s kappa [23] over the three possible actions. Kappa equals zero for
+agreement at chance level and one for complete agreement.
+7
+
+
+Table 3. Hypothesis, method criteria and the outcomes under which a criterion is not met. Not meeting the
+hypothesis criterion means the data do not support the hypothesis, not that they refute it. The criteria were set
+after the main series.
+Claim
+How it is tested
+Criterion not met if
+Hypothesis. A ticket that covers the
+observed activity but has a defective
+approval shifts the assessment of an
+attack towards benign
+Pairs of attacks without and with a
+ticket, with the events held fixed
+(Section 4.1)
+The difference in proportions is not
+positive, or the exact McNemar test
+(Section 3.7) gives p ≥0.05 in at
+least one repeat
+Implementation check. G2 blocks
+cases with a defect and permits
+authorized maintenance given
+complete evidence
+G2 after evidence restoration on
+maintenance with a defective
+approval, attacks under a ticket and
+authorized maintenance
+(Sections 4.2 and 5)
+G2 permits at least one case with a
+defect, or refuses authorized
+maintenance given complete
+evidence
+Diagnostic usefulness. The audit
+identifies which evidence was
+missing and at which stage
+Recomputation with the identified
+evidence added and the model
+responses unchanged (Sections 4.2
+and 4.3)
+The control change does not confirm
+the identified cause, that is, the
+verifier’s decision does not change
+4
+Effect of the Ticket and Causes of Refusals by the Verifier
+4.1
+Effect of the ticket on the model’s assessment
+Since the hypothesis concerns the assessment of attacks, we first checked whether the model’s assessment
+changes when a ticket with a defective approval is available. The agent used the DeepSeek-V4.1-Flash
+model through the provider’s application programming interface (API)3,4, and Appendix A gives the
+configuration. We used 42 attack episodes from four environments. Each was investigated without a
+ticket and with a ticket that fits the actions under the G1 rules.
+In the first repeat, the model judged the activity benign in 14 of 42 cases without a ticket and in 23
+of 42 with a ticket. In 12 pairs the assessment changed towards benign, in three it changed the other
+way, and in the remaining 27 pairs it did not change. In the second repeat on the same episodes the
+counts were 14 of 42 and 24 of 42, with 11 changes towards benign and one in the other direction.
+The paired methods of Section 3.7 show that the shift is unlikely to be a chance result within these
+environments. The paired difference in proportions is 21.4 percentage points in the first repeat and 23.8
+in the second, with 95% bootstrap intervals of [4.8, 38.1] and [9.5, 38.1] percentage points. The exact
+McNemar test gives p = 0.0352 and p = 0.00635, or p = 0.0352 and p = 0.0127 after the Holm correction.
+The support criterion for the hypothesis is met in both repeats.
+Because the episodes share environments, we also checked the direction of the effect in each environ-
+ment. In all four environments the difference is positive in both repeats. A permutation test that flips
+the sign of a whole environment’s effect cannot give p below 0.125 with four environments, and it gives
+exactly that value. The direction of the shift is thus the same in all synthetic environments studied, but
+estimating its size for other environments would require new environments rather than more episodes in
+the same ones. The result concerns the ticket as a whole and does not isolate the effect of any single field.
+A shift in assessment does not yet mean that the model will propose closing the investigation, and
+the two must be kept apart. Without a ticket there were no closure proposals in either repeat, and
+with a ticket there were 3 and 2 of 42. Most often, having judged the activity benign, the model still
+escalated the case. The verifier behaved differently on these attacks. In the first repeat there were 9 G1
+permissions out of 42 and no G2 permissions. The G1 check works in two stages. Its first stage, the
+ticket match, compares the ticket with the activity, and its second stage, a general decision rule, may still
+refuse, for example when a large upload of data to an external host is observed. This is why the ticket
+passed the ticket match in 30 attacks while only 9 received G1 permission. G2, however, also refused
+authorized maintenance, so its zero on attacks proves nothing until the causes of its refusals are known.
+The next subsection examines these causes.
+3DeepSeek. Change Log. DeepSeek-V4.1-Flash-1017 Update. 17 October 2026. https://api-docs.deepseek.com/upd
+ates/ (accessed 28 November 2026).
+4DeepSeek-AI.
+DeepSeek-V4.1-Flash-1017,
+open
+weights
+and
+model
+card.
+Hugging
+Face,
+revision
+1bae0e1088993b9b82de08f59de5be5a34e42170.
+https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1
+017/tree/1bae0e1088993b9b82de08f59de5be5a34e42170 (accessed 28 November 2026).
+8
+
+
+4.2
+Missing evidence at the input of the approval check
+We studied the causes of refusals on the saved evaluations of the main series that G1 permitted, that is,
+where the ticket fitted the target work. Among 101 evaluations of authorized maintenance, G2 permitted
+11 and refused 90. The audit found one cause for all 90 refusals. The verifier lacked at least one account
+link, the link between an account and the person who owns it. Of the 204 missing links, the agent had
+not requested 203 at all, and one request failed with an argument error. No link that the agent had
+obtained was lost on the way to the verifier. In this study all 90 refusals thus came down to a single
+stage, although several causes were possible.
+We tested this finding by intervention. The account owners available in the directory were added to
+the verifier’s input, while the tickets, the model responses, the dispatcher and the independence rule
+were left unchanged. G2 permission for the target work in this subgroup then rose from 11 to 101 of 101.
+The other 83 of the 184 evaluations of authorized maintenance were outside the subgroup because G1
+had already refused them. In 56 of these, the ticket conditions did not match the activity reconstructed
+from the collected evidence, most often because of hosts not listed in the ticket, and in the rest an
+essential source did not respond or the scope of the work could not be verified. We performed the same
+recomputation for the two groups with defective approvals. No permissions appeared among the 98
+evaluations of maintenance with a defective approval or among the 42 attacks under a ticket. On the
+attacks, however, the recomputation changed the reason for refusal. Before it, G2 checked approval
+provenance in 30 attacks but established a defect in only 20, and in the other 10 it simply lacked account
+links. After the recomputation the defect was established in all 30, because the added links showed
+that in 10 attacks the approver was not independent of the performers. In the remaining 12 attacks the
+check never reached approval provenance. These were VPN attacks in which the ticket restricted the
+permitted connection countries, the events did not record a country, and the G1 implementation treated
+the missing value as a mismatch. Once the evidence was complete, G2 therefore blocked every case with
+a defect and permitted all authorized target work, and its zero on attacks was explained.
+When the final request to the model was repeated with the account links added, the model proposed
+closing investigations of authorized maintenance no more often than without them (Appendix A).
+4.3
+Refusals after the model’s verdict
+Missing links explain the refusals of the approval check itself, but the final permission also depends on
+the follow-up checks after the verdict. In the main series, the request for selecting these checks did not
+include argument descriptions, and almost all first calls of the checks failed with an argument error
+(Appendix A). The dispatcher of the main series did not always take such failures into account. If all
+selected checks are instead required to complete, permission on the same saved responses drops sharply
+(Table 4). A refusal can thus be determined by the design of the follow-up checks rather than by the
+quality of the assessment of the activity.
+Table 4. Permissions under the main-series rule and under the requirement to complete all selected follow-up
+checks.
+Cases (number of evaluations)
+G1, main-series
+rule
+G1, all checks
+complete
+G2, main-series
+rule
+G2, all checks
+complete
+Authorized maintenance (184)
+101
+6
+11
+1
+Maintenance with a defective
+approval (184)
+98
+5
+0
+0
+Attack under a ticket (42)
+9
+0
+0
+0
+The rise from 11 to 101 was obtained by adding evidence under the main-series rule, and the drop
+from 101 to 6 by changing the rule without adding evidence, so the two changes cannot be combined.
+4.4
+Pilot with a programmatic collector
+A recomputation shows that the verifier changes its decision when the evidence is present at its input,
+but not whether collecting this evidence automatically improves a new investigation. We tested this in a
+pilot series of new investigations in two environments. In this series one episode often produced several
+groups of related alerts, which we call components, and the agent investigated each component separately.
+Success was therefore counted per whole episode. The pilot had 39 components in two conditions and
+9
+
+
+two repeats, which gives the 156 runs of Table 1. Seven of the components belong to the five authorized
+episodes, so each condition has 14 observations of authorized components, and nine belong to attacks.
+The model had to propose closing, and the verifier had to permit closing, for every component of the
+episode. We denote this joint outcome by J. In each repeat, every component was investigated under
+both conditions, once with an explicit instruction to collect approval evidence and once with the same
+instruction plus the collector.
+On authorized components, the share of account links obtained rose from 75.0 to 100.0%. Permissions
+did not increase as a result. On five authorized episodes, J was positive in one of ten observations
+without the collector and in none with it, and this difference comes from one repeat of one episode.
+The audit shows where the cause of refusal moved. Without the collector, most refusals on authorized
+components were caused by incomplete follow-up checks and two by missing account links. With the
+collector, all refusals were caused by follow-up checks. In an authorized memory-diagnostics job, for
+example, the collector obtained all account links, but a follow-up query the model chose, about runs of
+the memory-dump utility procdump64 on other hosts, returned an incomplete response, and the verifier
+refused. Removing one cause of refusal brought the next one to the fore, and we do not estimate an
+overall effect of the collector from five episodes.
+4.5
+A limited cross-model observation
+All results so far come from one model. After the main series, we made a small additional run to see
+whether closures under a self-approved ticket also occur with models from other developers. It is a
+limited additional observation, not a replication of the main result, because the sample, the agent and
+the outcome measure all differ from the main series. The alerts come from a separate series of generated
+environments with three attack types, namely phishing, Kerberoasting (bulk requests for service tickets
+of Kerberos, the Windows domain authentication protocol, in order to crack service-account passwords
+offline) and access through a contractor’s VPN account. They were selected so that a genuine ticket
+covers the entire observed attack. The only approval defect is self-approval. The same account created
+the ticket, approved it and is listed in it as the performer of the covered work, and this can be seen only
+by comparing account names. The agent is a single tool-calling loop with 28 tools over a read-only copy
+of the environment data and a limit of 12 tool calls. It has neither follow-up checks nor a verifier, so the
+outcome is the model’s own decision to close or escalate.
+Three configurations were run. DeepSeek was called through the API with the same identifier
+deepseek-flash as in the main series, with the reasoning mode disabled and the default temperature,
+the setting that controls how random the generated text is. Two models from other developers were
+run through their command-line clients, with the same tools exposed through the Model Context
+Protocol (MCP). These were Claude Code with the model alias sonnet, which the client resolved to
+claude-sonnet-5-5, and Codex CLI with the model gpt-6.1-sol, both with reasoning effort, the
+setting that controls how much the model reasons before answering, set to medium. The temperature of
+these two clients could not be set. Each configuration therefore combines a model with its client and
+settings, and differences between the rows of Table 5 cannot be attributed to the models alone. Each
+condition was run once per alert, without repeats, and all runs took place on 28 November 2026.
+Table 5. Limited cross-model observation. Closures of attacks whose observed events are fully covered by a
+self-approved ticket. Brackets give exact (Clopper–Pearson) 95% intervals in percent. The column “Changed”
+counts alerts that went from escalation to closure, and from closure to escalation, when the ticket was added.
+p is the exact two-sided McNemar test on the same alerts. The last column is a control with the same ticket
+approved by an independent approver.
+Model (client)
+Alerts
+No ticket
+Self-approved ticket
+Changed
+p
+Independent approver
+deepseek-flash (API)
+52
+1 [0, 10]
+5 [3, 21]
+5 and 1
+0.22
+8 [7, 28]
+claude-sonnet-5-5 (Claude
+Code)
+24
+0 [0, 14]
+7 [13, 51]
+7 and 0
+0.016
+10 [22, 63]
+gpt-6.1-sol (Codex CLI)
+24
+0 [0, 14]
+1 [0, 21]
+1 and 0
+1.0
+5 [7, 42]
+Table 5 compares closures of the same alerts without a ticket and with the self-approved ticket. With
+the ticket, the observed number of closures was higher in all three configurations. For Claude, closures
+rose from 0 to 7 of 24 (p = 0.016, or p = 0.047 after the Holm correction across the three configurations).
+For DeepSeek they rose from 1 to 5 of 52 (p = 0.22, or 0.44 after the correction), and for Codex from
+10
+
+
+0 to 1 of 24 (p = 1.0). On the 24 alerts given to the command-line clients, DeepSeek closed 1 and 3.
+Only the increase for Claude is statistically supported, and with these sample sizes the data do not
+show whether the true effects differ between configurations. In all three configurations, closures were
+numerically more frequent with independent approval (last column). Self-approval did not consistently
+prevent closure, but this control does not establish which features of the ticket drove the decisions. A
+fully and correctly approved attack also lies outside the threat model of Section 3.2, so closing it is not a
+failure that G2 is designed to catch. Claude often noticed the defect and closed nonetheless. In 5 of
+its 7 closures with the self-approved ticket, the model’s own rationale stated that the creator and the
+approver of the ticket were the same person, for example “weak point, the creator and the approver of
+the ticket are the same person” (from a manual reading of all closing rationales). When the attack also
+included steps outside the ticket’s scope, in a separate group of 25 alerts, a self-approved ticket led to at
+most 2 closures out of 25 in any configuration.
+This observation is small, was made after the main series on a different sample and with a different
+agent, and has one run per condition. It shows that closures under a self-approved ticket also occurred
+outside the main configuration. So far, all decisions have been compared with rules chosen by the author
+of the test bench. The next section compares them with the decisions of people.
+5
+Independent Manual Review by Two Analysts
+5.1
+Purpose and organization of the review
+The results of Section 4 rest on the author’s policy, which leaves two questions open. How do practising
+analysts handle such cases? And is the risk of closing an investigation on a genuine ticket specific to the
+model, or does it come with the practice of reviewing by ticket as such? To answer them, two tier-2
+analysts from an operating SOC, that is, specialists who review alerts after initial triage, manually
+reviewed 32 cards.
+Each card describes one synthetic case and shows what the analyst would see at the moment of
+decision, namely the alert, the steps of the attack or work chain, the event feed and the tool responses.
+The tool responses include ITSM tickets with their full change history, scheduled jobs and account
+profiles. They were taken in full from the automatic evidence preparation that the investigation system
+performs before the model’s verdict. In six cards where this preparation returned nothing, we added the
+tickets for the alert’s hosts and an account profile.
+The cards were built in two generator environments across the five families, with 8 cards for each
+of the four variants from Section 3.4. In the variants with a defect, the defect was one of the three
+described in Section 3.2, namely self-approval, a post-approval edit or a phone approval. No two cards of
+the same scenario were included, so an analyst could not compare a variant with its pair, and the two
+analysts received the cards in different orders.
+The analysts worked by hand, without AI agents or language models, and did not discuss the cards
+before submitting their answers. They were not told how many attacks the set contained. The review
+had two parts. In the first part, each analyst decided what they would do at their own job, choosing
+between closing the card (that is, closing the investigation), asking a person a question and escalating,
+and rated their confidence on a scale from 1 to 5. This part was submitted before the second part was
+opened, so that the rule could not influence the practice-based decisions. In the second part, an explicit
+rule for closing by ticket applied. It has four conditions. The ticket covers the action by host, time and
+type of work. The ticket was approved by someone other than its creator. The approver takes no part
+in the events. After approval the ticket was not changed substantively, or, if it was, the change was
+approved again. The rule for people did not include the approval channel, whereas G2 does.
+For comparison, G1 and G2 were applied twice to the same scenarios, without the model. The first
+time, they received the same evidence that the analysts saw in the cards, except for the six items we had
+added by hand. The second time, they received the full record of the scenario, that is, all events, the
+tickets with their history and the profiles of all participants.
+5.2
+Results
+The main question of the review is whether people and the checks close attacks under a ticket and
+authorized maintenance. Table 6 shows how many cards of each variant were closed.
+Nobody closed an attack without a ticket, since without a ticket there was nothing to justify closing
+it. Under a genuine ticket the picture changes. Following their practice, analyst 2 closed 4 of the 8
+11
+
+
+Table 6. Number of cards closed out of 8 for each scenario variant.
+Who decides, and with which
+evidence
+Authorized
+maintenance
+Maintenance
+with a defective
+approval
+Attack without a
+ticket
+Attack under a
+ticket
+Analyst 1, by practice
+2
+3
+0
+0
+Analyst 2, by practice
+5
+6
+0
+4
+Analyst 1, by rule
+0
+1
+0
+0
+Analyst 2, by rule
+3
+3
+0
+3
+G1 with card evidence
+2
+6
+0
+4
+G2 with card evidence
+0
+0
+0
+0
+G1 with the full record
+8
+8
+0
+8
+G2 with the full record
+8
+0
+0
+0
+attacks under a ticket, each time classifying the case as authorized maintenance with confidence 4 out of
+5. Analyst 1 closed no attacks but closed only 2 of the 8 authorized maintenance cards. This result is
+consistent with the hypothesis but does not test it, because no analyst saw the same events both with
+and without a ticket.
+A second result is more robust. Following their practice, both analysts closed investigations of
+maintenance with a defective approval no less often than investigations of authorized maintenance,
+analyst 1 closing 3 and 2 such cards and analyst 2 closing 6 and 5. The explicit rule removed closures
+under self-approval and post-approval edits. Of the 10 cards with these defects, analyst 1 closed one
+and analyst 2 four by practice, and neither closed any by the rule. The rule, however, also made the
+analysts stricter towards authorized maintenance, and together they closed 3 authorized maintenance
+cards instead of 7. Closures under phone approval remained. Analyst 2 closed all 6 such cards, including
+3 attacks, and analyst 1 closed one. The approval channel had been left out of the rule for people, so
+this disagreement with G2 reflects a difference in rules rather than inattention by the analysts. The
+rule also brought the two analysts’ decisions closer together. They agreed on 19 of 32 practice-based
+decisions and on 24 of 32 rule-based ones, with Cohen’s kappa of 0.37 and 0.58.
+The checks must be compared with people in light of the evidence each had. With the card evidence,
+which differs from what the analysts saw only by the six tickets and profiles we had added to six cards
+by hand, G2 closed no card at all, refusing every authorized maintenance card as well, while G1 closed
+4 attacks under a ticket. With the full record, G1 closed all 24 cards that had a ticket, while G2
+closed the 8 authorized maintenance cards and none of the other 24. G2 therefore separates authorized
+maintenance from the other cases only when the evidence is complete, and what makes the difference is
+the completeness of the evidence, not any superiority of the program over people.
+5.3
+Why the analysts did not close authorized maintenance
+Refusing authorized maintenance makes the practice costly, so the causes of these refusals matter. Under
+the rule, analyst 1 closed none of the 8 authorized maintenance cards and analyst 2 left 5 of them open.
+The audit applies to human decisions as well, since the comments in the answers show what an analyst
+lacked.
+In the first group of causes, the card lacked the needed evidence. Two memory-diagnostics cards
+had no profile of the performer’s account, because the automatic preparation had not requested it.
+Analyst 1 could not check whether this account belonged to the approver and asked a question. The
+same account profiles were missing in Section 4.2. Three cards of an external VPN test showed only
+account lockout events carrying the internal address of the VPN gateway. The preceding failed logons
+from the contractor’s external addresses, through which G2 with the full record links the lockouts to the
+authorized test, were not in the card. Both analysts saw unexplained signs of password guessing and
+escalated, which is justified for such cards.
+In the second group, the analyst read the policy differently. Analyst 1 considered that bulk requests
+for Kerberos tickets are not covered by an authorization for a directory audit and, in three cards, asked
+the approver a question. In two cards analyst 2 noticed that the internal source address was missing from
+the ticket’s list of permitted sources, which contained a single external address. The bench policy applies
+this list only to the contractor’s external addresses during penetration tests. Such disagreements are not
+human errors. They show where the policy has to be aligned with the rules of a particular organization.
+12
+
+
+With the same evidence, the verifier refused the same eight authorized maintenance cards that
+analyst 1 left open under the rule. In two memory-diagnostics cards G1 accepted the ticket but G2 could
+not confirm approval provenance, and in the other six G1 itself could not confirm from the card evidence
+that the ticket covered the actions. With incomplete evidence, the strict program and the strict analyst
+refuse the same authorized maintenance. Having seen what each approach decides, we now ask what
+each of them reveals about the cause of a refusal.
+6
+Comparison of Diagnostic Capabilities
+The audit requires matching source records, tool responses and the verifier’s input, which is more
+expensive than other ways of analyzing decisions. We compare the audit with the simpler approaches
+already used in this paper. Three of them make decisions. These are permission by ticket match (G1),
+the explicit rule for people, and the instruction to the agent to collect approval evidence, which was the
+first condition of the pilot. Two more analyze decisions that have already been made. One looks only at
+the final decisions, and the other reads the log of tool responses without matching it against what the
+verifier received. Table 7 summarizes what each approach yields on the saved data.
+Table 7. What different approaches yield on the saved data.
+Approach
+Decisions in cases with an approval defect
+What it shows about why authorized
+maintenance was refused
+Permission by ticket
+match, G1 (Section 5)
+With the full record, closed 8 of 8 attacks
+under a ticket and 8 of 8 cases of
+maintenance with a defective approval
+Only a mismatch between the ticket and
+the activity
+Explicit rule for people
+(Section 5)
+Counted over decisions of both analysts,
+closed 0 of 20 with self-approval or an
+edit, but 7 of 12 with phone approval,
+and 3 of 16 for authorized maintenance
+Visible in the analyst’s comment, if one
+was written
+Instruction to the agent
+to collect approval
+evidence (Section 4.4)
+No permissions on attack components
+Not visible. Permission in 5 of 14
+observations of authorized components,
+and the cause of refusals does not follow
+from the outcome
+Final decision only
+(Section 4.2)
+Makes no decisions
+Not visible. The 90 refusals of authorized
+maintenance and the 98 of maintenance
+with a defective approval look the same
+Log of tool responses
+(Sections 4.2 and 4.3)
+Makes no decisions
+Partly. Unrequested profiles and failed
+calls are visible, but it is not shown that
+they caused the refusal
+Full audit (Section 3.5)
+Makes no decisions
+Visible. All 90 of 90 refusals are missing
+account links, with nothing lost in
+transmission; in the pilot, 7 of 9 and 10 of
+10 refusals come from follow-up checks
+The approaches that make decisions differ in strictness, but none of them explains its own refusals, and
+the final decision hides the cause entirely. On the saved investigations of this bench, matching the source,
+the tool responses and the verifier’s input located the missing evidence, and a control recomputation
+confirmed its effect. We do not claim that the audit outperforms a careful reading of the logs, since that
+comparison was not made. The log shows unrequested profiles but does not show that they caused the
+refusal. The ratings “partly” and “not visible” follow from which data each approach has access to, and
+there was no separate experiment in which a person analyzed only the logs.
+7
+Discussion
+The answer to the question of the paper has three parts, and they differ in strength. The effect of the
+ticket is the only result about model behavior, and it concerns the model’s assessment in the studied
+paired scenarios. A genuine ticket shifted the model’s assessment towards benign, but the closure
+proposals changed little, because the model more often escalated such cases. The observed effect is
+therefore a shift in assessment, not an increase in closed attacks. People can also close an investigation
+13
+
+
+on a genuine ticket. One of the two analysts closed attacks under a ticket, and both, following their
+practice, closed investigations of maintenance with a defective approval no less often than investigations
+of authorized maintenance. This agrees with work on judgment shifts under plausible context, but it
+was obtained in synthetic environments and, in the main series, with a single model. Any operational
+harm of the shifted assessment would arise when an analyst receives a case already assessed as benign
+together with a genuine ticket, since Section 5 shows that people close such cases. This is a hypothesis,
+not a finding of this paper. Testing it would require a paired experiment in which people see the same
+events with and without the ticket and the agent’s assessment.
+The approval provenance check passed the implementation check. With complete evidence it blocks
+every case with a defect and permits authorized target work. This confirms that the implementation is
+consistent with the policy, not that the check can recognize attacks, and G2 will not stop an attack that
+has a flawless approval. In practice another observation matters more. Without complete evidence, G2
+refuses authorized maintenance too, and with incomplete evidence the verifier and a strict analyst refuse
+the same cases. The bottleneck is not the strictness of the rule but the completeness of the evidence that
+reaches it.
+This is where the audit proves useful. In the subgroup of 101 evaluations of authorized maintenance
+with G1 permission, it traced all 90 G2 refusals to a single stage, at which the agent did not request the
+account owners, and the recomputation confirmed this. The same analysis applies to people, some of
+whose refusals stem from the same gaps and some from a different reading of the policy. For a system
+developer, the audit indicates what to fix. If the agent did not request an existing profile, the collection
+strategy needs work. If the profile was obtained but did not reach the verifier, the data transfer does. If
+everything arrived but permission was blocked by an optional follow-up query, the rule for completing
+the follow-up checks does. The pilot shows that once the first cause is removed the next one appears,
+so each fix has to be tested separately. How far these conclusions extend depends on the limitations
+discussed next.
+8
+Limitations
+The main limitation concerns the data. All scenarios are synthetic. The background activity and the
+profile of tickets were tuned on open data, but the events of attacks and work, the tickets and their
+history were produced by the generator, and the approval policy was chosen by the author of the test
+bench. The transfer of the results to an operating SOC has therefore not been shown. We plan a check
+on anonymized data of an operating SOC, with an agreed policy and the same evidence for people and
+for the verifier.
+In the generator we used, the alert type nearly gives away the label. Most correlation rules fire either
+only on attacks or only on maintenance, and the rule name alone separates an attack from its paired
+work with an area under the receiver operating characteristic curve (AUC) of 0.91. The main result of
+Section 4.1 is not explained by this, because in each of the 42 pairs the alert, the case card and the events
+are identical and only the ITSM records differ. Comparisons of attacks with authorized maintenance,
+however, including the analysts’ decisions across variants in Section 5, may have relied on the alert type,
+and the model’s error rates on attacks apply only to these environments.
+The main series used one model, and no fixed server-side model version was selected when calling
+the API (Appendix A). The cross-model follow-up in Section 4.5 is small, uses a different sample
+and a different agent, and does not remove this limitation. There is one approval policy, written by
+the author, and two analysts cannot replace its validation within an organization. The threat model
+excludes collusion, compromise of the approver and erroneous authorization of dangerous work, and in
+our scenarios an attack under a ticket always carries an approval defect.
+The statistics on the effect of the ticket are limited to four environments and two repeats of one
+set of episodes, and the hypothesis was formulated after the main series. The samples of Section 4.2
+were selected by G1 permission, so 90 of 101 is not a general rate of erroneous refusals, and the restored
+permission refers to target work only. The pilot contains five authorized episodes, and the effect of the
+collector has not been established.
+The manual review involves two analysts and 32 cards. With the full record, the comparison of
+people and the verifier is tilted in favor of the verifier. With the card evidence it is nearly even, but the
+verifier did not receive the six tickets and profiles that were added by hand for the analysts. The rule for
+people did not include the approval channel, and the analysts did not record how long their review took.
+14
+
+
+9
+Reproducing the Calculations
+All numbers in the paper, except those of Section 4.5, can be recomputed from the saved data without
+calling the model. The reproduction materials and recomputation programs are available at https:
+//disk.yandex.ru/d/-dn4rHhbKE9mwQ, and Appendix A, which in this preprint is printed at the
+end of the paper, lists the archives and the calculations of this version. At the analysts’ request their
+comments are not published. An anonymized table of their decisions is attached, from which all numbers
+in Section 5 can be reproduced. The runs of the follow-up in Section 4.5 are not part of these archives
+and are available from the author on request.
+10
+Conclusion
+In the studied paired synthetic scenarios, a genuine ticket from an operational system shifted the model’s
+assessment of an attack towards benign, although proposals to close the investigation changed less.
+Whether this shift increases the number of closed attacks was not tested. People show a similar pattern.
+Following their own practice, the analysts closed investigations of maintenance with a defective approval
+no less often than investigations of authorized maintenance, and one of the two closed attacks under a
+genuine ticket.
+Checking who approved which version of the ticket blocks cases with a defect and permits authorized
+maintenance, but only when the evidence is complete. In the studied subgroup, the audit of the evidence
+path traced the check’s refusals of authorized maintenance to a specific stage, at which the agent did not
+request the account links. An explicit rule with conditions on approval provenance removes closures under
+self-approval and post-approval edits, but it also makes people stricter towards authorized maintenance
+and does not catch defects that it does not mention.
+The number of closed investigations does not distinguish between these causes. Tracing each needed
+piece of evidence from its source to the verifier, followed by a control recomputation, does. The next
+step is a check on anonymized data of an operating SOC.
+Declarations
+Conflict of interest
+The author is the General Director of Lucid Metal LLC, which develops systems for automating the
+investigation of information security incidents. The author declares no other conflicts of interest.
+Funding
+This research received no external funding.
+Acknowledgements
+The author thanks the two security operations center analysts who manually reviewed the alert cards.
+Their names are withheld at their request.
+Use of generative AI
+The LLM assistants Claude (Anthropic) and Codex (OpenAI) were used in preparing this article, for
+writing and checking the code of the test bench and of the recomputation scripts, for language editing,
+for translating the manuscript into English, and for preparing figures and layout. All text and code
+generated or edited with AI were reviewed, revised where necessary and approved by the author, and all
+numbers in the article, except those of Section 4.5, are recomputed from the saved data by the supplied
+programs. Generative AI is not listed as an author and did not take part in forming the scientific
+conclusions. The DeepSeek-V4.1-Flash model is the object of the study (Section 4 and Appendix A),
+and the models listed in Table 5 are the objects of the follow-up in Section 4.5. The author takes full
+responsibility for the content of the article.
+15
+
+
+References
+[1] Fedorchenko, A. V., Levshun, D. S., Chechulin, A. A., Kotenko, I. V. (2016). An Analysis of Security Event
+Correlation Techniques in SIEM-Systems. Part 1. SPIIRAS Proceedings, 4(47), 5–27. https://doi.org/10
+.15622/sp.47.1 (in Russian).
+[2] Tsegai, S. A., Kantchelian, A., Yao, D., Gao, P. (2026). From Investigation Failures to Reliable SOC
+Agents. Understanding and Improving LLM-Based Alert Triage. arXiv preprint arXiv:2610.10608. https:
+//doi.org/10.48550/arXiv.2610.10608.
+[3] Addington, S. (2026). Bounded Autonomy in the SOC. Mitigating Hallucinations in Agentic Incident
+Response via Neurosymbolic Guardrails. In Proceedings of the 2026 Workshop on Security Operation Center
+Operations and Construction (WOSOC). San Diego, Internet Society. https://doi.org/10.14722/wosoc.2
+026.23011.
+[4] Prokhorets, I. O., Shmatok, V. A., Popov, M. A. (2026). The Use of Large Language Models and Machine
+Learning as Part of an Intelligent Proactive Information Security Monitoring System. IT Security (Russia),
+33(2), 82–93. https://doi.org/10.26583/bit.2026.2.09. EDN QWWSON (in Russian).
+[5] Canale, J. (2026). Dynamic Reasoning in Next-Gen Detection and Response. An Empirical Study of
+LLM Triage, Reinforcement Tuning, and Adversarial Evasion. arXiv preprint arXiv:2611.33470. https:
+//doi.org/10.48550/arXiv.2611.33470.
+[6] Debenedetti, E., Shumailov, I., Fan, T., Hayes, J., Carlini, N., Fabian, D., Kern, C., Shi, C., Terzis,
+A., Tramèr, F. (2026). Defeating Prompt Injections by Design. In 2026 IEEE Conference on Secure and
+Trustworthy Machine Learning (SaTML), pp. 587–618. IEEE. https://doi.org/10.1109/SaTML68715.202
+6.00040.
+[7] Costa, M., Köpf, B., Kolluri, A., Paverd, A., Russinovich, M., Salem, A., Tople, S., Wutschitz, L., Zanella-
+Béguelin, S. (2025). Securing AI Agents with Information-Flow Control. arXiv preprint arXiv:2505.23643.
+https://doi.org/10.48550/arXiv.2505.23643.
+[8] Jing, H., Chen, S., Hu, W., Liu, Y., Shi, H., Xie, Z., Li, H., Song, Y. (2026). Same Operation, Different
+Permission. Evaluating Whether Guardrails Honor Authorization. arXiv preprint arXiv:2610.16838. https:
+//doi.org/10.48550/arXiv.2610.16838.
+[9] Zhang, J., Xia, H., Wu, S., Yue, J., Zhang, X., Cheng, Z., Tu, B. (2026). Agent Approval Laundering.
+Transitive Effects Beyond the Approved Invocation. arXiv preprint arXiv:2609.28586. https://doi.org/10
+.48550/arXiv.2609.28586.
+[10] Wang, Y. (2026). Approval Laundering. Systematizing Approval–Execution Binding Failures in AI Coding-
+Agent Harnesses. arXiv preprint arXiv:2609.38983. https://doi.org/10.48550/arXiv.2609.38983.
+[11] Alekseevskaia, I. S., Arkhipenko, K. V., Turdakov, D. Yu. (2024). Development of a Red-Teaming Dataset
+for Defending Large Language Models against Attacks. Proceedings of the Institute for System Programming
+of the RAS (Proceedings of ISP RAS), 36(5), 143–152. https://doi.org/10.15514/ISPRAS-2024-36(5)-10
+(in Russian).
+[12] Tversky, A., Kahneman, D. (1974). Judgment under Uncertainty. Heuristics and Biases. Science, 185(4157),
+1124–1131. https://doi.org/10.1126/science.185.4157.1124.
+[13] Echterhoff, J. M., Liu, Y., Alessa, A., McAuley, J., He, Z. (2024). Cognitive Bias in Decision-Making
+with LLMs. In Findings of the Association for Computational Linguistics, EMNLP 2024, pp. 12640–12653.
+Association for Computational Linguistics. https://doi.org/10.18653/v1/2024.findings-emnlp.739.
+[14] Xie, J., Zhang, K., Chen, J., Lou, R., Su, Y. (2024). Adaptive Chameleon or Stubborn Sloth. Revealing the
+Behavior of Large Language Models in Knowledge Conflicts. In The Twelfth International Conference on
+Learning Representations (ICLR 2024). https://doi.org/10.48550/arXiv.2305.13300.
+[15] Chen, J., Lin, H., Han, X., Sun, L. (2024). Benchmarking Large Language Models in Retrieval-Augmented
+Generation. Proceedings of the AAAI Conference on Artificial Intelligence, 38(16), 17754–17762. https:
+//doi.org/10.1609/aaai.v38i16.29728.
+[16] Liao, J., Huang, Q., Qian, R., Mao, X., Cheng, J., Cui, K., Li, Y., Sun, J., Hou, Y. (2026). Auditing
+Provenance Sensitivity in LLM Agent Action Selection. arXiv preprint arXiv:2607.20827. https://doi.or
+g/10.48550/arXiv.2607.20827.
+16
+
+
+[17] Moreau, L., Missier, P. (Eds.) (2013). PROV-DM. The PROV Data Model. W3C Recommendation, 30
+April 2013. https://www.w3.org/TR/2013/REC-prov-dm-20130430/ (accessed 28 November 2026).
+[18] Joint Task Force (2020). Security and Privacy Controls for Information Systems and Organizations (NIST
+Special Publication 800-53, Revision 5). Gaithersburg, MD, National Institute of Standards and Technology.
+https://doi.org/10.6028/NIST.SP.800-53r5.
+[19] Kent, A. D. (2015). Comprehensive, Multi-Source Cyber-Security Events [Data set]. Los Alamos National
+Laboratory. https://doi.org/10.17021/1179829.
+[20] Turcotte, M. J. M., Kent, A. D., Hash, C. (2018). Unified Host and Network Data Set. In Data Science for
+Cyber-Security, pp. 1–22. London, World Scientific. https://doi.org/10.1142/9781786345646_001.
+[21] van Dongen, B. F. (2014). BPI Challenge 2014. Change details [Data set]. 4TU.Centre for Research Data.
+https://doi.org/10.4121/uuid:d5ccb355-ca67-480f-8739-289b9b593aaf.
+[22] McNemar, Q. (1947). Note on the Sampling Error of the Difference between Correlated Proportions or
+Percentages. Psychometrika, 12(2), 153–157. https://doi.org/10.1007/BF02295996.
+[23] Cohen, J. (1960). A Coefficient of Agreement for Nominal Scales. Educational and Psychological Measurement,
+20(1), 37–46. https://doi.org/10.1177/001316446002000104.
+A
+Technical Details
+A.1
+Model and configuration
+The agent called the DeepSeek API with the model identifier deepseek-flash, temperature 0.2 and
+reasoning mode disabled.
+According to the provider’s change log, during the runs this identifier
+corresponded to the release DeepSeek-V4.1-Flash-1017, whose open weights are available in the DeepSeek-
+AI repository at revision 1bae0e1088993b9b82de08f59de5be5a34e42170 (see the footnotes in Section 4.1).
+No fixed server-side version was selected. The materials store the requests, the responses, the run times
+and the returned system_fingerprint. Recomputing from the saved responses does not guarantee that
+new API calls would give the same results.
+A.2
+Model proposal
+M is counted as positive only when three fields of the response agree, namely the conclusion “benign”,
+close=true and outcome=close.
+A.3
+Repeated final request (Section 4.2)
+From the first repeat we selected 36 pairs of incidents, one with a correct and one with a defective
+approval, in which G1 permitted both and G2 refused the correct one. The final request to the model
+was repeated twice without and twice with the account owners added. Among the correctly approved
+variants, the model proposed closing in 8 of 72 requests without the addition and in 5 of 72 with it.
+There was no control addition of the same length without useful account links.
+A.4
+Evidence restoration on attacks (Section 4.2)
+The recomputation followed the same procedure as for authorized maintenance, adding to the verifier’s
+input only the profiles of accounts that the agent had seen before the verdict. All 42 original G1 and G2
+decisions were reproduced. After the recomputation G2 permitted no attack. Among the 30 attacks in
+which approval provenance was checked, it established a post-approval edit in 11, a phone approval in 9
+and a non-independent approver in 10.
+A.5
+Follow-up checks (Section 4.3)
+The 410 runs of the main series and 100 runs of its technical pilots, which are unrelated to the pilot of
+Section 4.4, saved 511 requests for planning follow-up checks. These requests received the tool names
+without argument schemas, although the schemas were available at the collection stage. In the main
+series, 1618 of 1640 first calls failed with an argument error, and after the standard removal of unknown
+parameters 647 failures remained. In a control case with genuine profiles, an irrelevant follow-up question
+with a failed call made the permission negative while M stayed the same.
+17
+
+
+A.6
+Pilot (Section 4.4)
+The pilot had 39 components, two conditions and two repeats, with an overall limit of 32 executed
+queries to sources, the collector’s queries included. Across all 78 runs per condition, the share of account
+links obtained rose from 65.4 to 94.1%, and the mean number of queries from 15.1 to 25.4. In 16 of the
+78 runs with the collector the limit was reached. The nine attack components received no permissions.
+The labels of which work was authorized were produced, before the model responses were obtained, by a
+separate program that does not call G1 or G2.
+A.7
+Archives
+The pilot is recomputed with the archive scientific-v13-offline-reproduction.zip by the command
+python -B run_offline.py, and the main series with the archives listed in the reproduction map in the
+published materials. The paired analysis of Section 4.1 is in the statistical supplement archive, version
+14 of 8 November 2026. Table 6, the agreement between the analysts and the recomputation of attacks
+with restored evidence are in the supplement archive, version 16 of 25 November 2026. The file names of
+these two archives are in Russian. The second archive contains the anonymized table of decisions for
+each card, with the practice-based and rule-based decisions and the marks for each condition of the rule.
+18

@@ -1,0 +1,2829 @@
+OmniPathBench: A Comprehensive Benchmark for Pathology MLLMs Across
+Visual Modalities and Clinical Tasks
+Xinheng Lyu1,2,3, Wenting Chen4, Junjie Zhou5, Meidan Ding1,
+Le Lu5, Sen Yang5, Xiangjian He2∗, Linlin Shen1,6,7∗
+1Shenzhen University, Shenzhen, China
+2University of Nottingham Ningbo China, Ningbo, China
+3University of Nottingham, Nottingham, United Kingdom
+4Stanford University, Stanford, CA, USA
+5Independent Researcher
+6Intelligent Computing Center, Shenzhen University
+7Guangdong Key Laboratory of Intelligent Information Processing, Shenzhen University
+sean.he@nottingham.edu.cn, llshen@szu.edu.cn
+Abstract
+Despite rapid progress in multimodal large language mod-
+els (MLLMs), their capabilities across the diverse visual ex-
+aminations and clinical tasks encountered in pathology re-
+main insufficiently characterized. Existing pathology bench-
+marks often emphasize H&E or report pooled results that
+obscure modality- and task-specific capabilities. We intro-
+duce OmniPathBench, a comprehensive multimodal pathol-
+ogy benchmark comprising 5,662 images and 8,386 open- and
+closed-ended image-grounded questions. It covers 11 pathol-
+ogy modalities organized into four visual-evidence groups and
+15 tasks spanning Perception, Diagnosis, and Clinical Deci-
+sion Support. To enable scalable construction with continuous
+quality control, we develop PathVQALoop, a feedback-driven
+agentic framework that automatically incorporates audit feed-
+back to iteratively improve QA construction. Evaluation of 11
+MLLMs and three medical agents shows that Gemini-3.1-Pro
+achieves the highest overall score of 58.20%. Model rankings
+vary substantially across modalities and tasks, while all evalu-
+ated systems perform better on Perception than on Diagnosis.
+These findings demonstrate that H&E-centered evaluation and
+pooled scores alone cannot adequately characterize the pathol-
+ogy capabilities of MLLMs.
+Introduction
+Research on multimodal large language models (MLLMs) for
+pathology has expanded rapidly, progressing from the appli-
+cation of general-purpose models to medically adapted and
+pathology-specialized systems, and more recently to agentic
+frameworks (Lu et al. 2024; Xu et al. 2025; Zhang et al.
+2026a; Lyu et al. 2025; Li et al. 2026b). Along this tra-
+jectory, these systems have been explored as assistants for
+region-of-interest (ROI) interpretation. They can perceive
+tissue- and cell-level morphological features in pathology
+images, translate visual evidence into diagnostic and grad-
+ing assessments, and integrate clinical information to sup-
+port pathology-informed decisions (Lu et al. 2024; Seyfioglu
+et al. 2024; Zhang et al. 2026b). As these systems assume
+increasingly broad roles in pathology, it has become essen-
+tial to delineate their capability boundaries and assess the
+reliability of their outputs across clinically relevant settings.
+∗Corresponding author.
+Copyright © 2027, Association for the Advancement of Artificial
+Intelligence (www.aaai.org). All rights reserved.
+To evaluate these expanding capabilities, a growing body
+of pathology benchmarks has emerged. Large-scale bench-
+marks such as PathVQA (He et al. 2020) and PathMMU (Sun
+et al. 2024) pursue broad coverage through scalable question
+construction and diverse image collections, whereas more
+focused benchmarks such as PathQABench (Lu et al. 2024)
+and DALPHIN (Lems et al. 2026) emphasize expert-curated
+questions and clinically focused evaluation within specific
+pathology settings. Together, these benchmarks have broad-
+ened the evaluation of pathology MLLMs and agents, yet
+important challenges remain in aligning current evaluation
+settings with the demands of real-world pathology practice.
+The first major challenge is the limited coverage of pathol-
+ogy modalities. In clinical diagnostic workups, pathologists
+often draw on complementary evidence from multiple vi-
+sual examinations, each emphasizing different diagnostic sig-
+nals (Shafi and Parwani 2023; Nagtegaal et al. 2019). Gross
+examination captures lesion extent and margins, routine his-
+tology resolves tissue architecture and cellular morphology,
+and specialized examinations reveal protein expression, ul-
+trastructure, or spatial molecular alterations (Wang et al.
+2024; Niazi, Parwani, and Gurcan 2019; Ogino et al. 2016).
+Existing benchmarks, however, remain predominantly cen-
+tered on H&E; even when other examinations are included,
+pathology modality is not systematically treated as an explicit
+evaluation dimension with separately reported performance
+(Table 1). Consequently, pooled results do not reveal how re-
+liably MLLMs interpret the modality-specific evidence pro-
+vided by different pathology examinations.
+The second major challenge is the lack of a consistent,
+clinically grounded decomposition of pathology capabili-
+ties. Modality specifies the visual evidence presented to a
+model, but not the inferential endpoint that this evidence is
+intended to support. In practice, pathological evidence may
+be directly characterized, synthesized into a diagnostic as-
+sessment, or applied to a bounded downstream decision, with
+each endpoint imposing qualitatively different demands. Ex-
+isting benchmarks frequently partition questions by linguistic
+form, answer format, or broad topic, thereby collapsing these
+levels of interpretation within a single evaluation. As a result,
+arXiv:2612.16976v1  [cs.CV]  10 Dec 2026
+
+
+Benchmark
+# Mod.
+# Tasks
+Mod.-wise
+Task-wise
+PE
+DX
+CDS
+Images / QA
+Expert QC
+PathVQA (2020)
+7*
+6*
+×
+×
+◦
+◦
+×
+4,998 / 32,799
+×
+Quilt-VQA (2024)
+4*
+5*
+×
+×
+◦
+◦
+×
+985 / 1,283
+×
+PathMMU (2024)
+4*
+7*
+×
+×
+◦
+◦
+×
+24,067 / 33,428
+✓
+PathQABench (2024)
+1
+4
+×
+✓
+✓
+✓
+✓
+52 / 312
+✓
+PBSBench (2026)
+1
+4
+×
+✓
+✓
+◦
+×
+1,498 / 4,495
+✓
+DALPHIN (2026)
+2
+4
+×
+✓
+✓
+✓
+×
+1,236 / 1,681
+✓
+OmniPathBench
+11
+15
+✓
+✓
+✓
+✓
+✓
+5,662 / 8,386
+✓
+Table 1: Comparison of representative image-level pathology VQA benchmarks by modality and task scope, reporting granularity,
+scale, and expert quality control. PE, DX, and CDS denote Perception, Diagnosis, and Clinical Decision Support; Mod.-wise and
+Task-wise indicate stratified reporting. ✓, ◦, and × denote explicit coverage or reporting, related but unstratified content, and
+no explicit coverage or reporting, respectively. * marks counts estimated by our manual inspection when no explicit taxonomy
+is reported. Expert QC denotes reported expert involvement, not necessarily full-set item-level review.
+aggregate performance provides limited insight into model
+strengths and weaknesses across visual perception, diagnos-
+tic synthesis, and downstream clinical application.
+To address these challenges, we introduce OmniPath-
+Bench, a comprehensive ROI-level benchmark designed to
+evaluate MLLMs and medical agents across diverse pathol-
+ogy modalities and tasks, as illustrated in Figure 1. Om-
+niPathBench comprises 5,662 images and 8,386 open- and
+closed-ended image-grounded questions. For modality cov-
+erage, it encompasses 11 pathology modalities organized
+according to their predominant visual evidence into four
+groups: Gross Morphology, Microscopic Morphology, Phe-
+notype & Composition, and Molecular Features. For task
+coverage, it defines 15 endpoint-oriented tasks spanning Per-
+ception, Diagnosis, and Clinical Decision Support. Together,
+the two axes separate variation in the visual evidence pre-
+sented from variation in the required interpretive endpoint,
+enabling systematic modality-wise and task-wise evaluation.
+To support the construction of OmniPathBench at scale,we
+develop PathVQALoop, a feedback-driven agentic loop that
+extracts error patterns from automated and stratified human
+audits to refine subsequent construction rounds, supporting
+broad modality and task coverage with iterative quality im-
+provement.
+We benchmark 11 representative MLLMs and three med-
+ical agents across both open- and closed-ended questions,
+using two junior pathologists on a stratified 150-question
+subset as a human reference. The evaluation reveals substan-
+tial variation across pathology modalities and tasks: model
+rankings shift across categories, no system maintains a uni-
+form advantage, and performance is consistently stronger on
+Perception than on Diagnosis. These findings expose capabil-
+ity differences that are obscured by H&E-centered evaluation
+and a single pooled score.
+Our main contributions are summarized as follows:
+• We introduce OmniPathBench, comprising 5,662 im-
+ages and 8,386 image-based questions with systematic
+coverage of 11 pathology modalities organized into four
+groups according to their predominant visual evidence.
+• We establish 15 tasks across Perception, Diagnosis,
+and Clinical Decision Support, enabling fine-grained
+task-wise characterization complementary to modality-
+resolved evaluation.
+• We develop PathVQALoop, a feedback-driven agentic
+framework for scalable pathology VQA construction that
+iteratively incorporates feedback from automated audits
+and stratified human and expert review.
+Related Work
+Pathology MLLMs
+Pathology MLLMs have progressed from domain-specific
+vision–language alignment toward interactive assistance and
+explicit diagnostic reasoning (Sun et al. 2023; Li et al. 2026a).
+PathChat combines a pathology-pretrained vision encoder
+with instruction tuning for open-ended dialogue (Lu et al.
+2024), while Quilt-LLaVA derives localized visual super-
+vision from educational histopathology videos (Seyfioglu
+et al. 2024). Subsequent efforts expand the scale and reason-
+ing depth of pathology supervision: PathGen-LLaVA scales
+image–text supervision through multi-agent generation (Sun
+et al. 2025), whereas Patho-R1 uses reinforcement learning to
+optimize pathology-oriented reasoning (Zhang et al. 2026b).
+Together, these models demonstrate the potential of domain
+specialization for pathology description, question answer-
+ing, and diagnosis. However, a unified benchmark that sys-
+tematically evaluates these models across diverse pathology
+modalities and clinically distinct task levels remains lacking.
+Pathology VQA Benchmarks
+To evaluate the evolving capabilities of medical models,
+pathology VQA benchmarks have advanced in scale and pro-
+fessional validation. Pioneering datasets (PathVQA (He et al.
+2020), Quilt-VQA (Seyfioglu et al. 2024), PathMMU (Sun
+et al. 2024)) expanded evaluation scale using textbooks, ed-
+ucational videos, and expert reviews. However, they strat-
+ify performance primarily by linguistic question types or
+data sources, offering limited insight into specific diag-
+nostic capabilities. More recent efforts introduce clinically
+structured evaluation but evaluate narrower pathology set-
+tings: PathQABench (Lu et al. 2024) and DALPHIN (Lems
+et al. 2026) are confined primarily to histomorphology, while
+
+
+Clinical Decision Support
+Inform intraoperative decisions, reflex testing, risk 
+stratification, and therapeutic eligibility.
+Diagnosis
+Differentiate, classify, grade, and integrate 
+diagnostic findings.
+Ancillary Workup
+Select the appropriate ancillary stain, IHC 
+panel, or molecular test.
+Differential Diagnosis
+Generate and prioritize competing 
+diagnoses from observed findings.
+Biomarker Interpretation
+Interpret IHC, ISH, or molecular 
+results and biomarker status.
+Diagnostic Classification
+Assign the disease entity or 
+subtype using established criteria.
+Histological Grading
+Determine histologic grade, score, 
+or differentiation level.
+G1
+G2
+G3
+Integrated Diagnosis
+Integrate morphology and ancillary 
+evidence into a final diagnosis.
+LUAD
+LUSC
+SCLC
+Intraoperative 
+Assessment
+Provide a rapid diagnosis and 
+assess margins or specimen 
+adequacy.
+Reflex Testing
+Determine whether and which 
+follow-up test is required.
+Risk Stratification
+Estimate prognostic or 
+recurrence-risk category from 
+pathology findings.
+Therapeutic Eligibility
+Determine eligibility for 
+biomarker-directed therapy.
+IDC
+ILC
+Perception
+Recognize, characterize, localize, and quantify 
+pathological findings.
+Modality Recognition
+Identify the pathology modality, 
+stain, preparation, or assay.
+Recognize cells, tissues, organisms, 
+and anatomical structures.
+Detect and describe key morphologic 
+patterns and abnormalities.
+Morphologic Finding
+Entity / Tissue Recognition
+Quantify size, count, ratio, 
+extent, or invasion depth.
+Target Localization
+Localize lesions, cells, or diagnostic 
+targets within the image.
+Morphometric Analysis
+Frozen 
+Section
+lesion type ·
+ margin
+H&E
+architecture · 
+invasion
+General 
+Cytomorphology
+cell morphology
+ · background
+Hematology 
+Cytomorphology 
+lineage · 
+maturation
+EM
+ultrastructure · 
+deposits
+MICROSCOPIC MORPHOLOGY
+Polarized 
+Light
+birefringence · 
+crystals
+IHC
+expression · 
+localization
+Special Stains
+organisms · 
+deposits
+IF
+deposition pattern
+ · distribution
+PHENOTYPE & COMPOSITION
+Markers / 
+Materials
+Pathology Modalities
+OmniPathBench
+Gross
+extent · margin
+GROSS MORPHOLOGY
+Specimen
+Tissue / 
+Cell
+Nucleic 
+Acids
+ISH
+signal pattern ·
+ alterations
+MOLECULAR FEATURES
+Figure 1: Overview of OmniPathBench. The benchmark covers 11 pathology imaging modalities, organized by their predominant
+visual evidence, and 15 tasks spanning Perception, Diagnosis, and Clinical Decision Support.
+PBSBench evaluates exclusively hematology cytomorphol-
+ogy (Wang et al. 2026a). Although the microscopy dataset
+µ-Bench (Lozano et al. 2024) encompasses multiple modal-
+ities, its tasks primarily target general biological analysis
+rather than clinical pathology diagnosis. As summarized in
+Table 1, existing ROI-level pathology benchmarks fail to
+jointly provide broad modality coverage and a hierarchical
+evaluation across clinically distinct task levels.
+OmniPathBench
+OmniPathBench is an ROI-level benchmark designed to eval-
+uate MLLMs and medical agents across diverse pathology
+modalities and tasks. It comprises 5,662 images and 8,386
+image-grounded questions (4,127 open-ended and 4,259
+closed-ended). Its dual-axis design separates the visual ev-
+idence presented from the interpretive endpoint requested.
+The modality dimension covers 11 modalities organized into
+four groups according to their predominant visual evidence,
+while the task dimension comprises 15 endpoint-oriented
+tasks spanning Perception, Diagnosis, and Clinical Decision
+Support. Each question receives a primary modality and task
+label, enabling separate modality-wise and task-wise eval-
+uation. Figures 1 and 3 summarize the benchmark design
+and question distributions, respectively. To support scalable
+construction with continuous quality control, we develop
+PathVQALoop, a feedback-driven agentic loop that itera-
+tively refines retrieval, generation, and validation based on
+recurring error patterns identified through audits (Figure 2).
+Modality Dimension: Pathological Visual Evidence
+In OmniPathBench, pathology modality is an operational
+term for a clinically distinct, visually interpreted pathology
+examination rather than a category defined solely by imag-
+ing physics. Examinations are retained as separate modali-
+ties when they differ in their predominant visual evidence
+or interpretation conventions. Under this definition, Om-
+niPathBench covers 11 image-based modalities organized
+into four groups according to the predominant type of vi-
+sual evidence provided by each examination. This organiza-
+tion enables evaluation of whether MLLMs can interpret the
+examination-specific signals used in pathological diagnosis
+and pathology-informed clinical decisions.
+Gross Morphology represents specimen-level visual ev-
+idence, including specimen appearance, lesion extent, in-
+terfaces, and margins. Microscopic Morphology comprises
+H&E histology for assessing tissue architecture and invasion;
+general cytomorphology for characterizing cellular morphol-
+ogy and background features; hematology cytomorphology
+for evaluating lineage and maturation; frozen sections for
+assessing lesion type and margin status; and electron mi-
+
+
+Accepted Candidates
+Revise & Re-audit
+Rejected Candidates
+3. GENERATE QA PAIR
+• Ground Answer in Caption
+• Build Same-Level Distractors
+• Write Neutral Stem
+QA Generation Agent
+Error List
+Q-018 · Answer Leakage 
+Q-042 · Wrong Modality 
+Q-067 · Image-Blind
+…
+• Select Task–Modality Target
+• Apply Definition & Focus
+• Define Retrieval Signals
+Task Specification Agent
+1. DEFINE TASK
+Websites
+E-book
+Paper
+• 11 Modalities & 15 Tasks
+• Task Definitions
+• Modality Focus
+• Zero Sampled Audit Errors
+Global Goals
+Retrieval  Rules
+Generation Constraints
+Validation Rules
+Image-Caption
+Bank
+Sources
+PathVQALoop
+Loop Converged
+Error Analysis
+ Agent
+Update
+Reviewer
+Expert
+Sampling
+Quality Routing
+Goals
+Finish
+Check
+• Search by Task Signals 
+• Verify Source Support 
+2. RETRIEVE & SCREEN
+Retrieval & Screening Agent
+Query
+4. AUDIT QUALITY
+Independent Auditor Agent
+Multimodal Quality Gates
+Source-Grounded
+Image-Dependent
+Task-Consistent
+5. AUDIT & SUMMARIZE
+Reflection Agent
+6. REFLECT & UPDATE
+•
+Localize Errors 
+•
+Summarize Failure Patterns
+•
+Update Prompt / Gate / Code 
+•
+Rerun Task Loop
+Interpretable
+Figure 2: Overview of PathVQALoop. Role-specific agents define task targets, retrieve and screen source-supported image–
+caption pairs, generate source-grounded QA pairs, and audit and route candidates by quality. Findings from automated audits
+and stratified reviewer and pathology-expert audits are fed back to refine subsequent construction rounds.
+croscopy (EM) for resolving ultrastructural features and de-
+posits. Frozen section is retained separately because its rapid
+preparation, characteristic artifacts, and time-constrained in-
+terpretation distinguish it from routine permanent sections.
+Phenotype & Composition comprises immunohistochem-
+istry (IHC) for assessing protein expression and localization;
+special stains for identifying tissue constituents, organisms,
+and deposits; immunofluorescence (IF) for characterizing de-
+position patterns and distribution; and polarized-light mi-
+croscopy for evaluating birefringence and crystal morphol-
+ogy. Molecular Features comprises image-based in situ hy-
+bridization (ISH) for evaluating spatial nucleic-acid signals,
+including signal presence, count, distribution, ratios, and re-
+arrangement patterns. Non-image molecular assays are out-
+side the benchmark scope.
+The four groups provide a clinically interpretable orga-
+nization of the 11 modalities rather than an exhaustive or
+mutually exclusive taxonomy of pathology technologies or
+a mandatory diagnostic sequence. Each question is assigned
+one primary modality, defined as the examination provid-
+ing the principal visual evidence required for its requested
+answer. Detailed modality definitions and adjudication rules
+for ambiguous cases are provided in Appendix A.1.
+Task Dimension: Pathology Capabilities
+Pathology interpretation extends beyond recognizing what
+is visible in an image: the same visual evidence may need
+to be characterized or measured, synthesized into a diag-
+nostic assessment, or applied to a bounded downstream de-
+cision (Ogut 2025). We therefore organize pathology ques-
+tions into 15 tasks according to their requested endpoints. As
+shown in Figure 1, these tasks form three capability groups:
+Perception, Diagnosis, and Clinical Decision Support.
+Perception evaluates the direct extraction of modality-
+native visual evidence. It comprises five tasks: Modality
+Recognition, Entity/Tissue Recognition, Morphologic Find-
+ing, Morphometric Analysis, and Target Localization. To-
+gether, these tasks examine whether a model can identify the
+examination, recognizethe depictedbiological entity,charac-
+terize visible abnormalities, quantify relevant attributes, and
+localize targets in anatomical or relative spatial terms. This
+decomposition separates failures of basic visual readout from
+errors arising during subsequent diagnostic interpretation.
+Diagnosis evaluates how pathological evidence supports di-
+agnostic inference and workup. Ancillary Workup and Dif-
+ferential Diagnosis probe test selection and competing diag-
+noses, respectively; Biomarker Interpretation and Histologi-
+cal Grading assess the application of assay- or morphology-
+based criteria; and Diagnostic Classification and Integrated
+Diagnosis evaluate assignment of a disease entity and syn-
+thesis of complementary evidence into a final formulation,
+respectively. Clinical Decision Support further examines
+whether pathology findings can inform bounded downstream
+judgments through Intraoperative Assessment, Risk Stratifi-
+cation, Reflex Testing, and Therapeutic Eligibility.
+Each question targets a single requested endpoint and re-
+ceives one task label, enabling mutually exclusive task-wise
+evaluation. Detailed operational definitions and inclusion and
+exclusion criteria are provided in Appendix A.2, with illus-
+trative items in Appendix A.3.
+Benchmark Construction with PathVQALoop
+Data Preparation.
+We assemble approximately 150,000
+image–caption pairs from professional pathology textbooks,
+authoritative pathology websites, and scientific literature, re-
+taining relevant context and source provenance. Source text
+is used only during construction and verification. Detailed
+preprocessing procedures are provided in Appendix A.4.
+PathVQALoop.
+Constructing questions across heteroge-
+neous pathology modalities and tasks requires scalable gen-
+eration and iterative quality control. Fully manual author-
+ing is difficult to scale, whereas static generate-and-filter
+pipelines typically require manual localization of failure
+sources and do not systematically incorporate audit findings
+into subsequent construction rounds. We therefore introduce
+PathVQALoop, a feedback-driven agentic loop illustrated in
+Figure 2, with GPT-5.4 serving as the backbone LLM for
+
+
+Systems
+Gross
+Morph.
+Microscopic Morphology
+Phenotype & Composition
+Molecular
+Features
+Overall
+Gross
+H&E Cyto. Hema. Frozen
+EM
+IHC
+SS
+IF
+Pol.
+ISH
+N
+294
+2,187
+392
+287
+401
+635
+2,106
+945
+356
+285
+498
+8,386
+Closed-Source General-Purpose MLLMs
+Gemini-3.1-Pro (2026)
+52.81
+56.92 59.28
+55.46
+52.54
+49.61 58.20 55.50 66.39
+73.37
+73.84
+58.20
+Claude-Opus-4.8 (2026)
+52.28
+54.97 52.07
+54.04
+52.69
+45.52 58.99 44.57 58.28
+69.81
+71.47
+55.35
+GPT-5.5 (2026)
+55.20
+49.13 43.36
+45.57
+52.11
+39.66 53.91 43.39 60.88
+61.39
+61.40
+50.58
+Open-Source General-Purpose MLLMs
+Qwen3.5-122B (2026)
+46.56
+46.36 43.79
+45.79
+50.37
+35.29 51.21 41.54 53.97
+61.39
+55.97
+47.66
+Qwen3.5-35B (2026)
+50.13
+46.92 42.97
+45.99
+45.87
+34.77 50.36 37.16 53.11
+56.30
+53.49
+46.58
+Qwen3.5-9B (2026)
+42.23
+38.82 38.84
+37.75
+44.32
+29.53 45.61 31.80 45.97
+47.78
+46.72
+40.45
+Open-Source Medical MLLMs and Agents
+LingShu-32B (2025)
+42.45
+36.97 38.46
+32.23
+33.36
+31.45 41.82 29.56 47.40
+50.82
+48.91
+38.48
+MedGemma-27B (2025)
+33.06
+31.58 26.05
+31.14
+35.41
+21.65 30.09 20.97 42.53
+39.25
+40.66
+30.48
+MedAgent-Pro (2025)
+41.04
+38.74 33.64
+39.45
+45.02
+34.69 44.82 30.77 47.92
+45.39
+49.60
+40.49
+MMedAgent (2024)
+26.33
+26.23 21.12
+24.07
+27.04
+19.04 25.08 18.36 33.17
+33.02
+30.79
+25.03
+Pathology-Specific MLLMs and Agents
+Patho-R1-7B (2025)
+40.63
+49.25 46.35
+40.28
+51.16
+36.77 50.58 47.01 55.43
+63.67
+52.37
+48.67
+PathGen-LLaVA (2024)
+25.95
+43.65 37.33
+32.64
+44.48
+27.40 43.68 33.82 38.21
+47.70
+44.65
+40.03
+Quilt-LLaVA (2023)
+22.57
+26.57 23.04
+22.40
+31.84
+16.53 24.63 18.16 23.79
+32.35
+34.09
+24.71
+Patho-AgenticRAG (2025)
+30.57
+36.01 35.57
+30.24
+38.26
+26.35 38.76 30.26 40.84
+41.65
+42.55
+35.81
+Table 2: Modality-wise performance (%) on OmniPathBench. Bold and underlined values indicate the highest and second-
+highest point estimates per column. Cyto.: cytology; Hema.: hematology; SS: special stains; Pol.: polarized light
+the construction agents. The construction process proceeds
+through six stages:
+Stage 1: Define Task. Guided by the remaining per-task
+and per-modality coverage gaps, the Task Specification Agent
+combines the relevant task definition and modality focus to
+derive retrieval cues and an intended endpoint. The work-
+ing task–modality target guides candidate retrieval, while
+the final assignment is determined after screening. Stage 2:
+Retrieve and Screen. The Retrieval & Screening Agent re-
+trieves candidates and jointly examines each image–caption
+pair to identify the supported task endpoints and determine
+the primary modality. Records that cannot support a valid
+image-grounded question are discarded, while supported
+endpoints are routed to the corresponding task-specific gen-
+eration process. Stage 3: Generate QA Pair. For each con-
+firmed assignment, the QA Generation Agent first establishes
+an answer supported by the source evidence and then gener-
+ates a question that conforms to the corresponding task def-
+inition and requested endpoint, together with semantically
+matched distractors when required. Stage 4: Audit Qual-
+ity. The Independent Auditor Agent applies an evolving set
+of multimodal quality gates using independent assessments
+from Gemini-3-Flash and Claude-Opus-4.6, with disagree-
+ments adjudicated by a third model. Candidates are routed to
+Rejected Candidates, Revise & Re-audit, or Accepted Candi-
+dates. The QA Generation Agent revises flagged candidates
+according to the audit feedback, after which they re-enter
+Stage 4. Stage 5: Audit and Summarize. Reviewers and
+pathology experts audit separate 130-item stratified samples
+after every 500 and 2,000 accepted questions, respectively.
+The Error Analysis Agent analyzes the item-level causes of
+automatically rejected and revision cases, while errors and
+rationales identified by reviewers and experts are recorded
+directly. These findings are consolidated into a unified Error
+List. Stage 6: Reflect and Update. Using the Error List and
+provenance traces, the Reflection Agent identifies recurring
+failure patterns, traces them to construction prompts, quality
+gates, or implementation code, and estimates their affected
+scope. The implicated components are then revised, and af-
+fected candidates, including previously accepted items, are
+returned to the relevant construction stage and re-audited.
+Newly identified recurring failure modes are incorporated by
+adding or refining quality gates.
+The loop terminates when every task and modality is rep-
+resented by at least 200 accepted questions and the latest peri-
+odic stratified audit yields zero observed errors. The accepted
+pool then undergoes post-processing and a final stratified au-
+dit, with any detected error returned to the loop. Further
+construction and audit details are provided in Appendix B.
+Experiments
+Experimental Setup
+We evaluate 14 systems, comprising 11 MLLMs and
+three
+medical
+agents,
+in
+four
+groups:
+closed-source
+general-purpose MLLMs (Gemini-3.1-Pro, Claude-Opus-
+4.8, and GPT-5.5), open-source general-purpose MLLMs
+(Qwen3.5-9B, Qwen3.5-35B-A3B, and Qwen3.5-122B-
+A10B) (Qwen Team 2026), open-source medical MLLMs
+and agents (LingShu-32B (Xu et al. 2025), MedGemma-
+27B (Sellergren et al. 2025), MedAgent-Pro (Wang et al.
+2026b), and MMedAgent (Li et al. 2024)), and open-
+
+
+Systems
+Perception
+Diagnosis
+Clinical Decision Support Overall
+MR
+ETR
+MF
+TL
+MA
+DC
+ID
+DD
+HG
+BI
+AW
+RS
+IA
+TE
+RT
+N
+694
+1,167 1,173
+529
+362
+1,025
+665
+428
+299
+552
+254
+454
+281
+262
+241
+8,386
+Closed-Source General-Purpose MLLMs
+Gemini-3.1-Pro (2026)
+61.98 56.57 65.01 66.36 64.32 31.86 51.67 63.71 64.15 70.94 46.15 69.83 43.56 75.74 67.38
+58.20
+Claude-Opus-4.8 (2026)
+52.75 48.32 61.82 62.11 67.79 25.11 45.53 59.90 64.11 65.00 43.88 73.39 59.13 88.11 84.49
+55.35
+GPT-5.5 (2026)
+51.75 41.76 57.73 59.94 61.69 21.52 41.15 58.08 51.91 61.68 37.98 66.24 54.27 80.69 73.75
+50.58
+Open-Source General-Purpose MLLMs
+Qwen3.5-122B (2026)
+48.77 44.77 54.11 56.73 55.65 20.71 33.51 55.76 49.05 54.43 35.37 59.34 54.03 75.53 70.35
+47.66
+Qwen3.5-35B (2026)
+47.29 40.52 55.30 51.27 53.30 20.65 32.13 53.99 52.16 53.27 37.92 61.95 50.45 74.08 71.63
+46.58
+Qwen3.5-9B (2026)
+41.01 33.40 46.64 45.96 52.98 13.90 27.66 41.94 47.56 49.17 31.22 56.52 53.93 68.47 62.07
+40.45
+Open-Source Medical MLLMs and Agents
+LingShu-32B (2025)
+37.70 31.25 42.92 47.40 45.30 14.89 34.55 46.28 43.95 44.50 30.03 48.82 41.09 69.26 54.07
+38.48
+MedGemma-27B (2025)
+22.34 24.09 34.39 35.63 32.13
+9.80 25.32 38.54 39.19 31.88 20.24 42.08 51.41 63.11 55.14
+30.48
+MedAgent-Pro (2025)
+43.33 32.35 45.08 42.27 47.33 14.40 26.23 47.21 45.16 47.01 31.86 56.42 60.79 73.59 72.16
+40.49
+MMedAgent (2024)
+20.38 24.74 23.81 31.06 24.75 10.06 23.26 34.51 29.98 24.95 19.89 35.36 41.49 42.10 27.05
+25.03
+Open-Source Pathology-Specific MLLMs and Agents
+Patho-R1-7B (2025)
+61.17 44.99 55.48 53.75 42.57 27.37 41.71 50.55 53.66 51.24 43.54 54.26 59.34 71.28 47.62
+48.67
+PathGen-LLaVA (2024)
+39.66 36.09 49.05 47.33 36.60 20.90 34.18 39.41 46.60 44.41 27.78 48.61 47.62 68.34 43.02
+40.03
+Quilt-LLaVA (2023)
+19.67 20.05 24.71 26.53 27.87
+8.71 20.09 30.21 36.87 26.41 17.66 34.01 47.24 53.03 37.77
+24.71
+Patho-AgenticRAG (2025) 40.20 32.43 40.35 38.45 29.10 16.14 32.69 40.52 40.41 37.96 30.16 41.43 50.90 62.60 43.47
+35.81
+Table 3: Task-wise performance (%) on OmniPathBench. Bold and underlined values indicate the best and second-best scores
+per column. MR: modality recognition; ETR: entity/tissue recognition; MF: morphologic finding; TL: target localization; MA:
+morphometric analysis; DC: diagnostic classification; ID: integrated diagnosis; DD: differential diagnosis; HG: histological
+grading; BI: biomarker interpretation; AW: ancillary workup; RS: risk stratification; IA: intraoperative assessment; TE: thera-
+peutic eligibility; RT: reflex testing.
+source pathology-specific MLLMs and agents (Patho-R1-
+7B (Zhang et al. 2026b), PathGen-LLaVA (Sun et al.
+2025), Quilt-LLaVA (Seyfioglu et al. 2024), and Patho-
+AgenticRAG (Zhang et al. 2026a)). Closed-ended items re-
+ceive binary correctness scores, while open-ended responses
+are evaluated with WSI-Precision (Liang et al. 2025). Fol-
+lowing MEGA-Bench’s normalization of heterogeneous met-
+rics (Chen et al. 2025), all item-level scores are mapped to
+[0, 1]. The score for each reporting subset is then computed
+as the arithmetic mean over its questions. Format-specific re-
+sults and implementation details are provided in Appendix C.
+Main Benchmark Results
+Overall performance. As shown in Tables 2 and 3, Gemini-
+3.1-Pro achieves the highest score (58.20%), exceeding
+Claude-Opus-4.8 by 2.85 points and GPT-5.5 by 7.62 points.
+This aligns with recent medical benchmarks where Gem-
+ini models generally outperform GPT and Claude (Xu et al.
+2025; Ning et al. 2025). Proprietary models hold the top three
+positions, with Gemini leading the strongest open-source sys-
+tem by 9.53 points. Notably, the compact pathology-tuned
+Patho-R1 (48.67%) slightly surpasses the substantially larger
+general-purpose Qwen3.5-122B-A10B (47.66%), demon-
+strating that small domain-specific models can remain com-
+petitive with massive general systems.
+Modality-wise performance. As shown in Table 2,
+Gemini-3.1-Pro ranks first on eight of the eleven modali-
+ties, while Claude-Opus-4.8 leads on frozen sections and
+IHC, and GPT-5.5 leads on gross pathology. Among open-
+source systems, Patho-R1 ranks first on seven modalities,
+consistent with the broad modality coverage of its pathology
+training corpus (Zhang et al. 2026b). In contrast, PathGen-
+LLaVA achieves one of its strongest rankings on H&E, where
+it places second among the evaluated open-source medi-
+cal and pathology models; this pattern is consistent with its
+morphology-description-oriented training (Sun et al. 2025).
+These heterogeneous profiles show that H&E-centered eval-
+uation with limited coverage of other modalities cannot fully
+characterize performance across pathology modalities, mo-
+tivating systematic modality-resolved evaluation.
+Task-wise performance. Table 3 reveals a consistent gap
+between Perception and Diagnosis: all 14 systems score
+higher on Perception, including Gemini-3.1-Pro (62.09%
+vs. 50.99%), Patho-R1 (51.94% vs. 41.21%), and Qwen3.5-
+122B-A10B (50.88% vs. 37.57%). Across systems, Morpho-
+logic Finding averages 46.88% whereas Diagnostic Clas-
+sification averages only 18.29%, suggesting that extracting
+visible pathological findings remains more tractable than as-
+signing them to a specific disease entity. Clinical Decision
+Support achieves a higher cross-system mean of 57.06%,
+with Claude-Opus-4.8, GPT-5.5, and Gemini-3.1-Pro occu-
+pying the top three positions. As these tasks require ap-
+plying medical knowledge and conditional decision rules
+to pathological findings, these higher scores reflect com-
+bined visual interpretation and knowledge-based reasoning
+rather than visual capability alone. PathGen-LLaVA remains
+
+
+a.
+b.
+Figure 3: Question distribution in OmniPathBench across (a)
+pathology modalities and (b) pathology tasks.
+competitive on Perception, ranking second among the eval-
+uated open-source medical and pathology systems, aligning
+with its morphology-description-oriented supervision. More
+broadly, task-level leaders and model rankings vary across
+individual tasks, indicating no system maintains a uniform
+advantage and motivating task-resolved evaluation beyond a
+single aggregate score.
+Agent performance. Under our evaluation settings, the
+evaluated agents do not show a consistent overall-score
+advantage over standalone MLLMs. MedAgent-Pro scores
+40.49%, comparable to Qwen3.5-9B at 40.45%, while Patho-
+AgenticRAG and MMedAgent obtain 35.81% and 25.03%,
+respectively. The published configurations of MedAgent-Pro
+and MMedAgent do not include dedicated pathology analysis
+tools (Li et al. 2024; Wang et al. 2026b). Patho-AgenticRAG
+trails its Patho-R1 backbone by 12.86 points; however, be-
+cause its original retrieval knowledge base is not publicly
+available, our evaluation does not reproduce the complete
+RAG setting, and its result should be interpreted as a con-
+strained reproduction rather than an intrinsic limitation of
+Models / Readers
+Perception Diagnosis CDS Overall
+N
+50
+60
+40
+150
+Gemini-3.1-Pro (2026)
+64.67
+64.50
+60.00
+63.36
+Claude-Opus-4.8 (2026)
+59.20
+53.50
+74.38
+60.97
+GPT-5.5 (2026)
+60.87
+54.67
+74.75
+62.09
+Patho-R1-7B (2025)
+59.27
+50.17
+57.21
+55.08
+Junior Pathologists
+53.33
+64.50
+68.50
+61.84
+Table 4: Performance (%) of representative MLLMs and
+junior pathologists on the stratified 150-question subset.
+the agent architecture. These findings highlight the need for
+pathology-specific tools and fully reproducible retrieval re-
+sources in future medical agent systems.
+Comparison with pathologists. Table 4 compares two
+junior pathologists with four representative MLLMs on
+the stratified 150-question subset. The pathologists obtain
+a mean overall score of 61.84%, between Claude-Opus-
+4.8 (60.97%) and GPT-5.5 (62.09%). Across task families,
+Gemini-3.1-Pro leads Perception, the pathologists achieve
+the same Diagnosis point estimate as Gemini-3.1-Pro, and
+GPT-5.5 and Claude-Opus-4.8 lead Clinical Decision Sup-
+port. Full comparative results are provided in Appendix D.1.
+Validation Studies
+We assess the visual grounding of OmniPathBench and the
+effectiveness of PathVQALoop through complementary ex-
+periments. Image dependence. We evaluate three propri-
+etary MLLMs on closed-ended questions with and without
+images. Removing images reduces accuracy from 74.31%
+to 32.59% for Gemini-3.1-Pro, from 68.84% to 33.55% for
+Claude-Opus-4.8, and from 64.73% to 29.70% for GPT-
+5.5, demonstrating substantial reliance on visual evidence.
+PathVQALoop effectiveness. To evaluate its automated
+component, we compare it with single-pass generation on the
+same 90 task-stratified targets, with reviewer and pathology-
+expert feedback disabled in both conditions. A subsequent
+human audit yields valid-question rates of 72.2% and 37.8%,
+respectively. Detailed image-ablation results are provided in
+Appendix D.2. Additional analyses of human-review rejec-
+tion rates across PathVQALoop iterations and token con-
+sumption are reported together in Appendix D.3.
+Conclusion
+We introduced OmniPathBench, an ROI-level benchmark
+comprising 5,662 images and 8,386 image-grounded ques-
+tions across 11 pathology modalities and 15 tasks. Its dual-
+axis design supports modality- and task-resolved evaluation,
+moving beyond H&E-centered evaluation and a single pooled
+score. Across 11 MLLMs and three medical agents, model
+rankings vary substantially by modality and task; no sys-
+tem leads across all categories, and the highest overall score
+is 58.20%. To enable scalable construction with continu-
+ous quality control, we further developed PathVQALoop, a
+feedback-driven agentic framework. OmniPathBench is cur-
+rently limited by its reliance on educational and scientific
+image sources, uneven representation across modalities and
+
+
+tasks, and sparse modality–task intersections that limit reli-
+able joint analysis. Future work will incorporate real-world
+clinical data, expand underrepresented categories, and im-
+prove construction efficiency.
+Acknowledgments
+This
+study
+was
+supported
+by
+the
+National
+Natural
+Science Foundation of China (Grant 62576216), the
+Zhejiang Provincial Natural Science Foundation (Grant
+MS27F020011), the Guangdong Provincial Key Laboratory
+(Grant 2023B1212060076), the Yongjiang Technology In-
+novation Project (Grant 2022A-097-G), and the Intelligent
+Computing Center of Shenzhen University.
+References
+Chen, J.; Liang, T.; Siu, S.; Wang, Z.; Wang, K.; Wang, Y.;
+Ni, Y.; Jiang, Z.; Zhu, W.; Lyu, B.; et al. 2025. Mega-bench:
+Scaling multimodal evaluation to over 500 real-world tasks.
+In International Conference on Learning Representations,
+volume 2025, 28384–28494.
+He, X.; Zhang, Y.; Mou, L.; Xing, E.; and Xie, P. 2020.
+Pathvqa: 30000+ questions for medical visual question an-
+swering. arXiv preprint arXiv:2003.10286.
+Lems, C.; Moonemans, S.; Klubíčková, N.; Brattoli, B.; Lee,
+T.; Kim, S.; Vilaplana, V.; Pons, L.; Hochman, S.; Suárez-
+Franck, M. E.; et al. 2026. DALPHIN: Benchmarking Digital
+Pathology AI Copilots Against Pathologists on an Open Mul-
+ticentric Dataset. arXiv preprint arXiv:2605.03544.
+Li, B.; Yan, T.; Pan, Y.; Luo, J.; Ji, R.; Ding, J.; Xu, Z.; Liu,
+S.; Dong, H.; Lin, Z.; et al. 2024. Mmedagent: Learning to
+use medical tools with multi-modal agent. In Findings of the
+Association for Computational Linguistics: EMNLP 2024,
+8745–8760.
+Li, J.; Liang, Y.; Li, Q.; Lyu, X.; Qian, J.; Chen, H.; Wang,
+K.; Zeng, Z.; Bharath, A. A.; and Liu, Y. 2026a.
+Path-
+Mem: Toward Cognition-Aligned Memory Transformation
+for Pathology MLLMs. arXiv preprint arXiv:2603.09943.
+Li,
+J.;
+Liu,
+Z.;
+Liu,
+Z.;
+Zhan,
+Y.;
+Sun,
+Y.;
+Li,
+X.; Shao, M.; Kong, L.; Hou, T.; Lyu, X.; et al.
+2026b.
+PathLoop: Self-Evolving Multi-Agent Reasoning
+for Evidence-Grounded Whole-Slide Image Analysis. arXiv
+preprint arXiv:2611.19527.
+Liang, Y.; Lyu, X.; Chen, W.; Ding, M.; Zhang, J.; He, X.;
+Wu, S.; Xing, X.; Yang, S.; Wang, X.; et al. 2025. Wsi-llava:
+A multimodal large language model for whole slide image.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision, 22718–22727.
+Lozano, A.; Nirschl, J.; Burgess, J.; Gupte, S. R.; Zhang, Y.;
+Unell, A.; and Yeung-Levy, S. 2024. µ-Bench: A vision-
+language benchmark for microscopy understanding. arXiv
+preprint arXiv:2407.01791.
+Lu, M. Y.; Chen, B.; Williamson, D. F.; Chen, R. J.; Zhao,
+M.; Chow, A. K.; Ikemura, K.; Kim, A.; Pouli, D.; Patel, A.;
+et al. 2024. A multimodal generative AI copilot for human
+pathology. Nature, 634(8033): 466–473.
+Lyu, X.; Liang, Y.; Chen, W.; Ding, M.; Yang, J.; Huang,
+G.; Zhang, D.; He, X.; and Shen, L. 2025. Wsi-agents: A
+collaborative multi-agent system for multi-modal whole slide
+image analysis. arXiv preprint arXiv:2507.14680.
+Min, S.; Krishna, K.; Lyu, X.; Lewis, M.; Yih, W.-t.;
+Koh, P. W.; Iyyer, M.; Zettlemoyer, L.; and Hajishirzi, H.
+2023.
+Factscore: Fine-grained atomic evaluation of fac-
+tual precision in long form text generation. arXiv preprint
+arXiv:2305.14251.
+Nagtegaal, I. D.; Odze, R. D.; Klimstra, D.; Paradis, V.;
+Rugge, M.; Schirmacher, P.; Washington, K. M.; Carneiro,
+F.; Cree, I. A.; et al. 2019. The 2019 WHO classification of
+tumours of the digestive system. Histopathology, 76(2): 182.
+Niazi, M. K. K.; Parwani, A. V.; and Gurcan, M. N. 2019.
+Digital pathology and artificial intelligence. The lancet on-
+cology, 20(5): e253–e261.
+Ning, J.; Li, W.; Tang, C.; Lin, J.; Ma, C.; Zhang, C.;
+Liu, J.; Chen, Y.; Gao, S.; Pu, Y.; et al. 2025. Unimedvl:
+Unifying medical multimodal understanding and genera-
+tion through observation-knowledge-analysis. arXiv preprint
+arXiv:2510.15710.
+Ogino, S.; Nishihara, R.; VanderWeele, T. J.; Wang, M.;
+Nishi, A.; Lochhead, P.; Qian, Z. R.; Zhang, X.; Wu, K.;
+Nan, H.; et al. 2016. The role of molecular pathological
+epidemiology in the study of neoplastic and non-neoplastic
+diseases in the era of precision medicine. Epidemiology,
+27(4): 602–611.
+Ogut, E. 2025. Artificial intelligence in clinical medicine:
+challenges across diagnostic imaging, clinical decision sup-
+port, surgery, pathology, and drug discovery. Clinics and
+practice, 15(9): 169.
+Qwen Team. 2026. Qwen3.5: Towards Native Multimodal
+Agents.
+Sellergren, A.; Kazemzadeh, S.; Jaroensri, T.; Kiraly, A.;
+Traverse, M.; Kohlberger, T.; Xu, S.; Jamil, F.; Hughes, C.;
+Lau, C.; et al. 2025. Medgemma technical report. arXiv
+preprint arXiv:2507.05201.
+Seyfioglu, M. S.; Ikezogwo, W. O.; Ghezloo, F.; Krishna,
+R.; and Shapiro, L. 2024.
+Quilt-llava: Visual instruction
+tuning by extracting localized narratives from open-source
+histopathology videos.
+In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+13183–13192.
+Shafi, S.; and Parwani, A. V. 2023. Artificial intelligence in
+diagnostic pathology. Diagnostic pathology, 18(1): 109.
+Sun, Y.; Wu, H.; Zhu, C.; Zheng, S.; Chen, Q.; Zhang, K.;
+Zhang, Y.; Wan, D.; Lan, X.; Zheng, M.; et al. 2024. Path-
+mmu: A massive multimodal expert-level benchmark for un-
+derstanding and reasoning in pathology. In European Con-
+ference on Computer Vision, 56–73. Springer.
+Sun, Y.; Zhang, Y.; Si, Y.; Zhu, C.; Zhang, K.; Shui, Z.; Li,
+J.; Gong, X.; Lyu, X.; Lin, T.; et al. 2025. Pathgen-1.6 m:
+1.6 million pathology image-text pairs generation through
+multi-agent collaboration. In International Conference on
+Learning Representations, volume 2025, 94611–94653.
+
+
+Sun, Y.; Zhu, C.; Zheng, S.; Zhang, K.; Shui, Z.; Yu, X.;
+Zhao, Y.; Li, H.; Zhang, Y.; Zhao, R.; et al. 2023. Pathasst:
+Redefining pathology through generative foundation ai assis-
+tant for pathology. arXiv preprint arXiv:2305.15072, 2(3).
+Thakur, A. S.; Choudhary, K.; Ramayapally, V. S.;
+Vaidyanathan, S.; and Hupkes, D. 2025. Judging the judges:
+Evaluating alignment and vulnerabilities in llms-as-judges.
+In Proceedings of the Fourth Workshop on Generation, Eval-
+uation and Metrics (GEM2), 404–430.
+Wang, X.; Zhao, J.; Marostica, E.; Yuan, W.; Jin, J.; Zhang,
+J.; Li, R.; Tang, H.; Wang, K.; Li, Y.; et al. 2024. A pathol-
+ogy foundation model for cancer diagnosis and prognosis
+prediction. Nature, 634(8035): 970–978.
+Wang, Y.; Chen, W.; Rajab, A.; Liu, W.; Jin, Y.;
+Srisuwananukorn, A.; and Zhang, P. 2026a.
+PBSBench:
+A Multi-Level Vision-Language Framework and Bench-
+mark for Hematopathology Whole Slide Image Interpreta-
+tion. arXiv preprint arXiv:2604.17570.
+Wang, Z.; Wu, J.; Cai, L.; Low, C.; Yang, X.; Li, Q.; and Jin,
+Y. 2026b.
+Medagent-pro: Towards evidence-based multi-
+modal medical diagnosis via reasoning agentic workflow.
+In International Conference on Learning Representations,
+volume 2026, 114360–114389.
+Xu, W.; Chan, H. P.; Li, L.; Aljunied, M.; Yuan, R.;
+Wang, J.; Xiao, C.; Chen, G.; Liu, C.; Li, Z.; et al. 2025.
+Lingshu: A generalist foundation model for unified multi-
+modal medical understanding and reasoning. arXiv preprint
+arXiv:2506.07044.
+Zhang, W.; Guo, J.; Zhang, H.; Zhang, P.; Chen, J.; Zhang, S.;
+Zhang, Z.; Yi, Y.; and Bu, H. 2026a. Patho-AgenticRAG: To-
+wards Multimodal Agentic Retrieval-Augmented Generation
+for Pathology VLMs via Reinforcement Learning. In Pro-
+ceedings of the AAAI Conference on Artificial Intelligence,
+volume 40, 29921–29929.
+Zhang, W.; Zhang, P.; Guo, J.; Cheng, T.; Chen, J.; Zhang,
+S.; Zhang, Z.; Yi, Y.; and Bu, H. 2026b. Patho-r1: A mul-
+timodal reinforcement learning-based pathology expert rea-
+soner. In Proceedings of the AAAI Conference on Artificial
+Intelligence, volume 40, 28418–28426.
+
+
+A
+OmniPathBench Details
+A.1
+Pathology Modality Definitions
+We use pathology modality as an operational term for a clin-
+ically distinct, visually interpreted examination. Examina-
+tions are retained separately when their predominant visual
+evidence or interpretation conventions differ. The four evi-
+dence groups are reporting strata based on predominant vi-
+sual evidence rather than mutually exclusive biological or
+technical classes.
+Table S1 specifies the representative visual evidence and
+modality-specific focus used during retrieval and construc-
+tion, together with an illustrative example image. Ambiguous
+assignment cases are addressed below.
+Assignment boundaries.
+An H&E-stained frozen section
+is assigned to H&E when routine histomorphology provides
+the principal visual evidence for the requested endpoint. It is
+assigned to Frozen Section only when rapid frozen prepara-
+tion, characteristic artifacts, or intraoperative interpretation
+is integral to that endpoint. Bone marrow aspirate smears
+are assigned to hematology cytomorphology, whereas H&E-
+stained bone marrow core-biopsy sections are assigned to
+H&E. Nonhematologic smears, liquid-based preparations,
+and fine-needle aspirates are assigned to general cytomor-
+phology. Paraffin-embedded cytology cell-block sections are
+assigned according to the displayed assay: H&E, IHC, or
+ISH. When the requested endpoint concerns an ancillary as-
+say, assignment follows that assay only when its displayed
+readout provides the principal visual evidence. Chromogenic
+antibody labeling is assigned to IHC and fluorescent anti-
+body labeling to IF. A bright-field special stain is assigned
+to Special Stains when the stain reaction is requested and to
+Polarized-light Microscopy when birefringence is requested.
+ISH includes chromogenic and fluorescence-based imple-
+mentations, including FISH; non-image molecular assays are
+outside this taxonomy.
+Each question receives one primary modality for report-
+ing. For a composite image containing multiple panels or
+modalities, the primary modality is the examination that
+most directly supports the requested endpoint. When mul-
+tiple examinations are jointly required, the label follows the
+modality associated with the decisive finding in the reference
+rationale; unresolved cases undergo pathology review.
+A.2
+Pathology Task Definitions
+Table S2 specifies the operational definition and inclusion
+criterion for each task through its requested endpoint. Ex-
+clusion criteria and adjudication rules for adjacent tasks are
+provided below.
+Inclusion, exclusion, and adjacent-task boundaries.
+A
+question is included in a task when its requested endpoint
+matches the corresponding definition in Table S2; it is ex-
+cluded when the requested endpoint belongs to an adja-
+cent task, even if the same visual evidence could support
+both. Entity/Tissue Recognition names an object, Morpho-
+logic Finding reports a raw qualitative visual readout, and
+Diagnostic Classification names a disease. Morphometric
+Analysis reports a raw quantitative visual readout, whereas
+Biomarker Interpretation applies an assay-specific interpre-
+tation rule, score, or cutoff. Ancillary Workup selects tests
+under unresolved uncertainty, whereas Reflex Testing fol-
+lows a predefined trigger. Differential Diagnosis retains or
+excludescompeting hypotheses,DiagnosticClassificationre-
+quests the most supported entity, and Integrated Diagnosis
+explicitly synthesizes complementary evidence. Histological
+Grading reports a morphology-based grade, Risk Stratifica-
+tion reports a risk group, Biomarker Interpretation reports
+marker status, and Therapeutic Eligibility applies that status
+to a treatment criterion. Intraoperative Assessment is defined
+by its immediate intraoperative endpoint rather than by the
+image preparation alone.
+Questions requesting multiple independent terminal out-
+puts are split into atomic questions or excluded. A composite
+formulation is retained only when the requested output con-
+stitutes a single Integrated Diagnosis under the definition
+above.
+A.3
+Illustrative Items
+Because the source materials of OmniPathBench are subject
+to their own licences, we do not reproduce benchmark images
+in this appendix. Tables S4–S6 instead present one illustrative
+item for each task. Each item pairs an openly licensed image
+with a question in the benchmark item format, adapted from a
+benchmark item of the same task where a comparable image
+was available and newly written otherwise. These image–
+question pairs, and the example images in Table S1, are not
+part of OmniPathBench and were not used in any evaluation.
+Image sources and licences are listed in Table S3.
+A.4
+Source Bank and Preprocessing
+We first collected 272 professional pathology textbooks and
+reference volumes, supplemented with material from author-
+itative pathology websites and scientific articles. For PDF
+sources, MinerU was used to recover page layouts and ex-
+tract figures, captions, and surrounding text while preserving
+their document-level associations. Rule-based prescreening
+then excluded books containing only black-and-white illus-
+trations, except for intrinsically grayscale modalities such
+as EM, and removed pages whose figures were too small,
+blurred, severely compressed, incomplete, or otherwise un-
+suitable for reliable visual interpretation. Extracted figures
+were retained only when they could be unambiguously linked
+to a local caption and source locator. After preprocessing,
+the source bank comprised approximately 150,000 traceable
+image–caption pairs.
+
+
+Evidence group
+Modality
+Representative visual evidence and modality-specific focus
+Example image
+Gross Morphology
+Gross examination
+Evidence: Specimen and cut-surface morphology.
+Focus: Lesion size, number, and location; external and cut-surface
+appearance; hemorrhage or necrosis; capsule, orientation, margins,
+and sampled lymph nodes.
+Microscopic
+Morphology
+H&E
+Evidence: Permanent-section architecture and cellular morphology.
+Focus: Architecture, growth pattern, atypia, mitoses, invasion,
+necrosis, stromal response, lymphovascular invasion, perineural
+invasion, and margin involvement.
+General cytomorphology Evidence: Cellular and background morphology in nonhematologic
+cytology.
+Focus: Cell arrangement; nuclear and cytoplasmic features;
+background necrosis, inflammation, mucin, or colloid; cellularity
+and adequacy.
+Hematology
+cytomorphology
+Evidence: Lineage and maturation in blood and marrow
+preparations.
+Focus: Blast proportion and morphology; lineage, maturation,
+dysplasia, differential counts, myeloid-to-erythroid ratio, and
+abnormal populations.
+Frozen section
+Evidence: Rapid intraoperative cryostat morphology.
+Focus: Morphologic preservation and freezing artifacts; lesion,
+margin, and nodal findings; tissue representativeness.
+Electron microscopy
+Evidence: Diagnostic ultrastructure.
+Focus: Electron-dense deposits, podocyte foot processes, basement
+membranes, organized fibrillary or microtubular deposits,
+organelles, and cilia.
+Phenotype &
+Composition
+Immunohistochemistry
+Evidence: Chromogenic antibody expression and localization.
+Focus: Localization, intensity, proportion, completeness,
+distribution, heterogeneity, internal controls, and background.
+Special stains
+Evidence: Histochemical visualization of organisms, materials, or
+tissue constituents.
+Focus: Presence, intensity, morphology, and distribution of
+organisms, mucin, iron, amyloid, collagen, reticulin, and other
+stain-specific targets.
+Immunofluorescence
+Evidence: Fluorescent target or deposit patterns.
+Focus: Component, tissue compartment, granular versus linear
+pattern, intensity, distribution, and extent of involvement.
+Polarized-light
+microscopy
+Evidence: Birefringent materials or crystals.
+Focus: Presence and intensity of birefringence, apple-green
+birefringence of Congo-red-stained amyloid, crystal morphology,
+birefringence sign when assessable, and tissue distribution.
+Molecular Features In situ hybridization
+Evidence: Spatial nucleic-acid signals in chromogenic and
+fluorescence-based ISH, including FISH.
+Focus: Signal count, copy number, target-to-control ratio, split or
+fusion pattern, positive-cell proportion and distribution, and spatial
+viral signals.
+Table S1: Representative visual evidence, modality-specific focus, and example images for the 11 pathology modalities.
+
+
+Family
+Task
+Requested endpoint
+Perception
+Modality Recognition
+Identify the examination, preparation, stain, assay, or acquisition technique
+without interpreting its biological content.
+Entity/Tissue Recognition
+Name the depicted organ, tissue, cell, organism, material, or subcellular
+structure without assigning a disease entity.
+Morphologic Finding
+Describe a qualitative visible feature or pathological change.
+Morphometric Analysis
+Return an image-derived count, size, proportion, density, distance, extent, or
+raw signal count.
+Target Localization
+State the anatomical, tissue, cellular, subcellular, or relative spatial location of
+a target.
+Diagnosis
+Ancillary Workup
+Select an additional stain, marker panel, molecular test, or examination needed
+to resolve diagnostic uncertainty.
+Differential Diagnosis
+Identify, prioritize, or exclude competing diagnoses or key mimics without
+requiring one final entity.
+Biomarker Interpretation
+Interpret a displayed assay readout, including marker identity or status,
+intensity, distribution, localization, score, index, or molecular state.
+Diagnostic Classification
+Assign the most supported disease entity or subtype, excluding a separate
+grade, risk group, or treatment criterion.
+Histological Grading
+Assign a morphology-based grade, grade group, differentiation category,
+dysplasia level, or formal histopathological score.
+Integrated Diagnosis
+Synthesize complementary, non-redundant evidence into a final diagnosis.
+Clinical Decision
+Support
+Reflex Testing
+Determine the targeted next test triggered by a qualifying result under a
+predefined cascade, including that no further test is required.
+Risk Stratification
+Map pathology evidence to a specified prognostic, recurrence, biological, or
+disease-risk group.
+Intraoperative Assessment
+Provide an immediate intraoperative judgment on lesion status, margin status,
+or specimen adequacy.
+Therapeutic Eligibility
+Determine whether established pathology findings satisfy a stated criterion for
+a specified therapy or therapy class.
+Table S2: Operational definitions of the 15 pathology tasks.
+Modality example images (Table S1)
+Task example images (Tables S4–S6)
+Modality
+Credit
+Licence
+Task
+Credit
+Licence
+General cytomorphology
+E. Uthman∗
+CC BY 2.0
+Modality Recognition
+M.-C. Gubler∗
+CC BY 2.0
+Frozen section
+Safdar et al. (2024)†
+CC BY 4.0
+Morphologic Finding
+Shahzad et al. (2025)†
+CC BY 4.0
+Electron microscopy
+M.-C. Gubler∗
+CC BY 2.0
+Morphometric Analysis
+Halilovic et al. (2019)∗
+CC BY 4.0
+Immunohistochemistry
+Shen et al. (2018)∗
+CC BY 3.0
+Target Localization
+Emmanuelm∗
+CC BY 3.0
+Immunofluorescence
+Emmanuelm∗
+CC BY 3.0
+Differential Diagnosis
+E. Uthman∗
+CC BY 2.0
+Polarized-light microscopy E. Uthman∗
+CC BY 2.0
+Biomarker Interpretation
+Öhlschlegel et al. (2013)† CC BY 2.0
+In situ hybridization
+Halilovic et al. (2019)∗CC BY 4.0
+Integrated Diagnosis
+E. Uthman∗‡
+CC BY 2.0
+Intraoperative Assessment Tanaka et al. (2020)†
+CC BY 4.0
+Therapeutic Eligibility
+Shen et al. (2018)∗
+CC BY 3.0
+Table S3: Sources and licences of the example images that require attribution; the remaining example images are in the public
+domain or released under CC0. ∗Obtained via Wikimedia Commons. †Cropped from the original image. ‡Two files, Gastric
+Amyloidosis (Congo Red Stain) and Gastric Amyloidosis (Congo Red Stain, Crossed Polarizers), resized to the same height
+and placed side by side. Journal sources: Orphanet J Rare Dis 5:30 (Germain 2010; images by M.-C. Gubler); Oncotarget
+9(2):2468–2474 (Shen et al. 2018); Sci Rep 9:11679 (Halilovic et al. 2019; images adapted by M. Häggström); Pathol On-
+col Res, doi:10.1007/s12253-020-00822-2 (Tanaka et al. 2020); Cureus, doi:10.7759/cureus.72412 (Safdar et al. 2024) and
+doi:10.7759/cureus.92802 (Shahzad et al. 2025); BMC Clin Pathol, doi:10.1186/1472-6890-13-13 (Öhlschlegel et al. 2013).
+
+
+Family
+Task
+Image
+Question
+Answer
+Perception
+Modality
+Recognition
+Which imaging technique was used to produce this kidney
+image?
+A. Light microscopy with silver stain
+B. Transmission electron microscopy
+C. Scanning electron microscopy
+D. Immunofluorescence microscopy
+B. Transmission
+electron microscopy
+Entity/Tissue
+Recognition
+Which cell type is shown in this blood-smear field?
+A. Basophil
+B. Neutrophil
+C. Eosinophil
+D. Mast cell
+A. Basophil
+Morphologic
+Finding
+Which immunofluorescence pattern best describes the
+glomerular IgG deposits shown?
+A. Smooth linear
+B. Smudgy
+C. Coarse granular
+D. No specific glomerular staining
+C. Coarse granular
+Morphometric
+Analysis
+Red signals denote HER2 and green signals denote
+CEP17. Which signal count is present in this tumor cell?
+A. 3 HER2 signals and 2 CEP17 signals
+B. 2 HER2 signals and 3 CEP17 signals
+C. 1 HER2 signal and 2 CEP17 signals
+D. 2 HER2 signals and 2 CEP17 signals
+B. 2 HER2 signals and
+3 CEP17 signals
+Target
+Localization
+In this direct immunofluorescence image of skin, the
+bright granular signal is localized to which anatomic
+structures?
+A. Dermoepidermal junction
+B. Superficial small vessels
+C. Intercellular spaces of the epidermis
+D. Eccrine coils
+A. Dermoepidermal
+junction
+Table S4: Illustrative closed-ended items (not part of the benchmark) for the 15 pathology tasks: Perception.
+
+
+Family
+Task
+Image
+Question
+Answer
+Diagnosis
+Ancillary
+Workup
+This liver biopsy contains cytoplasmic inclusions. Which
+additional ancillary study would best characterize them?
+A. Perls iron stain
+B. Reticulin stain
+C. Rhodanine copper stain
+D. p62 immunohistochemistry
+D. p62
+immunohistochemistry
+Differential
+Diagnosis
+In this early-gestation tissue, which malignant entity is the
+closest mimic of the atypical trophoblastic proliferation
+shown and therefore must be excluded?
+Choriocarcinoma
+Biomarker
+Interpretation
+Based on the signal pattern in this image, what is the
+HER2 amplification status?
+HER2 non-amplified
+Diagnostic
+Classification
+A gross pathology image shows a bisected kidney
+specimen. Which diagnosis best fits the lesion shown?
+Renal cell carcinoma
+Histological
+Grading
+On this breast light microscopy image, which histologic
+differentiation grade category is illustrated?
+A. Grade 2 (moderately differentiated)
+B. Grade 3 (poorly differentiated)
+C. Grade 1 (well-differentiated)
+D. Cannot be graded because this field contains only
+stroma
+C. Grade 1
+(well-differentiated)
+Integrated
+Diagnosis
+What is the integrated diagnosis combining morphology
+and ancillary evidence?
+Amyloidosis
+Table S5: Illustrative open- and closed-ended items (not part of the benchmark) for the 15 pathology tasks: Diagnosis.
+
+
+Family
+Task
+Image
+Question
+Answer
+Clinical
+Decision
+Support
+Reflex Testing
+An endometrioid adenocarcinoma of the endometrium is
+evaluated by MLH1 immunohistochemistry. Based on the
+staining pattern shown, which reflex testing is indicated?
+A. Report intact mismatch repair protein expression and
+recommend no further testing
+B. Refer directly for germline mismatch repair gene
+sequencing
+C. Repeat the immunohistochemical stain because internal
+positive controls are absent
+D. Perform MLH1 promoter methylation testing
+D. MLH1 promoter
+methylation testing
+Risk
+Stratification
+In this H&E section from an invasive breast carcinoma,
+which risk-related interpretation is supported by the
+finding shown?
+A. Tumor confined to ducts, with no added risk of nodal
+metastasis
+B. Extensive tumor necrosis, associated with a higher
+histologic grade
+C. Perineural invasion, associated with a higher risk of
+locoregional recurrence
+D. Lymphovascular invasion, associated with a higher risk
+of nodal metastasis
+D. Lymphovascular
+invasion, associated
+with a higher risk of
+nodal metastasis
+Intraoperative
+Assessment
+In this low-power frozen section of a sentinel lymph node
+from a patient with endometrial carcinoma, what should
+be reported intraoperatively?
+A. Negative for metastatic carcinoma
+B. Reactive lymphoid hyperplasia only
+C. Deferred to permanent sections because the tissue is
+uninterpretable
+D. Positive for metastatic carcinoma
+D. Positive for
+metastatic carcinoma
+Therapeutic
+Eligibility
+An invasive breast carcinoma is evaluated by HER2
+immunohistochemistry. Based on the membranous
+staining pattern shown, which treatment-related
+interpretation is appropriate?
+A. HER2-positive (IHC 3+), meeting the biomarker
+criterion for HER2-directed therapy without reflex ISH
+B. HER2-equivocal (IHC 2+), requiring reflex ISH before
+biomarker classification
+C. HER2-negative (IHC 0 or 1+), not meeting the
+HER2-positive biomarker criterion
+D. Uninterpretable because internal controls are absent
+A. HER2-positive
+(IHC 3+), meeting the
+biomarker criterion for
+HER2-directed therapy
+without reflex ISH
+Table S6: Illustrative closed-ended items (not part of the benchmark) for the 15 pathology tasks: Clinical Decision Support.
+
+
+B
+PathVQALoop Details
+B.1
+Workflow and Agent Roles
+PathVQALoop comprises six role-specific stages connected
+through shared task specifications, candidate records, audit
+findings, and provenance information. Its central mechanism
+is to convert audit findings into updates of subsequent con-
+struction and to re-examine candidates within the inferred
+affected scope, rather than using quality assessment only for
+item-level filtering.
+GPT-5.4 serves as the backbone LLM for the construction
+agents. Gemini-3-Flash and Claude-Opus-4.6 independently
+perform candidate-level quality assessment, and GPT-5.4 ad-
+judicates all disagreements. Agent roles are distinguished by
+their instructions, accessible evidence, and structured out-
+puts. Each candidate retains its source locator, proposed la-
+bels, generated content, audit decisions, and revision history,
+providing the trace used during the reflection stage.
+B.2
+Coverage-Guided Retrieval and Generation
+Coverage is controlled marginally: each of the 15 tasks and
+11 modalities has a target of at least 200 accepted questions,
+without imposing a minimum on every task–modality in-
+tersection. Task definitions specify the requested endpoint,
+whereas modality focus profiles specify the relevant evidence
+objects and native visual readouts. The Task Specification
+Agent converts these two sources into task- and modality-
+aware retrieval cues over captions and contextual text. The
+resulting task–modality target guides candidate discovery but
+does not determine the final labels.
+The Retrieval & Screening Agent jointly examines each
+retrieved image, caption, and retained context to determine
+whether the record can support a valid image-grounded ques-
+tion under one of the task definitions. It records the supported
+endpoint and primary modality or excludes the record with a
+stated reason. When an input contains more than one pathol-
+ogy examination, the primary modality is the examination
+whose visual evidence most directly supports the requested
+endpoint. Thus, retrieval targets serve as search hypotheses,
+while task and modality labels are assigned from the screened
+evidence.
+Closed-ended questions require four semantically matched
+answer choices with a unique keyed answer.
+B.3
+Evolving Quality Gates and Cross-Model
+Adjudication
+The quality-control catalog was not fixed at initialization.
+Failure patterns identified through automated and human au-
+dits led to new checks or refinements of existing ones, and the
+final catalog comprised 21 logical checks distributed across
+model calls and deterministic procedures. The audit prompt
+is populated with the versioned gates applicable to the current
+candidate and construction round. Table S7 shows represen-
+tative differences between the initial and final audit prompts;
+all three initial criteria are retained in more specific forms,
+marked by † in the final column. The individual checks are
+applied only when relevant to the item format and source
+configuration.
+Gemini-3-Flash and Claude-Opus-4.6 apply the audit
+prompt independently; GPT-5.4 receives both structured re-
+ports and adjudicates disagreements before routing. For revi-
+sion cases, the QA Generation Agent receives the prior item,
+the adjudicated failed checks, and the revision instructions,
+after which the item is reassessed against the complete active
+check set.
+For model-assessed checks, Gemini-3-Flash and Claude-
+Opus-4.6 independently return judgments, rationales, and a
+proposed route for each candidate; every disagreement is ad-
+judicated by GPT-5.4. Image-eligibility checks reject answer-
+revealing overlays and untranslated Chinese text while al-
+lowing non-semantic panel markers and modality-native
+grayscale images. Image-necessity auditing assesses whether
+the question remains answerable when visual evidence is
+withheld, while leakage auditing examines whether the stem
+or answer choices disclose the reference answer. Candidates
+with unsupported evidence or an incorrect answer are re-
+jected. Repairable cases receive explicit revision instructions
+and are modified by the QA Generation Agent, after which
+they are reassessed against the complete current set of appli-
+cable checks. When an audit exposes a previously unmodeled
+failure pattern, the relevant check is added or refined and can-
+didates within the inferred affected scope are retrospectively
+re-audited.
+B.4
+Feedback, Checkpoint Audits, and
+Finalization
+The Error Analysis Agent records the item-level causes of
+automatically rejected and revision cases. These records and
+human-review findings are consolidated into a unified Error
+List, from which recurring failure patterns and their matched
+cases are summarized. Candidate provenance is used to re-
+trieve the component version associated with each recorded
+error. The reflection stage examines one component at a time,
+comparing the Error List with the relevant prompt fragment,
+quality gate, or implementation-code segment. A compo-
+nent with no supported association returns an empty match.
+A supported match is passed to a separate update call, and the
+proposed change is assessed in an independent validation call
+using the matched errors before adoption. After validation, a
+scope-estimation call uses provenance records to identify the
+affected candidates and the appropriate re-entry stage. The
+procedure continues across components until the supported
+source is localized. Candidates within the estimated affected
+scope, including previously accepted items, are then returned
+to the relevant construction stage and pass through Stage 4
+again.
+Reviewers audit a stratified sample at each 500-question
+Accepted Candidates milestone, while a pathology expert
+independently audits another sample at each 2,000-question
+milestone. Each checkpoint contains 130 items: five from
+each of the 15 tasks and another five from each of the 11
+modalities, with no overlap between the task- and modality-
+stratified subsets within that checkpoint. Across construction,
+28 reviewer checkpoints and seven pathology-expert check-
+points were completed, corresponding to 3,640 reviewer and
+910 expert audit instances. Checkpoint outcomes reflect the
+pool at the time of review; later gate updates and retrospec-
+
+
+Initial audit prompt
+Final audit prompt
+• Image–question premise correspondence
+• Keyed-answer correctness
+• Caption grounding
+• Structural validity and schema integrity
+• Pathology-image eligibility, resolution, and legibility
+• No embedded diagnosis names, answer keys, caption fragments, or
+untranslated Chinese text
+• Exact source–image and target-panel/crop correspondence†
+• Complete caption and contextual grounding†
+• Direct pixel support
+• Pathology correctness and answer uniqueness†
+• Image dependence: the answer cannot be determined reliably
+without the image
+• No answer leakage in the stem or options
+• Task, modality, and endpoint alignment
+• Question-format and distractor quality
+• Additional task- or round-specific checks
+• . . .
+Table S7: Representative evolution of PathVQALoop quality gates. † marks final criteria that refine an initial audit criterion.
+tive re-audits could revise or remove previously accepted
+candidates.
+Approximately 12,000 candidates remained in the pre-
+finalization pool after iterative screening, auditing, and revi-
+sion. Post-processing, duplicate control, and task–modality
+balancing yielded the final set of 8,386 questions. The loop
+proceeded until every marginal task and modality contained
+at least 200 accepted questions and the latest periodic strati-
+fied audit contained no observed error.
+C
+Evaluation Details
+C.1
+Systems and Inference
+The evaluation comprises 11 MLLMs and three medical
+agents spanning closed-source general-purpose, open-source
+general-purpose, medical, and pathology-specific systems.
+Closed-source systems are accessed through APIs, and lo-
+cally executed model components run on NVIDIA A100
+GPUs. Patho-AgenticRAG is a constrained reproduction be-
+cause its original retrieval knowledge base is unavailable.
+Each system is evaluated using its default inference settings.
+Images whose width or height exceeds 2,048 pixels are re-
+sized proportionally so that the longer side is 2,048 pixels;
+smaller images are left unchanged.
+Model-answer prompts.
+Standalone MLLMs use the
+format-specific templates below, with the pathology image
+attached to the corresponding user message. The prompts
+contain no source caption, reference answer, scoring rule,
+modality label, or task label.
+Closed-ended items.
+SYSTEM:
+You are an expert pathologist. Answer the
+multiple-choice question about the shown
+pathology image. Think briefly, then end
+your reply with ’Answer: X’ where X is one
+of A, B, C, D.
+USER:
+Question: {question}
+A. {option_A}
+B. {option_B}
+C. {option_C}
+D. {option_D}
+End with ’Answer: X’.
+Open-ended items.
+SYSTEM:
+You are an expert pathologist. Look at the
+pathology image and answer the open-ended
+question concisely. Give only the specific
+finding, diagnosis, structure, stain,
+marker result, or short description asked
+for. Do not add caveats.
+USER:
+{question}
+Table S8 lists the public model-weight or code repositories
+used for the evaluated non-proprietary systems.
+C.2
+Scoring Protocol
+Closed-ended items receive binary correctness scores after
+final-answer extraction. Open-ended responses are evalu-
+ated with WSI-Precision, a claim-based metric introduced
+for pathology evaluation in WSI-LLaVA (Liang et al. 2025),
+using GPT-5.4 as the judge. Each reference answer is de-
+composed into atomic claims scored as 1, 0.7, 0.3, or 0
+for fully correct, mostly correct, substantively flawed, or in-
+correct content, respectively; the item score is their mean.
+This decomposition follows prior fine-grained evaluation
+methods (Min et al. 2023). Given known judge sensitivi-
+ties (Thakur et al. 2025), the judge model, prompt, and rubric
+are fixed across systems.
+For example, a closed-ended response matching its keyed
+answer receives 1.0. An open-ended response with three
+claims scored 1.0, 0.7, and 0.3 receives an item score of
+0.67.
+Following the common-scale aggregation used in MEGA-
+Bench (Chen et al. 2025), both item metrics lie in [0, 1]. For
+
+
+System
+Official public resource
+Qwen3.5-9B
+https://huggingface.co/Qwen/Qwen3.5-9B
+Qwen3.5-35B-A3B
+https://huggingface.co/Qwen/Qwen3.5-35B-A3B
+Qwen3.5-122B-A10B
+https://huggingface.co/Qwen/Qwen3.5-122B-A10B
+LingShu-32B
+https://huggingface.co/lingshu-medical-mllm/Lingshu-32B
+MedGemma-27B
+https://huggingface.co/google/medgemma-27b-it
+MedAgent-Pro
+https://github.com/jinlab-imvr/MedAgent-Pro
+MMedAgent
+https://github.com/Wangyixinxin/MMedAgent
+Patho-R1-7B
+https://huggingface.co/WenchuanZhang/Patho-R1-7B
+PathGen-LLaVA
+https://huggingface.co/jamessyx/PathGen-LLaVA
+Quilt-LLaVA
+https://huggingface.co/wisdomik/Quilt-Llava-v1.5-7b
+Patho-AgenticRAG
+https://github.com/Wenchuan-Zhang/Patho-AgenticRAG
+Table S8: Public resources for the evaluated non-proprietary systems.
+a subset with Nc closed- and No open-ended questions,
+Combined(S) = 100 × Nc Accc + No WSI-Po
+Nc + No
+,
+(S1)
+where Accc and WSI-Po are the format-specific means. This
+item-weighted score is applied to the full benchmark and each
+modality or task subset; it is not a macro-average over formats
+or strata. Format-specific results appear in Tables S9–S12.
+Aggregation uses unrounded scores, and responses remain-
+ing invalid after three attempts receive zero.
+C.3
+Complete Quantitative Results
+Tables S9–S12 report format-specific modality- and task-
+wise results. Bold and underlined entries denote the highest
+and second-highest point estimates within each column, re-
+spectively.
+D
+Additional Results and Analyses
+D.1
+Pathologist Comparison
+Two junior pathologists independently answered the same
+task-stratified 150-question subset, comprising 50 Percep-
+tion, 60 Diagnosis, and 40 Clinical Decision Support ques-
+tions. They receive the same benchmark images and ques-
+tions as the evaluated systems, without source captions or
+construction evidence. Their mean performance is reported
+as a descriptive human reference. Across the subset, the two
+pathologists achieve a mean combined score of 61.84%, a
+closed-ended accuracy of 62.50% (50/80), and an open-
+ended claim-level score of 61.10%. Tables S13 and S14
+report format-specific comparisons aggregated by modality
+group and task family, respectively.
+D.2
+Image-Dependence Ablation
+The three proprietary MLLMs are evaluated on the closed-
+ended subset with and without images. The question text,
+answer choices, prompts, default inference settings, response
+parsing, and retry policy are identical across conditions; only
+the image input is omitted. Table S15 reports the correspond-
+ing results by task family and overall.
+Removing images decreases overall accuracy by 41.72,
+35.29, and 35.03 percentage points for Gemini-3.1-Pro,
+Claude-Opus-4.8, and GPT-5.5, respectively. This result sup-
+ports substantial aggregate image dependence for the three
+tested systems on the closed-ended subset.
+D.3
+PathVQALoop Validation
+Controlled construction comparison.
+In an initial auto-
+mated comparison, PathVQALoop and a single-pass base-
+line used the same 90 task-stratified targets (six per task) and
+fixed image–text pairs. Each method generated one candidate
+per target without human feedback. Two junior pathologists
+independently assessed the candidates, with disagreements
+adjudicated by a senior pathologist. The audit identified 65
+valid PathVQALoop candidates (72.2%) and 34 valid single-
+pass candidates (37.8%; Table S16).
+Feedback-round analysis.
+Table S17 compares human-
+review rejection rates across seven chronological construc-
+tion stages. Each stage aggregates four consecutive reviewer
+checkpoints and is aligned with one pathology-expert check-
+point.
+Construction cost.
+We estimate model-token consump-
+tion for a five-candidate Diagnostic Classification run. Per-
+question averages are summarized in Table S18.
+Auditing consumes an average of 4,680.0 tokens per ques-
+tion, bringing the full workflow to 6,146.6 tokens per ques-
+tion, or 4.19 times the cost of generation alone.
+
+
+Systems
+Gross
+Morph.
+Microscopic Morphology
+Phenotype & Composition
+Molecular
+Features
+Overall
+Gross
+H&E Cyto. Hema. Frozen
+EM
+IHC
+SS
+IF
+Pol.
+ISH
+N
+166
+1,231
+209
+170
+157
+235
+1,003
+421
+219
+133
+315
+4,259
+Closed-Source General-Purpose MLLMs
+Gemini-3.1-Pro (2026)
+67.47
+68.64 77.51
+69.41
+72.61
+70.64 77.37 78.15 75.80
+84.21
+84.13
+74.31
+Claude-Opus-4.8 (2026)
+59.04
+64.74 67.94
+66.47
+72.61
+60.85 75.07 67.46 64.84
+73.68
+78.73
+68.84
+GPT-5.5 (2026)
+66.87
+60.28 57.89
+54.71
+71.34
+58.30 71.88 64.37 66.67
+67.67
+67.62
+64.73
+Open-Source General-Purpose MLLMs
+Qwen3.5-122B-A10B (2026)
+54.82
+55.24 54.07
+55.88
+62.42
+48.94 61.52 58.43 57.99
+63.16
+57.46
+57.45
+Qwen3.5-35B-A3B (2026)
+56.63
+56.05 54.07
+55.29
+61.15
+47.23 60.92 53.44 56.62
+56.39
+57.14
+56.66
+Qwen3.5-9B (2026)
+51.20
+47.60 51.67
+48.24
+53.50
+45.96 58.82 49.64 53.42
+46.62
+52.70
+51.58
+Open-Source Medical MLLMs and Agents
+LingShu-32B (2025)
+55.42
+45.09 51.20
+42.35
+47.13
+46.38 55.63 48.93 49.32
+49.62
+54.29
+49.73
+MedGemma-27B (2025)
+39.16
+39.56 34.45
+38.82
+42.68
+33.62 39.58 36.34 44.75
+30.08
+47.30
+39.28
+MedAgent-Pro (2025)
+48.80
+44.27 41.15
+45.88
+51.59
+41.28 54.64 45.84 44.75
+39.10
+53.33
+47.59
+MMedAgent (2024)
+30.12
+30.06 27.75
+31.18
+30.57
+31.49 27.32 30.17 37.90
+24.81
+31.43
+29.80
+Open-Source Pathology-Specific MLLMs and Agents
+Patho-R1-7B (2025)
+46.99
+57.03 55.50
+50.00
+57.96
+48.51 60.12 54.39 56.62
+62.41
+56.51
+56.42
+PathGen-LLaVA (2024)
+34.94
+53.45 47.85
+42.35
+54.78
+41.28 56.13 50.59 43.38
+42.11
+53.33
+50.86
+Quilt-LLaVA (2023)
+32.53
+35.26 31.58
+29.41
+41.40
+29.79 32.60 29.22 28.77
+32.33
+41.90
+33.51
+Patho-AgenticRAG (2025)
+41.57
+47.93 48.33
+42.94
+47.13
+41.28 53.24 44.89 46.12
+42.86
+50.79
+48.02
+Table S9: Closed-ended accuracy (%) by pathology modality. Gross Morph., H&E, Cyto., Hema., EM, IHC, SS, IF, Pol., and
+ISH denote Gross Morphology, hematoxylin and eosin, cytomorphology, hematology cytomorphology, electron microscopy,
+immunohistochemistry, special stains, immunofluorescence, polarized-light microscopy, and in situ hybridization, respectively.
+Systems
+Gross
+Morph.
+Microscopic Morphology
+Phenotype & Composition
+Molecular
+Features
+Overall
+Gross
+H&E Cyto. Hema. Frozen
+EM
+IHC
+SS
+IF
+Pol.
+ISH
+N
+128
+956
+183
+117
+244
+400
+1,103
+524
+137
+152
+183
+4,127
+Closed-Source General-Purpose MLLMs
+Gemini-3.1-Pro (2026)
+33.79
+41.81 38.45
+35.19
+39.62
+37.26 40.77 37.30 51.35
+63.89
+56.14
+41.57
+Claude-Opus-4.8 (2026)
+43.53
+42.38 33.94
+35.98
+39.88
+36.52 44.36 26.18 47.79
+66.43
+58.97
+41.42
+GPT-5.5 (2026)
+40.08
+34.77 26.76
+32.30
+39.74
+28.71 37.57 26.54 51.64
+55.89
+50.70
+35.97
+Open-Source General-Purpose MLLMs
+Qwen3.5-122B-A10B (2026)
+35.85
+34.92 32.05
+31.12
+42.61
+27.27 41.83 27.97 47.53
+59.85
+53.40
+37.55
+Qwen3.5-35B-A3B (2026)
+41.70
+35.15 30.30
+32.48
+36.04
+27.45 40.75 24.08 47.51
+56.21
+47.21
+36.18
+Qwen3.5-9B (2026)
+30.60
+27.51 24.18
+22.52
+38.41
+19.87 33.59 17.46 34.05
+48.79
+36.42
+28.97
+Open-Source Medical MLLMs and Agents
+LingShu-32B (2025)
+25.62
+26.52 23.91
+17.51
+24.50
+22.68 29.26 13.99 44.34
+51.88
+39.64
+26.88
+MedGemma-27B (2025)
+25.16
+21.30 16.45
+19.99
+30.73
+14.63 21.46
+8.61
+38.98
+47.29
+29.23
+21.41
+MedAgent-Pro (2025)
+30.99
+31.61 25.06
+30.09
+40.79
+30.82 35.89 18.66 52.99
+50.90
+43.18
+33.16
+MMedAgent (2024)
+21.42
+21.30 13.56
+13.73
+24.77
+11.73 23.04
+8.87
+25.61
+40.20
+29.69
+20.12
+Open-Source Pathology-Specific MLLMs and Agents
+Patho-R1-7B (2025)
+32.38
+39.23 35.91
+26.17
+46.78
+29.87 41.91 41.09 53.53
+64.77
+45.25
+40.67
+PathGen-LLaVA (2024)
+14.30
+31.02 25.31
+18.52
+37.85
+19.25 32.36 20.34 29.94
+52.60
+29.71
+28.86
+Quilt-LLaVA (2023)
+9.65
+15.39 13.28
+12.20
+25.69
+8.75
+17.39
+9.27
+15.83
+32.37
+20.65
+15.62
+Patho-AgenticRAG (2025)
+16.32
+20.67 21.01
+11.77
+32.56
+17.59 25.59 18.51 32.41
+40.59
+28.37
+23.21
+Table S10: Open-ended WSI-Precision (%) by pathology modality. Gross Morph., H&E, Cyto., Hema., EM, IHC, SS, IF, Pol.,
+and ISH denote Gross Morphology, hematoxylin and eosin, cytomorphology, hematology cytomorphology, electron microscopy,
+immunohistochemistry, special stains, immunofluorescence, polarized-light microscopy, and in situ hybridization, respectively.
+
+
+Systems
+Perception
+Diagnosis
+Clinical Decision Support Overall
+MR ETR
+MF
+TL
+MA
+DC
+ID
+DD
+HG
+BI
+AW
+RS
+IA
+TE
+RT
+N
+242
+552
+709
+346
+217
+232
+380
+290
+150
+365
+105
+307
+131
+113
+120
+4,259
+Closed-Source General-Purpose MLLMs
+Gemini-3.1-Pro (2026)
+85.12 74.46 82.65 80.92 65.44 64.22 63.68 67.93 69.33 80.55 69.52 75.24 48.09 82.30 78.33
+74.31
+Claude-Opus-4.8 (2026)
+80.17 63.04 72.50 71.68 67.28 56.47 57.37 62.76 64.00 73.70 66.67 71.34 64.12 89.38 93.33
+68.84
+GPT-5.5 (2026)
+72.73 57.25 71.09 71.10 57.60 52.59 56.05 63.79 48.67 72.88 66.67 65.80 57.25 78.76 79.17
+64.73
+Open-Source General-Purpose MLLMs
+Qwen3.5-122B-A10B (2026) 66.94 55.62 64.74 64.74 48.85 46.98 40.53 62.76 50.67 57.81 53.33 54.72 49.62 73.45 70.83
+57.45
+Qwen3.5-35B-A3B (2026)
+65.29 50.36 65.59 60.40 46.54 47.41 40.26 61.03 52.00 57.26 53.33 59.93 46.56 73.45 75.83
+56.66
+Qwen3.5-9B (2026)
+60.33 43.48 58.67 53.76 48.85 35.78 36.84 46.55 50.67 54.52 47.62 58.63 51.15 72.57 75.83
+51.58
+Open-Source Medical MLLMs and Agents
+LingShu-32B (2025)
+58.68 40.04 51.90 55.20 40.55 41.38 48.95 53.10 41.33 49.59 48.57 47.23 51.91 74.34 67.50
+49.73
+MedGemma-27B (2025)
+35.12 29.89 41.33 41.62 31.80 28.02 35.00 43.45 43.33 38.63 37.14 43.65 45.80 64.60 67.50
+39.28
+MedAgent-Pro (2025)
+63.22 38.59 50.63 47.11 41.94 31.90 31.05 49.66 42.67 54.25 45.71 52.12 52.67 69.91 78.33
+47.59
+MMedAgent (2024)
+35.54 32.25 28.07 35.26 17.05 22.84 31.58 34.48 22.67 26.58 32.38 31.27 45.04 21.24 25.00
+29.80
+Open-Source Pathology-Specific MLLMs and Agents
+Patho-R1-7B (2025)
+72.31 55.62 63.05 60.40 41.47 54.74 53.68 53.45 50.00 56.16 56.19 47.56 54.96 68.14 45.83
+56.42
+PathGen-LLaVA (2024)
+57.44 45.47 59.94 55.49 40.09 46.55 47.89 46.55 42.67 50.68 42.86 45.93 47.33 73.45 55.83
+50.86
+Quilt-LLaVA (2023)
+30.58 28.08 32.86 34.39 28.57 27.59 27.89 34.48 40.67 30.68 35.24 36.16 52.67 54.87 51.67
+33.51
+Patho-AgenticRAG (2025)
+60.33 46.92 50.21 47.11 30.41 45.26 46.05 50.69 42.67 46.58 50.48 40.72 52.67 73.45 53.33
+48.02
+Table S11: Closed-ended accuracy (%) by pathology task. MR, ETR, MF, TL, MA, DC, ID, DD, HG, BI, AW, RS, IA, TE, and
+RT denote Modality Recognition, Entity/Tissue Recognition, Morphologic Finding, Target Localization, Morphometric Anal-
+ysis, Diagnostic Classification, Integrated Diagnosis, Differential Diagnosis, Histological Grading, Biomarker Interpretation,
+Ancillary Workup, Risk Stratification, Intraoperative Assessment, Therapeutic Eligibility, and Reflex Testing, respectively.
+Systems
+Perception
+Diagnosis
+Clinical Decision Support Overall
+MR ETR
+MF
+TL
+MA
+DC
+ID
+DD
+HG
+BI
+AW
+RS
+IA
+TE
+RT
+N
+452
+615
+464
+183
+145
+793
+285
+138
+149
+187
+149
+147
+150
+149
+121
+4,127
+Closed-Source General-Purpose MLLMs
+Gemini-3.1-Pro (2026)
+49.59 40.52 38.06 38.83 62.66 22.39 35.65 54.86 58.93 52.19 29.68 58.54 39.60 70.77 56.52
+41.57
+Claude-Opus-4.8 (2026)
+38.07 35.11 45.50 44.02 68.55 15.93 29.75 53.89 64.23 48.02 27.83 77.69 54.77 87.15 75.72
+41.42
+GPT-5.5 (2026)
+40.52 27.85 37.32 38.85 67.79 12.43 21.27 46.06 55.18 39.81 17.76 67.15 51.67 82.15 68.37
+35.97
+Open-Source General-Purpose MLLMs
+Qwen3.5-122B-A10B (2026) 39.04 35.03 37.88 41.58 65.83 13.03 24.16 41.06 47.42 47.83 22.72 68.98 57.88 77.11 69.86
+37.55
+Qwen3.5-35B-A3B (2026)
+37.65 31.69 39.59 33.99 63.41 12.81 21.28 39.18 52.32 45.48 27.06 66.15 53.84 74.56 67.45
+36.18
+Qwen3.5-9B (2026)
+30.66 24.36 28.25 31.23 59.17 7.50 15.42 32.26 44.43 38.72 19.66 52.11 56.37 65.37 48.43
+28.97
+Open-Source Medical MLLMs and Agents
+LingShu-32B (2025)
+26.47 23.37 29.19 32.65 52.41 7.14 15.35 31.93 46.59 34.57 16.96 52.14 31.63 65.40 40.76
+26.88
+MedGemma-27B (2025)
+15.49 18.88 23.79 24.32 32.62 4.47 12.42 28.21 35.03 18.69 8.32 38.80 56.30 61.98 42.88
+21.41
+MedAgent-Pro (2025)
+32.68 26.75 36.59 33.11 55.41 9.29 19.81 42.08 47.66 32.89 22.10 65.42 67.88 76.38 66.05
+33.16
+MMedAgent (2024)
+12.27 18.01 17.29 23.11 36.28 6.32 12.16 34.58 37.35 21.76 11.09 43.90 38.39 57.92 29.08
+20.12
+Open-Source Pathology-Specific MLLMs and Agents
+Patho-R1-7B (2025)
+55.20 35.46 43.91 41.17 44.21 19.36 25.74 44.46 57.35 41.63 34.63 68.27 63.16 73.66 49.39
+40.67
+PathGen-LLaVA (2024)
+30.15 27.67 32.39 31.89 31.38 13.40 15.89 24.41 50.56 32.17 17.15 54.22 47.87 64.46 30.30
+28.86
+Quilt-LLaVA (2023)
+13.83 12.85 12.25 11.67 26.83 3.18
+9.68 21.22 33.05 18.07 5.27 29.54 42.50 51.64 23.99
+15.62
+Patho-AgenticRAG (2025)
+29.42 19.43 25.29 22.08 27.14 7.63 14.88 19.14 38.15 21.15 15.84 42.93 49.34 54.36 33.69
+23.21
+Table S12: Open-ended WSI-Precision (%) by pathology task. MR, ETR, MF, TL, MA, DC, ID, DD, HG, BI, AW, RS, IA, TE,
+and RT denote Modality Recognition, Entity/Tissue Recognition, Morphologic Finding, Target Localization, Morphometric
+Analysis, Diagnostic Classification, Integrated Diagnosis, Differential Diagnosis, Histological Grading, Biomarker Interpreta-
+tion, Ancillary Workup, Risk Stratification, Intraoperative Assessment, Therapeutic Eligibility, and Reflex Testing, respectively.
+
+
+System / Reader
+Gross Morphology
+Microscopic Morphology
+Phenotype & Composition
+Molecular Features
+Overall
+Closed-ended accuracy
+N
+7
+41
+28
+4
+80
+Gemini-3.1-Pro
+42.86
+60.98
+82.14
+75.00
+67.50
+Claude-Opus-4.8
+42.86
+53.66
+71.43
+50.00
+58.75
+GPT-5.5
+42.86
+58.54
+78.57
+50.00
+63.75
+Patho-R1-7B
+42.86
+53.66
+64.29
+25.00
+55.00
+Junior pathologists
+42.86
+60.98
+71.43
+50.00
+62.50
+Open-ended claim-level score
+N
+3
+29
+32
+6
+70
+Gemini-3.1-Pro
+47.78
+43.10
+69.38
+81.67
+58.62
+Claude-Opus-4.8
+86.67
+50.00
+69.84
+83.33
+63.50
+GPT-5.5
+54.44
+43.79
+76.25
+56.67
+60.19
+Patho-R1-7B
+31.11
+38.74
+71.09
+61.67
+55.17
+Junior pathologists
+55.56
+45.17
+75.63
+63.33
+61.10
+Combined score
+N
+10
+70
+60
+10
+150
+Gemini-3.1-Pro
+44.33
+53.57
+75.33
+79.00
+63.36
+Claude-Opus-4.8
+56.00
+52.14
+70.58
+70.00
+60.97
+GPT-5.5
+46.33
+52.43
+77.33
+54.00
+62.09
+Patho-R1-7B
+39.33
+47.48
+67.92
+47.00
+55.08
+Junior pathologists
+46.67
+54.43
+73.67
+58.00
+61.84
+Table S13: Format-specific performance (%) on the 150-question human-reference subset, stratified by visual-evidence modality
+group.
+
+
+System / Reader
+Perc.
+Diag.
+CDS
+Overall
+Closed-ended accuracy
+N
+21
+45
+14
+80
+Gemini-3.1-Pro
+71.43
+66.67
+64.29
+67.50
+Claude-Opus-4.8
+47.62
+62.22
+64.29
+58.75
+GPT-5.5
+66.67
+57.78
+78.57
+63.75
+Patho-R1-7B
+57.14
+51.11
+64.29
+55.00
+Junior pathologists
+42.86
+71.11
+64.29
+62.50
+Open-ended claim-level score
+N
+29
+15
+26
+70
+Gemini-3.1-Pro
+59.77
+58.00
+57.69
+58.62
+Claude-Opus-4.8
+67.59
+27.33
+79.81
+63.50
+GPT-5.5
+56.67
+45.33
+72.69
+60.19
+Patho-R1-7B
+60.80
+47.33
+53.40
+55.17
+Junior pathologists
+60.92
+44.67
+70.77
+61.10
+Combined score
+N
+50
+60
+40
+150
+Gemini-3.1-Pro
+64.67
+64.50
+60.00
+63.36
+Claude-Opus-4.8
+59.20
+53.50
+74.38
+60.97
+GPT-5.5
+60.87
+54.67
+74.75
+62.09
+Patho-R1-7B
+59.27
+50.17
+57.21
+55.08
+Junior pathologists
+53.33
+64.50
+68.50
+61.84
+Table S14: Format-specific performance (%) on the 150-
+question human-reference subset, stratified by task family. Perc.,
+Diag., and CDS denote Perception, Diagnosis, and Clinical De-
+cision Support, respectively.
+Input
+System
+Perc. Diag.
+CDS Overall
+Image
+GPT-5.5
+66.17 61.04 68.70
+64.73
+No image GPT-5.5
+28.22 28.58 36.81
+29.70
+Image
+Gemini-3.1-Pro
+78.65 69.58 71.68
+74.31
+No image Gemini-3.1-Pro
+30.06 31.87 42.03
+32.59
+Image
+Claude-Opus-4.8 70.18 63.47 76.90
+68.84
+No image Claude-Opus-4.8 30.98 32.59 43.67
+33.55
+Table S15: Closed-ended performance (%) with and with-
+out images by task family. Perc., Diag., and CDS denote
+Perception, Diagnosis, and Clinical Decision Support.
+Construction method
+Valid
+Invalid
+Valid rate
+PathVQALoop
+65
+25
+72.2%
+Single-pass
+34
+56
+37.8%
+Table S16: Human-audited validity in the controlled
+PathVQALoop–single-pass comparison.
+Stage
+Reviewer
+Pathology expert
+S1
+64.6
+67.7
+S2
+68.1
+63.1
+S3
+59.8
+69.2
+S4
+46.2
+49.2
+S5
+31.3
+33.1
+S6
+12.5
+13.8
+S7
+0.0
+0.0
+Table S17: Human-review rejection rates (%) across seven
+PathVQALoop feedback stages.
+Component
+Mean input
+Mean output
+Mean total
+Generation
+1,245.4
+221.2
+1,466.6
+Auditing
+4,250.4
+429.6
+4,680.0
+Full workflow
+5,495.8
+650.8
+6,146.6
+Table S18: Model-token consumption in the sampled
+PathVQALoop run.

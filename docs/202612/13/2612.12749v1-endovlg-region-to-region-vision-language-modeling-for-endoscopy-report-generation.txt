@@ -1,0 +1,732 @@
+EndoVLG: Region-to-Region Vision-Language
+Modeling for Endoscopy Report Generation
+Khanh Long Truong1, Tung Nguyen Vu1, Cong Nguyen Chi1, and Trang Mai
+Xuan1[0000−0002−9666−0198]⋆
+Applied AI Lab, Phenikaa University, Hanoi, Vietnam
+{22010198,22010512}@st.phenikaa-uni.edu.vn,
+{cong.nguyenchi,trang.maixuan}@phenikaa-uni.edu.vn
+Abstract. Gastrointestinal endoscopy is essential for early cancer screen-
+ing. However, diagnostic reports are still written manually. This is time-
+consuming and inconsistent, and busy clinicians often omit clinical detail.
+Automating report generation with multimodal large language models
+(MLLMs) is a natural direction, but existing MLLM approaches encode
+each endoscopic image as a single global feature vector. This dilutes small
+pathological cues, such as polyps, within surrounding-tissue noise, and
+it discards the surface-texture and geometric morphology that a profes-
+sional report requires. We propose EndoVLG to address this gap: an au-
+tomated endoscopy report generation framework built on a Fine-Grained
+Region-to-Region mechanism that decomposes each image into three clin-
+ically meaningful streams (Global Context, Local Texture, and Geome-
+try) instead of one undifferentiated feature vector, so that overall context
+and fine lesion detail are both preserved. EndoVLG is trained through a
+three-stage progressive strategy. The BKAI-IGH NeoPolyp dataset sup-
+plies image-mask pairs for vision-encoder pretraining and a balanced ma-
+lignant/benign diagnostic-alignment stage. The large-scale Kvasir-VQA-
+x1 benchmark then provides complexity-stratified question-answer su-
+pervision for semantic alignment and LoRA-based report generation. On
+the Kvasir-VQA-x1 test set, EndoVLG outperforms the strongest pub-
+lished baseline on 5 of 8 standard NLG metrics, including the highest
+BERT-F1 (95.78), while remaining competitive on the rest. These re-
+sults show that decoupling and re-fusing global, textural, and geomet-
+ric cues improves alignment with reference reports. Code is available at
+https://github.com/khanhlong247/EndoVLG.
+Keywords: Endoscopy Report Generation · Vision-Language Model
+· Region-level Feature Extraction · Multimodal Fusion · LoRA.
+1
+Introduction
+Gastrointestinal endoscopy is critical for early cancer screening. However,
+manual report writing remains time-consuming and observer-dependent, and
+⋆Corresponding author.
+arXiv:2612.12749v1  [cs.CV]  8 Dec 2026
+
+
+2
+K. L. Truong et al.
+physician fatigue leads to clinical omissions. Multimodal large language models
+(MLLMs) offer a path toward automated reporting. However, standard MLLM
+approaches encode each image as a single global feature vector. In endoscopy
+this dilutes subtle lesions, such as small polyps or ulcers, within surrounding
+healthy tissue. It also misses the fine surface texture and geometric morphology
+a clinically useful report depends on.
+Region-focused report generation has already shown promise in radiology:
+methods such as Reg2RG [4] and MedRegion-CT [13] decouple texture and ge-
+ometry from stable 3D CT volumes to sharpen lesion-level reasoning. Endoscopy
+poses a different challenge. Its 2D optical images vary with lighting, specular re-
+flections, and fluid, and diagnosis depends on fine mucosal and pit-pattern tex-
+ture rather than volumetric structure. Combined with the sparse region-level an-
+notations available for endoscopy, this leaves existing region-focused ideas largely
+untested in this setting and pushes generic MLLM baselines toward ungrounded,
+formulaic descriptions.
+We propose EndoVLG to close this gap. EndoVLG extends region-focused
+reasoning to endoscopy by decomposing each image into three semantic streams,
+Global Context, Local Texture, and Anatomical Geometry, instead of a single
+flat feature vector, so that scene-level context and fine-grained lesion detail are
+captured separately rather than merged and diluted. The Global Context and
+Local Texture streams share a single UNet [18] encoder. A separate ResNet-
+34 [10] encoder extracts morphological features (shape, border, roughness) from
+the lesion segmentation mask. Hadamard product masking isolates each stream’s
+computation to its relevant image region.
+We propose a set of key contributions as follows:
+– A multi-stream architecture that isolates lesion-focused computation (con-
+text, texture, geometry) via Hadamard product masking, adapting region-
+focused reasoning from CT report generation to the optical and textural
+characteristics of endoscopy.
+– A three-stage training strategy that pairs a balanced malignant/benign eval-
+uation metric (Custom Score S) with progressive LoRA [11] unfreezing to
+stabilize fine-tuning.
+– Benchmark evaluation on Kvasir-VQA-x1 [6], where EndoVLG achieves the
+highest BERT-F1 (95.78) among compared methods and leads on 5 of 8
+standard NLG metrics.
+2
+Related Work
+Automated medical report generation has shifted from traditional Encoder-
+Decoder pipelines to multimodal large language models (MLLMs), driving par-
+allel progress in visual representation, fine-grained localization, and diagnostic
+guidance.
+Early MLLM-based approaches relied on global image representations. CT2Rep
+[9] generates CT tokens via an autoregressive causal 3D transformer, though
+whole-volume compression often discards subtle lesions. RadFM [24] addresses
+
+
+EndoVLG: Region-to-Region VLM for Endoscopy Report Generation
+3
+this by coupling a 3D ViT with a Perceiver module to compress variable 2D/3D
+inputs into fixed-length tokens, yet the resulting representation remains a single
+pooled feature per scan.
+To recover the local detail lost in global pooling, more recent frameworks in-
+stead mimic clinical workflows through region-level representations. Reg2RG [4]
+decouples local features into texture (cropped patches) and geometry (masks)
+branches to retain high-resolution details efficiently, while MedRegion-CT [13]
+leverages a SAT-based [28] mask-driven extractor that injects quantitative at-
+tributes (e.g., volume, diameter) into LLM prompts for grounded "Region-to-
+Region" generation.
+In parallel, integrating LLMs into the generation pipeline has been shown
+to markedly enhance clinical reasoning and linguistic fluency, chiefly for chest-
+and brain-CT reporting: Dia-LLaMA [5] pairs disease-aware attention with a
+prototype memory bank to prompt LLMs toward sparse abnormalities, while
+MEPNet [27] counters entity-learning bias by using joint attention and status
+scorers to convert learning states into guidance prompts. LoRA [11] fine-tuning
+is widely adopted across these methods to adapt LLMs to clinical writing styles
+without catastrophic forgetting. Beyond fine-tuning, LLM generation can also
+be organized into modular pipelines: a training-free mixture-of-agents framework
+that grounds LLMs in knowledge graphs has achieved strong multi-document
+summarization across English and Vietnamese without task-specific training [23].
+Despite these advances, existing region-focused methods such as Reg2RG [4]
+and MedRegion-CT [13] target static 3D CT volumes rather than dynamic 2D
+endoscopy, which is plagued by lighting shifts, specular reflections, and mo-
+tion. Compounded by scarce regional annotations, LLM-driven report genera-
+tors for other modalities such as Dia-LLaMA [5] and MEPNet [27] still rely
+solely on globally pooled features, diluting subtle lesions within background tis-
+sue and leaving reports ungrounded from visual evidence; no comparable region-
+decoupled approach has been proposed for 2D endoscopy. Region-level texture
+and geometry decoupling therefore remains unexplored in 2D endoscopy: En-
+doVLG bridges this gap by transferring region-guided texture/geometry decou-
+pling from 3D radiology to 2D endoscopic analysis.
+3
+Method
+EndoVLG is built on multi-scale, multi-domain feature decoupling that cap-
+tures both global context and local lesion details. Rather than a single image
+encoder, the pipeline splits into three parallel branches - Global, Texture, and
+Geometry Path - taking as input an endoscopic image I ∈RH×W ×3 and seg-
+mentation mask M ∈{0, 1}H×W . A Hadamard product Iroi = I ⊙M performs
+element-wise spatial masking that focuses computation on the polyp region,
+while the Texture and Geometry branches crop refined regions from M-derived
+coordinates to remove background noise, as shown in Fig. 1
+
+
+4
+K. L. Truong et al.
+3.1
+Multimodal Vision Encoders
+Global Context Branch: This branch takes the full image I. We use a
+UNet [18] Encoder Eθ as the backbone rather than a purely classification-
+oriented model, to preserve detailed spatial information: fg = Eθ(I). The result
+passes through a Global Adapter (Linear →LayerNorm →GELU →Linear)
+into the language embedding space.
+Local Texture Branch: This branch captures the lesion’s surface texture: ft =
+Eθ(Crop(I⊙M)), where the ROI is cropped and refined to remove healthy-tissue
+noise. Sharing encoder parameters θ with the Global branch synchronizes the
+feature space between context and surface detail while reducing computational
+cost.
+Geometry Branch: While the branches above capture color and texture, the
+Geometry branch uses a ResNet-34 [10] Encoder to process the binary mask
+M, extracting morphological features such as roughness, size, and border shape
+through a sequence of BasicBlocks: fgeo = EncoderRes34(M). Fig. 1 illustrates
+how the three branches above are integrated into the overall EndoVLG archi-
+tecture.
+Feature Fusion: The texture and geometry features of each region are con-
+catenated, flocal = [ft; fgeo], and passed through a Fusion Layer (Linear →
+LayerNorm) that normalizes the combined vector and projects it into the region
+embedding Er1..rn consumed by the prompt (Section 3.2).
+3.2
+Multimodal Prompt Interleaving
+Xprompt = <BOS> ⊕e(“Question: q”) ⊕Eg
+⊕
+
+e(“Details: ”) ⊕Er1..rn
+
+⊕e(“Answer: ”)
+where Eg is the global embedding, Er1..rn are the region embeddings (fused
+flocal); the part within [ ] appears only when the image contains lesion regions
+(n > 0).
+– Training: append e(answer) ⊕<EOS> immediately after Xprompt; the cross-
+entropy loss is calculated only on this answer portion (preceding tokens are
+assigned a label of −100).
+– Evaluation / Inference: the sequence terminates exactly at Xprompt —
+without the answer portion—and the LLM autonomously generates the
+subsequent answer.
+
+
+EndoVLG: Region-to-Region VLM for Endoscopy Report Generation
+5
+Segmentation (UNet,
+Pre-trained)
+Contour Extraction
+Bounding Boxes
+(K-Means)
+Crop the region based on
+bounding box coordinates.
+Texture Branch
+Geometry Branch
+Global Branch
+Shared Weight
+Region Embeddings
+N x 4096
+Global Embedding
+1 x 4096
+Llama-2-7b
+Multi-Branch Vision Feature Extractor
+Multimodal Alignment
+ResNet-34 Backbone
+Conv Projector
+Spatial Attention
+Pooling
+geometry_projector
+Geometry Branch
+UNet Encoder
+texture_adapter
+Texture Branch
+UNet Encoder
+global_adapter
+Global Branch
+<BOS> ⊕ e(“Question: q ”) ⊕ Eg ⊕[︁ e(“Details: ”) ⊕
+Er1..rn]︁ ⊕ e(“Answer: ”)
+Multimodal Prompt Interleaving
+Input image
+Concat & Fusion
+Question text +
+Meta Data
+Generated Diagnostic
+Report
+Fig. 1. Overall architecture diagram of EndoVLG
+3.3
+Multi-stage Training Strategy
+EndoVLG is trained through three progressive stages that carry the model
+from basic visual feature extraction to complex language alignment, allowing
+it to internalize morphology and pathology before the report-synthesis task,
+as summarized in Fig. 2. The first two stages (Vision Encoder Pre-training and
+Vision-Diagnostic Alignment) use BKAI-IGH NeoPolyp [20] to establish a robust
+visual feature space for polyp-type lesions; the third stage (Semantic Alignment
+and Report Generation) uses Kvasir-VQA-x1 [6] as the language data source,
+exploiting its scale and built-in complexity scores to train the language decoder.
+Stage 1: Vision Encoder Pre-training This stage optimizes the feature ex-
+tractors, chiefly the UNet [18] architecture, by training the encoders on a segmen-
+tation task to capture the geometric (Geometry) and surface-texture (Texture)
+properties of the tumor, establishing a strong visual feature space. The network
+
+
+6
+K. L. Truong et al.
+Data: image, lesion mask
+Pre-trained model
+UNet (encoder + decoder)
+ALL parameters trainable
+Loss: IoUBCELoss +
+TverskyLoss
+STAGE 1 - Segmentation Pretraining
+Data: BKAI-IGH regions
+with malignant/benign
+labels
+Checkpoint Stage 1
+TRAINABLE: mask_encoder (ResNet-34),
+global_adapter, texture_adapter,
+geometry_projector
+Loss: FocalLoss
+STAGE 2 - Vision Alignment
+Data: kvasir_vqa_x1
+Checkpoint Stage 2
+St 3.1: texture_adapter + geometry_projector
+St 3.2: + global_adapter + fusion_layer
+St 3.3: + LoRA attention (q/k/v/o_proj)
+St 3.4: + LoRA MLP (gate/up/down_proj)
+Loss: Causal-LM Cross-Entropy
+(supervised on answer tokens + EOS
+only, rest masked -100)
+STAGE 3 - Report Generation
+SFT
+Llama-2-7b
+Fig. 2. EndoVLG training pipeline
+is trained with a combined IoU-BCE and Tversky loss, and performance is quan-
+tified using the Dice Similarity Coefficient (DSC) and Intersection over Union
+(IoU) for spatial overlap.
+Stage 2: Vision-Diagnostic Alignment With the vision encoders frozen or
+lightly fine-tuned, a dedicated vision_head maps Stage-1 features into prediction
+logits for BKAI-IGH NeoPolyp’s Neoplastic and Non-neoplastic classes, which
+we refer to as Malignant and Benign below for clinical readability. To address
+data imbalance and the clinical cost of a missed diagnosis, we optimize a custom
+evaluation metric (Custom Score - S) that measures overall capability while
+strictly penalizing bias between the two classes:
+S = (ACCmal + ACCben) × (1 −|ACCmal −ACCben|)
+Here ACCmal = TP/(TP + FN) and ACCben = TN/(TN + FP) are the
+malignant- and benign-case accuracies, forcing the model toward balanced per-
+formance across both groups instead of memorizing the majority class.
+The formula combines two complementary terms: the overall-performance
+term (ACCmal + ACCben), corresponding clinically to Sensitivity and Speci-
+ficity, whose maximization ensures both good pathological detection and few
+false positives; and the balance-penalty term (1−|ACCmal−ACCben|), which
+drives S toward 0 whenever the model becomes skewed toward one class (e.g.,
+strong on benign cases but missing malignant ones), even if one individual ACC
+is high.
+
+
+EndoVLG: Region-to-Region VLM for Endoscopy Report Generation
+7
+S therefore reaches its maximum only when the model is simultaneously ac-
+curate and near-perfectly balanced (ACCmal ≈ACCben), directly mitigating
+the clinical risk of a diagnostic system that favors the majority (typically be-
+nign) class at the cost of missed malignant tumors. Unlike balanced accuracy,
+(ACCmal + ACCben)/2, which is invariant to the gap between the two class ac-
+curacies, S multiplies the same sum by a penalty that shrinks toward 0 as that
+gap grows, so it is stricter on imbalance; we have not compared it empirically
+against balanced accuracy or Matthews correlation coefficient, which we leave
+to future work.
+Stage 3: Semantic Alignment and Report Generation The final stage
+integrates the visual features into the large language model Llama-2 [22] through
+an MLP Projector and fine-tunes it using LoRA (Low-Rank Adaptation), using
+the Kvasir-VQA-x1 [6] dataset as the language supervision source. The weights
+of the vision encoders (UNet [18] and ResNet-34 [10]) are initialized from the
+best checkpoint of Stage 2 and kept in eval mode throughout this stage, while
+the remaining components of the model are trained according to a progressive-
+unfreezing schedule consisting of four consecutive phases:
+1. Warm-up: only the Texture Adapter and Geometry Projector are unfrozen,
+letting local-region features adapt to the LLM’s embedding space before
+affecting the whole pipeline.
+2. Expansion: the Global Adapter and Fusion Layer join the trainable set,
+synchronizing global and local branches.
+3. Local LoRA integration: LoRA adapters activate on Llama-2’s [22] atten-
+tion matrices (q/k/v/o_proj), so the model begins learning medical report
+style alongside the visual projection layers.
+4. Full fine-tuning: all LoRA adapters, including the gate/up/down_proj
+layers, are unfrozen, with the learning rate reset and the cosine scheduler
+reinitialized to avoid gradient instability from the sudden increase in train-
+able parameters.
+To exploit the built-in complexity score (scale 1-3) of Kvasir-VQA-x1 [6], we
+apply a curriculum-aware sampling strategy that retains all highest-complexity
+samples (complexity = 3, questions synthesized from multiple original question-
+answer pairs) in the training set, ensuring exposure to multi-step reasoning
+structures. Optimization uses AdamW with gradient accumulation and mixed-
+precision (bfloat16) training; hyperparameters are detailed in Section 4.3.
+4
+Experiments
+4.1
+Dataset Overview
+BKAI-IGH NeoPolyp BKAI-IGH NeoPolyp [20,14] is a Vietnamese dataset
+jointly contributed by BKAI (Hanoi University of Science and Technology) and
+the Institute of Gastroenterology and Hepatology, Hai Phong, officially released
+
+
+8
+K. L. Truong et al.
+through the IEEE ISBI 2022 "NeoPolyp-Small Video Challenge" and the AIHub
+"Polyp Segmentation & Classification" challenge, and introduced alongside the
+NeoUNet segmentation model [14]. It combines segmentation and classification
+in a single color mask - red ([255,0,0]) for Neoplastic (potentially malignant)
+polyps such as adenomas, green ([0,255,0]) for Non-neoplastic (benign) polyps
+such as hyperplastic polyps, and black for background - and consists of 1,000
+image pairs (endoscopic image and color mask) captured on modern endoscopy
+systems using image-enhancement modes such as Fujifilm’s LCI and BLI to
+highlight the vascular structure of the polyp surface.
+Kvasir-VQA-x1 From Stage 3 onward, we use the public benchmark Kvasir-
+VQA-x1 [6], a large-scale medical visual question answering (VQA) dataset for
+gastrointestinal endoscopy released by the SimulaMet research group, and used
+as the official benchmark of the MediaEval Medico 2025 VQA challenge [8].
+Built on the image foundation of HyperKvasir [3] and Kvasir-Instrument [12], it
+inherits 6,500 endoscopic images and 58,849 original question-answer pairs from
+Kvasir-VQA [7], then expands these to 159,549 new, more reasoning-intensive
+pairs via a structured pipeline that uses Qwen3-30B-A3B [25] to merge and
+rephrase the originals. Each pair carries a complexity score from 1 to 3 (the
+number of original questions merged). We cast report generation as answering
+these grounded questions about a lesion’s type, size, location, count, and color
+– short, templated answers rather than free-text clinical narratives, a scope we
+make explicit in the Limitations.
+4.2
+Data Preprocessing
+To feed EndoVLG with refined ROI (region-of-interest) features, we convert
+raw segmentation masks into structured metadata for extracting texture and ge-
+ometry images. The main challenge is that a single frame may contain multiple
+polyps under the same class label, so we combine color filtering with K-Means
+clustering to separate spatial entities: pixels belonging to the malignant (Red)
+or benign (Green) class are first filtered by an RGB threshold Ctarget, giving
+pixel set P = {(x, y) | Imask(x, y) ≈Ctarget}; K-Means then groups P into
+k spatially disjoint clusters, minimizing arg minS
+Pk
+j=1
+P
+p∈Sj ||p −µj||2, since
+a single bounding box over a scattered region would introduce excessive back-
+ground noise.
+The optimal k (from 1 to max_boxes) is chosen via a coverage-ratio metric
+ρ = Area(Mask)/ Pk
+j=1 Area(Bj), comparing actual mask area to the area of
+the enclosing boxes Bj; k is increased whenever ρ falls below a threshold of 0.6,
+so boxes are drawn as tightly as possible around each lesion.
+Given the resulting bounding boxes B = [xmin, ymin, xmax, ymax], we crop
+the original image and mask to obtain the Texture image Icrop = Crop((I ⊙
+M), B) and Mask image Mcrop = Crop(M, B) for the Texture and Geometry
+Paths, respectively, and normalize the coordinates to [0, 1000] so the LLM can
+interpret spatial position: xnorm = ⌊x/W · 1000⌋, ynorm = ⌊y/H · 1000⌋.
+
+
+EndoVLG: Region-to-Region VLM for Endoscopy Report Generation
+9
+Fig. 3. Results of the K-Means-based bounding box algorithm with coverage optimiza-
+tion
+Table 1. Split of the BKAI-IGH NeoPolyp [20] dataset (Stages 1-2)
+Dataset name
+Sample quantity
+Train
+Validate
+Test
+BKAI-IGH [20]
+1000
+700
+100
+200
+Fig. 3 illustrates the resulting bounding boxes on a representative image and
+its corresponding mask.
+4.3
+Training Configuration Details
+– Hardware: NVIDIA RTX 8000 48GB.
+– Training strategy: Stages 1-2 on BKAI-IGH NeoPolyp [20], Stage 3 on Kvasir-
+VQA-x1 [6]. Stage 1 fine-tunes UNet [18] to recognize tumors; Stage 2 trains
+ResNet-34 [10] with UNet to learn geometric/surface features, optimizing
+Custom Score S; Stage 3 applies the four-phase progressive-unfreezing sched-
+ule described above.
+– Stage 3 hyperparameters: AdamW optimizer, LoRA rank r = 32, α = 32,
+initial learning rate 2×10−5 (reset to 1×10−5 at the Phase-4 full fine-tuning
+transition, with weight decay 0.1), batch size 32 with gradient accumulation
+over 20 steps (effective batch size 640), trained for up to 25 epochs with the
+reported checkpoint taken at epoch 24 (best validation loss); full configura-
+tion is in the released code.
+4.4
+Dataset Split
+For Stages 1 and 2, we split the BKAI-IGH NeoPolyp [20] dataset into 3
+parts - train, validate, and test - as shown in Table 1:
+For Stage 3, we split Kvasir-VQA-x1’s [6] training pool at the image level into
+Train and Validate, so no image appears in both; Test instead uses the dataset’s
+
+
+10
+K. L. Truong et al.
+Table 2. Split of the Kvasir-VQA-x1 [6] dataset (Stage 3)
+Subset
+Images
+Q&A pairs
+Image ratio
+Train
+5,590
+128,788
+54.4%
+Validate
+621
+14,776
+6.0%
+Test
+4,058
+15,955
+39.5%
+own official test partition directly. We later found this official Test partition is
+not image-disjoint from the Train/Validate pool (Limitations), so the split as
+a whole is not fully image-disjoint, only Train vs. Validate is. Table 2 presents
+the actual figures currently used across all three subsets, with the corresponding
+question-answer pairs mapped back from each image subset.
+4.5
+Evaluation Metrics
+Report-synthesis performance is measured on eight metrics: (i) lexical/n-
+gram overlap – ROUGE-1, ROUGE-2, ROUGE-L [15], METEOR [2], CHRF++
+[17], and BLEU-4 [16] – and (ii) semantic similarity, comprising BERTScore-
+F1 (BERT-F1) [26], which uses RoBERTa-large contextual embeddings, and
+BLEURT [21], a learned metric pretrained on noise-perturbed synthetic sen-
+tence pairs and fine-tuned on human judgments to capture fluency and semantic
+nuance beyond embedding distance.
+4.6
+Experimental Results
+We compare EndoVLG against two published baselines on Kvasir-VQA-x1:
+FL2_VQA_MT [19] and Qwen2.5-VL-ft [1] (Q-VL-ft-3333) [6]. For FL2_VQA_
+MT we report its official private-test-set numbers (its ROUGE/METEOR/BLEU-
+4/CHRF++ figures sit on an 80/20 validation split and are higher; we do not
+use those). Results are in Table 3, best value per row (metric) in bold.
+Table 3. Report-generation performance comparison between EndoVLG and baseline
+models on the Kvasir-VQA-x1 [6] test set.
+Metric
+FL2_VQA_MT [19]
+Q-VL-ft-3333 [6]
+EndoVLG (Ours)
+ROUGE-1
+68.28
+71.60
+73.15
+ROUGE-2
+49.54
+53.40
+54.46
+ROUGE-L
+65.31
+69.00
+70.07
+METEOR
+65.15
+68.90
+68.78
+CHRF++
+63.79
+67.91
+67.33
+BLEU-4
+45.39
+47.80
+48.22
+BERT-F1
+94.79
+95.40
+95.78
+BLEURT
+-
+0.404
+0.390
+
+
+EndoVLG: Region-to-Region VLM for Endoscopy Report Generation
+11
+Table 4. Ablation results on the Kvasir-VQA-x1 test set (modality-sensitivity analysis
+on the trained checkpoint).
+Metric
+w/o global
+w/o region
+EndoVLG (Full)
+ROUGE-1
+24.41
+68.94
+73.15
+ROUGE-2
+7.55
+49.34
+54.46
+ROUGE-L
+20.49
+65.67
+70.07
+METEOR
+25.48
+64.71
+68.78
+CHRF++
+31.84
+64.05
+67.33
+BLEU-4
+3.24
+43.33
+48.22
+BERT-F1
+87.87
+95.14
+95.78
+BLEURT
+-0.70
+0.30
+0.39
+EndoVLG surpasses the strongest baseline (Q-VL-ft-3333) on 5/8 metrics:
+ROUGE-1 (73.15 compared to 71.60), ROUGE-2 (54.46 compared to 53.40),
+ROUGE-L (70.07 compared to 69.00), BLEU-4 (48.22 compared to 47.80), and
+BERT-F1 (95.78 compared to 95.40), with Q-VL-ft-3333 retaining only a slight
+edge on METEOR and CHRF++ (under 0.6 points) and on BLEURT. En-
+doVLG also outperforms every published metric of FL2_VQA_MT. This indi-
+cates that decoupling and re-fusing the Global-Texture-Geometry streams helps
+the model both grasp the pathological nature of the lesion and generate text
+closely following the phrasing of the ground truth, rather than one at the ex-
+pense of the other. The small remaining gaps on METEOR, CHRF++, and
+BLEURT likely reflect that Llama-2-7b [22], though LoRA fine-tuned, some-
+times phrases a diagnostically equivalent answer differently from the reference
+- expected under token-level cross-entropy SFT on a dataset like Kvasir-VQA-
+x1 [6], which contains many phrasing variants for the same clinical event (e.g.,
+dozens of variants of "no polyp detected").
+4.7
+Ablation experiment
+To quantify each stream’s contribution to the fused LLM input, we zero out
+Eg or the fused Region embedding Er1..rn (Texture+Geometry, Section 3.2) on
+the trained EndoVLG checkpoint and re-evaluate on the Kvasir-VQA-x1 test set,
+isolating each branch’s effect without retraining a separate model per variant.
+Table 4 reports two variants, using “w/o” (without) to denote the removed
+branch: the Global-only variant (w/o region) and the Region-only variant (w/o
+global), against the full model.
+Compared to w/o region (a Global-only baseline resembling conventional
+whole-image MLLMs), EndoVLG (Full) improves all eight metrics (e.g. ROUGE-
+1 68.94 →73.15, BLEU-4 43.33 →48.22), confirming region-level detail con-
+sistently sharpens lesion description. Conversely, w/o global degrades sharply:
+
+
+12
+K. L. Truong et al.
+lacking a holistic anchor, the causal decoder cannot recover the clinical context
+that normally precedes and conditions Er1..rn (Section 3.2). The two branches
+are thus complementary and non-substitutable, and their fusion in EndoVLG
+yields the best score on every metric.
+5
+Conclusion
+We proposed EndoVLG, a multimodal framework for automating gastroin-
+testinal endoscopy report synthesis. By combining a multi-stream feature extrac-
+tion architecture with a three-stage training strategy and a fine-grained region-
+alignment mechanism, EndoVLG moves beyond methods that rely solely on
+global image features. On the Kvasir-VQA-x1 test set, EndoVLG outperforms
+the strongest baseline (Q-VL-ft-3333) on 5 of 8 evaluation metrics (ROUGE-1,
+ROUGE-2, ROUGE-L, BLEU-4, and BERT-F1) and outperforms FL2_VQA_
+MT on all of its published metrics, producing reports that are linguistically
+consistent with reference ground truth.
+Limitations. The task evaluated here is grounded endoscopic VQA on Kvasir-
+VQA-x1’s short question-answer pairs, not generation of full free-text clinical
+reports; we use "report" to mean the concatenation of attribute-grounded an-
+swers for a lesion, and evaluating on real structured reports is future work.
+Train and Validate are split at the image level with no overlap between them,
+but Test uses Kvasir-VQA-x1’s official test partition, which we found is not fully
+image-disjoint from Train/Validate; this is why the three subsets in Table 2
+sum to more images than the 6,500 base images in Section 4.1, and it means
+the gains in Table 3 should be read with this caveat rather than as a strictly
+held-out evaluation. Likewise, the FL2_VQA_MT and Q-VL-ft-3333 numbers
+in Table 3 are taken from their original papers rather than re-run by us on
+our exact split, so the comparison is indicative rather than strictly like-for-like;
+re-running all methods on one fixed split with multiple seeds is left to future
+work. The inference-time masks for Kvasir-VQA-x1 are produced by the Stage-1
+UNet trained only on BKAI-IGH NeoPolyp, and we do not report their segmen-
+tation quality on the target images, which the Texture and Geometry branches
+depend on. Results in Table 3 reflect a single training run, and Table 4 zeroes
+embeddings on the already-trained model rather than retraining each variant, so
+it indicates sensitivity to missing input rather than the contribution of streams
+learned independently; it also does not isolate the three-stage curriculum, pro-
+gressive unfreezing, or the Custom Score S from one another, and Stage 1–2
+results (DSC/IoU, S) are not reported in this paper. Reporting variance across
+multiple seeds, retrained single-stream variants, and ablating the training strat-
+egy itself would strengthen confidence in the closer metric margins. Finally, our
+evaluation is based on automatic NLG metrics, which capture linguistic and
+semantic alignment with reference reports; complementing these with clinically
+meaningful measures (lesion type/count/size/location correctness, hallucination
+rate) and expert clinician review would provide further evidence of the reports’
+clinical utility.
+
+
+EndoVLG: Region-to-Region VLM for Endoscopy Report Generation
+13
+Beyond raw metric gains, EndoVLG’s design goal is to connect image-level
+evidence with clinical vocabulary through an interpretable, attribute-grounded
+pipeline that could, in future work, ease the administrative burden on medical
+staff and support more standardized diagnostic reporting; confirming this poten-
+tial will require user studies with practicing endoscopists rather than automatic
+text metrics alone. Future work will also extend EndoVLG to larger-scale endo-
+scopic video datasets and explore lighter model variants suitable for deployment
+in hospital endoscopy systems, as a step toward real-time diagnostic support.
+References
+1. Bai, S., Chen, K., Liu, X., Wang, J., Ge, W., Song, S., Dang, K., Wang, P., Wang,
+S., Tang, J., Zhong, H., Zhu, Y., Yang, M., Li, Z., Wan, J., Wang, P., Ding, W.,
+Fu, Z., Xu, Y., Ye, J., Zhang, X., Xie, T., Cheng, Z., Zhang, H., Yang, Z., Xu, H.,
+Lin, J.: Qwen2.5-VL Technical Report. arXiv preprint arXiv:2502.13923 (2025)
+2. Banerjee, S., Lavie, A.: METEOR: An automatic metric for MT evaluation with
+improved correlation with human judgments. In: Proceedings of the acl workshop
+on intrinsic and extrinsic evaluation measures for machine translation and/or sum-
+marization. pp. 65–72 (2005)
+3. Borgli, H., Thambawita, V., Smedsrud, P.H., Hicks, S., Jha, D., Eskeland, S.L.,
+Randel, K.R., Pogorelov, K., Lux, M., Nguyen, D.T.D., et al.: HyperKvasir, a
+comprehensive multi-class image and video dataset for gastrointestinal endoscopy.
+Scientific data 7(1), 283 (2020)
+4. Chen, Z., Bie, Y., Jin, H., Chen, H.: Large language model with region-guided
+referring and grounding for CT report generation. IEEE transactions on Medical
+Imaging 44(8), 3139–3150 (2025)
+5. Chen, Z., Luo, L., Bie, Y., Chen, H.: Dia-llama: Towards large language model-
+driven ct report generation. In: International Conference on Medical Image Com-
+puting and Computer-Assisted Intervention. pp. 141–151. Springer (2025)
+6. Gautam, S., Riegler, M., Halvorsen, P.: Kvasir-VQA-x1: a multimodal dataset for
+medical reasoning and robust MedVQA in gastrointestinal endoscopy. In: MICCAI
+Workshop on Data Engineering in Medical Imaging. pp. 53–63. Springer (2025)
+7. Gautam, S., Storås, A., Midoglu, C., Hicks, S.A., Thambawita, V., Halvorsen, P.,
+Riegler, M.A.: Kvasir-VQA: A Text-Image Pair GI Tract Dataset. In: Proceedings
+of the First International Workshop on Vision-Language Models for Biomedical
+Applications (VLM4Bio), co-located with ACM Multimedia (2024)
+8. Gautam, S., Thambawita, V., Riegler, M., Halvorsen, P., Hicks, S.: Medico
+2025: Visual Question Answering for Gastrointestinal Imaging. arXiv preprint
+arXiv:2508.10869 (2025)
+9. Hamamci, I.E., Er, S., Menze, B.: Ct2rep: Automated radiology report generation
+for 3d medical imaging. In: International Conference on Medical Image Computing
+and Computer-Assisted Intervention. pp. 476–486. Springer (2024)
+10. He, K., Zhang, X., Ren, S., Sun, J.: Deep residual learning for image recognition. In:
+Proceedings of the IEEE conference on computer vision and pattern recognition.
+pp. 770–778 (2016)
+11. Hu, E.J., Shen, Y., Wallis, P., Allen-Zhu, Z., Li, Y., Wang, S., Wang, L., Chen,
+W.: LoRA: Low-Rank Adaptation of Large Language Models. In: International
+Conference on Learning Representations (ICLR) (2022)
+
+
+14
+K. L. Truong et al.
+12. Jha, D., Ali, S., Emanuelsen, K., Hicks, S.A., Thambawita, V., Garcia-Ceja,
+E., Riegler, M.A., De Lange, T., Schmidt, P.T., Johansen, H.D., et al.: Kvasir-
+instrument: Diagnostic and therapeutic tool segmentation dataset in gastrointesti-
+nal endoscopy. In: International Conference on Multimedia Modeling. pp. 218–229.
+Springer (2021)
+13. Kyung, S., Seo, J., Lim, H., Kim, D., Park, H., Sung, J., Kim, J., Jo, W., Nam,
+Y., Kim, N.: Medregion-ct: region-focused multimodal llm for comprehensive 3d ct
+report generation. arXiv preprint arXiv:2506.23102 (2025)
+14. Lan, P.N., An, N.S., Hang, D.V., Long, D.V., Trung, T.Q., Thuy, N.T., Sang, D.V.:
+NeoUNet: Towards accurate colon polyp segmentation and neoplasm detection. In:
+International Symposium on Visual Computing (ISVC). Springer (2021)
+15. Lin, C.Y.: Rouge: A package for automatic evaluation of summaries. In: Text
+summarization branches out. pp. 74–81 (2004)
+16. Papineni, K., Roukos, S., Ward, T., Zhu, W.J.: Bleu: a method for automatic
+evaluation of machine translation. In: Proceedings of the 40th annual meeting of
+the Association for Computational Linguistics. pp. 311–318 (2002)
+17. Popović, M.: chrF++: words helping character n-grams. In: Proceedings of the
+second conference on machine translation. pp. 612–618 (2017)
+18. Ronneberger, O., Fischer, P., Brox, T.: U-net: Convolutional networks for biomedi-
+cal image segmentation. In: International Conference on Medical image computing
+and computer-assisted intervention. pp. 234–241. Springer (2015)
+19. Safwan, I., Shaikh, M.A., Haaris, M., Khan, R., Tahir, M.A.: Multi-Task Learn-
+ing for Visually Grounded Reasoning in Gastrointestinal VQA. arXiv preprint
+arXiv:2511.04384 (2025)
+20. Sang,
+D.:
+BKAI-IGH
+NeoPolyp.
+https://kaggle.com/competitions/
+bkai-igh-neopolyp (2021), kaggle
+21. Sellam, T., Das, D., Parikh, A.: BLEURT: Learning robust metrics for text gener-
+ation. In: Proceedings of the 58th annual meeting of the association for computa-
+tional linguistics. pp. 7881–7892 (2020)
+22. Touvron, H., Martin, L., Stone, K., Albert, P., Almahairi, A., Babaei, Y., Bash-
+lykov, N., Batra, S., Bhargava, P., Bhosale, S., et al.: Llama 2: Open foundation
+and fine-tuned chat models. arXiv preprint arXiv:2307.09288 (2023)
+23. Tuan, C.V., Xuan, T.M., Nguyen, T.C., Ngo, V.D., Luong, T.V.: A training-free
+mixture-of-agents framework for multi-document summarization using llms and
+knowledge graphs. Neural Computing and Applications 38 (2026), https://doi.
+org/10.1007/s00521-026-12249-y
+24. Wu, C., Zhang, X., Zhang, Y., Hui, H., Wang, Y., Xie, W.: Towards generalist foun-
+dation model for radiology by leveraging web-scale 2d&3d medical data. Nature
+Communications 16(1), 7866 (2025)
+25. Yang, A., Li, A., Yang, B., Zhang, B., Hui, B., Zheng, B., Yu, B., Gao, C., Huang,
+C., Lv, C., et al.: Qwen3 technical report. arXiv preprint arXiv:2505.09388 (2025)
+26. Zhang, T., Kishore, V., Wu, F., Weinberger, K.Q., Artzi, Y.: Bertscore: Evaluating
+text generation with bert. In: International Conference on Learning Representa-
+tions (ICLR) (2020)
+27. Zhang, X., Shi, Y., Ji, J., Zheng, C., Qu, L.: MEPNet: Medical entity-balanced
+prompting network for brain CT report generation. In: Proceedings of the AAAI
+Conference on Artificial Intelligence. vol. 39, pp. 25940–25948 (2025)
+28. Zhao, Z., Zhang, Y., Wu, C., Zhang, X., Zhou, X., Zhang, Y., Wang, Y., Xie, W.:
+Large-vocabulary segmentation for medical images with text prompts. NPJ Digital
+Medicine 8(1), 566 (2025)

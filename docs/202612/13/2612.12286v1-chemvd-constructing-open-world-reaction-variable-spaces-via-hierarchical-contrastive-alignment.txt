@@ -1,0 +1,3150 @@
+ChemVD: Constructing Open-world Reaction Variable Spaces via Hierar-
+chical Contrastive Alignment
+Pengxiang Cai1,†, Longhan Zhang2,†, Zihao Ye1,3, T. Y. Tsui4, Shuzhou Sun5,*, and Zhehong Ai1,*
+1 Shanghai Artificial Intelligence Laboratory
+2 The Hong Kong University of Science and Technology (Guangzhou)
+3 Fudan University
+4 University of Pennsylvania
+5 The Chinese University of Hong Kong
+† These authors contributed equally.
+* Corresponding Author.
+Abstract
+Reaction condition recommendation should construct compact, high-value variable subspaces from expanding
+candidate sets for more eﬀicient experimental search. However, existing methods trained to recover historical
+conditions or rank predefined candidates struggle to generalize to unseen reagents under sparse comparative
+supervision, or to effectively model joint reaction–category–reagent dependencies. To address these limitations,
+we propose Chemical Variable-space Design (ChemVD), a hierarchical open-candidate retrieval framework for
+compact screening-space construction. ChemVD jointly conditions reagent retrieval on reactions and categories
+in a shared embedding space. Multi-positive contrastive learning learns from multiple annotated alternatives,
+while yield-aware supervision and chemical constraints guide rankings toward productive reaction conditions.
+On HTE-OOD, under a 20% screening budget, ChemVD achieves a mean achievable maximum yield of 68.78%
+through domain-specific representation learning with a frozen 8B-parameter backbone, closely competitive
+with the strongest LLM baseline (trailing by 3.38 percentage points) while outperforming the 1.6T-parameter
+LLM baseline by 20.44 percentage points. Beyond reaction conditions, ChemVD provides a framework for
+turning large candidate libraries into compact search subspaces across diverse hierarchical recommendation
+tasks.
+Correspondence: aizhehong@pjlab.org.cn, sunshuzhou.ssz@gmail.com
+1 Introduction
+The choice of reaction conditions directly affects the feasibility, eﬀiciency, and selectivity of a synthetic trans-
+formation [1, 2]. Experimental researchers must identify functional categories as variable dimensions and then
+select reagent subsets within each category [3, 4] to construct a combinatorial space under limited experimental
+budget. Similar role-conditioned selection occurs in agentic tools retrieval [5], AutoML pipeline construction [6],
+and other recommendation systems. We therefore reformulate the problem as hierarchical candidate retrieval over
+open-candidate libraries for compact subspace construction. Given a task query 𝑥, a system identifies relevant
+categories 𝒞𝑥and selects candidate subsets 𝑆𝑚⊆𝒢𝑚within each category. For candidate-space construction,
+the Cartesian product 𝜉𝑥= ∏𝑐𝑚∈𝒞𝑥𝑆𝑚defines the downstream search space. Given observed data 𝒟, the ob-
+jective is to preserve high-utility configurations under budget 𝐵, while admitting multiple plausible candidates,
+including unseen entities. With downstream utility 𝑈, we write:
+maximize
+{𝑆𝑚}
+𝔼[maxg∈𝜉𝑥𝑈(𝑥, g) ∣𝒟]
+s.t.
+|𝜉𝑥| ≤𝐵.
+1
+arXiv:2612.12286v1  [cs.LG]  8 Dec 2026
+
+
+Research Article
+Existing reaction condition prediction methods, however, are not well aligned with this objective. Most data-
+driven approaches learn conditional probabilities 𝑝𝜃(𝑔|𝑥, 𝑐𝑚) in historical records through classification [7], au-
+toregressive prediction [8, 9], or prioritize alternatives using candidate-ranking scores 𝑠𝜃(𝑥, 𝑐𝑚, 𝑔) [10, 11]. Two
+challenges remain in using these predictions for screening-space construction. First, the prediction space is typ-
+ically defined by condition entities observed during training, making it diﬀicult to evaluate previously unseen
+reagents. Second, reaction databases cover only the selected, tested, and reported conditions while unrecorded
+candidates may still yield productive reactions [12, 13].
+Supervision derived solely from historical observa-
+tions cannot reliably distinguish between candidates that are chemically unsuitable or those that are merely
+unrecorded.
+Therefore, models may reflect historical selection and co-occurrence patterns rather than learn
+transferable reaction–reagent compatibility for practical variable-space design.
+P(C|R)
+P(G|R,C)
+(a) Pairwise modeling
+(b) ChemVD: Hierarchical modeling
+P(G|C)
+P(G|R)
+P(C|R)
+R: reaction
+C: category
+G: reagent
+C1
+C2
+G
+R2   C2
+R1   C1
+G
+Alignment
+R1
+R2
+Confusion
+Figure 1
+Pairwise and hierarchical modeling of reaction–
+condition relationships.
+Addressing these limitations requires more than allow-
+ing unseen reagents into the candidate library. Candi-
+date suitability depends jointly on the task and func-
+tional role [1, 3, 14, 15], motivating explicit hierar-
+chical modeling. This hierarchy provides intermediate
+semantics beyond candidate identity: the same can-
+didate can have different suitability under different
+task and role contexts. A natural approach is to in-
+dependently learn task–category, category–candidate,
+and task–candidate correspondences through pairwise
+alignment [16, 17] (Fig.1a). However, such pairwise objectives do not ensure a coherent joint conditional de-
+pendency. A candidate’s similarity to a category or its match to a task may overlook its different suitability
+under different joint contexts. The required modeling is therefore an explicit representation of the hierarchical
+conditional relationship (Fig.1b). A reaction–category query may also have multiple acceptable reagents. Train-
+ing should therefore accommodate all annotated alternatives, while observed yields provide additional guidance
+about utility value.
+Based on this insight, we propose Chemical Variable-space Design (ChemVD), a structure-aware hierarchical
+cross-modal contrastive learning framework. ChemVD separately encodes reactions, functional categories, and
+candidate reagents into a shared embedding space for open-space retrieval. The task-aligned hierarchical frame-
+work explicitly models the joint dependency between functional categories and specific reagents conditioned on
+the reaction. It first retrieves the functional categories for the target reaction and then ranks candidate reagents
+with queries conditioned jointly on the category and reaction context. We train this retrieval framework using
+multi-positive contrastive learning, yield-aware supervision and chemically informed constraints that optimize
+candidates ranking in large unseen candidate pools. The resulting cartesian-product construction of the compact
+variable subspaces retains high utility combinations under low-budget settings. Our main contributions are as
+follows:
+1. We reformulate reaction condition recommendation as hierarchical open-candidate retrieval
+for compact subspace construction. This formulation aligns recommendation with budget-constrained
+experimental screening by selecting category-wise candidate subsets from open-sapce reagent libraries, aiming
+to retain multiple promising combinations for evaluation.
+2. We introduce a hierarchical open-candidate retrieval framework. ChemVD hierarchically aligns re-
+action representations, condition-category semantics, and reagent structures in a unified retrieval space. The-
+oretical analysis shows that the hierarchical framework consistently converges toward the theoretical optimum
+in controlled experiments. This advantage translates into better candidate rankings in both in-distribution
+2
+
+
+Research Article
+ChemVD · encoders
+Reaction
+DRFP
+Category
+LLM
+Reagent
+Morgan
+Head
+Head
+Head
+zᴿ
+zᶜ
+zᴳ
+Training · hierarchical modelling
+ℒcat
+ℒcover
+q(R,C₁)
+ℒMP
+q(R,C₂)
+Inference · shared space
+C₁
+R
+Test Reaction
+G₁ G₂
+R
+C
+C₁
+C₂
+G₃
+G₁
+q₁
+G₂
+G₆
+G₃
+C₂
+G₄G₅G₆
+G
+G₅
+G₄
+q₂
+Fuse
+Figure 2
+ChemVD for open-candidate variable space design. ChemVD represents reactions, categories and reagents with
+three encoders. During training, ChemVD learns reaction–category alignment and category-conditioned reagent retrieval.
+Hierarchical modeling retrieves categories and then ranking reagents with reaction–category query at inference time.
+(ID) and out-of-distribution (OOD) settings, together with a 58.1% improvement over the Pairwise baseline
+in category prediction.
+3. We optimize unseen candidate rankings using multi-positive contrastive learning and yield-
+aware supervision. Multi-positive contrastive learning accommodates multiple annotated alternatives for
+each query, while yield-aware supervision uses experimental outcomes to emphasize high-utility candidates.
+On HTE-OOD at a 20% experimental budget, ChemVD with a frozen 8B-parameter backbone and domain-
+specific representation learning trails the strongest LLM baseline by only 3.38 percentage points but surpasses
+the 1.6T-parameter LLM baseline by 20.44 percentage points in the maximum yield.
+2 Related Work
+Data-driven reaction condition prediction commonly follows classification, autoregressive paradigms.
+Classi-
+fication models map reaction representations to predefined condition labels using multi-task, multi-label, or
+structure-aware objectives [7, 18–20]. Autoregressive models instead generate serialized condition components,
+as exemplified by Parrot and the patent-augmented TextReact [8, 9]. For large-language-models-based methods,
+Chemma-RC integrates multiple modalities, while chemical agents incorporate retrieval and tools [21–24]. How-
+ever, extending these methods to expanding candidate libraries faces limitations from fixed output vocabularies,
+inconsistent candidate scoring, or the context length and inference cost of explicitly listing candidates. These
+limitations motivate shared embedding retrieval, which uses dot products with pre-encoded candidates to support
+library expansion and scalable search without listing the full pool in a generation prompt.
+Learning an effective retrieval space requires objectives that align embedding similarity with candidate suit-
+ability. Contrastive learning proves effective in aligning multi-modal representation learning for an informative
+embedding space. Prior work has aligned molecular structures with text, reactions with patents, and reaction
+graphs with catalysts [9, 25, 26]. Supervised contrastive learning also accommodates utility labels into candidate
+preferences [21]. Beyond the training objective, retrieval also depends on how queries and candidates are related
+through intermediate categories. Yet existing reaction–reagent methods generally model a single functional role.
+Pooling different roles ignores role-dependent reagent applicability, whereas separate models restrict knowledge
+transfer across roles. ChemVD instead formulates condition recommendation as budget-constrained retrieval and
+ranking over an open-candidate pool. It pre-encodes candidates and introduces functional categories to jointly
+model reaction–category–reagent compatibility.
+3 Method
+3
+
+
+Research Article
+3.1 Task Formulation
+We formulate reaction condition recommendation as budget-constrained variable-space design over an open can-
+didate set. Each reaction is represented by a reaction simplified molecular input line entry system (SMILES)
+string 𝑥𝑖= (ℛ𝑖, 𝒫𝑖), where ℛ𝑖and 𝒫𝑖denote its reactants and products. The objective is to rank candidate
+reagents and construct a high-value condition subspace under a finite experimental budget. Here, the budget
+specifies the proportion of reagents retained in each condition category. The candidate space is organized hier-
+archically. Let 𝒞= {𝑐1, … , 𝑐𝑀} denote the set of 𝑀condition categories. For category 𝑐𝑚, its candidate reagent
+set is 𝒢𝑚= {𝑔𝑚,1, … , 𝑔𝑚,𝑁𝑚}.
+A reaction may require multiple condition categories, and multiple reagents may be suitable within each category.
+The supervision for sample 𝑖is represented by positive categories 𝒞+
+𝑖⊆𝒞, positive reagents 𝒢+
+𝑖,𝑚⊆𝒢𝑚, and
+optionally explicit negative reagents 𝒢−
+𝑖,𝑚for each 𝑐𝑚∈𝒞+
+𝑖. During training, the category-specific candidate
+pool is formed from training samples as 𝒢𝑚= ⋃𝑖∶𝑐𝑚∈𝒞+
+𝑖(𝒢+
+𝑖,𝑚∪𝒢−
+𝑖,𝑚). At inference time, 𝒢𝑚can be dynamically
+replaced or extended by an external candidate library, where any unseen molecule with a valid structure can be
+evaluated without retraining. The model learns the hierarchical mapping
+𝑥𝑖⟶̂ 𝒞𝑖⟶{̂𝒢𝑖,𝑚∶𝑐𝑚∈̂ 𝒞𝑖},
+(1)
+3.2 Hierarchical Contrastive Alignment Overview
+The formulation above motivates three design requirements: unseen candidates must remain scorable, conditions
+must be retrieved hierarchically, and multiple valid answers must be preserved during training. To address these
+requirements, ChemVD employs three entity-specific representation encoding, two-stage hierarchical retrieval,
+and multi-positive contrastive learning as summarized in Fig. 2.
+Three representation branches.
+ChemVD first encodes reactions, categories and reagents through three
+separate branches. During training, it aligns reactions with their relevant categories and constructs category-
+conditioned queries to learn from valid reagents.
+Specifically, the reaction branch uses a difference reaction
+fingerprint (DRFP) [27] for its emphasis on the structural transformations between reactants and products. The
+category branch uses a frozen LLaMA 3.1-8B language model [28] to incorporate semantic information about
+category inclusion and exclusion, thereby delineating category boundaries more explicitly. The reagent branch
+uses a Morgan fingerprint [29] to represent the molecular structure of each reagent. The details for the encoder
+configurations are described in Appendix A.2.1. Frozen feature extractors and trainable projection heads map
+all features to a shared 𝑑-dimensional unit hypersphere. All representations are 𝐿2-normalized.
+Stage 1: Reaction-to-Category Retrieval. Given a reaction 𝑥𝑖, the reaction embedding first retrieves the
+required functional categories by computing 𝑠𝑐
+𝑖,𝑚= (z𝑟
+𝑖)⊤z𝑐
+𝑚. This stage identifies the functional roles relevant
+to the reaction without directly selecting individual reagents. At inference, categories are selected by top-𝐾𝑐
+ranking or a score threshold 𝜏𝑐.
+Stage 2: Category-Conditioned Reagent Retrieval. For each selected category 𝑐𝑚, ChemVD constructs
+a category-conditioned query by jointly encoding the reaction and category representations, and then ranks its
+constituent reagents:
+q𝑖,𝑚= 𝑓fus([z𝑟
+𝑖; z𝑐
+𝑚; z𝑟
+𝑖⊙z𝑐
+𝑚]),
+𝑠𝑔
+𝑖,𝑚,𝑛= q⊤
+𝑖,𝑚z𝑔
+𝑚,𝑛,
+(2)
+where the operators [⋅; ⋅] and ⊙denote concatenation and element-wise multiplication. The top-𝐾𝑔reagents are
+returned for each selected category. Details are provided in Appendix A.2.1.
+The resulting query therefore represents reagent suitability in the context of both the reaction and its functional
+category, rather than through a direct reaction–reagent match. At inference time, 𝒢𝑚can be dynamically replaced
+4
+
+
+Research Article
+or extended by an external candidate library, allowing previously unseen reagents with valid structures to be
+scored without retraining. ChemVD first identifies the required categories and then ranks candidate reagents
+within each selected category during inference.
+3.3 Multi-Positive Learning with Yield-Aware Supervision
+3.3.1 Multi-Positive Contrastive Objective
+In real-world, one reaction may be associated with multiple observed categories and one reaction-category query
+may likewise have multiple observed suitable reagents. A standard single-positive contrastive objective would
+treat alternative valid conditions as mutually exclusive. Therefore, we adopt a multi-positive contrastive loss.
+For query 𝑖, let 𝒜𝑖be the candidate set, 𝒫𝑖⊆𝒜𝑖the positive set, 𝑠𝑖𝑗the matching score, and 𝜏the temperature.
+The per-query loss is
+ℓMP
+𝑖
+= −log
+∑𝑗∈𝒫𝑖exp(𝑠𝑖𝑗/𝜏)
+∑𝑘∈𝒜𝑖exp(𝑠𝑖𝑘/𝜏).
+(3)
+The aggregate loss over all valid queries in a batch is denoted as ℒMP. Let 𝑤+
+𝑖𝑗denote the weight of positive
+sample 𝑗. In the implementation, the sum of the positive weights in a row, 𝜔𝑖= ∑𝑗∈𝒫𝑖𝑤+
+𝑖𝑗, is used as the query
+weight, giving
+ℒMP =
+∑𝑖∈ℐvalid 𝜔𝑖ℓMP
+𝑖
+∑𝑖∈ℐvalid 𝜔𝑖
+,
+(4)
+where ℐvalid denotes the set of queries containing at least one valid positive sample.
+We apply the general
+multi-positive objective at two levels:
+ℒcat = ℒMP({𝑠𝑐
+𝑖,𝑚}, 𝒞+
+𝑖, 𝒞; 𝜏cat),
+ℒMP
+reag = ℒMP({𝑠𝑔
+𝑖,𝑚,𝑛}, 𝒢+
+𝑖,𝑚,̃ 𝒢ℬ
+𝑚; 𝜏reag).
+(5)
+For the reagent-level loss, each positive reaction–category pair (𝑖, 𝑚) is contrasted only against candidates from
+its corresponding category, with̃ 𝒢ℬ
+𝑚⊆𝒢𝑚comprising observed positives and additional sampled contrasts.
+3.3.2 Positive-Reagent Coverage
+Multi-positive loss aggregates the scores of all positive samples, but a small number of high-scoring positives may
+therefore mask low-scoring positives in the same set. To provide direct supervision for every annotated positive
+reagent, we introduce an additional positive-reagent coverage loss:
+ℓcover
+𝑖,𝑚,𝑛= −log
+exp(𝑠𝑔
+𝑖,𝑚,𝑛/𝜏reag)
+∑𝑔𝑚,𝑘∈̃𝒢ℬ
+𝑚exp(𝑠𝑔
+𝑖,𝑚,𝑘/𝜏reag),
+𝑔𝑚,𝑛∈𝒢+
+𝑖,𝑚.
+(6)
+The weighted average over all such instances in a batch is denoted as ℒcover. Similar to ℒMP, the weighted
+coverage loss is
+ℒcover =
+∑(𝑖,𝑚) ∑𝑛∶𝑔𝑚,𝑛∈𝒢+
+𝑖,𝑚𝑤+
+𝑖,𝑚,𝑛ℓcover
+𝑖,𝑚,𝑛
+∑(𝑖,𝑚) ∑𝑛∶𝑔𝑚,𝑛∈𝒢+
+𝑖,𝑚𝑤+
+𝑖,𝑚,𝑛
+.
+(7)
+Therefore, the overall reagent-level objective is defined as ℒreag = ℒMP
+reag + 𝛾ℒcover.
+The two objectives are
+complementary rather than redundant.
+The multi-positive loss provides set-level supervision by treating all
+annotated reagents as jointly valid positives, whereas the coverage loss imposes an instance-level constraint that
+prevents a few dominant positives from obscuring other valid reagents. Using the coverage loss alone would
+require each positive to compete independently against the candidate set and would not explicitly preserve the
+joint multi-positive structure.
+5
+
+
+Research Article
+3.3.3 Yield-aware Positive Weighting
+In experimental screening, observed positive conditions are not equally informative, ranging from low- to high-
+yield outcomes. We therefore use normalized yield 𝑦𝑖∈[0, 1] as a graded reliability signal to emphasize high-yield
+conditions and downweight unpromising ones. Let 𝑦low and 𝑦high denote the low- and high-yield thresholds,
+respectively, and let 𝑤max
+𝑦
+denote the maximum positive-sample weight. We define the yield weight as 𝑤𝑦
+𝑖= 1 if
+𝑦𝑖is unknown, 0 if 𝑦𝑖< 𝑦low, 𝑤max
+𝑦
+if 𝑦𝑖≥𝑦high, and 1 +
+𝑦𝑖−𝑦low
+𝑦high−𝑦low (𝑤max
+𝑦
+−1) for 𝑦low ≤𝑦𝑖< 𝑦high. Low-yield
+records therefore do not enter the category-level or reagent-level multi-positive contrastive objectives as strong
+positives, whereas medium- and high-yield conditions receive progressively greater weight as yield increases. The
+positive category and reagent weights are 𝑤+
+𝑖,𝑚= 𝑤𝑐
+𝑚𝑤𝑦
+𝑖and 𝑤+
+𝑖,𝑚,𝑛= 𝑤𝑦
+𝑖. The threshold values and maximum
+weight are reported in Appendix A.4.3.
+3.4 Chemically Informed Training Constraints
+Multi-positive and yield-aware training address label plurality and positive quality, but not biases inherent
+in sparse reaction records. These biases reflect experimental selection and publication processes rather than
+exhaustive chemical validity.
+ChemVD incorporates several chemically informed training regularizers. Specifically, we (i) treat low-yield ob-
+servations as weak negative evidence (ℒlow), (ii) use dataset provided explicit negative pairs (ℒneg), (iii) reweight
+category-level supervision to mitigate distribution imbalance of functional-category (𝑤𝑐
+𝑚), and (iv) select high-
+frequency reagents within each category as hard negatives (TopFreq𝐾hard) to migrate preference on historically
+prevalent reagents. These priors affect only the training objective and are independent of the hierarchical retrieval
+architecture. Details are provided in Appendix A.2.2.
+The complete training objective is ℒ= 𝜆catℒcat + 𝜆reagℒreag + 𝜆lowℒlow + 𝜆negℒneg. Together, these compo-
+nents optimize hierarchical retrieval while accounting for the multi-solution and incompletely observed nature of
+reaction conditions.
+4 Experiments
+4.1 Candidate Retrieval and Variable-Space Design in an Open Reagent Space
+Practical variable-space design requires a model to retrieve compatible reagents, generalize beyond the training
+vocabulary, and exclude chemically infeasible candidates under a limited screening budget. We therefore designed
+two complementary benchmarks that differ in evaluation unit and data sources. Reagent-Split was curated from
+ChemRANG [30] using only valid reactions, reagents with functional roles, and percentage yields from the same
+data source as the training set; it contains 9,690 Reagent-Seen and 402 Reagent-Unseen examples, supporting
+reagent-level retrieval evaluation.
+HTE-OOD builds on complete high-throughput measurements across the
+expert-defined Suzuki design space reported by Perera et al. [31], supporting evaluation of designed subspaces.
+Its data source is independent of the training set, allowing assessment of extrapolation to an external experimental
+space. For each of the 15 subsets, we add 24 mechanistically infeasible catalysts absent from the training set.
+This expansion increases the candidate space from 384 to 9,600 conditions. Appendix A.3 details the construction
+and statistics. All experiments use three random seeds, with means and standard deviations reported.
+4.1.1 Performance in an Open Candidate Space
+We evaluated reagent-level generalization on Reagent-Seen where all reagents occurred during training, and
+Reagent-Unseen where each reaction contained at least one unseen reagent. Table 1 reports the resulting retrieval
+performance across both subsets. Definitions of the evaluation metrics are provided in Appendix A.4.2. On
+Reagent-Seen, the closed-set classification models remained strongly influenced by the training distribution.
+6
+
+
+Research Article
+Table 1
+Reagent retrieval performance on Reagent-Split. Fixed-vocabulary models cannot rank unseen reagents and
+are marked as N/A.
+Seen reagents (𝑁= 30,851)
+Unseen reagents (𝑁= 1,546)
+Model
+Ranking quality
+wAPC@K (%)
+Ranking quality
+wAPC@K (%)
+wMRR ↑
+wMPR ↓
+wAPP ↑
+@1 ↑
+@3 ↑
+@5 ↑
+@10 ↑
+@20 ↑
+wMRR ↑
+wMPR ↓
+wAPP ↑
+@1 ↑
+@3 ↑
+@5 ↑
+@10 ↑
+@20 ↑
+ReaCon
+17.09±0.04
+39.0698±0.0016
+88.10±0.00
+8.97±0.06
+12.95±0.04
+24.23±0.00
+31.10±0.00
+38.08±0.00
+Label-mix
+50.86±0.62
+16.8131±0.0622
+91.16±0.14
+27.66±0.11
+45.37±1.66
+55.03±1.47
+64.50±0.91
+75.00±0.32
+Parrot
+53.99±0.53
+9.2390±0.1841
+98.81±0.00
+35.35±0.36
+55.21±0.61
+65.58±0.87
+80.35±0.42
+90.93±0.28
+Text-React
+59.40±0.91
+8.3370±0.1735
+98.92±0.02
+40.81±0.91
+59.52±1.20
+69.28±1.04
+82.53±0.61
+91.27±0.32
+Train-frequency baseline 55.11±0.00
+9.6464±0.0000
+94.63±0.00
+30.03±0.00
+53.23±0.00
+64.03±0.00
+80.16±0.00
+89.28±0.00
+BCE
+2.77±0.69
+143.3613±6.7252 66.14±37.94
+0.02±0.01
+2.63±4.12
+5.15±4.22
+8.31±0.27
+9.39±0.37
+3.09±0.49
+148.0613±4.2588 65.96±41.64
+0.27±0.08
+2.34±2.82
+4.39±2.87
+7.10±0.48
+9.17±0.49
+BCE-int
+2.76±0.75
+147.5120±5.9236 76.43±39.68
+0.05±0.01
+2.68±4.19
+5.21±4.10
+8.32±0.37
+9.21±0.20
+2.99±0.45
+152.2604±3.9291 75.11±41.95
+0.17±0.12
+2.43±2.83
+4.55±2.85
+7.01±0.38
+9.07±0.38
+Pairwise
+41.56±0.45
+13.5354±0.2975
+97.46±0.14
+18.42±0.49
+45.08±0.18
+58.03±0.91
+70.61±0.99
+81.87±1.06
+30.19±0.50
+53.3645±0.7330
+91.94±0.62
+11.21±0.41
+31.49±0.22
+39.72±0.60
+48.98±1.05
+59.68±0.92
+ChemVD
+65.09±0.16
+7.7210±0.0702
+99.40±0.07 41.37±0.08 63.63±0.13 73.53±0.30 85.01±0.36 91.69±0.23 48.80±0.43 31.8061±1.1246 96.08±0.47 27.52±0.43 45.78±0.77 53.18±0.83 65.00±0.31 73.16±0.60
+N/A
+ReaCon and Label-mix achieved wMRR of 17.09 and 50.86, respectively, both below the training-frequency
+baseline of 55.11. Consistent with our analysis in Appendix A.1.2, the closed-set objective fits the historical label
+distribution rather than transferable reaction–reagent compatibility.
+Autoregressive generation reduced this dependence on the training distribution.
+However, the strongest au-
+toregressive baseline, Text-React, achieved a wMRR of 59.40, only 4.29 points above the frequency baseline.
+ChemVD instead achieved the highest wMRR (65.09), lowest wMPR (7.7210), highest wAPP (99.40%), and
+highest wAPC@𝐾at every cutoff.
+The limitation of fixed-vocabulary models became especially explicit on the Reagent-Unseen subset.
+Fixed-
+vocabulary models cannot rank ground-truth candidates that carry no trained output label. ChemVD decoupled
+the inference-time candidates from the training label set and achieved an wMRR of 48.80. However, candidate-
+space openness alone did not fully explain this result. BCE, BCE-int and Pairwise also supported arbitrary
+inference-time candidates but performed substantially worse: BCE achieved wMRRs of 2.77 and 3.09, BCE-int
+achieved 2.76 and 2.99, and Pairwise achieved 41.56 and 30.19 on Reagent-Seen and Reagent-Unseen. These com-
+parisons reveal distinct limitations in the baselines. BCE and BCE-int lack the relative candidate discrimination
+provided by contrastive learning. Even introducing explicit query–candidate interactions alone is insuﬀicient to
+close the performance gap. Pairwise lacks hierarchical reaction–category–reagent modeling. ChemVD addresses
+both limitations and generalizes effectively beyond the training reagent vocabulary. Furthermore, we conducted
+an additional evaluation to assess whether ChemVD’s generalization performance is primarily attributable to
+structural proximity to training reagents(detailed in Appendix A.5.3).
+To assess whether ChemVD’s generalization performance is primarily attributable to structural proximity to
+training reagents, we conducted an additional evaluation on test subsets exhibiting low structural similarity to
+the training set
+These retrieval metrics do not establish whether better rankings yield useful experimental designs. We therefore
+evaluated whether ChemVD could identify high-yield conditions under a limited screening budget.
+4.1.2 High-Throughput Experimental Subspace Design
+We next simulated variable-space screening across the 15 HTE-OOD subsets. For each subset and screening
+budget, we selected the top-ranked reagent candidates in each category and enumerated their combinations. We
+measured subspace quality using mean achievable maximum yield (MAMY). The budget specifies the retained
+proportion of reagents per category detailed in Appendix A.4.2.
+As illustrated in Figure 3(a) and (b), ChemVD exhibits exceptional parameter eﬀiciency. Across budgets, 8B-
+parameter ChemVD attained an average MAMY of 78.14%. It matched both 70B Llama baselines (78.68% and
+78.04%) and surpassed the 1.6T DeepSeek-v4-pro by 6.7 points (71.48%). ChemVD remained competitive at a
+20% budget (68.78%) and attained the highest MAMY of all methods at an 80% budget (87.93%). These results
+7
+
+
+Research Article
+20
+30
+40
+50
+60
+80
+Screening budget (%)
+45
+50
+55
+60
+65
+70
+75
+80
+85
+MAMY (%)
+Qwen3.5-35B
+Qwen3-30B
+LLaMa-3.3-70B
+LLaMa-3.1-70B
+DeepSeek-v4-flash
+DeepSeek-v4-pro
+Pairwise
+ChemVD
+66
+68
+70
+72
+74
+76
+78
+80
+82
+ChemVD
+Qwen3.5-35B
+Qwen3-30B
+LLaMa-3.3-70B
+LLaMa-3.1-70B
+DeepSeek-v4-flash
+DeepSeek-v4-pro
+Total parameters
+Active parameters
+1 0 
+1
+1 0 
+2
+1 0 
+3
+Model parameters (billions, log scale)
+15
+Pairwise
+Mean MAMY (%)
+UMAP 1
+UMAP 2
+HTE-space
+ChemVD
+Pairwise
+Yield > 90%
+budget 20% · n = 20
+HTE-OOD · Sub 1
+(a)
+(b)
+(c)
+Figure 3
+HTE-OOD subspace-design performance. (a) MAMY across screening budgets on 15 reaction subsets. (b)
+Average MAMY versus backbone model size. ChemVD employs a frozen 8B-parameter backbone with a domain-trained
+representation learning module, whereas the general-purpose LLM baselines are evaluated in a zero-shot setting.
+(c)
+UMAP visualization of the conditions selected by ChemVD and Pairwise at a 20% budget.
+Table 2
+Comparison of MAMY on HTE-OOD in few-shot settings across budgets.
+Model
+#Params (B)
+MAMY (%)
+Total
+Active
+20%
+30%
+40%
+50%
+60%
+80%
+ChemVD*
+8.0
+8.0
+68.78±1.93 73.26±1.51 77.74±2.13 79.62±1.52 81.51±0.88 87.93±1.82
+Pairwise*
+8.0
+8.0
+0.00±0.00
+0.00±0.00
+0.00±0.00
+1.60±2.77
+4.03±6.99
+85.99±1.82
+Qwen3-30B-A3B
+30.0
+3.0
+62.51±0.67
+65.81±0.43
+74.27±0.34
+81.87±0.25 85.19±0.00 88.65±0.00
+Qwen3.5-35B-A3B
+35.0
+3.0
+67.36±0.05
+68.94±0.05
+74.92±1.32
+79.00±1.23 80.27±1.39 84.99±0.34
+Llama-3.1-70B
+70.0
+70.0
+68.70±1.08
+71.84±0.97
+76.96±0.75
+80.61±0.27 82.02±0.25 84.90±0.25
+Llama-3.3-70B
+70.0
+70.0
+66.21±1.04
+71.62±0.07
+76.72±0.01
+80.45±0.06 81.83±0.06 85.19±0.00
+DeepSeek-v4-pro
+1600.0
+49.0
+54.06±5.71
+64.48±2.34
+76.66±1.46
+79.30±0.22 81.32±1.61 84.94±0.65
+* Zero-shot results.
+highlight that ChemVD can obtain screening utility comparable to, or even exceeding, massive frontier general-
+purpose LLMs without relying on brute-force parameter scaling. Detailed results are available in Appendix A.5.5.
+We also evaluated all methods using only the experimentally measured conditions (HTE-raw), with results
+reported in Appendix A.5.6.
+However, ChemVD was trained on a dedicated reaction–condition dataset, whereas the general-purpose LLM
+baselines were evaluated without additional fine-tuning on this dataset. To ensure a fair comparison between
+ChemVD and LLMs, we therefore give the LLM baselines access to examples from the same training set during
+inference on HTE-OOD. Specifically, we used RXNFP to retrieve the three most similar reaction examples from
+the training set for each of the test subsets and included their conditions in the LLM context, while keeping the
+candidate pools and category-wise retention budgets unchanged.
+As shown in Table 2, the overall trend indicates that ChemVD maintains a leading position at low retention
+budgets of 20%–40%, whereas the LLM baselines catch up with or surpass ChemVD only as the retention budget
+increases. Without reference conditions, ChemVD achieved the highest MAMY at retention budgets of 20%
+(68.78%), 30% (73.26%), and 40% (77.74%), outperforming all LLMs with reference conditions. These results
+indicate that ChemVD can design higher-quality subspaces without reference conditions under strict budget
+constraints, competitive with and potentially superior to general-purpose LLMs.
+We next examined how the modeling method affected which reagent combinations were retained.
+Pairwise
+achieved an average MAMY of only 15.27%, compared with 78.14% for ChemVD. This indicates that ranking
+models can retrieve plausible individual reagents, whereas hierarchical design is critical for constructing a compact
+8
+
+
+Research Article
+Independent
+XOR
+0
+1
+2
+Joint NLL
+Hierarchical
+Pairwise
+000
+001
+010
+011
+100
+101
+110
+111
+S t a t e   ( , , ) 
+R C G
+0.000
+0.125
+0.250
+Probability
+Independent
+X O R   ( 
+) 
+G R C 
+= ⊕
+1
+3
+5
+10
+20
+Retrieval cutoff K
+0
+25
+50
+75
+100
+All positives covered@K (%)
+Reagent-Seen
+Hierarchical
+Pairwise
+1
+3
+5
+10
+20
+Retrieval cutoff K
+0
+25
+50
+75
+100
+Reagent-Unseen
+Hierarchical
+Pairwise
+(a)
+(b)
+(c)
+Suzuki
+Indole zero-shot
+0
+25
+50
+75
+100
+Score (%)
+79.06
+95.09
+66.41
+79.88
+Truth coverage@5
+Pairwise
+Hierarchical
+(d)
+Suzuki
+Indole zero-shot
+0
+25
+50
+75
+100
+Score (%)
+22.22
+80.34
+6.25
+28.12
+All-truth hit@5
+Pairwise
+Hierarchical
+Figure 4
+Pairwise versus hierarchical modeling.
+(a) Independent and XOR distributions with identical pairwise
+marginals. (b) Performance on the controlled distributions. (c) Reagent retrieval on Reagent-Split. (d) Category re-
+trieval on Suzuki with limited training-set overlap and on indole synthesis in a zero-shot setting.
+subspace of compatible and high-yield combinations. Consistent with this, uniform manifold approximation and
+projection (UMAP) embeddings at a 20% budget showed ChemVD selections concentrating in high-yield regions,
+whereas Pairwise covered fewer productive combinations as shown in Figure 3(c). Visualization of all UMAP
+analysis is detailed in Appendix A.5.2.
+This motivates the next question: whether hierarchical dependency
+modeling explains the difference between Pairwise and ChemVD.
+4.2 Hierarchical Decomposition Improves Candidate-Ranking Quality
+The preceding results exposed a consistent gap between Pairwise and ChemVD in both reagent retrieval and
+experimental-subspace design. To enable a direct architectural comparison, we removed all chemically informed
+constraints from ChemVD, retaining only the contrastive objective and yield-aware positive weighting. This
+simplified variant is referred as Hierarchical. We hypothesized that hierarchical architecture captures higher-
+order compatibility patterns that are lost when the three associations are optimized independently. We tested
+this hypothesis through theoretical analysis, a controlled experiment, and two evaluations in the real chemical
+space.
+4.2.1 Distribution-Level Experiment
+To isolate differences in representing higher-order dependencies, we designed a minimal experiment independent
+of chemical features and candidate-space openness. Appendix A.1.5 shows that Pairwise incurs an irreducible
+error when the target distribution contains a ternary dependency, whereas the Hierarchical objective can represent
+that dependency. We tested this using Independent and XOR distributions over three binary variables, 𝑅, 𝐶,
+and 𝐺. In both distributions, 𝑅and 𝐶were independent Bernoulli variables with parameter 0.5. The variable 𝐺
+was also sampled independently in Independent but defined as 𝐺= 𝑅⊕𝐶in XOR. These distributions shown
+in Figure 4(a) have identical pairwise marginals but different ternary dependencies.
+On Independent, both architectures attained a joint negative log-likelihood (Joint NLL) of 2 bits (Figure 4(b)).
+Thus, hierarchical modeling conferred no advantage when the target contained no dependency beyond pairwise
+statistics.
+9
+
+
+Research Article
+The two architectures diverged sharply when evaluated on XOR. As illustrated in Figure 4(b), Hierarchical
+reached the theoretical optimum of 1 bit, whereas Pairwise remained at 2 bits Joint NLL.. The observed 1-bit gap
+matched the structural error derived in Appendix A.1.5. Despite identical pairwise marginals, the independent
+scores could not recover the XOR dependency, whereas hierarchical conditioning recovered it exactly.
+The
+controlled comparison therefore isolates higher-order dependency modeling as an architectural advantage rather
+than a consequence of chemical representations or candidate-space access.
+4.2.2 Reagent-Level Evaluation
+We next tested whether the controlled result transferred to a real reagent space. Pairwise ranked candidates by
+averaging its reaction–reagent and category–reagent scores. Hierarchical instead used the reagent distribution
+conditioned jointly on the reaction and category. In Figure 4(c) Hierarchical achieved higher wAPC@𝐾at every
+cutoff on both Reagent-Seen and Reagent-Unseen. The consistent improvement across in-distribution and out-
+of-distribution subsets shows that introducing the category as an explicit intermediate variable for hierarchical
+modeling enhances category-conditioned reagent retrieval. This allowing relevant reagents to be prioritized within
+the appropriate functional context, including reagents absent from training.
+4.2.3 Category-Level Evaluation
+Finally, we tested whether hierarchical training also improved the upstream reaction-to-category decision. Both
+models ranked categories using only 𝑞(𝑐∣𝑟), without performing reagent-level inference. Their difference therefore
+reflects how the respective objectives shaped category representations rather than any downstream reagent score.
+To limit training-set overlap, we evaluated 117 Suzuki reactions whose maximum chemical reaction fingerprints
+RXNFP cosine similarity to any training reaction was below 0.9 (detailed in Appendix A.3). Evaluation metrics
+definition are provided in Appendix A.4.2. Hierarchical increased Truth coverage@5 from 79.1% to 95.1% and
+All-truth hit@5 from 22.2% to 80.3% (Figure 4d).
+The gain at this upstream stage shows that hierarchical
+training improved category identification, not only the final reranking of reagents.
+We then evaluated zero-shot category retrieval on indole synthesis records (detailed in Appendix A.3.6) to test
+transfer to a reaction family with different reagent-role requirements. Both models used identical configurations
+as in the Suzuki evaluation. On indole synthesis, Hierarchical achieved a Truth coverage@5 of 79.88% and an
+All-truth hit@5 of 28.12%, compared with 66.41% and 6.25% for Pairwise (Figure 4d). These results suggest
+that hierarchical modeling retained its advantage when transferred to a reaction family with varying reagent-role
+requirements, even without additional fine-tuning.
+The distribution-, category- and reagent-level results show that hierarchical modeling captures higher-order de-
+pendencies and translates this representational capacity into improved reagent ranking and category identification
+for variable-space design, with the category-retrieval advantage extending to zero-shot new reaction types.
+4.3 Ablation Study of Chemical Constraints
+To analysize how the chemically informed constraints primarily influence ID retrieval and robustness to OOD
+screening, we first ablated each constraint while retaining the full contrastive objective (Panel I of Table 3).
+On Reagent-Split, the constraints incurred only a small and mixed trade-off, with wMRR changing from 64.07
+to 64.91 across ablations, compared with 64.34 for ChemVD. In contrast, their contribution was pronounced on
+HTE-OOD: removing individual constraints reduced MAMY by 25.00–42.81 percentage points at a 20% screening
+budget, with similarly large reductions at 30%. Together, these results indicate that the constraints may slightly
+compromise ID retrieval performance but substantially enhance generalization to OOD spaces.
+We next ablated the two complementary components of the contrastive objective (Panel II) to determine whether
+each provided distinct supervision. Removing the multi-positive loss (ℒMP) had little effect on aggregate retrieval
+10
+
+
+Research Article
+Table 3
+Ablation of chemically informed constraints and contrastive-objective components on Reagent-Split and HTE-
+OOD. Panel I ablates the chemically informed constraints, and Panel II evaluates the multi-positive and positive-reagent
+coverage losses. Subscripts denote standard deviations across 3 runs. Positive Δ values indicate degradation relative to
+ChemVD.
+Model variant
+Reagent-Split Overall
+HTE-OOD
+wMRR ↑
+ΔwMRR ↓
+wMPR ↓
+ΔwMPR ↓
+wAPP ↑
+ΔwAPP ↓
+MAMY@20% ↑
+Δ20% ↓
+MAMY@30% ↑
+Δ30% ↓
+ChemVD
+64.34±0.17
+-
+8.862±0.040
+-
+99.27±0.08
+-
+68.78±1.93
+-
+73.26±1.51
+-
+Panel I: Chemical-constraint ablation
+w/o ℒneg
+64.80±0.05
+-0.46
+8.764±0.089
+-0.098
+98.17±0.10
+1.10
+25.97±15.76
+42.81
+37.54±21.10
+35.72
+w/o TopFreq𝐾hard
+64.91±0.19
+-0.57
+8.048±0.103
+-0.814
+98.97±0.04
+0.30
+43.78±8.28
+25.00
+56.05±13.24
+17.21
+w/o 𝑤𝑐
+𝑚
+64.79±0.15
+-0.45
+8.743±0.077
+-0.119
+99.20±0.08
+0.07
+35.24±19.65
+33.54
+49.31±18.31
+23.95
+w/o ℒlow
+64.70±0.38
+-0.36
+8.724±0.192
+-0.138
+98.88±0.13
+0.39
+35.03±18.78
+33.75
+53.33±21.05
+19.93
+w/o 𝑤yield
+64.07±0.36
+0.27
+8.844±0.140
+-0.018
+99.14±0.09
+0.13
+38.96±15.88
+29.82
+52.70±16.10
+20.56
+Panel II: Contrastive-loss ablation
+w/o ℒMP
+64.38±0.23
+-0.04
+8.680±0.164
+-0.182
+99.36±0.01
+-0.09
+35.09±19.69
+33.69
+54.56±15.61
+18.70
+w/o ℒcover
+64.50±0.10
+-0.16
+10.212±0.066
+1.350
+99.40±0.02
+-0.13
+22.01±6.07
+46.77
+37.39±1.02
+35.87
+but reduced MAMY by 33.69 and 18.70 points at the 20% and 30% budgets. Removing positive-reagent coverage
+(ℒcover) caused larger reductions of 46.77 and 35.87 points and increased wMPR from 8.862 to 10.212. When
+used alone, ℒMP preserves the joint validity of alternative reagents but permits a few high-scoring positives to
+dominate the set-level objective, leaving other valid alternatives poorly ranked. ℒcover corrects this weakness
+by supervising every annotated positive and preventing less dominant alternatives from being excluded from the
+compact candidate subspace. However, ℒcover alone treats each positive independently and therefore fails to
+encode that multiple reagents can constitute a jointly valid and interchangeable solution set. ℒMP supplies this
+missing set-level structure by optimizing their collective probability mass. Their combination therefore preserves
+both the joint structure and individual coverage of valid reagents.
+5 Conclusion
+Reaction condition recommendation should not merely reproduce a historical condition, but construct a com-
+pact, high-value variable space for experimentation from an evolving candidate pool. From this perspective,
+we formulated the task as open-candidate retrieval under a limited experimental budget.
+ChemVD models
+reaction–category–reagent dependencies hierarchically and incorporates chemical priors into training, achieving
+effective ranking of both seen and unseen reagents and identifying high-yield subspaces at low screening budgets.
+Nevertheless, ChemVD is limited by the pretrained encoder and has yet to be validated prospectively in wet-lab
+experiments. Future work should therefore investigate domain-specific pretraining and task-specific post-training
+to improve chemical representations. Further validation should assess whether the retrieved subspaces increase
+screening eﬀiciency in real-world experimental settings. Finally, ChemVD could serve as a variable-space con-
+struction module within automated experimentation workflows. Integration with Bayesian optimization could
+enable closed-loop condition recommendation and iterative refinement.
+AI use statement
+In this work, we used generative AI tools for providing critical ingredients for proving mathematical claims,
+implementing methods, assisting in the writing of proofs, and assisting with translation.
+We have not used
+generative AI tools for generating synthetic data sets, helping develop theoretical models or conceptual frame-
+works, formulating mathematical claims, proposing or refining hypotheses, designing or providing feedback on
+research methodology or experiments, cleaning and reformatting datasets, supporting qualitative and thematic
+data analysis, or interpreting results. Additionally, we used generative AI tools for sourcing/searching for infor-
+mation and editing the paper to improve readability. We have reviewed the AI-assisted work. Specifically, we
+11
+
+
+Research Article
+manually verified the LLM-generated mathematical ingredients and proof-writing assistance for correctness and
+logical soundness, and checked the LLM-assisted translations for accuracy against the original text. In addition,
+the LLM-generated code used to implement methods was tested and verified for correctness by the authors. We
+take responsibility for the final content of this work, including text, claims or artifacts produced with the aid of
+generative AI.
+References
+[1] Connor J Taylor, Alexander Pomberger, Kobi C Felton, Rachel Grainger, Magda Barecka, Thomas W
+Chamberlain, Richard A Bourne, Christopher N Johnson, and Alexei A Lapkin. A brief introduction to
+chemical reaction optimization. Chemical Reviews, 123(6):3089, 2023.
+[2] Joshua W Sin, Siu Lun Chau, Ryan P Burwood, Kurt Püntener, Raphael Bigler, and Philippe Schwaller.
+Highly parallel optimisation of chemical reactions through automation and machine intelligence. Nature
+Communications, 16(1):6464, 2025.
+[3] Jose Antonio Garrido Torres, Sii Hong Lau, Pranay Anchuri, Jason M Stevens, Jose E Tabora, Jun Li, Alina
+Borovika, Ryan P Adams, and Abigail G Doyle. A multi-objective active learning platform and web app for
+reaction optimization. Journal of the American Chemical Society, 144(43):19999–20007, 2022.
+[4] Dong Han, Zhehong Ai, Pengxiang Cai, Shanya Lu, Jianpeng Chen, Zihao Ye, Shuzhou Sun, Ben Gao, Lingli
+Ge, Weida Wang, et al. Chembomas: Accelerated bo in chemistry with llm-enhanced multi-agent system.
+arXiv preprint arXiv:2509.08736, 2025.
+[5] Yuanhang Zheng, Peng Li, Wei Liu, Yang Liu, Jian Luan, and Bin Wang.
+Toolrerank: Adaptive and
+hierarchy-aware reranking for tool retrieval. In Proceedings of the 2024 joint international conference on
+computational linguistics, language resources and evaluation (LREC-COLING 2024), pages 16263–16273,
+2024.
+[6] Xin He, Kaiyong Zhao, and Xiaowen Chu.
+Automl: A survey of the state-of-the-art.
+Knowledge-based
+systems, 212:106622, 2021.
+[7] Zihan Wang, Kangjie Lin, Jianfeng Pei, and Luhua Lai. Reacon: a template-and cluster-based framework
+for reaction condition prediction. Chemical Science, 16(2):854–866, 2025.
+[8] Xiaorui Wang, Chang-Yu Hsieh, Xiaodan Yin, Jike Wang, Yuquan Li, Yafeng Deng, Dejun Jiang, Zhenxing
+Wu, Hongyan Du, Hongming Chen, et al. Generic interpretable reaction condition predictions with open
+reaction condition datasets and unsupervised learning of reaction center. Research, 6:0231, 2023.
+[9] Yujie Qian, Zhening Li, Zhengkai Tu, Connor Coley, and Regina Barzilay. Predictive chemistry augmented
+with text retrieval.
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language
+Processing, pages 12731–12745, 2023.
+[10] Jialu Wu, Yiheng Zhu, Xiaorui Wang, Yitong Li, Mingze Yin, Tianyue Wang, Yuqiang Han, Yu Kang,
+Yafeng Deng, Jian Wu, et al. Hiclr: Knowledge-induced hierarchical contrastive learning with retrosynthesis
+prediction yields a reaction foundation model. JACS Au, 5(7):3140, 2025.
+[11] Xin Yan, Haowen Zhong, and Xiaoxue Wang. Robust chemical reaction condition recommendations via
+label mix strategy. Journal of Chemical Information and Modeling, 65(23):12775–12785, 2025.
+[12] Florian Boser, Jan C Spies, and Frank Glorius. Yield prediction of organic reactions in biased data sets via
+positive-unlabeled learning. Journal of the American Chemical Society, 148(14):15066, 2026.
+12
+
+
+Research Article
+[13] Matthew Ball, Dragos Horvath, Thierry Kogej, Mikhail Kabeshov, and Alexandre Varnek.
+Predicting
+reaction conditions: a data-driven perspective. Chemical Science, 16(38):17523–17541, 2025.
+[14] Qianxiang Ai, Fanwang Meng, Jiale Shi, Brenden Pelkie, and Connor W Coley. Extracting structured data
+from organic synthesis procedures using a fine-tuned large language model. Digital discovery, 3(9):1822–1831,
+2024.
+[15] Artem I Leonov, Alexander JS Hammer, Slawomir Lach, S Hessam M Mehr, Dario Caramelli, Davide
+Angelone, Aamir Khan, Steven O’Sullivan, Matthew Craven, Liam Wilbraham, et al. An integrated self-
+optimizing programmable chemical synthesis and reaction engine.
+Nature Communications, 15(1):1240,
+2024.
+[16] Shengchao Liu, Weili Nie, Chengpeng Wang, Jiarui Lu, Zhuoran Qiao, Ling Liu, Jian Tang, Chaowei Xiao,
+and Animashree Anandkumar.
+Multi-modal molecule structure–text model for text-based retrieval and
+editing. Nature Machine Intelligence, 5(12):1447–1457, 2023.
+[17] Rohit Girdhar, Alaaeldin El-Nouby, Zhuang Liu, Mannat Singh, Kalyan Vasudev Alwala, Armand Joulin,
+and Ishan Misra. Imagebind one embedding space to bind them all. In 2023 IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), pages 15180–15190. IEEE, 2023.
+[18] Hanyu Gao, Thomas J. Struble, Connor W. Coley, Yuran Wang, William H. Green, and Klavs F. Jensen.
+Using machine learning to predict suitable conditions for organic reactions. ACS Central Science, 4(11):
+1465–1476, 2018.
+[19] Michael R Maser, Alexander Y Cui, Serim Ryou, Travis J DeLano, Yisong Yue, and Sarah E Reisman.
+Multilabel classification models for the prediction of cross-coupling reaction conditions. Journal of Chemical
+Information and Modeling, 61(1):156–166, 2021.
+[20] Xin Yan, Haowen Zhong, and Xiaoxue Wang. Robust chemical reaction condition recommendations via
+label mix strategy. Journal of Chemical Information and Modeling, 65(23):12775–12785, 2025.
+[21] Yu Zhang, Ruijie Yu, Kaipeng Zeng, Ding Li, Feng Zhu, Xiaokang Yang, Yaohui Jin, and Yanyan
+Xu.
+Text-augmented multimodal llms for chemical reaction condition recommendation.
+arXiv preprint
+arXiv:2407.15141, 2024.
+[22] Kexin Chen, Jiamin Lu, Junyou Li, Xiaoran Yang, Yuyang Du, Kunyi Wang, Qiannuan Shi, Jiahui Yu,
+Lanqing Li, Jiezhong Qiu, et al. Chemist-x: large language model-empowered agent for reaction condition
+recommendation in chemical synthesis. arXiv preprint arXiv:2311.10776, 2023.
+[23] Andres M. Bran, Sam Cox, Oliver Schilter, Carlo Baldassari, Andrew D White, and Philippe Schwaller.
+Augmenting large language models with chemistry tools. Nature machine intelligence, 6(5):525–535, 2024.
+[24] Daniil A Boiko, Robert MacKnight, Ben Kline, and Gabe Gomes. Autonomous chemical research with large
+language models. Nature, 624(7992):570–578, 2023.
+[25] Shengchao Liu, Weili Nie, Chengpeng Wang, Jiarui Lu, Zhuoran Qiao, Ling Liu, Jian Tang, Chaowei Xiao,
+and Animashree Anandkumar.
+Multi-modal molecule structure–text model for text-based retrieval and
+editing. Nature Machine Intelligence, 5(12):1447–1457, 2023.
+[26] Hua Shi, Yuzhe Wang, Shouzhen Song, Kefei Li, Wenjia Gao, Shuan Liu, Jianbo Qiao, and Leyi Wei.
+Catacon: a contrastive graph representation learning framework for catalyst prediction. Journal of Chem-
+informatics, 18:92, 2026.
+13
+
+
+Research Article
+[27] Daniel Probst, Philippe Schwaller, and Jean-Louis Reymond. Reaction classification and yield prediction
+using the differential reaction fingerprint drfp. Digital discovery, 1(2):91–97, 2022.
+[28] Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad Al-
+Dahle, Aiesha Letman, Akhil Mathur, Alan Schelten, Alex Vaughan, et al. The llama 3 herd of models.
+arXiv preprint arXiv:2407.21783, 2024.
+[29] David Rogers and Mathew Hahn. Extended-connectivity fingerprints. Journal of Chemical Information and
+Modeling, 50(5):742–754, 2010.
+[30] Pengxiang Cai, Zihao Ye, Shuzhou Sun, Longhan Zhang, Zhehong Ai, and Yuqiang Li. Chemrang: Building
+ai-ready datasets via mechanism-informed curation to learn reaction feasibility boundaries. Chinese Chemical
+Letters, page 113222, 2026.
+[31] Damith Perera, Joseph W Tucker, Shalini Brahmbhatt, Christopher J Helal, Ashley Chong, William Farrell,
+Paul Richardson, and Neal W Sach.
+A platform for automated nanomole-scale reaction screening and
+micromole-scale synthesis in flow. Science, 359(6374):429–434, 2018.
+[32] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao,
+Chengen Huang, Chenxu Lv, et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388, 2025.
+[33] Anyi Xu, Bangcai Lin, Bing Xue, Bingxuan Wang, Bingzheng Xu, Bochao Wu, Bowei Zhang, Chaofan Lin,
+Chen Dong, Chenchen Ling, et al. Deepseek-v4: Towards highly eﬀicient million-token context intelligence.
+arXiv preprint arXiv:2606.19348, 2026.
+A Appendix
+A.1 Theoretical Analysis of Candidate-Space Recommendation and Hierarchical Modeling
+A.1.1 Notation and Objective for Candidate-Space Optimization
+Let 𝑥𝑖denote the 𝑖-th reaction, 𝑐𝑚the 𝑚-th reagent category, and 𝑔𝑚,𝑛the 𝑛-th candidate reagent in category
+𝑐𝑚. Let 𝑌𝑖(𝑔) denote the experimental yield obtained by applying reagent 𝑔to reaction 𝑥𝑖, 𝜉𝑖the candidate space
+selected for reaction 𝑥𝑖, and 𝐵the maximum number of experiments that can be performed.
+We assess the quality of a candidate space from two complementary perspectives: the best achievable yield and
+the probability of reaching a target yield:
+𝒥1(𝜉𝑖) = 𝔼[max
+𝑔∈𝜉𝑖
+𝑌𝑖(𝑔)] ,
+(8)
+𝒥2(𝜉𝑖) = Pr (max
+𝑔∈𝜉𝑖
+𝑌𝑖(𝑔) ≥𝑌tar)
+(9)
+where 𝑌tar is a prespecified target yield. Because these quantities may have different units or numerical ranges,
+we define the weighted utility
+𝒥(𝜉𝑖) = 𝜆1̃𝒥1(𝜉𝑖) + 𝜆2𝒥2(𝜉𝑖),
+𝜆1, 𝜆2 ≥0,
+(10)
+wherẽ 𝒥1 is the normalized expected maximum yield. The ideal candidate-space optimization problem is therefore
+𝜉∗
+𝑖∈arg max
+𝜉𝑖⊆𝐺all
+𝒥(𝜉𝑖),
+s.t.
+|𝜉𝑖| ≤𝐵,
+(11)
+14
+
+
+Research Article
+where 𝐺all is the set of all available reagents. This objective emphasizes that a recommendation model should not
+merely reproduce historical selections. Its ultimate purpose is to increase the probability of discovering effective
+reagents under a finite experimental budget.
+A.1.2 Limitations of Supervised Classification
+Cross-entropy learns historical selection probabilities
+For reaction 𝑥𝑖and reagent category 𝑐𝑚, define a binary label indicating whether reagent 𝑔𝑚,𝑛appears in the
+historical record:
+𝑦𝑖,𝑚,𝑛=
+⎧
+{
+⎨
+{
+⎩
+1,
+if 𝑔𝑚,𝑛was selected and recorded for reaction 𝑥𝑖,
+0,
+otherwise.
+(12)
+Let̂ 𝑦𝑖,𝑚,𝑛∈(0, 1) be the model prediction. The binary cross-entropy loss for one example is:
+ℓ𝑖,𝑚,𝑛= −𝑦𝑖,𝑚,𝑛loĝ 𝑦𝑖,𝑚,𝑛−(1 −𝑦𝑖,𝑚,𝑛) log(1 −̂ 𝑦𝑖,𝑚,𝑛).
+(13)
+Conditioned on (𝑥𝑖, 𝑐𝑚, 𝑔𝑚,𝑛), let 𝑝𝑖,𝑚,𝑛= Pr(𝑦𝑖,𝑚,𝑛= 1 ∣𝑥𝑖, 𝑐𝑚, 𝑔𝑚,𝑛). The conditional expected loss is:
+𝔼[ℓ𝑖,𝑚,𝑛∣𝑥𝑖, 𝑐𝑚, 𝑔𝑚,𝑛] = −𝑝𝑖,𝑚,𝑛loĝ 𝑦𝑖,𝑚,𝑛
+−(1 −𝑝𝑖,𝑚,𝑛) log(1 −̂ 𝑦𝑖,𝑚,𝑛)
+= 𝐻(𝑝𝑖,𝑚,𝑛) + 𝐷KL[Bern(𝑝𝑖,𝑚,𝑛) ‖ Bern(̂𝑦𝑖,𝑚,𝑛)] .
+(14)
+Because 𝐷KL ≥0, the expected loss is minimized if and only if̂ 𝑦𝑖,𝑚,𝑛= 𝑝𝑖,𝑚,𝑛. With suﬀicient data and model
+capacity, a cross-entropy classifier therefore estimates the conditional probability that a reagent was selected and
+recorded historically, given the reaction and reagent.
+Historical recording probability is not experimental eﬀicacy
+Historical labels arise from at least two processes: an experimenter selects a reagent, and the corresponding
+result is retained and recorded. Define 𝑝sel(𝑔∣𝑥, 𝑐) = Pr(𝑆= 1 ∣𝑥, 𝑐, 𝑔) and 𝑝rec(𝑔∣𝑥, 𝑐, 𝑌) = Pr(𝑅= 1 ∣
+𝑆= 1, 𝑥, 𝑐, 𝑔, 𝑌), where 𝑆and 𝑅indicate selection and recording, respectively. Marginalizing over the potential
+experimental outcome 𝑌gives
+Pr(𝑆= 1, 𝑅= 1 ∣𝑥, 𝑐, 𝑔)
+= 𝑝sel(𝑔∣𝑥, 𝑐) ∫𝑝rec(𝑔∣𝑥, 𝑐, 𝑦)𝑝(𝑦∣𝑥, 𝑐, 𝑔, 𝑆= 1) d𝑦.
+(15)
+This probability depends on experimenter preferences, reagent availability, cost, and the recording mechanism.
+The quantity relevant to recommendation is instead the conditional eﬀicacy distribution 𝑝(𝑌∣𝑥, 𝑐, 𝑔).
+Without additional assumptions about the selection and recording mechanisms, historical recording probabilities
+do not identify 𝑝(𝑌∣𝑥, 𝑐, 𝑔). In particular, a reagent occurring more frequently in historical data does not
+necessarily produce a higher yield for the current reaction.
+Selecting candidates only by their marginal historical frequencies 𝑝𝑚,𝑛implicitly assumes exchange monotonicity.
+Specifically, if 𝑝𝑚,𝑛1 > 𝑝𝑚,𝑛2, then
+𝒥[(𝜉∖{𝑔𝑚,𝑛2}) ∪{𝑔𝑚,𝑛1}] > 𝒥[(𝜉∖{𝑔𝑚,𝑛1}) ∪{𝑔𝑚,𝑛2}] .
+(16)
+15
+
+
+Research Article
+No universal monotonic relationship exists between historical frequency and experimental eﬀicacy. Consequently,
+a candidate space constructed solely from historical occurrence frequencies is not guaranteed to maximize 𝒥(𝜉𝑖).
+Irreducible regret under a closed candidate set
+Let the set of reagents observed during training be 𝐺train = ⋃𝑖,𝑚(𝐺+
+𝑖,𝑚∪𝐺−
+𝑖,𝑚), where 𝐺+
+𝑖,𝑚and 𝐺−
+𝑖,𝑚are the
+observed positive and negative reagent sets. A standard closed-set classifier defines predictions only over 𝐺train
+and satisfies ∑𝑔∈𝐺train̂ 𝑝(𝑔∣𝑥𝑖, 𝑐𝑚) = 1.
+For an unseen reagent 𝑔′ ∈𝐺all ∖𝐺train, the classifier has no corresponding output class and cannot assign a
+meaningful score. Extending the distribution by convention giveŝ 𝑝(𝑔′ ∣𝑥𝑖, 𝑐𝑚) = 0.
+If an unseen reagent 𝑔′ has a higher yield than every reagent in the training candidate set, the closed-set decision
+incurs
+Regret𝑖= max
+𝑔∈𝐺all
+𝑌𝑖(𝑔) −max
+𝑔∈𝐺train
+𝑌𝑖(𝑔) > 0
+(17)
+Improving classification accuracy within the closed candidate set cannot eliminate this gap. Evaluating reagents
+absent from training therefore requires comparable reagent representations and an open-set scoring mechanism.
+A.1.3 From Classification to Reranking
+The preceding analysis reveals a mismatch between historical selection labels and the experimental utility of
+a candidate space. To make model outputs directly support reagent prioritization, we reformulate closed-set
+classification,
+(𝑥𝑖, 𝑐𝑚) ⟼̂ 𝑝(𝑔𝑚,𝑛∣𝑥𝑖, 𝑐𝑚),
+(18)
+as triplet-conditioned reranking:
+(𝑥𝑖, 𝑐𝑚, 𝑔𝑚,𝑛) ⟼𝑠(𝑥𝑖, 𝑐𝑚, 𝑔𝑚,𝑛) ∈ℝ.
+(19)
+Ideally, the score should preserve the ordering induced by experimental eﬀicacy. For any candidate reagents 𝑔1
+and 𝑔2,
+𝑌𝑖(𝑔1) > 𝑌𝑖(𝑔2)
+⟹
+𝑠(𝑥𝑖, 𝑐𝑚, 𝑔1) > 𝑠(𝑥𝑖, 𝑐𝑚, 𝑔2).
+(20)
+This requirement aligns reranking with 𝒥.
+Reformulating classification as reranking does not itself remove
+historical selection bias. Its direct advantage is that 𝑔becomes an input rather than a fixed class index, allowing
+the model to score any unseen reagent with an available representation.
+A.1.4 Why a Category Encoder Helps: An Upper Bound on Ranking Errors
+Let the scores of a positive example 𝑖∈𝒫and a negative example 𝑗∈𝒩be 𝑠𝑖= 𝜇𝑖+ 𝜀𝑖and 𝑠𝑗= 𝜇𝑗+ 𝜀𝑗, where
+𝜇𝑖= 𝔼[𝑠𝑖] and 𝜇𝑗= 𝔼[𝑠𝑗]. Assume independent Gaussian noise 𝜀𝑖, 𝜀𝑗∼𝒩(0, 𝜎2).
+Define the expected positive-negative margin as Δ𝑖𝑗= 𝜇𝑖−𝜇𝑗> 0. The probability that the negative example
+outranks the positive example is
+Pr(𝑠𝑗≥𝑠𝑖) = Pr(𝜀𝑗−𝜀𝑖≥Δ𝑖𝑗) = Φ( Δ𝑖𝑗
+√
+2𝜎
+) ,
+(21)
+16
+
+
+Research Article
+where Φ(𝑡) = 1 −Φ(𝑡) is the upper-tail probability of a standard normal variable. The Gaussian tail bound gives
+Pr(𝑠𝑗≥𝑠𝑖) ≤1
+2 exp(−
+Δ2
+𝑖𝑗
+4𝜎2 ).
+Define the event that at least one positive-negative inversion occurs as ℰ= ⋃𝑖∈𝒫⋃𝑗∈𝒩{𝑠𝑗≥𝑠𝑖}. By the union
+bound
+Pr(ℰ) ≤1
+2 ∑
+𝑖∈𝒫
+∑
+𝑗∈𝒩
+exp(−Δ2
+𝑖𝑗
+4𝜎2 ) .
+(22)
+If Δmin = min𝑖∈𝒫,𝑗∈𝒩Δ𝑖𝑗> 0, then
+Pr(ℰ) ≤|𝒫| |𝒩|
+2
+exp(−Δ2
+min
+4𝜎2 ) .
+(23)
+After introducing category 𝑐, comparisons can be restricted to the within-category negative set 𝒩𝑐⊆𝒩. The
+corresponding bound is
+Pr(ℰ𝑐) ≤1
+2 ∑
+𝑖∈𝒫𝑐
+∑
+𝑗∈𝒩𝑐
+exp(−Δ2
+𝑖𝑗
+4𝜎2 ) .
+(24)
+Provided that restricting the candidate set does not reduce score margins or increase noise variance, 𝒩𝑐⊆𝒩
+reduces the number of error events in the union bound. A category encoder can therefore constrain the comparison
+set and reduce irrelevant cross-category ranking errors.
+A.1.5 Hierarchical versus Pairwise Trimodal Architectures
+A coarse-grained cross-entropy interpretation of MP-InfoNCE
+For anchor 𝑢𝑖, let 𝒜𝑖be the contrastive set and 𝒫𝑖⊆𝒜𝑖the positive set. MP-InfoNCE assigns candidate 𝑣𝑗the
+normalized probability
+𝑞𝑖𝑗=
+exp(𝑠𝑖𝑗/𝜏)
+∑𝑘∈𝒜𝑖exp(𝑠𝑖𝑘/𝜏)
+(25)
+where 𝑠𝑖𝑗is a similarity score and 𝜏> 0 is the temperature. The multi-positive loss is
+ℓMP
+𝑖
+= −log ∑
+𝑗∈𝒫𝑖
+𝑞𝑖𝑗.
+(26)
+Let 𝑍𝑖= 1 denote the event that a sample drawn from 𝑞𝑖belongs to the positive set. Then
+Pr
+𝑞𝑖(𝑍𝑖= 1 ∣𝑢𝑖) = ∑
+𝑗∈𝒫𝑖
+𝑞𝑖𝑗,
+(27)
+and hence ℓMP
+𝑖
+= −log Pr𝑞𝑖(𝑍𝑖= 1 ∣𝑢𝑖).
+MP-InfoNCE is therefore exactly the negative log-likelihood of the set-level event that a candidate belongs to
+the positive set. It shares the log-likelihood form of cross-entropy but does not distinguish members within the
+positive set, making it a set-level, coarse-grained cross-entropy objective.
+The information-theoretic analysis below uses negative log-likelihood as a proxy. It characterizes the set-level
+optimization direction of MP-InfoNCE without claiming numerical equivalence under finite batches, specific
+negative-sampling schemes, or temperature scaling.
+17
+
+
+Research Article
+Hierarchical modeling
+For the category-reagent joint distribution conditioned on reaction 𝑋= 𝑥, the chain rule gives 𝑝(𝑐, 𝑔∣𝑥) =
+𝑝(𝑐∣𝑥)𝑝(𝑔∣𝑥, 𝑐). A hierarchical model approximates these terms using 𝑞1(𝑐∣𝑥) and 𝑞2(𝑔∣𝑥, 𝑐), defining
+𝑞hier(𝑐, 𝑔∣𝑥) = 𝑞1(𝑐∣𝑥)𝑞2(𝑔∣𝑥, 𝑐). Its expected negative log-likelihood is:
+ℒhier = 𝔼𝑝(𝑥,𝑐,𝑔)[−log 𝑞1(𝑐∣𝑥) −log 𝑞2(𝑔∣𝑥, 𝑐)]
+= 𝐻𝑝(𝐶, 𝐺∣𝑋) + 𝔼𝑝(𝑥)𝐷KL[𝑝(𝑐, 𝑔∣𝑥) ‖ 𝑞hier(𝑐, 𝑔∣𝑥)] .
+(28)
+With suﬀicient model capacity, global optimization, and adequate distributional coverage:
+𝑞hier(𝑐, 𝑔∣𝑥) = 𝑝(𝑐, 𝑔∣𝑥)
+ℒ∗
+hier = 𝐻𝑝(𝐶, 𝐺∣𝑋) = 𝐻𝑝(𝐶∣𝑋) + 𝐻𝑝(𝐺∣𝑋, 𝐶)
+(29)
+Thus, the hierarchical factorization is an exact chain-rule decomposition of the joint conditional distribution and
+introduces no additional independence assumption by itself.
+Pairwise marginals cannot recover all higher-order information
+Consider a pairwise trimodal architecture that separately aligns (𝑋, 𝐶), (𝑋, 𝐺), and (𝐶, 𝐺).
+The following
+counterexample shows that identical pairwise marginals can correspond to different joint distributions.
+Let 𝑋, 𝐶
+i.i.d.
+∼Bernoulli(1/2) and consider two cases:
+• Case A (mutual independence): 𝐺∼Bernoulli(1/2), and 𝑋, 𝐶, and 𝐺are mutually independent.
+• Case B (exclusive-or relation): 𝐺= 𝑋⊕𝐶, where ⊕denotes exclusive OR.
+In both cases, (𝑋, 𝐶), (𝑋, 𝐺), and (𝐶, 𝐺) are uniform distributions over two independent Bernoulli variables.
+The three pairwise marginals therefore cannot distinguish Case A from Case B.
+However, Case A satisfies 𝑝(𝑔∣𝑥, 𝑐) = 𝑝(𝑔) = 1
+2, whereas Case B satisfies 𝑝(𝑔∣𝑥, 𝑐) = 𝕀{𝑔= 𝑥⊕𝑐}.
+Consequently, 𝐻(𝐺∣𝑋, 𝐶) = 1 bit in Case A but 𝐻(𝐺∣𝑋, 𝐶) = 0 in Case B. The three pairwise marginals
+are therefore insuﬀicient to identify 𝑝(𝑥, 𝑐, 𝑔) or 𝑝(𝑐, 𝑔∣𝑥). Any prediction rule depending only on these pairwise
+marginals cannot recover the correct conditional distribution in both cases. This conclusion is independent of
+parameterization and reflects the non-identifiability of higher-order structure from pairwise marginal information
+alone.
+Pairwise modeling
+A pairwise model may express the triplet relation as a product of three conditional terms 𝑟(𝑐, 𝑔∣𝑥) ∝𝑞(𝑐∣𝑥)𝑞(𝑔∣
+𝑥)𝑞(𝑔∣𝑐). To obtain a valid conditional distribution, it must introduce 𝑍(𝑥) = ∑𝑐,𝑔𝑞(𝑐∣𝑥)𝑞(𝑔∣𝑥)𝑞(𝑔∣𝑐),
+which yields 𝑟(𝑐, 𝑔∣𝑥) = 𝑞(𝑐∣𝑥)𝑞(𝑔∣𝑥)𝑞(𝑔∣𝑐)
+𝑍(𝑥)
+. This product form represents only conditional distributions composed
+of pairwise potentials. It does not generally contain arbitrary higher-order 𝑋-𝐶-𝐺interactions. The exclusive-or
+counterexample above is a canonical instance of such an interaction.
+From an information-theoretic perspective,
+𝐻(𝐺∣𝐶) −𝐻(𝐺∣𝑋, 𝐶) = 𝐼(𝐺; 𝑋∣𝐶) ≥0
+𝐻(𝐺∣𝑋) −𝐻(𝐺∣𝑋, 𝐶) = 𝐼(𝐺; 𝐶∣𝑋) ≥0.
+(30)
+18
+
+
+Research Article
+When 𝐼(𝐺; 𝑋∣𝐶) > 0 or 𝐼(𝐺; 𝐶∣𝑋) > 0, learning only 𝑞(𝑔∣𝑐) or 𝑞(𝑔∣𝑥) discards predictive information
+supplied by the other conditioning variable. The hierarchical term 𝑞(𝑔∣𝑥, 𝑐) directly models this conditional
+dependence.
+Thus, when the data contain nonzero higher-order interactions and the pairwise trimodal architecture has no
+additional mechanism to recover them, the hierarchical architecture can have greater representational capacity.
+This statement does not imply that every hierarchical model must outperform every trimodal model with finite
+data. It establishes only that the chain-rule factorization 𝑞(𝑐∣𝑥)𝑞(𝑔∣𝑥, 𝑐) matches the target joint distribution,
+whereas pairwise-only schemes may be non-identifiable under higher-order dependence.
+A.2 Methodological Details
+A.2.1 Hierarchical Representation and Retrieval
+Modality-Specific Encoders
+For each modality 𝑢∈{𝑟, 𝑐, 𝑔}, a fixed base encoder extracts a feature vector h𝑢, which is mapped into the
+shared 𝑑-dimensional space by a trainable linear projection z𝑢= Norm2(W𝑢h𝑢+ b𝑢).
+The base encoders
+remain frozen, and only the modality-specific projection parameters {W𝑢, b𝑢} are optimized. Implementation
+details are provided in Appendix A.4.3.
+Reaction-to-Category Retrieval
+The model first computes the similarity between reaction 𝑥𝑖and every condition category 𝑠𝑐
+𝑖,𝑚= cos(z𝑟
+𝑖, z𝑐
+𝑚) =
+(z𝑟
+𝑖)⊤z𝑐
+𝑚. This stage identifies the functional types of conditions required by the reaction without directly dis-
+tinguishing among individual reagents. At inference time, the categories are retained according to a selection
+criterion that is either the 𝐾𝑐highest-scoring categories or a fixed threshold 𝜏𝑐on the predicted scores.
+Category-Conditioned Reagent Retrieval
+To explicitly differentiate the suitability of the same molecular structure across distinct functional roles, a
+category-conditioned query is constructed for each candidate category.
+Specifically, the reaction representa-
+tion, category representation, and their element-wise product are concatenated and passed through a fusion
+network, followed by normalization:
+q𝑖,𝑚= Norm2 (W𝑓,2 GELU (W𝑓,1[z𝑟
+𝑖; z𝑐
+𝑚; z𝑟
+𝑖⊙z𝑐
+𝑚] + b𝑓,1) + b𝑓,2) .
+(31)
+For each candidate reagent 𝑔𝑚,𝑛∈𝒢𝑚, ChemVD computes 𝑠𝑔
+𝑖,𝑚,𝑛= cos(q𝑖,𝑚, z𝑔
+𝑚,𝑛) and returns the 𝐾𝑔highest-
+scoring candidates aŝ 𝒢𝑖,𝑚.
+A.2.2 Chemically Informed Training Constraints
+We first define a unified condition-level score 𝑆(𝒞, 𝒢) over active categories 𝒞and reagents 𝒢via mean hierarchical
+pooling:
+𝑆(𝒞, 𝒢) = 1
+|𝒞| ∑
+𝑐𝑚∈𝒞
+𝑠𝑐
+𝑖,𝑚+ 1
+|𝒢|
+∑
+𝑔𝑚,𝑛∈𝒢
+𝑠𝑔
+𝑖,𝑚,𝑛.
+(32)
+Low-Yield Suppression. A low yield does not necessarily imply that a condition is chemically invalid. Never-
+theless, a low-yield condition should not receive the same matching score as a high-quality positive condition. We
+therefore treat observed conditions with 𝑦𝑖< 𝑦low as weak negatives. For a low-yield condition 𝑙, its condition-
+level score 𝑆(𝒞𝑙, 𝒢𝑙) is the sum of the mean scores of its constituent categories and reagents. The corresponding
+19
+
+
+Research Article
+one-sided penalty is
+ℒlow =
+1
+|𝒬low| ∑
+𝑙∈𝒬low
+max (0, 𝑆(𝒞𝑙, 𝒢𝑙) −𝜇low) ,
+(33)
+where 𝜇low is the penalty threshold and 𝒬low is the set of low-yield conditions in the mini-batch. This objective
+suppresses only excessively high scores for low-yield conditions and does not impose the same degree of negative
+supervision as that used for explicitly incorrect conditions.
+Explicit-Negative Scoring. In addition to sampled within-category contrast candidates, the data may provide
+explicit negative conditions 𝒬neg paired with a positive condition. For the positive condition of sample 𝑖, we first
+calculates the positive score 𝑆(𝒞+
+𝑖, 𝒢+
+𝑖) and the negative score 𝑆(𝒞−
+𝑖,𝑞, 𝒢−
+𝑖,𝑞) of the 𝑞-th explicit negative condition.
+If either set is empty, its corresponding term is defined as zero. We use a pairwise margin ranking loss for explicit
+negative conditions:
+ℒneg =
+1
+|𝒬neg|
+∑
+(𝑖,𝑞)∈𝒬neg
+max (0, 𝜇neg −(𝑆(𝒞+
+𝑖, 𝒢+
+𝑖) −𝑆(𝒞−
+𝑖,𝑞, 𝒢−
+𝑖,𝑞)))
+(34)
+where 𝜇neg is the prescribed margin. This constraint directly requires the mean matching score of the complete
+positive condition to exceed that of its paired negative condition by at least the specified margin.
+Category-Balanced Weighting. Condition categories occur with markedly different frequencies in the training
+set. Let 𝑛𝑚denote the number of training samples containing category 𝑐𝑚. To prevent common functional
+categories from dominating cross-modal alignment, ChemVD assigns each category an effective-number weight̃
+𝑤𝑐
+𝑚=
+1−𝛽𝑐
+1−𝛽𝑛𝑚
+𝑐
+. The raw weights are normalized by their mean across all categories and clipped from above:
+𝑤𝑐
+𝑚= min(̃
+𝑤𝑐
+𝑚
+𝑀−1 ∑𝑀
+𝑗=1̃ 𝑤𝑐
+𝑗, 𝑤max). The settings of 𝛽𝑐and 𝑤max are provided in Appendix A.4.3. The resulting
+𝑤𝑐
+𝑚enters the positive category weight 𝑤+
+𝑖,𝑚= 𝑤𝑐
+𝑚𝑤𝑦
+𝑖defined above. Thus, category reweighting changes the
+contribution of category-level positive supervision without altering the candidate space or the inference-time
+scoring function.
+Within-Category Contrast Sampling. For each positive category 𝑐𝑚represented in mini-batch ℬ, we first
+define the set of within-batch positive reagents and the corresponding implicit contrast pool as 𝒢+,ℬ
+𝑚
+= ⋃𝑖∈ℬ𝒢+
+𝑖,𝑚
+and 𝒩imp,ℬ
+𝑚
+= 𝒢𝑚∖𝒢+,ℬ
+𝑚. Here, “implicit” means that a reagent belongs to the registered candidate set for
+category 𝑐𝑚but is not annotated as positive for that category in the current mini-batch. It does not imply that
+the reagent is chemically invalid for the queried reaction. We sample from this pool according tõ
+𝒩imp,ℬ
+𝑚
+=
+⎧
+{
+{
+⎨
+{
+{
+⎩
+𝒩imp,ℬ
+𝑚
+,
+∣𝒩imp,ℬ
+𝑚
+∣≤𝐾neg
+TopFreq𝐾hard(𝒩imp,ℬ
+𝑚
+)
+∪Rand𝐾rand(𝒩imp,ℬ
+𝑚
+∖TopFreq𝐾hard(𝒩imp,ℬ
+𝑚
+)) ,
+∣𝒩imp,ℬ
+𝑚
+∣> 𝐾neg
+(35)
+where 𝐾neg is a hyperparameter specifying the maximum number of negative reagents sampled for each positive
+category. 𝐾hard = round(𝜌𝐾neg) and 𝐾rand = 𝐾neg −𝐾hard. The category-specific training candidate set is
+theñ 𝒢ℬ
+𝑚= 𝒢+,ℬ
+𝑚
+∪̃ 𝒩imp,ℬ
+𝑚
+. TopFreq selects reagents according to their occurrence frequencies in the training
+records of the same category, providing frequently observed within-category alternatives for finer discrimination.
+Rand denotes uniform random sampling from the remainder of the pool and preserves candidate diversity. The
+sampling ratio and candidate-pool size are provided in Appendix A.4.3.
+A.3 Datasets and Data Splits
+This section describes the primary dataset curated from ChemRANG and three derived evaluation settings: (1)
+Reagent-Split, stratified by reagent visibility during training; (2) the closed catalyst-space evaluations based on
+20
+
+
+Research Article
+high-throughput experimentation (HTE), HTE-OOD; and (3) Category-Level Eval, comprising test examples
+with low reaction similarity to the training set.
+A.3.1 Reaction and Reagent Standardization
+For each raw record, we first extract the reactant and product SMILES strings, independently deduplicate and
+sort them, and then construct a standardized reaction SMILES string. Records with missing reactants, missing
+products, or an invalid reaction representation are excluded from training. Condition entities are described by
+an IUPAC name and a SMILES string. When a SMILES string is available, it serves as the primary unique
+identifier of the reagent; otherwise, the normalized IUPAC name is used.
+Entities without a valid name or molecular structure are discarded. Category names are lowercased, standardized
+by replacing spaces with underscores, processed according to predefined category-merging rules, and mapped to
+a fixed category table. In addition to its name, each category stores inclusion criteria and exclusion boundaries
+to reduce ambiguity between semantically similar categories.
+A.3.2 Construction of the Training, Validation, and Test Sets
+Data standardization and supervision aggregation
+We cleaned and repartitioned the raw Suzuki-RANG data using a unified pipeline. Reactants and products were
+converted to canonical SMILES and sorted separately to construct the normalized reaction identifier
+𝑘rxn = sort(𝑅canonical) >> sort(𝑃canonical),
+(36)
+where 𝑅and 𝑃denote the reactant and product sets. Records with missing valid reactants or products, or
+structures that could not be parsed, were excluded. Condition-category names and reagent structures were also
+normalized. Records sharing the same normalized reaction identifier and condition combination were merged
+into one example,
+𝑔= (𝑘rxn, 𝑠condition),
+(37)
+where 𝑠condition is the condition signature obtained by sorting condition categories and reagents.
+When an
+example contained repeated experiments, the median valid yield was used as the supervision target to reduce
+sensitivity to individual measurement fluctuations.
+Reaction-cluster-based splitting
+To reduce information leakage caused by structurally similar reactions crossing split boundaries, we used reaction
+clusters rather than individual records as the allocation unit. Records with identical normalized reaction iden-
+tifiers were first assigned to the same exact-reaction group. We then represented each reaction with a 2,048-bit
+RDKit structural reaction fingerprint and further grouped similar reactions using Tanimoto similarity, product
+scaffold, and a coarse reaction template. A new reaction 𝑖was assigned to the cluster represented by reaction 𝑗
+if any of the following criteria was satisfied:
+1. The reaction fingerprints were highly similar: 𝑇(𝑖, 𝑗) ≥0.85.
+2. The product scaffolds matched and fingerprint similarity was at least 0.70: scaffold(𝑖) = scaffold(𝑗) and
+𝑇(𝑖, 𝑗) ≥0.70.
+21
+
+
+Research Article
+3. The coarse reaction templates matched and fingerprint similarity was at least 0.75: template(𝑖) = template(𝑗)
+and 𝑇(𝑖, 𝑗) ≥0.75.
+The target Train:Validation:Test ratio was 8:1:1. Each complete reaction cluster was assigned to exactly one split.
+Allocation jointly considered the number of raw records, yield distribution, condition-category distribution, and
+frequent-reagent distribution. Thus, 80:10:10 was a global optimization target rather than a strict record-level
+ratio. The results is shown in Table 4.
+To prevent external HTE reactions from leaking into training or model selection, we compared the primary dataset
+against the 15 HTE reactions. Any cluster exactly matching an HTE reaction, or having reaction-fingerprint
+Tanimoto similarity of at least 0.85 to one, was forced into Test.
+Table 4
+Sizes of the training, validation, and test sets.
+Split
+Number of examples
+Train
+98,032
+Validation
+19,163
+Test
+19,348
+A.3.3 Reagent-Split: Stratifying Test Examples by Training Visibility
+Definitions of seen and unseen
+Reagent-Split is a post hoc stratification of the fixed Test set and does not alter the Train, Validation, or
+Test boundaries.
+It separately evaluates retrieval of within-category reagents observed during training and
+extrapolation to examples containing at least one within-category unseen reagent.
+We constructed a category-specific reagent registry from Train using
+(𝑐, 𝑟) = (condition category, canonical reagent structure)
+(38)
+as the unique key. The same reagent structure appearing under different condition categories was treated as a
+different entry. The resulting registry contained 8,279 category-reagent entries.
+Let 𝑅+
+𝑔be the set of all positive category-structure pairs in test example 𝑔, and let 𝑛train(𝑐, 𝑟) be the training
+frequency of an entry. We define
+Seen(𝑔) ⟺∀(𝑐, 𝑟) ∈𝑅+
+𝑔,
+𝑛train(𝑐, 𝑟) > 0,
+(39)
+Unseen(𝑔) ⟺∃(𝑐, 𝑟) ∈𝑅+
+𝑔,
+𝑛train(𝑐, 𝑟) = 0.
+(40)
+Thus, every positive reagent in a Seen example must have appeared under the same category in Train. An
+example is Unseen if it contains at least one positive reagent absent from that category during training. Because
+the definition operates at the example level, an Unseen example may also contain other seen reagents.
+Category-specific candidate pools
+Seen and Unseen queries within a condition category use the same candidate pool. Each pool contains all positive
+and labeled-negative reagents appearing under that category in Test. Sharing candidate pools prevents pool size
+or composition from directly revealing the Seen/Unseen label.
+22
+
+
+Research Article
+Overall size
+As shown in Table 5, Reagent-Split contained 18,975 examples, of which 94.20% were Seen and 5.80% were
+Unseen. Because the strata were highly imbalanced, we report them separately rather than replacing them with
+a pooled metric. Only examples with yield measurements were used for the yield-weighted evaluation metrics.
+Table 5
+Sizes of the Reagent-Split strata.
+Stratum
+Number of examples
+Examples with yields
+Seen
+17,875
+9,690
+Unseen
+1,100
+402
+Total
+18,975
+10,092
+A.3.4 HTE Closed Catalyst-Space Evaluation Sets
+Original HTE condition space
+The HTE data originated from a Suzuki high-throughput reaction dataset [31].
+The original data fixed the
+product while varying substrates. We instead fixed the substrates and obtained 15 reaction subsets defining
+the original HTE condition spaces. Within each subset, reactants and products remained fixed while Catalyst,
+Ligand, Base, and Solvent varied. Each subset contained 1 Catalyst, 12 Ligands, 8 Bases, and 4 Solvents, giving
+1 × 12 × 8 × 4 = 384 measured examples. Across 15 subsets, the dataset contained 5,760 measured examples.
+Synthetic negative catalysts and labels
+HTE-OOD was constructed by expanding the Catalyst candidate space. Each added synthetic negative catalyst
+was combined factorially with all original Ligand, Base, and Solvent levels. Combinations containing a synthetic
+negative catalyst were treated as explicit negatives and assigned a pseudo-yield of zero. Combinations containing
+the original Catalyst retained their measured yields.
+HTE-OOD added 24 synthetic negative catalysts representing acetate, chloride, bromide, fluoride, sulfate,
+tetrafluoroborate, and hexafluorophosphate salts. Each reaction subset therefore contained 25 Catalysts and
+25 × 12 × 8 × 4 = 9,600 examples. Of these, 384 were measured examples and 9,216 were synthetic negatives.
+The 15 subsets contained 144,000 examples in total. The statics is shown in Table 6.
+Table 6
+Sizes of the HTE-raw and HTE-OOD evaluation sets.
+Dataset
+Per subset
+Total
+Measured
+Synthetic negatives
+Total
+(15 subsets)
+HTE-raw
+384
+0
+384
+5,760
+HTE-OOD
+384
+9,216
+9,600
+144,000
+Catalyst-negative candidates
+Table 7 lists the 24 synthetic negative catalysts added to construct HTE-OOD. Each candidate was combined
+factorially with all original ligand, base, and solvent levels and assigned a pseudo-yield of zero, as described
+above.
+23
+
+
+Research Article
+Table 7
+Catalyst-negative candidates used to expand the HTE-OOD catalyst space.
+No.
+Catalyst name
+SMILES
+1
+lithium acetate
+CC(=O)[O-].[Li+]
+2
+sodium acetate
+CC(=O)[O-].[Na+]
+3
+potassium acetate
+CC(=O)[O-].[K+]
+4
+magnesium acetate
+CC(=O)[O-].CC(=O)[O-].[Mg+2]
+5
+calcium acetate
+CC(=O)[O-].CC(=O)[O-].[Ca+2]
+6
+strontium acetate
+CC(=O)[O-].CC(=O)[O-].[Sr+2]
+7
+barium acetate
+CC(=O)[O-].CC(=O)[O-].[Ba+2]
+8
+aluminium acetate
+CC(=O)[O-].CC(=O)[O-].[Al+3]
+9
+sodium chloride
+[Na+].[Cl-]
+10
+potassium chloride
+[K+].[Cl-]
+11
+lithium chloride
+[Li+].[Cl-]
+12
+magnesium chloride
+[Mg+2].[Cl-].[Cl-]
+13
+calcium chloride
+[Ca+2].[Cl-].[Cl-]
+14
+sodium bromide
+[Na+].[Br-]
+15
+potassium bromide
+[K+].[Br-]
+16
+lithium bromide
+[Li+].[Br-]
+17
+sodium fluoride
+[Na+].[F-]
+18
+potassium fluoride
+[K+].[F-]
+19
+sodium sulfate
+[Na+].[Na+].[O-]S(=O)(=O)[O-]
+20
+potassium sulfate
+[K+].[K+].[O-]S(=O)(=O)[O-]
+21
+sodium tetrafluoroborate
+[Na+].F[B-](F)(F)F
+22
+potassium tetrafluoroborate
+[K+].F[B-](F)(F)F
+23
+sodium hexafluorophosphate
+[Na+].F[P-](F)(F)(F)(F)F
+24
+potassium hexafluorophosphate
+[K+].F[P-](F)(F)(F)(F)F
+A.3.5 Suzuki Category-Level Eval: A Low-Similarity Test Subset
+Construction
+Category-Level Eval was derived from Test without changing the primary splits. For each Train and Test example,
+we constructed a reaction string using only positive reactants and products, excluding condition reagents such as
+Catalyst, Ligand, Base, and Solvent. We then encoded each reaction using RXNFP. For test example 𝑡, proximity
+to Train was defined as its maximum cosine similarity to any training example:
+𝑠(𝑡) =
+max
+𝑟∈𝒟train
+cos(RXNFP(𝑡), RXNFP(𝑟)) .
+(41)
+24
+
+
+Research Article
+Using a threshold of 0.9, we stratified Test as
+𝒟low = {𝑡∶𝑠(𝑡) < 0.9},
+𝒟high = {𝑡∶𝑠(𝑡) ≥0.9}.
+(42)
+We used 𝒟low as Category-Level Eval to assess condition-category prediction when no highly similar training
+reaction was available.
+Size and similarity distribution
+Valid RXNFP representations were obtained for all 98,032 Train examples and 19,348 Test examples. Category-
+Level Eval contained 117 low-similarity examples, accounting for 0.6047% of Test. The remaining 19,231 examples
+had maximum training similarity of at least 0.9. The complete similarity distribution results is shown in Table 8.
+Table 8
+Distribution of maximum RXNFP cosine similarity to the training set.
+Similarity interval
+Count
+Fraction
+Mean
+Median
+Min.
+Max.
+[−1.0, 0.7)
+0
+0
+%
+—
+—
+—
+—
+[0.7, 0.8)
+7
+0.0362%
+0.776 431
+0.784 667
+0.750 968
+0.787 393
+[0.8, 0.9)
+110
+0.5685%
+0.874 669
+0.880 131
+0.808 278
+0.899 833
+[0.9, 1.0]
+19 231
+99.3953%
+0.987 062
+0.994 876
+0.900 150
+0.999 999
+The primary split and this similarity stratification used different reaction representations and similarity measures.
+The former used RDKit structural reaction fingerprints and Tanimoto similarity to construct indivisible reaction
+clusters. The latter used RXNFP and cosine similarity to stratify the fixed Test set by diﬀiculty after splitting.
+A.3.6 Indole Synthesis Category-Level Zero-shot Eval
+For zero-shot category retrieval, we used the indole synthesis dataset provided in the ChemRANG study [30].
+We evaluated Hierarchical and Pairwise with 128 records from the dataset, without additional preprocessing,
+re-training, or fine-tuning.
+A.4 Experimental Setup
+A.4.1 Baselines
+Closed-set supervised models for chemistry
+• ReaCon. [7] ReaCon is a closed-set reaction-condition recommendation method based on reaction graphs.
+It encodes reactant and product structures with a message-passing neural network (MPNN) and trains
+separate multilabel classifiers for reagent categories such as catalysts, ligands, bases, and solvents. During
+evaluation, we rank candidates within each category by their classification scores.
+Because its output
+space is fixed by the training vocabulary, ReaCon measures the recommendation ability of a conventional
+graph-classification architecture within a known reagent space.
+• Label-mix. [11] Label-mix introduces label mixing and self-knowledge distillation into multilabel reaction-
+condition prediction to improve robustness to label noise and long-tailed conditions. An MPNN encodes
+molecular graphs, while teacher-student training combines observed labels with teacher-generated soft la-
+bels. Co-occurrence constraints and a ranking loss model relations among reagents. At inference time, the
+model scores candidates from a fixed category-specific vocabulary.
+25
+
+
+Research Article
+• Parrot. [8] Parrot formulates reaction-condition recommendation as sequence-to-sequence generation. A
+BERT-based reaction encoder represents reaction SMILES, and a cross-attentive Transformer decoder
+autoregressively generates condition labels in a predefined category order. Each prediction is conditioned on
+previously generated conditions, allowing dependencies among reaction conditions to be modeled explicitly.
+We use the conditional probabilities at the relevant decoding positions to rank candidates within each
+category.
+• TextReact. [9] The original TextReact method augments reaction-condition prediction with patent text
+retrieved for the target reaction. To ensure matched input information, we use its autoregressive variant
+without external retrieval. SciBERT encodes reaction SMILES, and a cross-attentive Transformer decoder
+generates reaction conditions in a fixed category order. We use the conditional probabilities at the corre-
+sponding generation positions as candidate-ranking scores.
+General-purpose language models
+• Qwen3-30B [32] and Llama-3.1-70B [28].
+These models provide general-purpose language-model
+baselines from a technological period similar to that of our category encoder, but with larger parameter
+counts. Our category encoder uses Llama-3.1-8B, whereas these baselines contain approximately 30 and 70
+billion parameters. Both models were deployed locally and ranked candidates using only their internalized
+chemical knowledge, without task-specific fine-tuning.
+• Qwen3.5-35B and Llama-3.3-70B. These newer general-purpose models allow us to examine potential
+gains from advances in pretraining data, training strategies, and base reasoning capabilities. They were also
+deployed locally and received only the reaction and candidate-reagent information, without task-specific
+fine-tuning.
+• DeepSeek-V4-Flash and DeepSeek-V4-Pro [33]. We additionally evaluated two DeepSeek models
+through an API as general-purpose language-model baselines at the hundred-billion-parameter scale. They
+were not given experimental yields and were not trained further on our data.
+API LLM baseline
+For the API-based LLM baseline, we required a complete within-category ranking of every supplied candidate.
+The system prompt was as follows:
+You are a reaction-condition expert. Rank every supplied candidate
+within each condition category from most to least promising for the supplied reaction.
+Your response is consumed by a strict JSON parser. Follow all rules below:
+1. Return exactly one JSON object and nothing else (no Markdown, explanation, or comments).
+2. Use exactly this shape: {"rankings":{"CATEGORY":["CANDIDATE_ID", "..."]}}.
+3. Copy category names and candidate IDs verbatim from output_contract.
+4. Include every supplied category exactly once and no additional categories.
+5. For each category, include every allowed ID exactly once, with no omissions,
+duplicates, names, SMILES, scores, or additional fields.
+6. Order each ID list from most to least promising.
+7. Before responding, silently verify that every list has the required count and is an
+exact permutation of allowed_ids_by_category.
+The API implementation serializes the following object as compact JSON in the user message:
+26
+
+
+Research Article
+{
+"task": "Rank all candidates in every category from most to least promising.",
+"input": {
+"reaction_smiles": "<REACTION_SMILES>",
+"reaction_type": "<REACTION_TYPE>",
+"candidates_by_category": {
+"<CATEGORY>": [
+{"id": "<CANDIDATE_ID>", "name": "<CANDIDATE_NAME>", "smiles": "<CANDIDATE_SMILES>"}
+]
+}
+},
+"output_contract": {
+"response_type": "json_object_only",
+"exact_top_level_keys": ["rankings"],
+"category_order": ["<CATEGORY>", "..."],
+"allowed_ids_by_category": {"<CATEGORY>": ["<CANDIDATE_ID>", "..."]},
+"required_count_by_category": {"<CATEGORY>": "<COUNT>"},
+"rules": [
+"Use exactly the category keys listed in category_order.",
+"Each ranking must be an exact permutation of that category's allowed IDs.",
+"Use IDs only; do not output candidate names, SMILES, scores, or explanations."
+]
+}
+}
+The expected response format was
+{"rankings":{"Catalyst":["c0001","c0002"],"Ligand":["c0002","c0001"],"Base":["c0001","c0002"],"Solvent":["c0002
+","c0001"]}}
+The response had to be a complete permutation of all allowed IDs. Invalid responses were retried for up to three
+validation attempts, with the validation error and the same output contract supplied to the model.
+Table 9
+Settings for the API LLM baseline in the catalyst-variable evaluation.
+Item
+Setting
+Models
+deepseek-v4-flash; deepseek-v4-pro
+Temperature
+0.1
+Maximum output tokens
+16,384
+Calls
+One valid ranking per seed for each model and HTE subset, yielding three
+rankings in total; each ranking was reused across evaluation budgets.
+Local LLM baseline
+For locally deployed LLMs, the system prompt was
+You are a chemistry reaction-condition ranking model. Follow the requested JSON schema exactly.
+The user-message template was
+Rank the candidate reaction conditions for the reaction below from most to least promising for high yield. Rank
+every candidate exactly once within its existing category. Do not invent candidates or move them between
+27
+
+
+Research Article
+categories. Return only a JSON object mapping each category to an ordered list of candidate IDs.
+Reaction SMILES: <REACTION_SMILES>
+Candidates: <JSON_OBJECT_OF_CATEGORY_TO_[ID,NAME,SMILES]_RECORDS>
+The expected response format was
+{"Catalyst":["c0001","c0002"],"Ligand":["l0001","l0002"],"Base":["b0001","b0002"],"Solvent":["s0001","s0002"]}
+The tokenizer chat template was applied with enable_thinking=False. The parser extracted the final JSON
+object, discarded invalid or duplicate IDs, and appended omitted candidates in their original input order.
+Table 10
+Settings for the local LLM baseline in the catalyst-variable evaluation.
+Item
+Setting
+Models
+Llama-3.1-70B-Instruct; Llama-3.3-70B-Instruct;
+Qwen3-30B-A3B-Instruct-2507; Qwen3.5-35B-A3B
+Precision
+BF16
+Sampling
+Enabled
+Temperature
+0.1
+Top-p
+0.9
+Maximum new tokens
+1,024
+Calls
+One valid ranking per seed for each model and HTE subset, yielding three
+rankings in total; each ranking was reused across evaluation budgets.
+Learning-objective baselines
+Both baselines retain the reaction, category, and reagent encoders of ChemVD and independently encode candi-
+date reagents, thereby supporting open-candidate inference.
+• BCE. This baseline retains the category-conditioned query but replaces the reagent-level contrastive ob-
+jective with binary cross-entropy. Selected reaction–category–reagent tuples receive a label of 1, whereas
+dataset-provided explicit negative tuples receive a label of 0. The selection probability for reagent 𝑛in
+category 𝑚for reaction 𝑖is
+𝑝𝑖,𝑚,𝑛= 𝜎(w⊤[q𝑖,𝑚; z𝑔
+𝑚,𝑛] + 𝑏) ,
+(43)
+where [⋅; ⋅] denotes concatenation, and w and 𝑏are learned classifier parameters. Candidate reagents within
+each category are ranked by 𝑝𝑖,𝑚,𝑛.
+• BCE-int. This baseline retains the binary cross-entropy objective, the category-conditioned query, and the
+training configurations in BCE. However, it adds an explicit query–candidate interation when concatenating
+the query and reagent. The selection probability for reagent 𝑛in category 𝑚for reaction 𝑖therefore changes
+to
+𝑝𝑖,𝑚,𝑛= 𝜎(w⊤[q𝑖,𝑚; z𝑔
+𝑚,𝑛; (q𝑖,𝑚⊙z𝑔
+𝑚,𝑛) + 𝑏]) ,
+(44)
+• Pairwise. This baseline isolates the contribution of hierarchical dependency modeling by replacing the
+category-conditioned reaction query with three independently learned pairwise alignments. These align-
+ments connect reaction–category, reaction–reagent, and category–reagent representations, with similarity
+28
+
+
+Research Article
+scores
+𝑠𝑟𝑐
+𝑖,𝑚= (z𝑟
+𝑖)⊤z𝑐
+𝑚,
+𝑠𝑟𝑔
+𝑖,𝑚,𝑛= (z𝑟
+𝑖)⊤z𝑔
+𝑚,𝑛,
+𝑠𝑐𝑔
+𝑖,𝑚,𝑛= (z𝑐
+𝑚)⊤z𝑔
+𝑚,𝑛.
+(45)
+Each alignment is optimized independently using the same multi-positive contrastive objective as ChemVD.
+During inference, categories are ranked by 𝑠𝑟𝑐
+𝑖,𝑚. Reagents within category 𝑐𝑚are ranked by the mean
+reaction–reagent and category–reagent similarity:
+𝑠Pairwise
+𝑖,𝑚,𝑛
+= 1
+2 (𝑠𝑟𝑔
+𝑖,𝑚,𝑛+ 𝑠𝑐𝑔
+𝑖,𝑚,𝑛) .
+(46)
+Unlike ChemVD, this score combines two separately learned associations and therefore does not explicitly
+model reagent suitability jointly conditioned on the reaction and functional category.
+Statistical baseline
+• Train-frequency. This nonparametric baseline ignores reaction structure. It ranks each reagent by its
+positive-example frequency within the corresponding category in Train, with deterministic identifier-based
+tie breaking.
+Every test reaction within a category therefore shares the same ranking.
+This baseline
+measures performance attributable only to reagent popularity and cannot meaningfully rank reagents absent
+from Train.
+A.4.2 Evaluation Tasks and Metrics
+We evaluated models at three levels: reagent recommendation for individual examples, reagent-category recom-
+mendation, and HTE subspace selection. The first two tasks assess recovery of observed reagent categories and
+specific reagents from a reaction. The third assesses whether high-yield conditions remain accessible under a
+finite experimental budget.
+Reagent recommendation for individual examples
+The input consists of reaction 𝑥𝑖and a candidate reagent pool. The model ranks candidates by reaction-reagent
+compatibility and receives neither ground-truth reagent labels nor experimental yields at evaluation time.
+We evaluated seen and unseen examples separately. Target reagents in Seen examples occurred during training,
+whereas at least one target reagent in an Unseen example did not. Let the test set contain 𝑁reaction examples,
+with normalized yield 𝑦𝑖∈[0, 1]. Let 𝐺+
+𝑖be the set of ground-truth reagents across observed categories and 𝑟min
+𝑖
+the best rank assigned to any ground-truth reagent. All ranking metrics are yield-weighted, assigning greater
+weight to higher-yield reactions.
+• Weighted mean reciprocal rank (wMRR, ↑):
+wMRR = ∑
+𝑁
+𝑖=1 𝑦𝑖/𝑟min
+𝑖
+∑
+𝑁
+𝑖=1 𝑦𝑖
+× 100.
+(47)
+• Weighted mean positive rank (wMPR, ↓): Let 𝑟𝑖𝑔be the rank of ground-truth reagent 𝑔∈𝐺+
+𝑖.
+wMPR =
+∑
+𝑁
+𝑖=1 𝑦𝑖∑𝑔∈𝐺+
+𝑖𝑟𝑖𝑔
+∑
+𝑁
+𝑖=1 𝑦𝑖|𝐺+
+𝑖|
+.
+(48)
+29
+
+
+Research Article
+Lower wMPR indicates that multiple ground-truth reagents for a reaction are collectively ranked closer to the
+top.
+• Weighted all-positive coverage at 𝐾(wAPC@𝐾, ↑): For 𝐾∈{1, 3, 5, 10, 20} and the predicted
+Top-𝐾set̂ 𝐺𝐾
+𝑖,
+wAPC@𝐾= ∑
+𝑁
+𝑖=1 𝑦𝑖𝕀(𝐺+
+𝑖⊆̂ 𝐺𝐾
+𝑖)
+∑
+𝑁
+𝑖=1 𝑦𝑖
+.
+(49)
+This is an all-or-nothing example-level criterion: an example is counted only when all ground-truth reagents
+appear in the Top-𝐾set.
+• Weighted all-positive preference (wAPP, ↑): Let 𝐺−
+𝑖be the explicit negative set and ℐneg the test
+examples containing valid explicit negatives.
+wAPP =
+∑𝑖∈ℐneg 𝑦𝑖𝕀(max𝑔∈𝐺+
+𝑖𝑟𝑖𝑔< min𝑔∈𝐺−
+𝑖𝑟𝑖𝑔)
+∑𝑖∈ℐneg 𝑦𝑖
+.
+(50)
+Category recommendation
+This task takes reaction 𝑥𝑖as input. The model ranks all categories in 𝒞using category-matching scores 𝑠𝑐
+𝑖,𝑚and
+returns the five highest-scoring categories. The task evaluates category identification only, not within-category
+reagent ranking.
+Ground-truth categories are defined by the reaction family rather than inferred individually from the condition
+fields of each record. In the fixed-label evaluation protocol, every Suzuki reaction has
+𝒞+
+𝑖= {Catalyst, Ligand, Base, Solvent},
+(51)
+whereas every Buchwald reaction has
+𝒞+
+𝑖= {Ligand, Additive, Base, Solvent}.
+(52)
+Thus, |𝒞+
+𝑖| = 4 for every evaluated reaction. Let̂ 𝒞5
+𝑖the predicted Top-5 set.
+• Truth Coverage@5 (↑): the micro-averaged recall over ground-truth categories,
+Coverage@5 = ∑
+𝑁
+𝑖=1 |𝒞+
+𝑖∩̂ 𝒞5
+𝑖|
+∑
+𝑁
+𝑖=1 |𝒞+
+𝑖|
+.
+(53)
+• All-Truth Hit Rate@5 (↑): the fraction of examples for which Top-5 predictions contain every ground-
+truth category,
+AllHit@5 = 1
+𝑁
+𝑁
+∑
+𝑖=1
+𝕀(𝒞+
+𝑖⊆̂ 𝒞5
+𝑖) .
+(54)
+30
+
+
+Research Article
+• Precision@5 (↑): the proportion of Top-5 predictions corresponding to ground-truth categories,
+Precision@5 = ∑
+𝑁
+𝑖=1 |𝒞+
+𝑖∩̂ 𝒞5
+𝑖|
+∑
+𝑁
+𝑖=1 |̂𝒞5
+𝑖|
+.
+(55)
+Because each example returns five categories, the denominator is generally 5𝑁.
+HTE subspace selection
+The input is an HTE dataset and the candidate reagents available under each category. A model ranks candidates
+within each category and retains the highest-ranked reagents under a specified budget. The Cartesian product
+of retained reagents defines the recommended reaction-condition subspace. The model does not directly predict
+combination yields; instead, it compresses the candidate space to preserve high-yield conditions in a smaller
+screen.
+We used reagent budgets of 20%, 30%, 40%, 50%, 60%, and 80%. The budget is the retained fraction within
+each category, rounded by a common rule while preserving at least one reagent per category. Metrics were first
+computed within each HTE subset and then macro-averaged across subsets, giving equal weight to subsets of
+different sizes.
+A screening budget 𝑏∈(0, 1] specifies the proportion of reagents retained in each category independently. For
+a category with 𝑛reagents, the number retained is 𝑚= max(1, round(𝑏𝑛)), where the outer max guarantees
+at least one reagent per category so that a valid subspace always exists. Given a ranking of the reagents in a
+category, the top 𝑚candidates were retained, and all of their combinations were enumerated to form the selected
+subspace.
+At 𝑏= 20%, the retained counts were round(0.2×25) = 5 catalysts, round(0.2×12) = 2 ligands, round(0.2×8) = 2
+bases, and round(0.2 × 4) = 1 solvent, yielding a subspace of 5 × 2 × 2 × 1 = 20 reactions.
+The budget applies to each reagent dimension separately rather than to the total number of reactions. Retaining
+20% of the reagents in every category therefore does not retain 20% of the 9,600 reactions (0.2 × 9,600 =
+1,920 combinations), but only 20 combinations, approximately 0.21% of the full space, because the per-category
+reductions compound multiplicatively across the four categories. We adopt the per-dimension definition because
+candidate selection is performed within each reagent category before the combinations are enumerated.
+Let 𝒮(𝑏)
+𝑙
+be the recommended subspace for subset 𝑙under budget 𝑏, 𝒳𝑙the full experimental space, and 𝑦𝑙(𝑥) the
+normalized yield of condition combination 𝑥.
+• Maximum yield (↑):
+MaxYield𝑙(𝑏) = max
+𝑥∈𝒮(𝑏)
+𝑙
+𝑦𝑙(𝑥).
+(56)
+• Mean achievable maximum yield (MAMY, ↑): for 𝐿HTE subsets,
+MAMY(𝑏) = 1
+𝐿
+𝐿
+∑
+𝑙=1
+MaxYield𝑙(𝑏).
+(57)
+MAMY measures whether high-yield conditions remain accessible across HTE tasks, especially under small
+budgets.
+31
+
+
+Research Article
+A.4.3 Implementation Details
+Model configuration
+The model encoded reactions with differential reaction fingerprints (DRFP), condition categories with a frozen
+Llama-3.1-8B [28] backbone, and reagents with Morgan fingerprints. All three representations were projected
+into a shared 256-dimensional space. A single-layer fusion module with hidden dimension 256 generated the
+category-conditioned query representation. Details of configuration is shown in Table 11.
+Table 11
+Model configuration.
+Hyperparameter
+Value
+Reaction encoder
+Representation
+DRFP
+Fingerprint dimension
+2,048
+Radius
+3
+Category encoder
+Backbone
+Llama-3.1-8B
+Pooling
+Last-token pooling
+Maximum sequence length
+256 tokens
+Backbone parameters
+Frozen
+Reagent encoder
+Representation
+Morgan fingerprint
+Fingerprint dimension
+2,048
+Radius
+2
+Chirality
+Included
+Shared representation
+Embedding dimension 𝑑
+256
+Projection head
+Hidden dimension / layers
+768 / 1
+Category-conditioned query fusion
+Hidden dimension / layers
+256 / 1
+Training and optimization
+We trained the model for 10 epochs using AdamW, cosine learning-rate decay, and a 10% warm-up ratio. The
+per-device batch size was 80, with three gradient-accumulation steps. Details of hyperparameters is shown in
+Table 12
+A.5 Supplementary Experimental Results
+A.5.1 Visualization of Encoder Representations
+As illustrated in Figure 5(left), the reaction embeddings formed three largely separated regions. Michael reactions
+occupied a compact region distinct from the principal Suzuki and indole clusters. Suzuki and indole examples
+also showed class-specific concentration, although each class contained smaller satellite groups. The category
+32
+
+
+Research Article
+Table 12
+Training and optimization hyperparameters.
+Hyperparameter
+Value
+Optimization
+Learning rate
+1 × 10−4
+Epochs
+10
+Per-device batch size
+80
+Gradient-accumulation steps
+3
+Weight decay
+0.01
+Learning-rate scheduler
+Cosine decay
+Warm-up ratio
+0.10
+Multi-positive InfoNCE
+Category temperature, 𝜏cat
+0.07
+Reagent temperature, 𝜏reag
+0.07
+Category-loss weight, 𝜆cat
+0.3
+Reagent-loss weight, 𝜆reag
+4.0
+Positive-reagent coverage
+Loss weight, 𝛾
+1.0
+Hard-negative sampling
+Maximum candidates/category, 𝐾neg
+128
+Frequency-based sampling ratio, 𝜌
+0.5
+Category reweighting
+Effective-number parameter, 𝛽𝑐
+0.999
+Maximum category weight, 𝑤max
+10.0
+Explicit-negative loss
+Loss weight, 𝜆neg
+1.0
+Ranking margin, 𝜇neg
+0.2
+Yield-aware weighting
+Low-yield threshold, 𝑦low
+0.2
+High-yield threshold, 𝑦high
+0.7
+Maximum positive weight, 𝑤max
+𝑦
+2.0
+Low-yield loss
+Loss weight, 𝜆low
+0.2
+Penalty threshold, 𝜇low
+0.0
+projection shown in Figure 5(right) similarly revealed dense catalyst-, ligand-, and solvent-dominated regions,
+together with a diffuse mixed region containing examples from all three categories. These patterns indicate that
+the encoders captured substantial reaction-family and category structure without collapsing each label into a
+perfectly separated cluster.
+A.5.2 Visualization of HTE-OOD Subspace from Two Architectures
+The location and density of high-yield conditions varied markedly across the 15 reaction subsets. Several subsets
+contained compact high-yield regions, most visibly Subsets 1, 7, 8, 10, and 11, whereas others contained few or
+33
+
+
+Research Article
+2.5
+5.0
+7.5
+10.0
+12.5
+15.0
+17.5
+20.0
+22.5
+UMAP 1
+−4
+−3
+−2
+−1
+0
+1
+2
+3
+UMAP 2
+Suzuki (n=117)
+Michael (n=140)
+Indole (n=50)
+−80
+−60
+−40
+−20
+0
+20
+40
+60
+80
+t-SNE 1
+−60
+−40
+−20
+0
+20
+40
+60
+t-SNE 2
+Catalyst
+Ligand
+Solvent
+Figure 5
+Low-dimensional visualization of learned reaction and condition-category representations. The left panel shows
+a UMAP projection of reaction representations for Suzuki (𝑛= 117), Michael (𝑛= 140), and indole (𝑛= 50) reactions.
+The right panel shows a t-SNE projection of category representations for catalysts, ligands, and solvents. Ellipses indicate
+the principal regions occupied by the corresponding groups and are intended as visual guides.
+Figure 6
+HTE-OOD recommendations from the hierarchical model and the pairwise architecture at a 20% budget. Each
+panel corresponds to one of the 15 HTE-OOD reaction subsets. Light-gray points denote the full HTE space, red and
+blue points denote conditions selected by the hierarchical model and pairwise architecture, respectively, and diamonds
+mark conditions with yield above 90%. Contours highlight visually concentrated high-yield regions where present. Each
+method selected 20 conditions per subset.
+34
+
+
+Research Article
+no conditions above 90%. As shown in Figure 6, in subsets with concentrated high-yield regions, the hierarchical
+model’s selections more often overlapped or bordered these regions, while pairwise selections were frequently
+displaced toward lower-density areas. This contrast was most apparent in Subsets 7, 8, 10, and 11.
+A.5.3 Generalization performance in low structural similarity dataset
+To assess whether ChemVD’s generalization performance is primarily attributable to structural proximity to
+training reagents, we conducted an additional evaluation on test subsets exhibiting low structural similarity to
+the training set (Table 13).
+Specifically, we computed the maximum Tanimoto similarity between each test
+reagent and all training instances, and evaluated model performance under two stringent similarity thresholds
+(<0.5 and <0.7). Closed-set supervised baselines (such as ReaCon, Label-mix, etc.) are not evaluated on these
+subsets involving reagents unseen during training.
+For the rigorous threshold of 0.5 (163 queries), ChemVD achieves a wMRR of 12.81, compared with 5.93 for
+Pairwise, representing a 2.16-fold improvement. ChemVD consistently outperforms Pairwise across the other
+three metrics (wMPR, wAPP, and wAPC@K) as well. Comparable gains are observed at the <0.7 threshold (273
+queries). These findings demonstrate that ChemVD’s advantage over independent pairwise alignment persists
+even when test reagents have low structural similarity to those in the training set.
+Table 13
+Retrieval performance on unseen reagents at two thresholds for maximum Tanimoto similarity to training
+reagents.
+Method
+wMRR ↑
+wMPR ↓
+wAPP ↑
+wAPC@1
+wAPC@3
+wAPC@5
+wAPC@10
+wAPC@20
+Maximum Tanimoto similarity < 0.5 (163 queries)
+BCE
+2.93±0.83
+165.7276±10.8348
+66.67±42.85
+0.44±0.63
+0.74±0.64
+1.35±1.52
+3.21±0.90
+6.47±0.52
+BCE-int
+2.58±0.84
+167.5573±13.3893
+72.78±47.15
+0.05±0.09
+0.74±0.64
+1.44±1.25
+2.72±1.37
+5.73±1.23
+Pairwise
+5.93±0.12
+179.5355±2.0047
+10.08±1.31
+0.68±0.00
+0.77±0.16
+0.77±0.16
+1.58±0.70
+7.56±1.57
+ChemVD
+12.81±1.40
+112.3328±6.3985
+66.28±13.21
+1.71±0.85
+3.47±2.22
+4.65±1.76
+8.66±2.06
+13.49±2.64
+Maximum Tanimoto similarity < 0.7 (273 queries)
+BCE
+2.80±0.25
+162.0488±0.8692
+59.12±43.59
+0.31±0.46
+0.76±0.61
+1.31±1.05
+3.00±0.16
+6.42±0.49
+BCE-int
+2.55±0.18
+164.4586±1.0141
+72.52±38.58
+0.08±0.08
+0.65±0.44
+1.45±0.74
+2.59±0.68
+6.27±0.39
+Pairwise
+6.08±0.07
+161.9834±3.1043
+30.51±0.75
+0.40±0.00
+0.61±0.25
+0.89±0.33
+2.73±0.51
+7.63±1.39
+ChemVD
+16.34±1.52
+92.0075±4.5629
+77.51±7.60
+3.70±0.93
+8.59±1.88
+12.18±1.92
+18.92±1.97
+27.97±3.51
+A.5.4 LLM Negative-Example Exposure Experiment
+To investigate whether ChemVD’s advantage can be attributed solely to its exposure to explicit negative examples
+during training, we conducted additional evaluations on reaction question answering and feasibility prediction.
+Although the LLM baselines were not fine-tuned on these negative examples, our additional evaluations on re-
+action question answering and feasibility prediction show that these LLMs can accurately identify the chemical
+mechanisms underlying the examined negative cases (Table 14). This capability suggests that the LLMs possess
+relevant chemical knowledge. Moreover, ChemVD consistently outperforms all LLM baselines in the Sub3 eval-
+uation after removing all artificially introduced negative combinations (detailed in Appendix A.5.6). Together,
+these findings demonstrate that ChemVD’s advantage cannot be attributed solely to its exposure to explicit
+negative examples during training.
+A.5.5 Detailed Results on HTE-OOD
+Table 15 provides the full numerical evaluation across all screening budgets and model scales, further corrob-
+orating ChemVD’s competitive screening eﬀiciency and strong parameter eﬀiciency.
+In the most demanding
+low-budget regime (20%), the highest MAMY is achieved by LLaMa-3.3-70B (72.16%), followed by LLaMa-
+3.1-70B (71.26%) and ChemVD (68.78%). Although ChemVD is not the absolute best at this budget, its 8B
+35
+
+
+Research Article
+Table 14
+LLM responses to queries on the Suzuki–Miyaura mechanism and reaction feasibility.
+Query
+Response (summarized)
+Explain the Suzuki–Miyaura
+mechanism.
+The Pd-catalyzed cycle involves oxidative addition, transmetalation,
+and reductive elimination. Bases activate organoboron reagents, while
+ligands modulate and stabilize the catalyst.
+Assess 10 reactions with distinct
+inactive catalyst substitutes and
+randomly sampled accompanying
+conditions.
+The LLM classified all 10 of 10 reactions as infeasible, consistently
+citing the absence of an active catalyst to sustain the catalytic cycle.
+model remains within 3.38 percentage points of the strongest 70B dense baseline and substantially outperforms
+much larger MoE models, such as DeepSeek-v4-pro (48.34%) and DeepSeek-v4-flash (45.30%). At 30%, ChemVD
+(73.26%) is only 0.79 percentage points behind LLaMa-3.3-70B (74.05%). ChemVD achieves the highest MAMY
+at 40% (77.74%) and 80% (87.93%); at 80%, despite convergence due to search-space saturation, it still surpasses
+LLaMa-3.3-70B (85.19%) and DeepSeek-v4-pro (84.58%). These results confirm that domain-tailored condition
+prioritization provides a favorable parameter–eﬀiciency trade-off over sheer parameter scaling, enabling ChemVD
+to deliver top-tier subspace design with exceptional parameter and computational eﬀiciency.
+Table 15
+Comparison of MAMY on HTE-OOD under different screening budgets.
+Model
+#Params (B)
+MAMY (%)
+Total
+Active
+20%
+30%
+40%
+50%
+60%
+80%
+ChemVD
+8.0
+8.0
+68.78±1.93
+73.26±1.51
+77.74±2.13
+79.62±1.52
+81.51±0.88
+87.93±1.82
+Pairwise
+8.0
+8.0
+0.00±0.00
+0.00±0.00
+0.00±0.00
+1.60±2.77
+4.03±6.99
+85.99±1.82
+Qwen3-30B
+30.0
+3.0
+65.46±2.25
+67.72±2.23
+76.29±3.18
+79.20±0.27
+80.79±1.14
+84.46±0.64
+Qwen3.5-35B
+35.0
+3.0
+58.29±3.11
+61.54±3.71
+66.31±0.97
+69.74±1.02
+70.20±0.95
+77.58±3.94
+LLaMa-3.1-70B
+70.0
+70.0
+71.26±0.77
+72.71±0.69
+75.51±0.62
+80.57±0.62
+83.14±0.94
+85.09±0.09
+LLaMa-3.3-70B
+70.0
+70.0
+72.16±0.00
+74.05±0.00
+77.08±0.00
+81.22±0.00
+82.39±0.00
+85.19±0.00
+DeepSeek-v4-flash
+284.0
+13.0
+45.30±1.67
+57.51±1.37
+71.74±1.96
+76.44±3.94
+79.95±0.35
+85.47±0.73
+DeepSeek-v4-pro
+1600.0
+49.0
+48.34±2.30
+59.48±2.92
+75.52±3.07
+79.95±1.88
+81.01±1.73
+84.58±0.37
+A.5.6 Subspace Design on HTE-raw
+We excluded all artificially added combinations and their assigned pseudo-yields, and named this dataset as
+HTE-raw, using the screening budgets defined in Appendix A.4.2. Importantly, after removing the synthetic
+negatives, the search space contains only one experimentally tested catalyst, eliminating the catalyst-retention
+bias. Performance differences therefore depend on the selection of ligands, bases, and solvents.
+As shown in Table 16 and Table 18, the overall results across the original HTE-OOD subsets demonstrate
+that ChemVD achieves competitive performance across different selection budgets, with particularly pronounced
+advantages in challenging subsets. Specifically, we highlighted the Sub3 subset because it represents a highly
+hard scenario due to the sparse distribution of high-yielding conditions (only 5.21% of conditions achieve yields
+above 60%, as shown in Table 17).
+As illustrated in Table 18, ChemVD consistently achieves the highest achievable maximum yield across all evalu-
+ated selection budgets (20%–80%) compared to LLMs. This confirms that ChemVD’s strong performance is not
+merely an artifact of binary catalyst filtering, but stems from robust hierarchical variable-space design across all
+reaction components.
+Furthermore, we introduce two additional subspace-quality metrics to complement MAMY. Yield > x% Count@B
+36
+
+
+Research Article
+Table 16
+Mean achievable maximum yield across the 15 HTE-raw subsets.
+Model
+#Params (B)
+MAMY (%)
+Total
+Active
+20%
+30%
+40%
+50%
+60%
+80%
+ChemVD
+8.0
+8.0
+68.78
+73.26
+77.74
+79.62
+81.51
+87.93
+Pairwise
+8.0
+8.0
+60.15
+62.50
+72.47
+74.10
+74.73
+84.52
+Qwen3-30B
+30.0
+3.0
+65.46
+67.72
+76.29
+79.20
+80.79
+84.46
+Qwen3.5-35B
+35.0
+3.0
+58.29
+61.54
+66.31
+69.74
+70.20
+77.58
+Llama-3.1-70B
+70.0
+70.0
+71.26
+72.71
+75.51
+80.57
+83.14
+85.09
+Llama-3.3-70B
+70.0
+70.0
+72.16
+74.05
+77.08
+81.22
+82.39
+85.19
+DeepSeek-v4-flash
+284.0
+13.0
+45.30
+57.51
+71.74
+76.44
+79.95
+85.47
+DeepSeek-v4-pro
+1600.0
+49.0
+48.34
+59.48
+75.52
+79.95
+81.01
+84.58
+Table 17
+Yield distribution in Sub3 from HTE-raw.
+Yield interval (%)
+[0, 20)
+[20, 40)
+[40, 60)
+[60, 80)
+[80, 100]
+Count
+220
+98
+46
+20
+0
+Proportion (%)
+57.29
+25.52
+11.98
+5.21
+0.00
+represents the number of conditions exceeding x% yield retained in the selected subspace, and Top-3 Avg Yield@B
+measures the average yield of its three highest-yielding conditions, where B denotes the budget.
+As shown in Table 19, ChemVD outperforms all six LLM baselines on both complementary metrics at screening
+budgets of 20% and 30%. Specifically, ChemVD identifies an average of 1.33 and 1.67 conditions exceeding 60%
+yield, respectively, whereas all LLM baselines retain none at 20%, and only DeepSeek-v4-pro retains 0.67 at
+30%. ChemVD also achieves the highest Top-3 average yields of 45.72% and 52.19%, respectively. These results
+demonstrate that ChemVD’s advantage extends beyond identifying a single high-yield condition to retaining
+multiple promising conditions and improving the overall quality of the selected subspace.
+A.5.7 Effect of Training-Data Volume
+Reagent-ranking performance improved consistently as the training fraction increased. From 10% to 100% of
+the data, Seen wMRR rose from approximately 0.58 to 0.66, while Unseen wMRR increased from approximately
+0.41 to 0.49. Over the same range, wMPR decreased from approximately 12.5 to 7.5 for Seen examples and
+from approximately 49 to 32 for Unseen examples. The wAPP curves also increased, from approximately 0.97 to
+0.99 for Seen examples and from approximately 0.91 to 0.95 for Unseen examples. Improvements were largest at
+smaller data fractions and diminished as the dataset approached full size, particularly for Seen examples. The
+persistent Seen-Unseen gap indicates that additional data improved open-set ranking but did not eliminate the
+diﬀiculty of recommending reagents absent from training.
+MAMY did not exhibit the same monotonic trend.
+At all three budgets, the estimate was highest at the
+10% training fraction, dropped sharply at 20%, and then fluctuated as more data were added. Variability was
+especially large at 20%-40% of the data and narrowed at several larger fractions. Increasing the HTE budget
+shifted MAMY upward overall, as expected from evaluating a larger recommended subspace, but did not remove
+the non-monotonic dependence on training volume.
+37
+
+
+Research Article
+Table 18
+Achievable maximum yield in Sub3.
+Model
+#Params (B)
+Achievable maximum yield (%)
+Total
+Active
+20%
+30%
+40%
+50%
+60%
+80%
+ChemVD
+8.0
+8.0
+67.53
+67.57
+67.61
+67.61
+67.61
+74.84
+Qwen3-30B
+30.0
+3.0
+37.86
+37.86
+57.61
+64.22
+64.22
+67.61
+Qwen3.5-35B
+35.0
+3.0
+5.38
+5.38
+7.09
+10.29
+10.29
+45.07
+Llama-3.1-70B
+70.0
+70.0
+44.47
+44.47
+44.47
+64.22
+67.49
+67.61
+Llama-3.3-70B
+70.0
+70.0
+57.68
+57.68
+57.68
+57.68
+67.49
+67.61
+DeepSeek-v4-flash
+284.0
+13.0
+28.90
+47.99
+53.15
+58.27
+62.41
+69.10
+DeepSeek-v4-pro
+1600.0
+49.0
+18.91
+62.45
+62.45
+62.45
+62.45
+67.61
+Table 19
+Complementary metrics for subspace quality in Sub3 at 20% and 30% screening budgets.
+Model
+20% screening budget
+30% screening budget
+Count with
+yield > 60%
+Top-3 average
+yield (%)
+Count with
+yield > 60%
+Top-3 average
+yield (%)
+ChemVD
+1.33
+45.72
+1.67
+52.19
+Qwen3.5-35B
+0.00
+4.98
+0.00
+4.98
+Qwen3-30B
+0.00
+29.56
+0.00
+32.83
+Llama-3.3-70B
+0.00
+38.43
+0.00
+45.19
+Llama-3.1-70B
+0.00
+32.52
+0.00
+36.95
+DeepSeek-v4-flash
+0.00
+24.49
+0.00
+41.61
+DeepSeek-v4-pro
+0.00
+17.80
+0.67
+49.74
+A.5.8 Robustness to Encoder Choices
+As shown in Table 20, the model remained broadly robust to different reaction and language encoders when
+the Morgan reagent representation was retained, achieving consistently high performance on Reagent-Split and
+competitive results on HTE-OOD. In contrast, replacing Morgan with the ChemT5-based reagent encoder led to
+a noticeable performance degradation, highlighting the importance of reagent representation.
+Table 20
+Comparison of reaction, language-model, and reagent encoder combinations on Reagent-Split and HTE-OOD.
+Encoder type
+Reagent-Split Overall
+HTE-OOD
+Reaction
+Category
+Reagent
+wMRR ↑
+wMPR ↓
+wAPP ↑
+MAMY@0.20 ↑
+MAMY@0.30 ↑
+DRFP
+LLaMA-3.1-8B
+Morgan
+64.34
+8.862
+99.27
+68.78
+73.26
+DRFP
+LLaMA-3.1-8B
+D-MPNN
+61.03
+11.679
+98.40
+48.98
+64.11
+RxnFP
+LLaMA-3.1-8B
+Morgan
+61.07
+8.946
+99.39
+63.67
+71.46
+ChemT5-Base
+LLaMA-3.1-8B
+Morgan
+60.80
+8.966
+99.12
+48.85
+65.06
+DRFP
+LLaMA-3.1-8B
+ChemT5-Base
+47.54
+19.556
+97.47
+30.52
+39.72
+ChemT5-Base
+LLaMA-3.1-8B
+ChemT5-Base
+46.16
+21.469
+97.31
+55.97
+61.18
+DRFP
+ChemT5-Base
+Morgan
+63.49
+9.215
+99.17
+63.67
+69.21
+DRFP
+Qwen3-8B
+Morgan
+64.72
+8.658
+99.15
+53.92
+70.66
+DRFP
+Qwen3-Embedding-8B
+Morgan
+64.63
+8.672
+99.18
+52.08
+68.97
+A.6 Code and Data Available
+The code is available at https://github.com/ShLab-ai4chem/ChemVD. The data used for training, validation,
+and evaluation are available at https://huggingface.co/datasets/AI4Chem/ChemVD-Train-Eval.We also re-
+38
+
+
+Research Article
+10
+30
+50
+70
+100
+Data volume (%)
+0.90
+0.92
+0.94
+0.96
+0.98
+1.00
+wAPR
+Seen
+Unseen
+10
+30
+50
+70
+100
+Data volume (%)
+0
+10
+20
+30
+40
+50
+wMPR
+Seen
+Unseen
+10
+30
+50
+70
+100
+Data volume (%)
+0.40
+0.45
+0.50
+0.55
+0.60
+0.65
+0.70
+wMRR
+Seen
+Unseen
+10
+30
+50
+70
+100
+Data volume (%)
+0.00
+0.20
+0.40
+0.60
+0.80
+1.00
+MAMY
+20% budget
+10
+30
+50
+70
+100
+Data volume (%)
+0.00
+0.20
+0.40
+0.60
+0.80
+1.00
+MAMY
+30% budget
+10
+30
+50
+70
+100
+Data volume (%)
+0.00
+0.20
+0.40
+0.60
+0.80
+1.00
+MAMY
+40% budget
+Figure 7
+Performance as a function of training-data volume. The top row reports MAMY under 20%, 30%, and 40%
+HTE budgets. The bottom row reports wMRR, wMPR, and wAPP for Seen and Unseen reagent evaluations. Points show
+the reported central estimates, and error bars show the variability measure used in the experiment.
+lease the trained model checkpoints at https://huggingface.co/AI4Chem/ChemVD-8B-Full.
+39
